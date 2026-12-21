@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 jrdoublet
-/* V216 (docs/plan_v216_scores_avant_premier_rail_20261016.md, etape 1) : sonde passive des
- * estimateurs. Rien ici ne modifie un tri, une admission, un financement ou un dimensionnement :
- * on journalise des champs deja calcules, sans recalcul d'economie. Inerte sous v216_probe=0.
- * Etat transitoire, non persiste (un rechargement remet les compteurs a zero). */
+/* V216 (docs/plan_v216_scores_avant_premier_rail_20261016.md) : journaux des estimateurs
+ * sous le bit 536870912 de probes, et modele de captage V216a utilise par les candidats
+ * rail voyageurs au defaut. Ce module n'est donc pas entierement passif hors sonde.
+ * Les compteurs et caches sont transitoires, non persistes. */
 
 V216_SELECT_SEQ <- 0;
 V216_FIRST_PAX_BUILD <- -1;
@@ -270,7 +270,8 @@ function OpexV216FlushRejects()
   V216_REJECT_COUNTS = { profit = 0, ratio = 0 };
 }
 
-/* 3.2 : estimateur fantome V216a, calcule et journalise, jamais utilise. Pour une extremite
+/* V216a : estimation de captage utilisee pour mettre a l'echelle la demande rail voyageurs.
+ * Pour une extremite
  * (centre = tuile de ville du candidat rail, ou site AIR), dans le rayon de captage : tuiles
  * productrices, couvertes par nos gares, couvertes par des gares adverses seules, et la meilleure
  * note de nos gares qui les couvrent. Partage a la maniere de MoveGoodsToStation : le volume
@@ -302,19 +303,23 @@ function OpexV216MarkRect(table, x0, y0, x1, y1, ratings)
 {
   if (x0 < 1) x0 = 1;
   if (y0 < 1) y0 = 1;
-  if (x1 > AIMap.GetMapSizeX() - 2) x1 = AIMap.GetMapSizeX() - 2;
-  if (y1 > AIMap.GetMapSizeY() - 2) y1 = AIMap.GetMapSizeY() - 2;
+  local width = AIMap.GetMapSizeX(), maxY = AIMap.GetMapSizeY() - 2;
+  if (x1 > width - 2) x1 = width - 2;
+  if (y1 > maxY) y1 = maxY;
+  local pax, mail;
+  if (ratings != null) { pax = ratings[0]; mail = ratings[1]; }
+  /* Rectangle borne : meme index que GetTileIndex, sans appel par case. */
   for (local x = x0; x <= x1; x++) {
     for (local y = y0; y <= y1; y++) {
-      local key = AIMap.GetTileIndex(x, y);
+      local key = x + y * width;
       if (ratings == null) {
         table.rawset(key, true);
       } else if (key in table) {
         local cur = table[key];
-        if (ratings[0] > cur[0]) cur[0] = ratings[0];
-        if (ratings[1] > cur[1]) cur[1] = ratings[1];
+        if (pax > cur[0]) cur[0] = pax;
+        if (mail > cur[1]) cur[1] = mail;
       } else {
-        table.rawset(key, [ratings[0], ratings[1]]);
+        table.rawset(key, [pax, mail]);
       }
     }
   }
@@ -335,12 +340,13 @@ function OpexV216RefreshCover()
   }
   local pax = OpexV216Cargo(AICargo.CC_PASSENGERS);
   local mail = OpexV216Cargo(AICargo.CC_MAIL);
+  local types = [AIStation.STATION_TRAIN, AIStation.STATION_AIRPORT, AIStation.STATION_BUS_STOP,
+                 AIStation.STATION_TRUCK_STOP, AIStation.STATION_DOCK];
   foreach (st, sv in AIStationList(AIStation.STATION_ANY)) {
     local ratings = [0, 0];
     if (pax != null && AIStation.HasCargoRating(st, pax)) ratings[0] = AIStation.GetCargoRating(st, pax);
     if (mail != null && AIStation.HasCargoRating(st, mail)) ratings[1] = AIStation.GetCargoRating(st, mail);
-    foreach (type in [AIStation.STATION_TRAIN, AIStation.STATION_AIRPORT, AIStation.STATION_BUS_STOP,
-                      AIStation.STATION_TRUCK_STOP, AIStation.STATION_DOCK]) {
+    foreach (type in types) {
       if (!AIStation.HasStationType(st, type)) continue;
       local x0 = 99999, y0 = 99999, x1 = -1, y1 = -1, r = 0;
       foreach (tile, tv in AITileList_StationType(st, type)) {
@@ -396,16 +402,19 @@ function OpexV216Coverage(center, cargo, radius)
   local ci = AICargo.HasCargoClass(cargo, AICargo.CC_MAIL) ? 1 : 0;
   local cx = AIMap.GetTileX(center);
   local cy = AIMap.GetTileY(center);
+  local width = AIMap.GetMapSizeX(), maxY = AIMap.GetMapSizeY() - 2;
+  local maxX = width - 2;
+  local own = cover.own;
   local res = { prod = 0, own = 0, adv = 0, ownRating = 0 };
   for (local x = cx - radius; x <= cx + radius; x++) {
     for (local y = cy - radius; y <= cy + radius; y++) {
-      if (x < 1 || y < 1 || x >= AIMap.GetMapSizeX() - 1 || y >= AIMap.GetMapSizeY() - 1) continue;
-      local tile = AIMap.GetTileIndex(x, y);
+      if (x < 1 || y < 1 || x > maxX || y > maxY) continue;
+      local tile = x + y * width;
       if (AITile.GetCargoProduction(tile, cargo, 1, 1, 0) <= 0) continue;
       res.prod++;
-      if (tile in cover.own) {
+      if (tile in own) {
         res.own++;
-        local r = cover.own[tile][ci];
+        local r = own[tile][ci];
         if (r > res.ownRating) res.ownRating = r;
       } else if (tile in adv) {
         res.adv++;

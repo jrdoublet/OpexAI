@@ -14,6 +14,94 @@ function OpexAirSortedTowns(towns)
   return out;
 }
 
+/* Lot O, bit 524288. Borne superieure : l'insertion suit toutes les villes
+ * aussi peuplees. Conserver le chemin constant du catalogue deja trie. */
+function OpexAirSortedTownsBinary(towns)
+{
+  local out = [];
+  foreach (town in towns) {
+    local hi = out.len();
+    if (hi == 0 || out[hi - 1].pop >= town.pop) {
+      out.append(town);
+      continue;
+    }
+    local lo = 0;
+    hi--;
+    while (lo < hi) {
+      local mid = (lo + hi) / 2;
+      if (out[mid].pop < town.pop) hi = mid;
+      else lo = mid + 1;
+    }
+    out.insert(lo, town);
+  }
+  return out;
+}
+
+/* Origines fixes pendant UN appel synchrone. Ne jamais figer le memo
+ * mensuel : il peut expirer entre deux questions. Une recherche interrompue
+ * par PO01C n'entre pas dans cette portee. */
+function OpexAirOriginsCatchment(town, lines)
+{
+  local scope = OPEX_AIR_ORIGINS;
+  if (scope == null || scope.lines != lines || lines == null || town == null
+      || !("tile" in town) || town.tile == null)
+    return OpexOriginalCatchment(town, lines);
+  if (scope.tiles == null) {
+    local tiles = {};
+    foreach (line in lines) {
+      if (!("mode" in line) || line.mode != "air") continue;
+      if (("originA" in line) && line.originA != null) tiles.rawset(line.originA, true);
+      if (("originB" in line) && line.originB != null) tiles.rawset(line.originB, true);
+    }
+    scope.tiles = tiles;
+  }
+  if (town.tile in scope.tiles) return true;
+  local memo = OpexAirServedMemo();
+  return (town.tile in memo.tiles) || (("id" in town) && (town.id in memo.towns));
+}
+
+function OpexAirOriginsHubs(ctx, combo, airport, plane)
+{
+  local previous = OPEX_AIR_ORIGINS;
+  OPEX_AIR_ORIGINS = { lines = ctx.lines, tiles = null };
+  try {
+    OpexOriginalHubs(ctx, combo, airport, plane);
+  } catch (error) {
+    OPEX_AIR_ORIGINS = previous;
+    throw error;
+  }
+  OPEX_AIR_ORIGINS = previous;
+}
+
+function OpexAirOriginsSites(ctx, comboIndex, combo, airport, plane, resumingCombo)
+{
+  // La recherche tranchee peut s'arreter apres une seule ville.
+  if (ctx.sliced) return OpexOriginalSites(ctx, comboIndex, combo, airport, plane, resumingCombo);
+  local previous = OPEX_AIR_ORIGINS;
+  OPEX_AIR_ORIGINS = { lines = ctx.lines, tiles = null };
+  local result = null;
+  try {
+    result = OpexOriginalSites(ctx, comboIndex, combo, airport, plane, resumingCombo);
+  } catch (error) {
+    OPEX_AIR_ORIGINS = previous;
+    throw error;
+  }
+  OPEX_AIR_ORIGINS = previous;
+  return result;
+}
+
+function OpexInstallAirOrigins()
+{
+  ::OPEX_AIR_ORIGINS <- null;
+  ::OpexOriginalHubs <- OpexAirPlansDiscoverHubs;
+  ::OpexOriginalSites <- OpexAirPlansFindSites;
+  ::OpexOriginalCatchment <- OpexAirTownServedCatchment;
+  ::OpexAirTownServedCatchment = OpexAirOriginsCatchment;
+  ::OpexAirPlansDiscoverHubs = OpexAirOriginsHubs;
+  ::OpexAirPlansFindSites = OpexAirOriginsSites;
+  ::OpexAirSortedTowns = OpexAirSortedTownsBinary;
+}
+
 /* C78.3 : le vivier aerien n'a plus de plafond arbitraire en nombre de villes.
  * La capacite spatiale garde le plafond en cellules utile aux petites cartes,
  * puis ajoute une borne lineaire en perimetre pour eviter O(n^2) sur 1024+. */
@@ -30,78 +118,90 @@ function OpexAirTownPoolLimit(towns)
   return towns.len() < spatialCapacity ? towns.len() : spatialCapacity;
 }
 
-function OpexAirTownServed(town, lines, diag = null)
+/* AIR-RAYON-15 (air_served_catchment = 1). Une ville est servie si elle est ville d'origine d'une
+ * ligne aerienne d'OpexAI, ou ville de rattachement d'un de ses aeroports (AIStation.GetNearestTown,
+ * st->town, celle que compte le moteur), ou si son centre est dans le captage reel d'une de ses gares
+ * aeriennes (AITileList_StationCoverage : emprise et rayon du type, modified_catchment, pieces
+ * jointes). Tous les aeroports de la societe comptent (AIStationList), y compris ceux qui ne sont
+ * plus dans les lignes : orphelin conserve, ligne ferraillee, rollback differe, Load court.
+ * Pas de second aeroport dans une ville deja servie (decision utilisateur du 07/12) ; la garde de
+ * construction par ancre (ClosestTown) est celle de la branche second-airport-level3.
+ * La table des aeroports est reconstruite au premier appel de chaque mois (pieces jointes posees
+ * apres coup) et apres toute construction ou demolition d'aeroport (OpexAirServedInvalidate). */
+AIR_SERVED_MEMO <- null;
+
+function OpexAirServedInvalidate()
 {
-  /* Keep the non-diagnostic path byte-for-byte equivalent in its tests and short-circuiting. */
-  if (!DECISION_LOG || diag == null) {
-    if (lines == null) return false;
+  AIR_SERVED_MEMO = null;
+}
+
+function OpexAirServedMemo()
+{
+  local date = AIDate.GetCurrentDate();
+  local memo = AIR_SERVED_MEMO;
+  if (memo != null && date < memo.expires) return memo;
+  local year = AIDate.GetYear(date);
+  local month = AIDate.GetMonth(date);
+  memo = { expires = month == 12 ? AIDate.GetDate(year + 1, 1, 1) : AIDate.GetDate(year, month + 1, 1),
+           towns = {}, tiles = {} };
+  local airports = AIStationList(AIStation.STATION_AIRPORT);
+  local centres = null;
+  for (local station = airports.Begin(); !airports.IsEnd(); station = airports.Next()) {
+    local nearest = AIStation.GetNearestTown(station);
+    if (AITown.IsValidTown(nearest)) memo.towns.rawset(nearest, true);
+    if (centres == null) {
+      centres = AIList();
+      local towns = AITownList();
+      for (local townId = towns.Begin(); !towns.IsEnd(); townId = towns.Next())
+        centres.AddItem(AITown.GetLocation(townId), townId);
+    }
+    local covered = AITileList_StationCoverage(station);
+    covered.KeepList(centres);
+    for (local tile = covered.Begin(); !covered.IsEnd(); tile = covered.Next())
+      memo.tiles.rawset(tile, true);
+  }
+  AIR_SERVED_MEMO = memo;
+  return memo;
+}
+
+function OpexAirTownServedCatchment(town, lines)
+{
+  if (town == null || !("tile" in town)) return false;
+  if (lines != null) {
     foreach (line in lines) {
       if (!("mode" in line) || line.mode != "air") continue;
-      if (AIMap.DistanceManhattan(town.tile, line.originA) < 15) return true;
-      if (AIMap.DistanceManhattan(town.tile, line.originB) < 15) return true;
+      if (("originA" in line) && line.originA == town.tile) return true;
+      if (("originB" in line) && line.originB == town.tile) return true;
     }
-    return false;
   }
+  local memo = OpexAirServedMemo();
+  return (town.tile in memo.tiles) || (("id" in town) && (town.id in memo.towns));
+}
 
-  if (lines == null) {
-    diag.nullCalls++;
-    diag.falseCalls++;
-    if (DECISION_LOG && !diag.noAirLogged) {
-      diag.noAirLogged = true;
-      OpexDecide("AIR_TOWN_SERVED", "scan=" + diag.scan + " town_id=" + town.id
-                 + " town_tile=" + town.tile + " lines_state=null line_count=0"
-                 + " air_line_count=0 verdict=0 comparisons=none");
-    }
-    return false;
-  }
-  if (lines.len() == 0) diag.emptyCalls++;
-  else diag.nonemptyCalls++;
-
-  local comparisons = "";
-  local airLineCount = 0;
-  foreach (line in lines) {
-    if (!("mode" in line) || line.mode != "air") continue;
-    local distanceA = AIMap.DistanceManhattan(town.tile, line.originA);
-    if (distanceA < 15) {
+function OpexAirTownServed(town, lines, diag = null)
+{
+  local served = OpexAirTownServedCatchment(town, lines);
+  if (DECISION_LOG && diag != null) {
+    if (lines == null) diag.nullCalls++;
+    else if (lines.len() == 0) diag.emptyCalls++;
+    else diag.nonemptyCalls++;
+    if (served) {
       diag.trueCalls++;
-      return true;
-    }
-    local distanceB = AIMap.DistanceManhattan(town.tile, line.originB);
-    if (distanceB < 15) {
-      diag.trueCalls++;
-      return true;
-    }
-    comparisons += " line" + airLineCount
-        + "_id=" + (("lineId" in line) ? line.lineId : "none")
-        + " line" + airLineCount + "_originA=" + line.originA
-        + " line" + airLineCount + "_originB=" + line.originB
-        + " line" + airLineCount + "_distA=" + distanceA
-        + " line" + airLineCount + "_distB=" + distanceB;
-    airLineCount++;
-  }
-  diag.falseCalls++;
-  if (airLineCount == 0 && !diag.noAirLogged) {
-    diag.noAirLogged = true;
-    if (DECISION_LOG) {
-      local linesState = lines.len() == 0 ? "empty" : "nonempty";
-      OpexDecide("AIR_TOWN_SERVED", "scan=" + diag.scan + " town_id=" + town.id
-                 + " town_tile=" + town.tile + " lines_state=" + linesState
-                 + " line_count=" + lines.len()
-                 + " air_line_count=0 verdict=0 comparisons=none");
+    } else {
+      diag.falseCalls++;
+      if (!(town.id in diag.loggedFalseTowns)) {
+        diag.loggedFalseTowns[town.id] <- true;
+        diag.loggedFalseCount++;
+        local memo = OpexAirServedMemo();
+        OpexDecide("AIR_TOWN_SERVED", "scan=" + diag.scan + " town_id=" + town.id
+                   + " town_tile=" + town.tile + " rule=catchment"
+                   + " line_count=" + (lines == null ? 0 : lines.len())
+                   + " own_towns=" + memo.towns.len() + " covered_centres=" + memo.tiles.len()
+                   + " verdict=0");
+      }
     }
   }
-  /* One record per failed town per OpexAirPlans invocation: repeated combo/site scans compare
-   * the same immutable town and lines, so suppressing duplicates loses no comparison. */
-  if (airLineCount > 0 && !(town.id in diag.loggedFalseTowns)) {
-    diag.loggedFalseTowns[town.id] <- true;
-    diag.loggedFalseCount++;
-    if (DECISION_LOG) {
-      OpexDecide("AIR_TOWN_SERVED", "scan=" + diag.scan + " town_id=" + town.id
-                 + " town_tile=" + town.tile + " lines_state=nonempty line_count=" + lines.len()
-                 + " air_line_count=" + airLineCount + " verdict=0" + comparisons);
-    }
-  }
-  return false;
+  return served;
 }
 
 /* C83.1 : avec la limite historique de deux aeroports par ville, ce signal
@@ -118,6 +218,8 @@ function OpexAirC83SlotSignalEnabled()
 
 function OpexAirC83SecondSlotOpen(town)
 {
+  /* Second aeroport dans une ville deja servie : niveau 3 seulement (difficulty.nut). */
+  if (!OpexLevelAllows("second_airport_same_town")) return false;
   if (!OpexAirC83SlotSignalEnabled() || town == null
       || !("id" in town) || !AITown.IsValidTown(town.id)) return false;
   if (AITown.GetPopulation(town.id) < AIR_EARLY_SLOT_MIN_POP) return false;
@@ -131,6 +233,30 @@ function OpexAirSlotTownId(anchor)
   if (anchor == null || !AIMap.IsValidTile(anchor)) return -1;
   local townId = AITile.GetClosestTown(anchor);
   if (townId >= 0 && AITown.IsValidTown(townId)) return townId;
+  return -1;
+}
+
+/* Garde de construction (second_airport_same_town) : premiere ville de rattachement d'un
+ * aeroport NEUF du plan ou Opex a deja un aeroport, -1 sinon. Ville d'un aeroport existant :
+ * AIStation.GetNearestTown (st->town, celle que compte le moteur) ; ville d'une ancre neuve :
+ * OpexAirSlotTownId (ClosestTown, celle que CmdBuildAirport donnera a la station). Deux ancres
+ * neuves dans la meme ville comptent aussi. Un aeroport reutilise (hub) n'en ajoute aucun. */
+function OpexAirPlanOwnTownTaken(plan)
+{
+  local reuseA = ("reuseA" in plan) && plan.reuseA;
+  local reuseB = ("reuseB" in plan) && plan.reuseB;
+  local townA = (!reuseA && ("siteA" in plan) && plan.siteA != null && ("anchor" in plan.siteA))
+      ? OpexAirSlotTownId(plan.siteA.anchor) : -1;
+  local townB = (!reuseB && ("siteB" in plan) && plan.siteB != null && ("anchor" in plan.siteB))
+      ? OpexAirSlotTownId(plan.siteB.anchor) : -1;
+  if (townA < 0 && townB < 0) return -1;
+  if (townA >= 0 && townA == townB) return townA;
+  local ownAirports = AIStationList(AIStation.STATION_AIRPORT);
+  for (local st = ownAirports.Begin(); !ownAirports.IsEnd(); st = ownAirports.Next()) {
+    local ownTown = AIStation.GetNearestTown(st);
+    if (ownTown < 0) continue;
+    if (ownTown == townA || ownTown == townB) return ownTown;
+  }
   return -1;
 }
 

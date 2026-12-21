@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 jrdoublet
 /* Module AIR extrait de builder_air.nut (R11) : flottes et ajout d'avions. */
-/* Ajoute un seul avion a une liaison deja mesuree. Le clonage partage les ordres et ne refait ni
- * recherche de sites ni construction d'infrastructure : c'est le chemin marginal au meilleur
- * profit/opcode. Toute decision de l'appeler reste dans main.nut, apres une annee de donnees. */
+/* Ajoute un avion a une liaison existante en partageant ses ordres, sans recherche de
+ * sites ni nouvelle infrastructure. L'admission et le financement passent par les taches
+ * de portefeuille ; les gardes d'observation dependent du chemin de croissance C121. */
 /* V252 Mode 1 : determine le meilleur modele d'avion actuellement constructible
  * pour une ligne donnee selon le critere causal du catalogue AIR (C68 / OpexAirEconomics).
  * Retourne l'EngineID retenu, ou null si choix indisponible ou impossible. */
@@ -69,22 +69,13 @@ function OpexAirBestEngineForLine(line, catalog)
   return bestPlaneId;
 }
 
-/* P3 n'intercepte pas la voie V252 quand un renfort sert aussi de migration
- * vers un nouveau moteur ; ne recalculer le choix qu'en cas de veto potentiel. */
-function OpexP3HasEngineUpgrade(line, catalog)
+/* OpenTTD 15.3 : script_engine.cpp:128 et vehicle_cmd.cpp:114,120,169-173.
+ * Pour un autre cargo, le devis au hangar inclut achat et reamenagement. */
+function OpexAirReinforcementCost(line, hangar, engine, price)
 {
-  if (line == null || !("vehicles" in line) || line.vehicles == null) return false;
-  local template = null;
-  foreach (v in line.vehicles) {
-    if (AIVehicle.IsValidVehicle(v) && AIVehicle.GetVehicleType(v) == AIVehicle.VT_AIR) {
-      template = v;
-      break;
-    }
-  }
-  if (template == null) return false;
-  local candidate = OpexAirBestEngineForLine(line, catalog);
-  return candidate != null && candidate != AIVehicle.GetEngineType(template)
-      && AIEngine.IsBuildable(candidate);
+  if (!("cargo" in line) || line.cargo == AIEngine.GetCargoType(engine)) return price;
+  local cost = OpexAirMailTestBuildCost(hangar, engine, line.cargo);
+  return cost > 0 ? cost : null;
 }
 
 function OpexAirAddPlane(line, catalog = null, lines = null, forcedEngine = null)
@@ -106,7 +97,8 @@ function OpexAirAddPlane(line, catalog = null, lines = null, forcedEngine = null
   local template = null;
   foreach (v in line.vehicles) {
     if (AIVehicle.IsValidVehicle(v) && AIVehicle.GetVehicleType(v) == AIVehicle.VT_AIR) {
-      template = v; break;
+      template = v;
+      break;
     }
   }
   if (template == null) { result.reason = "NOLIVE"; return result; }
@@ -124,23 +116,75 @@ function OpexAirAddPlane(line, catalog = null, lines = null, forcedEngine = null
     if (candidate != null && candidate != oldEngine && AIEngine.IsBuildable(candidate)) {
       targetEngine = candidate;
     }
+  } else if (catalog != null && forcedEngine == oldEngine) {
+    /* REVUE-AIR-P1 (P1-5), bit 2 d'air_review_fix : le devis V161 (recette, entretien,
+     * amortissement, ROI et rang du portefeuille) ne chiffre que oldEngine ; le renfort
+     * verrouille garde donc ce moteur et laisse le changement de modele a V252. */
+    local candidate = (AIR_REVIEW_FIX & 2) != 0 ? null : OpexAirBestEngineForLine(line, catalog);
+    if (candidate != null && candidate != oldEngine && AIEngine.IsBuildable(candidate)) {
+      local oldPrice = AIEngine.GetPrice(oldEngine);
+      local newPrice = AIEngine.GetPrice(candidate);
+      local oldPax = AIEngine.GetCapacity(oldEngine);
+      local newPax = AIEngine.GetCapacity(candidate);
+      local oldSpd = AIEngine.GetMaxSpeed(oldEngine);
+      local newSpd = AIEngine.GetMaxSpeed(candidate);
+      if (newPax >= oldPax && newSpd >= oldSpd && oldPrice > 0 && newPrice > 0
+          && newPrice * 100 <= oldPrice * 125) {
+        targetEngine = candidate;
+      }
+    }
   }
 
   local price = AIEngine.GetPrice(targetEngine);
   if (price <= 0) { result.reason = "PRICE"; return result; }
-  local need = price + 1000;
-  if ((ESTIM_UNIFIE & 2) != 0)
+  local need;
+  /* MAGIC_FIX bit 2 chiffre la commande au hangar, y compris au repli
+   * sur l'ancien moteur. Sinon le financement commun s'applique. */
+  if ((MAGIC_FIX & 2) != 0) {
+    need = OpexAirReinforcementCost(line, hangar, targetEngine, price);
+  } else {
     need = OpexEstimFinanceCapital("fleet", price, 0);
+  }
   local money = AICompany.GetBankBalance(AICompany.COMPANY_SELF);
-  if (money < need) {
+  if (need == null || money < need) {
+    if (targetEngine != oldEngine) {
+      local fallbackPrice = AIEngine.GetPrice(oldEngine);
+      if (fallbackPrice > 0) {
+        local fallbackNeed;
+        if ((MAGIC_FIX & 2) != 0) {
+          fallbackNeed = OpexAirReinforcementCost(line, hangar, oldEngine, fallbackPrice);
+        } else {
+          fallbackNeed = OpexEstimFinanceCapital("fleet", fallbackPrice, 0);
+        }
+        if (fallbackNeed != null && money >= fallbackNeed) {
+          targetEngine = oldEngine;
+          price = fallbackPrice;
+          need = fallbackNeed;
+        }
+      }
+    }
+    if (need == null) { result.reason = "PRICE"; return result; }
     if (money < need) {
       result.reason = "CASH"; return result;
     }
   }
 
+  /* AIR-CADENCE-SUM : l'avion ajoute, au moteur retenu, doit tenir dans le creneau des deux pistes. */
+  if (!OpexAirCadenceSumAllows(("lineId" in line) ? ("" + line.lineId) : "?",
+      line.stationA, line.stationB, targetEngine, lines)) {
+    result.reason = "CADENCE_SUM"; return result;
+  }
   /* AIVehicle.IsValidVehicle attend un VehicleID entier, jamais null. */
   local extra = -1;
-  if (targetEngine == oldEngine) {
+  if ((AIR_PICKUP_ARMED.len() > 0 && (line in AIR_PICKUP_ARMED)) || AIR_PICKUP_RELEASE.len() > 0) {
+    // Even an unshared clone would copy the founder's full-load flag.
+    extra = OpexAirPickupBuildOrdinary(line, hangar, targetEngine);
+    if (extra < 0 && targetEngine != oldEngine) {
+      targetEngine = oldEngine;
+      price = AIEngine.GetPrice(oldEngine);
+      extra = OpexAirPickupBuildOrdinary(line, hangar, oldEngine);
+    }
+  } else if (targetEngine == oldEngine) {
     extra = AIVehicle.CloneVehicle(hangar, template, true);
     if (extra == null || !AIVehicle.IsValidVehicle(extra)) {
       local engine = AIVehicle.GetEngineType(template);
@@ -179,6 +223,21 @@ function OpexAirAddPlane(line, catalog = null, lines = null, forcedEngine = null
     result.reason = "START"; return result;
   }
   line.vehicles.append(extra);
+  OpexAirCadenceSumNote(line, targetEngine, lines);
+  if (catalog != null && ("paxCargo" in catalog) && catalog.paxCargo >= 0
+      && !(targetEngine in C121_AIR_ENGINE_CAPACITY_OBS)) {
+    local obsPax = AIVehicle.GetCapacity(extra, catalog.paxCargo);
+    local obsMail = (("mailCargo" in catalog) && catalog.mailCargo >= 0)
+        ? AIVehicle.GetCapacity(extra, catalog.mailCargo) : 0;
+    if (obsPax > 0 && obsMail >= 0) {
+      C121_AIR_ENGINE_CAPACITY_OBS.rawset(targetEngine, { pax = obsPax, mail = obsMail });
+      if ("airport" in line) {
+        local rev = (line.airport in C121_CATALOG_AIRPORT_LEARN_REV)
+            ? C121_CATALOG_AIRPORT_LEARN_REV[line.airport] : 0;
+        C121_CATALOG_AIRPORT_LEARN_REV.rawset(line.airport, rev + 1);
+      }
+    }
+  }
   if (targetEngine != oldEngine) {
     line.refleetEngine = targetEngine;
     if (DECISION_LOG) OpexDecide("V252_ENGINE", "action=reinforce line=" + (("lineId" in line) ? line.lineId : -1)
@@ -279,15 +338,7 @@ function OpexV161NextMarginal(line, catalog, have, neighbours)
   }
   if (template == null) return null;
   local engineId = AIVehicle.GetEngineType(template);
-  /* Changement V252 de moteur : le modele de n appareils identiques ne
-   * chiffre pas le melange d'avions; cette transaction exige un autre devis. */
-  /* Under this isolated ESTIM experiment, a profitable same-engine
-   * marginal growth can be priced without the unrelated V252 upgrade veto.
-   * Outside ESTIM the historical veto remains exactly as before. */
-  if ((ESTIM_UNIFIE & 1) == 0) {
-    local upgrade = OpexAirBestEngineForLine(line, catalog);
-    if (upgrade != null && upgrade != engineId) return null;
-  }
+  /* Le devis de renfort porte sur le moteur de la flotte en place. */
   if (!AIEngine.IsValidEngine(engineId) || !AIEngine.IsBuildable(engineId)) return null;
   local price = AIEngine.GetPrice(engineId);
   if (price <= 0) return null;
@@ -303,7 +354,7 @@ function OpexV161NextMarginal(line, catalog, have, neighbours)
     local dR = line.c121MarginalRevenue;
     local dE = line.c121MarginalRunning;
     local dA = line.c121MarginalAmort;
-    if ((ESTIM_UNIFIE & 4) != 0 && ("estimMarginalBaseVehicles" in line)
+    if (("estimMarginalBaseVehicles" in line)
         && line.estimMarginalBaseVehicles == have
         && ("estimMarginalRawRevenue" in line)
         && ("estimMarginalRunning" in line) && ("estimMarginalAmort" in line)) {
@@ -349,7 +400,7 @@ function OpexV161NextMarginal(line, catalog, have, neighbours)
   local dR = after.revenueAnnual - before.revenueAnnual;
   local dE = after.runningAnnual - before.runningAnnual;
   local dA = after.amortAnnual - before.amortAnnual;
-  if ((ESTIM_UNIFIE & 1) != 0) dR = (dR.tofloat() * ESTIM_K_R.air).tointeger();
+  dR = (dR.tofloat() * ESTIM_K_R.air).tointeger();
   local dP = dR - dE - dA;
   if (dR <= 0 || dP <= 0 || dE < 0 || dA < 0) return null;
   return { revenue = dR, running = dE, amort = dA, profit = dP,
@@ -365,4 +416,307 @@ function OpexV161NeighbourCount(line, routesIndex)
   if (a in routesIndex) count += routesIndex[a] - 1;
   if (b != a && (b in routesIndex)) count += routesIndex[b] - 1;
   return count > 0 ? count : 0;
+}
+
+// UpdateStationRating (OpenTTD 15.3, docs/mecanique_jeu.md sections 3 and 8.4).
+// The attainable rating assumes the top pickup tier (130 points). All other
+// terms belong to this aircraft and station. C121 bounds rated stock by waiting/2.
+function OpexAirPickupTargetPct(station, cargo, plane, now)
+{
+  local age = AIDate.GetYear(now) - AIDate.GetYear(now - AIVehicle.GetAge(plane));
+  local agePoints = age < 1 ? 33 : (age < 2 ? 20 : (age < 3 ? 10 : 0));
+  local points = 130 + agePoints + OpexC121SpeedRatingPoints({ id = AIVehicle.GetEngineType(plane) })
+      + OpexC121StockRatingPoints(AIStation.GetCargoWaiting(station, cargo) / 2)
+      + OpexC121StatueRatingPoints({ id = AIStation.GetNearestTown(station) });
+  return (min(255, points) * 101) >> 8; // ToPercent8, the unit of GetCargoRating.
+}
+
+function OpexAirPickupOrderStation(v, order)
+{
+  if (!AIOrder.IsGotoStationOrder(v, order)) return -1;
+  local dest = AIOrder.GetOrderDestination(v, order);
+  return AIMap.IsValidTile(dest) ? AIStation.GetStationID(dest) : -1;
+}
+
+function OpexAirPickupLoading(v, order)
+{
+  return AIVehicle.GetState(v) == AIVehicle.VS_AT_STATION
+      && AIOrder.IsCurrentOrderPartOfOrderList(v)
+      && AIOrder.ResolveOrderPosition(v, AIOrder.ORDER_CURRENT) == order;
+}
+
+function OpexAirPickupLineHasVehicle(line, vehicle)
+{
+  foreach (v in line.vehicles) if (v == vehicle) return true;
+  return false;
+}
+
+// Actual station orders also see a neighbouring service absent from a minimal save.
+function OpexAirPickupEndFree(line, station)
+{
+  foreach (v, unused in AIVehicleList_Station(station, AIVehicle.VT_AIR)) {
+    if (!OpexAirPickupLineHasVehicle(line, v)) return false;
+  }
+  return true;
+}
+
+// New lines normally append. Restore may arrive out of order. Use the reserved
+// station (unique among holds) to break ties if a save reused a lineId.
+function OpexAirPickupArm(owner, line)
+{
+  local i = AIR_PICKUP_ORDER.len();
+  while (i > 0) {
+    local prev = AIR_PICKUP_ORDER[i - 1];
+    if (prev.lineId < line.lineId) break;
+    if (prev.lineId == line.lineId && prev.airPickup.stations[prev.airPickup.order]
+        < line.airPickup.stations[line.airPickup.order]) break;
+    i--;
+  }
+  AIR_PICKUP_ARMED.rawset(line, owner);
+  AIR_PICKUP_ORDER.insert(i, line);
+}
+
+function OpexAirPickupDisarm(line)
+{
+  foreach (i, armed in AIR_PICKUP_ORDER) {
+    if (armed != line) continue;
+    AIR_PICKUP_ORDER.remove(i);
+    break;
+  }
+  delete AIR_PICKUP_ARMED[line];
+}
+
+function OpexAirPickupReserved(station)
+{
+  foreach (other in AIR_PICKUP_ORDER) {
+    local pickup = other.airPickup;
+    if (pickup.stations[pickup.order] == station) return true;
+  }
+  return false;
+}
+
+function OpexAirPickupOrdinaryOrders(plane, line)
+{
+  return AIOrder.AppendOrder(plane, line.stationA, AIOrder.OF_NONE)
+      && AIOrder.AppendOrder(plane, line.stationB, AIOrder.OF_NONE);
+}
+
+function OpexAirPickupBuildOrdinary(line, hangar, engine)
+{
+  local plane = AIVehicle.BuildVehicleWithRefit(hangar, engine, line.cargo);
+  if (plane == null || !AIVehicle.IsValidVehicle(plane)) return -1;
+  if (OpexAirPickupOrdinaryOrders(plane, line)) return plane;
+  AIVehicle.SellVehicle(plane);
+  return -1;
+}
+
+function OpexAirPickupLog(line, pickup, action)
+{
+  if (DECISION_LOG) OpexDecide("AIR_PICKUP_EARLY", "line=" + line.lineId
+      + " end=" + (pickup.order == 0 ? "A" : "B")
+      + " waiting_a=" + AIStation.GetCargoWaiting(pickup.stations[0], line.cargo)
+      + " waiting_b=" + AIStation.GetCargoWaiting(pickup.stations[1], line.cargo)
+      + " rating=" + AIStation.GetCargoRating(pickup.stations[pickup.order], line.cargo)
+      + " action=" + action);
+}
+
+function OpexAirPickupDropProjection(owner, line)
+{
+  OpexSaveProjectionDrop(owner, line);
+  if (owner._saveProjectionPrev != null && (line in owner._saveProjectionPrev))
+    delete owner._saveProjectionPrev[line];
+}
+
+// Old saves can contain multiple shared or copied full-load lists. Locate the
+// actual station even if deleting the opposite stop shifted its order index.
+function OpexAirPickupClear(line)
+{
+  local pickup = line.airPickup;
+  local station = pickup.stations[pickup.order];
+  pickup.clearing <- true;
+  local vehicles = ("plane" in pickup) ? [pickup.plane] : line.vehicles;
+  // Engine autorenew transfers the orders to a new vehicle ID. This can
+  // precede the inventory event, including while a compact save is pending.
+  if (("plane" in pickup) && (!AIVehicle.IsValidVehicle(pickup.plane)
+      || OpexAirPickupOrderStation(pickup.plane, pickup.order) != station
+      || !OpexAirPickupLineHasVehicle(line, pickup.plane))) {
+    local opposite = 1 - pickup.order;
+    foreach (v, unused in AIVehicleList_Station(station, AIVehicle.VT_AIR)) {
+      if (OpexAirPickupOrderStation(v, opposite) == pickup.stations[opposite])
+        vehicles.append(v);
+    }
+  }
+  foreach (v in vehicles) {
+    if (!AIVehicle.IsValidVehicle(v) || AIVehicle.GetVehicleType(v) != AIVehicle.VT_AIR) continue;
+    for (local order = 0; order < AIOrder.GetOrderCount(v); order++) {
+      if (OpexAirPickupOrderStation(v, order) != station
+          || AIOrder.GetOrderFlags(v, order) != AIOrder.OF_FULL_LOAD_ANY) continue;
+      if (!AIOrder.SetOrderFlags(v, order, AIOrder.OF_NONE)) return false;
+      OpexAirPickupLog(line, pickup, "clear");
+    }
+  }
+  // Rejoin the original group only if its two ordinary orders still match.
+  if (("peer" in pickup) && OpexAirPickupLineHasVehicle(line, pickup.plane)
+      && OpexAirPickupLineHasVehicle(line, pickup.peer) && AIVehicle.IsValidVehicle(pickup.peer)
+      && AIVehicle.IsValidVehicle(pickup.plane)) {
+    local match = true;
+    foreach (v in [pickup.plane, pickup.peer]) {
+      if (AIOrder.GetOrderCount(v) != pickup.stations.len()) match = false;
+      foreach (order, st in pickup.stations) {
+        if (OpexAirPickupOrderStation(v, order) != st
+            || AIOrder.GetOrderFlags(v, order) != AIOrder.OF_NONE) match = false;
+      }
+    }
+    if (match) AIOrder.ShareOrders(pickup.plane, pickup.peer);
+  }
+  if (line in AIR_PICKUP_ARMED) {
+    OpexAirPickupDropProjection(AIR_PICKUP_ARMED[line], line);
+    OpexAirPickupDisarm(line);
+  }
+  delete line.airPickup;
+  return true;
+}
+
+function OpexAirPickupSet(owner, line, plane, buildPlan)
+{
+  if (AIR_PICKUP_RELEASE.len() > 0 || (line in AIR_PICKUP_ARMED)) return;
+  local stations = [OpexAirLineStationId(line, 0), OpexAirLineStationId(line, 1)];
+  if (stations[0] == stations[1]) return;
+  // The same flags select STATION_NEW in OpexBuildAirRoute.
+  local reused = [("reuseA" in buildPlan) && buildPlan.reuseA, ("reuseB" in buildPlan) && buildPlan.reuseB];
+  local now = AIDate.GetCurrentDate();
+  local oneWay = OpexC121ProbePhysicalOneWay(line, AIVehicle.GetEngineType(plane));
+  if (oneWay <= 0.0) return;
+  foreach (order, st in stations) {
+    if (reused[order] || !AIStation.IsValidStation(st) || AIStation.GetCargoRating(st, line.cargo) != -1
+        || OpexAirPickupReserved(st) || OpexAirPickupOrderStation(plane, order) != st
+        || AIOrder.GetOrderFlags(plane, order) != AIOrder.OF_NONE
+        || !OpexAirPickupEndFree(line, st)) continue;
+    // Before the first rating the engine starts at INITIAL_STATION_RATING (175).
+    if (((175 * 101) >> 8) >= OpexAirPickupTargetPct(st, line.cargo, plane, now)) continue;
+
+    // Game dates are integral. elapsed > floor(oneWay) iff elapsed > oneWay.
+    local pickup = { plane = plane, order = order, stations = stations, clearing = false,
+        waitDays = oneWay.tointeger(), deadline = -1 };
+    foreach (v, unused in AIVehicleList_SharedOrders(plane)) {
+      if (v == plane) continue;
+      if (!AIOrder.CopyOrders(plane, v)) return;
+      pickup.peer <- v;
+      break;
+    }
+    line.airPickup <- pickup;
+    OpexAirPickupArm(owner, line);
+    OpexAirPickupDropProjection(owner, line);
+    // CopyOrders is a game command and can advance the date before we resume.
+    if (AIStation.GetCargoRating(st, line.cargo) == -1
+        && AIOrder.SetOrderFlags(plane, order, AIOrder.OF_FULL_LOAD_ANY)) {
+      OpexAirPickupLog(line, pickup, "set");
+      return;
+    }
+    if (!OpexAirPickupClear(line)) return;
+  }
+}
+
+function OpexAirPickupStep(now)
+{
+  local release = [];
+  foreach (line in AIR_PICKUP_ORDER) {
+    local pickup = line.airPickup;
+    local v = pickup.plane, order = pickup.order, st = pickup.stations[order];
+    if (pickup.clearing || !AIVehicle.IsValidVehicle(v) || !OpexAirPickupLineHasVehicle(line, v)
+        || OpexAirPickupOrderStation(v, order) != st || AIOrder.GetOrderFlags(v, order) != AIOrder.OF_FULL_LOAD_ANY
+        || !OpexAirPickupEndFree(line, st)
+        || AIStation.GetCargoRating(st, line.cargo) >= OpexAirPickupTargetPct(st, line.cargo, v, now)) {
+      release.append(line);
+    } else if (OpexAirPickupLoading(v, order)) {
+      if (pickup.deadline < 0) pickup.deadline = now + pickup.waitDays;
+      if (now > pickup.deadline) release.append(line);
+    } else {
+      pickup.deadline = -1;
+    }
+  }
+  foreach (line in release) OpexAirPickupClear(line);
+}
+
+/* Terminaux de la machine a etats de chaque type (OpenTTD airport_movement.h), repris tels quels
+ * par AAAHogEx (ai/AAAHogEx-115/air.nut airportTraits). 0 : pas de terminal d'avion (heliports). */
+function OpexAirportTerminals(airportType)
+{
+  switch (airportType) {
+    case AIAirport.AT_SMALL: return 2;
+    case AIAirport.AT_COMMUTER: return 3;
+    case AIAirport.AT_LARGE: return 3;
+    case AIAirport.AT_METROPOLITAN: return 3;
+    case AIAirport.AT_INTERNATIONAL: return 6;
+    case AIAirport.AT_INTERCON: return 8;
+  }
+  return 0;
+}
+
+function OpexAirObserveCrashEarnings(owner, line, profit, revenue, planes)
+{
+  local perPlaneProfit = profit / planes;
+  local perPlaneRevenue = revenue / planes;
+  if ("airCrash" in line) {
+    line.airCrash.profit = perPlaneProfit;
+    line.airCrash.revenue = perPlaneRevenue;
+    return;
+  }
+  line.airCrash <- { missing = 0, profit = perPlaneProfit, revenue = perPlaneRevenue };
+  foreach (cache in [owner._saveProjection, owner._saveProjectionPrev]) {
+    if (cache != null && (line in cache)) cache[line].airCrash <- line.airCrash;
+  }
+}
+
+/* Le droit et l'ID forment une seule ecriture. Une sauvegarde entre le retrait
+ * du vehicule et le recalcul rejoue la meme valeur absolue. */
+function OpexAirFinishLoss(owner, line, vehicle)
+{
+  OpexAirPickupDropProjection(owner, line);
+  if (("airCrash" in line) && ("loss" in line.airCrash))
+    line.airCrash.missing = line.airCrash.loss.missing;
+  OpexAirMailRemove(line.vehicles, vehicle);
+  local live = OpexAirMailLivePax(line);
+  line.vehCount <- live.len();
+  line.trains <- live.len();
+  if (("vehicle" in line) && line.vehicle == vehicle)
+    line.vehicle = live.len() > 0 ? live[0] : AIVehicle.VEHICLE_INVALID;
+  if (("airCrash" in line) && ("loss" in line.airCrash)) delete line.airCrash.loss;
+}
+
+function OpexAirRecordCrash(owner, line, vehicle)
+{
+  if ((("scrapping" in line) && line.scrapping) || !("vehicles" in line) || line.vehicles == null
+      || (AIVehicle.IsValidVehicle(vehicle) && AIVehicle.GetState(vehicle) != AIVehicle.VS_CRASHED)) return;
+  foreach (id in line.vehicles) {
+    if (id != vehicle) continue;
+    OpexAirPickupDropProjection(owner, line);
+    if (!("airCrash" in line) && ("lastProfit" in line) && line.lastProfit > 0
+        && ("lastRevenue" in line) && ("vehCount" in line) && line.vehCount > 0)
+      OpexAirObserveCrashEarnings(owner, line, line.lastProfit, line.lastRevenue, line.vehCount);
+    if (("airCrash" in line) && line.airCrash.profit > 0 && !("loss" in line.airCrash))
+      line.airCrash.loss <- { vehicle = vehicle, missing = line.airCrash.missing + 1 };
+    OpexAirFinishLoss(owner, line, vehicle);
+    return;
+  }
+}
+
+function OpexAirCrashQuote(line, catalog)
+{
+  if (!("airCrash" in line) || line.airCrash.missing <= 0 || (("scrapping" in line) && line.scrapping)
+      || line.airCrash.profit <= 0 || !AIAirport.IsAirportTile(line.stationA)
+      || !AIAirport.IsAirportTile(line.stationB)) return null;
+  local engine = ("refleetEngine" in line) ? line.refleetEngine : -1;
+  if (!AIEngine.IsBuildable(engine)) engine = OpexAirBestEngineForLine(line, catalog);
+  if (engine == null) return null;
+  local hangar = AIAirport.GetHangarOfAirport(line.stationA);
+  if (!AIAirport.IsHangarTile(hangar)
+      || AIVehicle.GetBuildWithRefitCapacity(hangar, engine, line.cargo) <= 0) return null;
+  local price = OpexAirReinforcementCost(line, hangar, engine, AIEngine.GetPrice(engine));
+  if (price == null || price <= 0) return null;
+  local profit = line.airCrash.revenue - AIEngine.GetRunningCost(engine)
+      - price / OpexAirPlaneLifeYears({ id = engine });
+  if (profit <= 0) return null;
+  return { line = line, want = 1, baseVehicles = line.vehCount, crashEngine = engine,
+      planePrice = price, profit = profit, revenue = line.airCrash.revenue };
 }

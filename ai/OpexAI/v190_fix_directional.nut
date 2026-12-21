@@ -41,7 +41,7 @@ function OpexV190Fix2TrackBit(prev, cur, next)
   return 0;
 }
 
-/* Renvoie null pour une entree PBS sur structure ou courbe incertaine.
+/* Renvoie false pour une entree PBS sur structure ou courbe incertaine.
  * Aucun repli en PBS bidirectionnel, qui autoriserait le contre-sens. */
 function OpexV190Fix2PlaceSignal(tiles, index, toward, placedSignals)
 {

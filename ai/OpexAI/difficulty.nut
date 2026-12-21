@@ -10,9 +10,8 @@
  *
  * Contrat :
  * - Aucune decision ne lit OPEX_DIFFICULTY directement hors de difficulty.nut et settings.nut.
- * - OpexLevelAllows(feature) est la fonction unique de consultation des capacites.
- * - Le niveau 3 n'a aucun bridage et reste strictement identique au comportement historique.
- * - Le niveau 2 autorise tout sauf les gestes anticoncurrentiels (V250, actions futures visant un rival).
+ * - OpexLevelAllows(feature) consulte les niveaux minimums. Les campagnes ont un niveau maximum.
+ * - Les gestes anticoncurrentiels (V250) sont reserves au niveau 3.
  * - Les niveaux 0 et 1 appliquent aussi les gardes de courtoisie ci-dessous.
  */
 
@@ -33,8 +32,14 @@ OPEX_DIFFICULTY_MIN_LEVEL <- {
 
   /* V261b, decision utilisateur du 18/10 : courtoisie sans reglage public. */
   air_joined_road_stops = 2,
+  drive_through_road_stops = 2,
   water_depot_dock_front = 3,
   secondary_graft_rival_served = 3,
+
+  /* Decision utilisateur du 07/12 : un second aeroport Opex dans une ville ou il en a
+   * deja un (ville de rattachement du moteur) est une nuisance signalee par les joueurs.
+   * Reserve au niveau 3, qui garde le second creneau C83 historique. */
+  second_airport_same_town = 3,
 
   /* Levier A : aeroports */
   preempt_last_airport_slot = 2,
@@ -57,6 +62,12 @@ function OpexLevelAllows(feature)
     return OPEX_DIFFICULTY >= OPEX_DIFFICULTY_MIN_LEVEL[feature];
   }
   return true;
+}
+
+/* Campagnes municipales dans toutes les villes en facile et moyen. */
+function OpexPubCampaignEnabled()
+{
+  return OPEX_DIFFICULTY <= 1;
 }
 
 /* Garde universelle des panneaux sur la carte en mode courtoisie. */

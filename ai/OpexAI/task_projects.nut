@@ -237,6 +237,18 @@ function OpexAI::_tryBuildFleetProject(year, project, rank, passDiscards, builtK
                             reason = "fleet_stale", extra = "" });
     return { outcome = "rejected", discards = passDiscards };
   }
+  /* air_mail_planes : un avion postal ajoute depuis le calcul occupe un creneau du plafond. */
+  local mailPlanes = OpexAirMailCount(line);
+  local mailRoutes = mailPlanes > 0 ? OpexAirBuildRoutesIndex(this._lines) : null;
+  local mailCap = mailPlanes > 0 ? OpexAirCadenceCap(line, this._catalog, this._lines, mailRoutes) : 0;
+  if (mailPlanes > 0 && liveCount + mailPlanes >= mailCap) {
+    /* Le portefeuille a retenu ce renfort pax : demander la vente d'un postal. */
+    OpexAirMailPaxBlocked(line, this._catalog, mailRoutes, liveCount, mailCap);
+    if (DECISION_LOG || C63_INVEST_PROBE || MONTHLY_FUNNEL)
+      passDiscards.append({ rank = i, mode = "fleet", src = project.src, dst = project.dst,
+                            reason = "air_mail_cap", extra = "" });
+    return { outcome = "rejected", discards = passDiscards };
+  }
   /* Le projet peut attendre dans le vivier. Reprendre le rendement marginal
    * du prochain avion avec la flotte, la concurrence et le prix courants,
    * avant tout debit. Aucun achat sur une estimation devenue obsolete. */
@@ -257,27 +269,9 @@ function OpexAI::_tryBuildFleetProject(year, project, rank, passDiscards, builtK
     }
   }
   /* A listed fleet project can outlive its load observation: revalidate at purchase. */
-  if (AIR_LOAD_MIN_PCT > 0 && OpexAirLoadBlocksGrowth(line)) {
-    OpexAirFleetRefusal(line, year, "F");
-    if (C69_BOTTLENECK_PROBE) OpexC73RecordRejection("fleet", "low_load_factor", 1);
-    if (DECISION_LOG || C63_INVEST_PROBE || MONTHLY_FUNNEL)
-      passDiscards.append({ rank = i, mode = "fleet", src = project.src, dst = project.dst,
-                            reason = "low_load_factor", extra = "" });
-    return { outcome = "rejected", discards = passDiscards };
-  }
   /* Revalidation au dernier instant : projet cache, nouvelle fenetre C117,
    * mutation moteur V252 ou disparition de la preuve ne doivent pas produire
    * un veto base sur un ancien instantane. Inconnu = comportement historique. */
-  if (P3_AIR_FLEET_YIELD == 2 && liveCount >= 2) {
-    local p3Execute = OpexP3MatureEvidence(line, liveCount, entry.planePrice);
-    if (p3Execute != null && p3Execute.veto
-        && !OpexP3HasEngineUpgrade(line, this._catalog)) {
-      if (DECISION_LOG || C63_INVEST_PROBE || MONTHLY_FUNNEL)
-        passDiscards.append({ rank = i, mode = "fleet", src = project.src, dst = project.dst,
-                              reason = "p3_low_yield", extra = "" });
-      return { outcome = "rejected", discards = passDiscards };
-    }
-  }
   local need = entry.planePrice;
   local money = AICompany.GetBankBalance(AICompany.COMPANY_SELF);
   if (money < need) {
@@ -308,8 +302,7 @@ function OpexAI::_tryBuildFleetProject(year, project, rank, passDiscards, builtK
   if (airF1Event != null) OpexAirF1Ready(airF1Event);
   for (local k = 0; k < entry.want; k++) {
     /* The revalidated V161 quote explicitly names its live engine. */
-    local locked = ((ESTIM_UNIFIE & 1) != 0 && ("v161Engine" in entry))
-        ? entry.v161Engine : null;
+    local locked = ("v161Engine" in entry) ? entry.v161Engine : null;
     local grown = OpexAirAddPlane(line, this._catalog, this._lines, locked);
     if (R1_R3_TEST_ONLY) OpexR1R3Log("mechanism=R1 phase=api_result id="
         + (("r1r3Id" in project) ? project.r1r3Id : "unknown")
@@ -378,7 +371,9 @@ function OpexAI::_tryBuildFleetProject(year, project, rank, passDiscards, builtK
                + (("v161Source" in project) ? " v161_src=" + project.v161Source
                   + " v161_model=" + project.v161ModelPerPlane : ""));
   }
-  OpexDiagLog("[FLEET_PROJECT] line=" + line.lineId + " added=" + added + " replaced=" + replaced);
+  if (OpexProbeText()) {
+    OpexDiagLog("[FLEET_PROJECT] line=" + line.lineId + " added=" + added + " replaced=" + replaced);
+  }
   return { outcome = "built", discards = passDiscards };
 }
 
@@ -640,6 +635,7 @@ function OpexC122ThreatNoteOutcome(project, rank, attempt)
  * suppressions ; aucune nouvelle horloge, file ou donnee de Save/Load. */
 function OpexC83ReactionLog(townId, action)
 {
+  if (!OpexProbeText()) return;
   local date = AIDate.GetCurrentDate();
   OpexDiagLog("OPEX " + AIDate.GetYear(date) + "-" + AIDate.GetMonth(date) + "-"
       + AIDate.GetDayOfMonth(date) + " C83_REACTION enabled=1"
@@ -841,7 +837,7 @@ function OpexAI::_c39LogProjectBuilt(key, mode, rank, railSearchFlag)
  * boucle appelante (break/continue non deplaces). Appele une fois par construction. */
 function OpexAI::_recordPortfolioProjectBuilt(project, rank, c75BuiltKeys, c69BuiltProjects)
 {
-  if (EB14_PROGRESSIVE && DECISION_LOG && project != null && project.mode == "rail")
+  if (DECISION_LOG && project != null && project.mode == "rail")
     OpexEB14RailTraceProject(project, "built", rank, this._nextLineId - 1);
   /* Autopsie C115/C121 : tracer UNE premiere construction de nouvelle ligne AIR,
    * uniquement APRES son succes physique. Ainsi aucune allocation, boucle ou chaine de
@@ -983,7 +979,7 @@ function OpexAI::_consumeResumableRailAtPassStart(year, passDiscards, c49Best, c
   }
   this._railSearch = null;
   if (outcome != "built") return false;
-  if (EB14_PROGRESSIVE && DECISION_LOG && railCandidate != null
+  if (DECISION_LOG && railCandidate != null
       && ("eb14Low" in railCandidate)) {
     local eb14Project = { payload = railCandidate };
     OpexEB14RailTraceProject(eb14Project, "built", -1, this._nextLineId - 1);
@@ -1072,7 +1068,7 @@ function OpexAI::_finalizeC75PassOutcome(year, builtCount, c75KPassData, c75Stop
   OpexC75RecordPassOutcome(year, builtCount, c75KPassData, c75StopReason);
   if (c75StopReason == "cash") ::V249_CASH_STOP = true;
   if (c75StopReason == "cash") ::V252_CASH_STOP = true;
-  if (V250_RIGHTS == 1 && c75StopReason == "cash") ::V250_CASH_STOP = true;
+  if (c75StopReason == "cash") ::PUB_CASH_STOP = true;
   OpexEB7MonthlyReconciliation();
   return c75StopReason;
 }
@@ -1161,8 +1157,8 @@ function OpexAI::_tryBuildProjects(year)
       c69KDecData = ("c69KDecData" in this._projects) ? this._projects.c69KDecData : null
     };
   }
-  /* 1 conserve le break historique. Au-dela, chaque candidat apres le premier succes passe les
-   * revalidations de son mode contre this._lines, la carte et la tresorerie vivantes. */
+  /* Les candidats suivants sont revalides par leur mode contre les lignes, la carte
+   * et la caisse vivantes. Cette boucle ne lit plus PORTFOLIO_MAX_BATCH. */
 
   /* C41.49 : meme garde que C41.48 (kind=="primary", phase=="search") -- la sonde ne regarde
    * que la fenetre ou l'A* rail est en vol, pas la phase "build" (deja couverte par
@@ -1282,12 +1278,6 @@ function OpexAI::_tryBuildProjects(year)
     }
 
     local c121ChainAttempt = false;
-    if (ROAD100_ROAD_BATCH && project.mode == "road" && builtCount >= 4) {
-      c75StopReason = "road100_pass_limit";
-      if (DECISION_LOG) OpexDecide("ROAD100_BATCH", "year=" + year
-          + " rank=" + i + " built=" + builtCount + " action=pass_limit");
-      break;
-    }
     if (builtCount > 0) {
       local projCap = OpexProjectFinanceCapital(project);
       local c75KPass = (c75KPassData != null) ? c75KPassData.K_pass : 0;
@@ -1300,34 +1290,7 @@ function OpexAI::_tryBuildProjects(year)
             c75BypassThisProject = true;
             c121ChainAttempt = true;
           }
-        } else if (ROAD100_ROAD_BATCH && project.mode == "road"
-                   && builtCount < 4 && project.profitAnnual > 0) {
-          availCap = OpexAvailableCapital();
-          /* Le prix du deuxieme chantier ne doit jamais epuiser la caisse.
-           * L'heuristique reste un filet de securite : seule la simulation
-           * jugera du profit reel. */
-          local road100Return = (projCap > 0)
-              ? project.profitAnnual.tofloat() / projCap.tofloat() : 0.0;
-          /* ROAD100-23 : 41 refus V21/5x5 venaient tous du ROI<25%,
-           * mediane 16,3% et aucun de la caisse. Essai a 15% sans credit
-           * de profit virtuel ni allegement du garde-fou de 50 kGBP. */
-          local road100Floor = ROAD100_BATCH_ROI_15 ? 0.15 : 0.25;
-          if (road100Return >= road100Floor && availCap >= projCap + 50000) {
-            c75BypassThisProject = true;
-            if (DECISION_LOG) {
-              OpexDecide("ROAD100_BATCH", "year=" + year + " rank=" + i
-                  + " built=" + builtCount + " k_pass=" + c75KPass
-                  + " finance=" + projCap + " available=" + availCap
-                  + " profit=" + project.profitAnnual + " action=allow");
-            }
-          } else if (DECISION_LOG) {
-            OpexDecide("ROAD100_BATCH", "year=" + year + " rank=" + i
-                + " built=" + builtCount + " k_pass=" + c75KPass
-                + " finance=" + projCap + " available=" + availCap
-                + " profit=" + project.profitAnnual + " action=refuse");
-          }
-        } else if ((!ROAD100_ROAD_BATCH || project.mode != "road")
-                   && OpexC75KPassBypassIsNewLine(project)) {
+        } else if (OpexC75KPassBypassIsNewLine(project)) {
           availCap = OpexAvailableCapital();
           if (projCap <= availCap) {
             OpexC75BypassRecordEligible(year, project, projCap, availCap, c75KPass,
@@ -1552,6 +1515,8 @@ function OpexAI::_tryBuildProjects(year)
       local attempt = this._tryBuildRailProject(year, project, i, liveBuiltCount, passDiscards,
                                                  anchor, yy);
       passDiscards = attempt.discards;
+      /* Bit 4 : cle pas encore republiee. Ni abandon, ni audit d'echec. */
+      if (attempt.outcome == "deferred") continue;
       if (dtraceActive) OpexEstimDTraceAttempt(project, i, attempt, passDiscards,
           -1, dtraceCash, attempt.outcome == "built" ? this._nextLineId - 1 : -1);
       if (AIR_FLOTTE1_SHADOW) {
@@ -1669,6 +1634,16 @@ function OpexAI::_tryBuildProjects(year)
    * directement par _markPairAbandoned, couvrant tous les chemins (air, route, rail
    * bloquant et reprenable via _consumeRailSearch). */
   local hadAbandons = this._hadAbandonsThisPass;
+  /* rail_search_pool_hold bit 2 : sans ligne construite dans la passe, la mise
+   * a jour incrementale d'abandon attend la fin de l'A* de ligne neuve et sa
+   * pose. _hadAbandonsThisPass reste pose : la premiere passe suivante la fait.
+   * D'ici la, _tryBuildRailProject ecarte la paire abandonnee par sa cle. */
+  if ((RAIL_SEARCH_POOL_HOLD & 2) != 0 && builtCount == 0 && hadAbandons
+      && OpexRailSearchHoldsPool(this, 2)) {
+    if (DECISION_LOG) OpexDecide("POOL_HOLD", "work=incremental phase=" + this._railSearch.phase
+        + " spent=" + this._railSearch.spent);
+    hadAbandons = false;
+  }
   if (builtCount > 0 || hadAbandons) {
     local fleetPlan = null;
     {
@@ -1677,17 +1652,7 @@ function OpexAI::_tryBuildProjects(year)
       this._resizeAirFleets(AIDate.GetYear(AIDate.GetCurrentDate()), fleetPlan);
     }
     local spPost = null;
-    if (STAGED_BOOTSTRAP && this._generationStage < OPEX_STAGE_COMPLETE) {
-      local c76Mark = C39_INVALIDATION_PROBE ? OpexOpsMeasureBegin() : null;
-      spPost = PROBE_SPAN_TRACE ? OpexSpanBegin("projects.post_regen.staged_full") : null;
-      this._rebuildProjects(fleetPlan);
-      if (spPost != null) OpexSpanEnd(spPost);
-      if (C39_INVALIDATION_PROBE) {
-        local c76Ops = OpexOpsMeasureEnd(c76Mark);
-        local c76Days = (c76Ops + 93000) / 186000;
-        this._c76RecordRegen("full", c76Ops, c76Days, year, "staged");
-      }
-    } else if (this._projects != null && ("candidateGroups" in this._projects)) {
+    if (this._projects != null && ("candidateGroups" in this._projects)) {
       local budgetNow = OpexAvailableCapital();
       local c76Mark = C39_INVALIDATION_PROBE ? OpexOpsMeasureBegin() : null;
       spPost = PROBE_SPAN_TRACE ? OpexSpanBegin("projects.post_regen.incremental") : null;
@@ -1796,28 +1761,17 @@ function OpexAI::_rebuildProjects(fleetPlan, airOverride = null, advanceStage = 
       this._generationStageMonth = yearNow * 12 + AIDate.GetMonth(AIDate.GetCurrentDate());
     C121_CATALOG_FIRST_YEAR_ACTIVE = yearNow == (this._generationStageMonth - 1) / 12
         && OpexV293AirEngineBuildable()
-        && !(EB14_PROGRESSIVE && this._airBuilt
-            && !(EB14_AIR_ROAD_YEAR_GUARD && MODE_ROAD));
+        && (!this._airBuilt || MODE_ROAD)
+        && !OpexModePrioRailFirst();
   }
   /* B6/06.11 : conserver le vivier cache uniquement comme oracle passif. Le
    * rebuild normal reste l'unique producteur du nouveau portefeuille. */
   local b6StaleProjects = (DECISION_LOG) ? this._projects : null;
   local b6StaleDate = AIDate.GetCurrentDate();
-  local stage = OPEX_STAGE_COMPLETE;
-  local prior = null;
-  if (STAGED_BOOTSTRAP && this._generationStage < OPEX_STAGE_COMPLETE) {
-    stage = this._generationStage;
-    prior = this._projects;
-    if (this._generationStageMonth < 0) {
-      local date = AIDate.GetCurrentDate();
-      this._generationStageMonth = AIDate.GetYear(date) * 12 + AIDate.GetMonth(date);
-    }
-  }
   /* C78.4 : pendant un parcours AIR grande carte encore actif, un rebuild
    * post-chantier ne doit jamais retomber dans OpexAirPlans synchrone. Recycler
    * le lot AIR du portefeuille courant pendant que le curseur catalogue produit
-   * le prochain lot en prive. Le bootstrap reste sur la meme etape jusqu'a la
-   * fin du scan. */
+   * le prochain lot en prive. La rotation du fret attend la fin du scan. */
   if (airOverride == null && this._catalog != null && ("towns" in this._catalog)
       && this._catalog.towns != null
       && (V276_CAND_SLICES > 0 || OpexAirTownPoolLimit(this._catalog.towns) > 64)
@@ -1844,64 +1798,59 @@ function OpexAI::_rebuildProjects(fleetPlan, airOverride = null, advanceStage = 
   local freightCargo = null;
   local freightCargos = OpexFreightCargoOrder(this._catalog);
   if (freightCargos.len() > 0) {
-    if (stage > OPEX_STAGE_AIR_ONLY && stage <= OPEX_STAGE_ROUTE_ONLY
-        && this._bootstrapFreightCargo >= 0) {
-      freightCargo = this._bootstrapFreightCargo;
-    } else {
-      local nextCargo = 0;
-      if (this._lastFreightCargo >= 0) {
-        for (local i = 0; i < freightCargos.len(); i++) {
-          if (freightCargos[i] == this._lastFreightCargo) {
-            nextCargo = (i + 1) % freightCargos.len();
-            break;
-          }
+    local nextCargo = 0;
+    if (this._lastFreightCargo >= 0) {
+      for (local i = 0; i < freightCargos.len(); i++) {
+        if (freightCargos[i] == this._lastFreightCargo) {
+          nextCargo = (i + 1) % freightCargos.len();
+          break;
         }
       }
-      freightCargo = freightCargos[nextCargo];
     }
+    freightCargo = freightCargos[nextCargo];
   }
   /* V183 : tous les cargos fret dans la meme passe (null = pas de filtre de cargo). */
   if ((MODE_AIR && MODE_RAIL)) {
     this._projects = OpexBuildProjects(this._catalog, this._budget, this._lines,
-        fleetPlan, this._abandonedPairs, stage, prior,
+        fleetPlan, this._abandonedPairs,
         freightCargo, freightCargos, this._activeSubsidies,
         airOverride, this._railReadyStock);
   } else {
     this._projects = OpexBuildProjects(this._catalog, this._budget, this._lines,
-        fleetPlan, this._abandonedPairs, stage, prior,
+        fleetPlan, this._abandonedPairs,
         freightCargo, freightCargos, this._activeSubsidies,
         airOverride);
   }
-  if (stage == OPEX_STAGE_COMPLETE && b6StaleProjects != null) {
+  /* MODE-PRIORITAIRE : un projet air est payable mais ne se rembourse pas avant que le
+   * rail soit deploye. La passe ci-dessus n'a genere que l'air (premiere annee) : la
+   * relancer avec le vivier rail, l'air deja calcule repris tel quel. La decision est
+   * prise dans cette seconde passe, avant sa selection. */
+  if (C121_CATALOG_FIRST_YEAR_ACTIVE && this._projects != null
+      && OpexModePrioAwaitsRailPool()) {
+    local poolAir = airOverride;
+    if (poolAir == null || !("complete" in poolAir) || !poolAir.complete) {
+      poolAir = {
+        complete = true,
+        airPlan = ("airPlan" in this._projects) ? this._projects.airPlan : null,
+        airPlans = ("airPlans" in this._projects) ? this._projects.airPlans : [],
+        airOps = ("airPlanningOpcodes" in this._projects) ? this._projects.airPlanningOpcodes : 0,
+      };
+    }
+    OpexModePrioPoolPassBegin();
+    this._projects = OpexBuildProjects(this._catalog, this._budget, this._lines,
+        fleetPlan, this._abandonedPairs,
+        freightCargo, freightCargos, this._activeSubsidies,
+        poolAir, this._railReadyStock);
+    OpexModePrioPoolPassEnd();
+  }
+  if (b6StaleProjects != null) {
     OpexB6LogFreshEquivalence(b6StaleProjects, this._projects, b6StaleDate);
   }
   local actualFreightCargo = (this._projects != null && ("freightCargo" in this._projects))
       ? this._projects.freightCargo : freightCargo;
-  if (advanceStage && stage == OPEX_STAGE_AIR_ONLY && actualFreightCargo != null) {
-    this._bootstrapFreightCargo = actualFreightCargo;
-  }
-  /* Le bootstrap utilise le meme premier cargo pour son rail (etape 0) puis
-   * sa route (etape 3). Ensuite chaque passe complete ne porte que sur le
-   * cargo suivant : prior reste null en regime complet, donc le portefeuille
-   * ne regrossit jamais par accumulation des anciens lots fret. */
-  if (advanceStage && freightCargos.len() > 0
-      && (stage == OPEX_STAGE_ROUTE_ONLY || stage == OPEX_STAGE_COMPLETE)) {
+  /* Chaque passe complete avance au cargo reellement retenu. Une publication
+   * C78 partielle garde advanceStage=false pour attendre la fin du scan. */
+  if (advanceStage && freightCargos.len() > 0) {
     if (actualFreightCargo != null) this._lastFreightCargo = actualFreightCargo;
-    if (stage == OPEX_STAGE_ROUTE_ONLY) this._bootstrapFreightCargo = -1;
-  }
-  if (advanceStage && STAGED_BOOTSTRAP && this._generationStage < OPEX_STAGE_COMPLETE) {
-    local fromStage = this._generationStage;
-    this._generationStage++;
-    if (PROBE_SPAN_TRACE) OpexSpanEvent("bootstrap_stage", "from=" + fromStage + " to=" + this._generationStage);
-    if (DECISION_LOG) {
-      OpexDecide("BOOTSTRAP_ADVANCE", "next=" + this._generationStage
-                 + " funded=" + this._projects.best.len());
-    }
-    local b = (this._catalog != null && this._catalog.bounds != null)
-        ? this._catalog.bounds : null;
-    if (b != null) {
-      OpexSign(AIMap.GetTileIndex(1, 2), "BS|" + (this._generationStage - 1)
-               + "|" + b.railMin + "|" + b.railMax + "|" + b.airMin);
-    }
   }
 }

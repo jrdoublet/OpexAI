@@ -4,10 +4,10 @@
 class OpexAIInfo extends AIInfo {
   function GetAuthor()        { return "jrdoublet"; }
   function GetName()          { return "OpexAI"; }
-  function GetDescription()   { return "Multimodal AI using rail, road, air and water transport, selecting routes by return on investment and growing fleets under capital limits."; }
+  function GetDescription()   { return "Multimodal AI using rail, road and air transport (ships experimental), selecting routes by return on investment and growing fleets under capital limits."; }
   function GetVersion()       { return 9; }
   function MinVersionToLoad() { return 9; }
-  function GetDate()          { return "2026-11-22"; }
+  function GetDate()          { return "2026-12-21"; }
   // Placeholder URL: set public GitHub repository URL before BaNaNaS upload (PUB-10/PUB-43).
   function GetURL()           { return "https://github.com/jrdoublet/OpexAI"; }
   function CreateInstance()   { return "OpexAI"; }
@@ -34,7 +34,7 @@ class OpexAIInfo extends AIInfo {
       default_value = 1,
       flags = AICONFIG_BOOLEAN });
     AddSetting({ name = "use_ships",
-      description = "Build docks and ships",
+      description = "Build docks and ships (experimental)",
       default_value = 1,
       flags = AICONFIG_BOOLEAN });
     AddSetting({ name = "show_signs",
@@ -42,7 +42,7 @@ class OpexAIInfo extends AIInfo {
       default_value = 0,
       flags = AICONFIG_BOOLEAN });
     AddSetting({ name = "log_level",
-      description = "AI log verbosity: Off / Summary / Decisions",
+      description = "AI log verbosity: 0 = Off; 1 or 2 = Decisions (equivalent)",
       default_value = 0,
       min_value = 0, max_value = 2,
       flags = 0 });

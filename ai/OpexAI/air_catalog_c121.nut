@@ -151,7 +151,6 @@ function OpexC121CatalogChoice(catalog, plan, lines)
         || entry.airportPrice != plan.airport.price
         || entry.airportMaintenance != plan.airport.maintenance) reason = "input";
     else {
-      if (CATALOG_COST_ACTIVE != null) CATALOG_COST_ACTIVE.c121CacheHits++;
       OpexC121CatalogClearPlanSnapshot(plan);
       if (entry.demand != null) plan.c121Demand <- entry.demand;
       if (entry.serviceA != null) plan.c121ServiceA <- entry.serviceA;
@@ -167,16 +166,6 @@ function OpexC121CatalogChoice(catalog, plan, lines)
     }
   }
   if (cacheMark != null) OpexSpanAgg("air.c121.cache", cacheMark);
-  if (CATALOG_COST_ACTIVE != null) {
-    CATALOG_COST_ACTIVE.c121Recomputed++;
-    if (reason == "engine") CATALOG_COST_ACTIVE.c121DirtyEngine++;
-    else if (reason == "town") CATALOG_COST_ACTIVE.c121DirtyTown++;
-    else if (reason == "station") CATALOG_COST_ACTIVE.c121DirtyStation++;
-    else if (reason == "learning") CATALOG_COST_ACTIVE.c121DirtyLearning++;
-    else if (reason == "age") CATALOG_COST_ACTIVE.c121DirtyAge++;
-    else if (reason == "input") CATALOG_COST_ACTIVE.c121DirtyInput++;
-    else if (reason == "new") CATALOG_COST_ACTIVE.c121New++;
-  }
   OpexC121CatalogClearPlanSnapshot(plan);
   /* Les revisions locales suffisent pour ville/station. Pour un changement
    * d'entrees ou l'expiration, ne pas laisser le cache enfant annuler le miss.
@@ -269,7 +258,7 @@ function OpexC121MeasureBuiltEconomics(catalog, plan, result)
   result.c121MarginalAmort <- (next != null && actual != null)
       ? next.amortAnnual - actual.amortAnnual : 0;
   result.c121MarginalBaseVehicles <- (next != null && actual != null) ? actualN : -1;
-  if ((ESTIM_UNIFIE & 4) != 0 && next != null && actual != null) {
+  if (next != null && actual != null) {
     /* Le modele physique C121 fournit des deltas bruts persistables, au palier
      * n -> n+1 reellement construit. Aucun historique V161/C70 dans ces champs. */
     /* Inclure la perte brute des autres lignes du hub, avant k_R. */
@@ -307,7 +296,7 @@ function OpexC121AttachLineShadow(line, lineId, plan, result)
   line.c121MarginalAmort <- ("c121MarginalAmort" in result) ? result.c121MarginalAmort : 0;
   line.c121MarginalBaseVehicles <- ("c121MarginalBaseVehicles" in result)
       ? result.c121MarginalBaseVehicles : -1;
-  if ((ESTIM_UNIFIE & 4) != 0 && ("estimMarginalRawRevenue" in result)) {
+  if (("estimMarginalRawRevenue" in result)) {
     line.estimMarginalRawRevenue <- result.estimMarginalRawRevenue;
     line.estimMarginalRunning <- result.estimMarginalRunning;
     line.estimMarginalAmort <- result.estimMarginalAmort;
@@ -327,6 +316,9 @@ function OpexC121AttachLineShadow(line, lineId, plan, result)
   if (target != null) {
     line.c121TargetPlanes <- target.planes;
   }
+  /* Les scalaires de ligne sont deja ecrits. Le journal et les deux
+   * GetStationID ne servent qu'a C121_BUILD. */
+  if (OpexProbeText()) {
   OpexDiagLog("C121_BUILD line=" + lineId
       + " arm=" + (("arm" in plan) ? plan.arm : "unknown") + " engine=" + plan.plane.id
       + " station_id_a=" + AIStation.GetStationID(result.stationA)
@@ -455,4 +447,5 @@ function OpexC121AttachLineShadow(line, lineId, plan, result)
       + " mail_dir_capacity=" + (actual != null ? actual.mailDirectionCapacity : -1)
       + " payment_distance=" + (actual != null ? actual.paymentDistance : -1)
       + " income_days=" + (actual != null ? actual.incomeDays : -1));
+  }
 }

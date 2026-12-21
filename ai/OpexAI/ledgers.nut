@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 jrdoublet
 /* C65 : deplace depuis main.nut (passe 1, deplacement pur, aucun corps retouche). */
-/* Publie a l'entree du mois suivant : ainsi toutes les tranches du mois clos sont attribuees
- * a leur tache effective, y compris une continuation rail qui precede la file. */
+/* Publie au mois suivant : la tranche A* mesuree revient a la continuation, le reste a la tache.
+ * Sans mesure de tranche, notamment pour l'extension seule, l'attribution groupee reste historique. */
 function OpexAI::_logC41MonthlyBusyLedger()
 {
   if (!C41_MONTHLY_BUSY_LEDGER || this._c41MonthlyBusyLedger == null) return;
@@ -252,9 +252,8 @@ function OpexAI::_schedIdlePreDispatch()
 
   local taskName = task.name;
   this._schedIdlePeekTask = taskName;
-  if (taskName == "projects" || taskName == "report") {
-    this._ensureSelection();
-  }
+  /* Observer le vivier courant, meme si sa selection est differee. Seul le
+   * dispatcher decide de la materialiser ; report peut sortir sans le faire. */
 
   local date = AIDate.GetCurrentDate();
   local tick = AIController.GetTick();

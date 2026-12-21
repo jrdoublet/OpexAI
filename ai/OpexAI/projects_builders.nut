@@ -42,10 +42,16 @@ function OpexProjectVehicleCount(project)
 /* C80 tache 5 : filtre de valeur des projets marginaux.
  * Ecarte un chantier marginal dont le profit par vehicule calibre est strictement
  * inferieur a la moyenne realisee par vehicule des lignes existantes du meme mode.
- * Sans lignes matures ou si le profit realise du mode est non positif, ne filtre rien. */
+ * Un profit calibre non positif est ecarte d'abord, meme sans ligne mature du mode. Sinon,
+ * sans lignes matures ou si le profit realise du mode est non positif, ne filtre rien. */
 function OpexC80ProjectBelowMarginalFloor(lines, project)
 {
-  if (project == null || lines == null) return false;
+  if (project == null) return false;
+  /* Revue 07/12 P0-1 (ancien profit_floor_fix, bit 2) : le test du profit calibre passe avant
+   * celui des lignes matures. Calcule une fois : la fonction est pure. */
+  local calibProfit = OpexCalibratedProfit(project);
+  if (calibProfit <= 0) return true;
+  if (lines == null) return false;
   local mode = ("mode" in project) ? project.mode : "unknown";
   local targetMode = mode;
   if (targetMode == "fleet") targetMode = "air";
@@ -64,27 +70,95 @@ function OpexC80ProjectBelowMarginalFloor(lines, project)
   local projVehs = OpexProjectVehicleCount(project);
   if (projVehs <= 0) projVehs = 1;
 
-  local calibProfit = OpexCalibratedProfit(project);
-  if (calibProfit <= 0) return true;
-
   local projProfitPerVeh = calibProfit.tofloat() / projVehs.tofloat();
   local modeProfitPerVeh = totalProfit.tofloat() / totalVehs.tofloat();
 
   return projProfitPerVeh < modeProfitPerVeh;
 }
 
+/* Lot O, bit 1024. The only caller of the floor is the projects pass.
+ * Builders append new lines. Fleet attempts can change vehCount even on
+ * REPLACE or refusal. Profit is written outside this pass (annual report).
+ * No references survive the pass, including after a task error. */
+function OpexInstallOpcodeFloor()
+{
+  ::OpexFloorScan <- OpexC80ProjectBelowMarginalFloor;
+  ::OpexC80ProjectBelowMarginalFloor = OpexFloorIndexed;
+  OpexAI._floorProjects <- OpexAI._tryBuildProjects;
+  OpexAI._tryBuildProjects <- OpexFloorProjects;
+  OpexAI._floorFleet <- OpexAI._tryBuildFleetProject;
+  OpexAI._tryBuildFleetProject <- OpexFloorFleet;
+}
+
+function OpexFloorProjects(year)
+{
+  OPEX_FLOOR_PASS = null;
+  try {
+    local result = this._floorProjects(year);
+    OPEX_FLOOR_PASS = null;
+    return result;
+  } catch (error) {
+    OPEX_FLOOR_PASS = null;
+    throw error;
+  }
+}
+
+function OpexFloorIndexed(lines, project)
+{
+  if (lines == null || project == null) return OpexFloorScan(lines, project);
+  local pass = OPEX_FLOOR_PASS;
+  if (pass == null || pass.lines != lines || pass.nextLine > lines.len()) {
+    pass = { lines = lines, nextLine = 0, totals = {}, members = {} };
+    OPEX_FLOOR_PASS = pass;
+  }
+  for (local i = pass.nextLine; i < lines.len(); i++) {
+    local line = lines[i];
+    if (line == null || !("mode" in line) || !("lastProfit" in line)) continue;
+    local mode = line.mode;
+    if (!(mode in pass.totals))
+      pass.totals.rawset(mode, [{ mode = mode, vehCount = 0, lastProfit = 0 }]);
+    local row = pass.totals[mode][0];
+    if (line in pass.members) pass.members[line]++;
+    else pass.members.rawset(line, 1);
+    if (!("vehCount" in line) || line.vehCount <= 0) continue;
+    row.vehCount += line.vehCount;
+    row.lastProfit += line.lastProfit;
+  }
+  pass.nextLine = lines.len();
+  local mode = ("mode" in project) ? project.mode : "unknown";
+  if (mode == "fleet") mode = "air";
+  return OpexFloorScan(mode in pass.totals ? pass.totals[mode] : null, project);
+}
+
+function OpexFloorFleet(year, project, rank, discards, builtKeys = null)
+{
+  local pass = OPEX_FLOOR_PASS;
+  local line = project != null ? project.payload.line : null;
+  if (pass == null || line == null || !(line in pass.members))
+    return this._floorFleet(year, project, rank, discards, builtKeys);
+  local before = "vehCount" in line ? line.vehCount : 0;
+  local result = this._floorFleet(year, project, rank, discards, builtKeys);
+  local after = "vehCount" in line ? line.vehCount : 0;
+  if (before != after) {
+    // Rebuild on an eligibility change to keep profit additions in line order.
+    if (before <= 0 || after <= 0) OPEX_FLOOR_PASS = null;
+    else pass.totals[line.mode][0].vehCount += (after - before) * pass.members[line];
+  }
+  return result;
+}
+
 /* ESTIM-1 lot 3 : meme schema comptable pour les lignes neuves et les
- * operations marginales. L'economie de l'AIR C121 porte deja son propre k_R
- * sous bit 1, celle des autres modes est corrigee dans OpexEstimProfit. */
+ * operations marginales. L'economie de l'AIR C121 porte deja son propre k_R.
+ * Celle des autres modes est corrigee dans OpexEstimProfit. */
 function OpexEstimAttachProjectComponents(project, revenue, running, amort)
 {
-  if (project == null || (ESTIM_UNIFIE & 4) == 0) return;
+  if (project == null) return;
   local dR = revenue;
-  if ((ESTIM_UNIFIE & 17) != 0 && project.mode != "air"
+  if (project.mode != "air"
       && project.mode in ESTIM_K_R)
-    dR = (revenue.tofloat() * (project.mode == "rail" && (ESTIM_UNIFIE & 16) != 0
+    dR = (revenue.tofloat() * (project.mode == "rail"
         ? OpexEstimRailRevenueFactor(("distance" in project) ? project.distance : 0)
-        : ((ESTIM_UNIFIE & 1) != 0 ? ESTIM_K_R[project.mode] : 1.0))).tointeger();
+        : ESTIM_K_R[project.mode])).tointeger();
   project.deltaR <- dR;
   project.deltaE <- running;
   project.deltaA <- amort;
@@ -97,9 +171,6 @@ function OpexProjectFromCandidate(candidate)
   if (candidate == null || candidate.profitAnnual <= 0 || candidate.revenueAnnual <= 0 ||
       candidate.capital <= 0) return null;
   local mode = candidate.mode;
-  if (PAX_AIR_FIRST_RAIL_OFF && mode == "rail" && candidate.kind == "pax") return null;
-  if (PAX_AIR_FIRST_FEEDER_ONLY && mode == "road" && candidate.kind == "pax") return null;
-  local margin = 0;
   local expectedOps = 0;
   if (mode == "rail") {
     /* C21 : candidate.iterations peut predire 36k a 75k iterations sur les longues distances,
@@ -110,7 +181,6 @@ function OpexProjectFromCandidate(candidate)
     expectedOps = iters * PROJECT_RAIL_OPS_PER_ITERATION
                 + PROJECT_RAIL_TRANSACTION_OPS;
   } else if (mode == "road") {
-    margin = ROAD_CAPITAL_MARGIN;
     /* pricing_fix : ERREUR DE DIMENSION. `candidate.iterations` d'un candidat ROUTE vient
      * d'OpexRoadIterations(distance) -- ce n'est PAS un compte d'iterations d'A* rail, et le
      * multiplier par PROJECT_RAIL_OPS_PER_ITERATION (2 700 opcodes par iteration du pathfinder
@@ -123,8 +193,7 @@ function OpexProjectFromCandidate(candidate)
   } else {
     return null;
   }
-  local budgetCapital = candidate.capital + margin;
-  if ((ESTIM_UNIFIE & 2) != 0) budgetCapital = candidate.capital;
+  local budgetCapital = candidate.capital;
   if (("immobilise" in candidate) && candidate.immobilise > 0) {
     budgetCapital += candidate.immobilise;
   }
@@ -168,7 +237,7 @@ function OpexProjectFromCandidate(candidate)
  * publication (C121 avec cannibalisation ou modele physique sans voisines). */
 function OpexProjectFromFleet(entry)
 {
-  if ((ESTIM_UNIFIE & 4) != 0 && OpexEstimFleetStepCurrent(entry))
+  if (OpexEstimFleetStepCurrent(entry))
     return OpexEstimProjectFromFleet(entry);
   if (entry == null || entry.want != 1 || entry.planePrice <= 0) return null;
   local line = entry.line;
@@ -183,29 +252,7 @@ function OpexProjectFromFleet(entry)
   local profit = entry.v161Profit;
   local revenue = entry.v161DeltaR;
 
-  /* P3 : OFF n'effectue aucune lecture de monde ni de sonde. Shadow journalise
-   * le meme verdict que ON mais ne touche jamais les projets. Limiter aux
-   * renforts 2->3+ ; C121 1->2, refleet et V252 restent prioritaires. */
-  if (P3_AIR_FLEET_YIELD > 0 && have >= 2) {
-    local p3 = OpexP3MatureEvidence(line, have, entry.planePrice);
-    if (DECISION_LOG) {
-      OpexDecide("P3_FLEET_YIELD", "stage=score mode=" + P3_AIR_FLEET_YIELD
-          + " line=" + line.lineId + " have=" + have
-          + " want=" + entry.want
-          + " evidence=" + (p3 != null ? 1 : 0)
-          + " veto=" + (p3 != null && p3.veto ? 1 : 0)
-          + " v252_upgrade=" + (("p3EngineUpgrade" in entry) && entry.p3EngineUpgrade ? 1 : 0)
-          + " trips=" + (p3 != null ? p3.trips : -1)
-          + " seats=" + (p3 != null ? p3.seats : -1)
-          + " pax=" + (p3 != null ? p3.pax : -1)
-          + " margin=" + (p3 != null ? p3.lastMarginal : -1));
-    }
-    if (P3_AIR_FLEET_YIELD == 2 && p3 != null && p3.veto
-        && !(("p3EngineUpgrade" in entry) && entry.p3EngineUpgrade)) return null;
-  }
-
   local capital = entry.planePrice * entry.want;
-  local budget = capital + ((ESTIM_UNIFIE & 2) != 0 ? 0 : 1000);
   /* Un achat d'avion ne coute aucune planification : ni pathfinder, ni sondage de site. Seules
    * les commandes transactionnelles restent, d'ou un opcodeScore structurellement tres favorable
    * -- c'est exact, et c'est precisement ce que l'arbitrage doit pouvoir voir. */
@@ -214,15 +261,13 @@ function OpexProjectFromFleet(entry)
     mode = "fleet", kind = "fleet", cargo = line.cargo,
     src = line.stationA, dst = ("stationB" in line) ? line.stationB : line.stationA,
     payload = entry, distance = 0, capital = capital,
-    /* Le budget peut inclure la marge historique de liquidite; sous
-     * ESTIM bit 2, seule la depense physique est requise. */
-    budgetCapital = budget, profitAnnual = profit, revenueAnnual = revenue,
+    budgetCapital = capital, profitAnnual = profit, revenueAnnual = revenue,
     /* Provenance transitoire du profit. C121 conserve son exemption de
      * realisation propre dans OpexC70Profit. */
     profitIsObserved = false,
     roi = capital > 0 ? (profit * 1000) / capital : 0,
     expectedOpcodes = expectedOps,
-    budgetScore = OpexProjectScore(revenue, budget),
+    budgetScore = OpexProjectScore(revenue, capital),
     opcodeScore = OpexProjectScore(revenue, expectedOps),
     planningOpcodes = 0,
     /* B6/06.11 diagnostic-only: horodate l'economie mise en cache. */
@@ -231,13 +276,11 @@ function OpexProjectFromFleet(entry)
   project.v161Source <- entry.v161Source;
   project.v161ModelPerPlane <- profit;
   project.v161NetMarginalModeled <- true;
-  if ((ESTIM_UNIFIE & 4) != 0) {
-    project.deltaR <- revenue;
-    project.deltaE <- entry.v161DeltaE;
-    project.deltaA <- entry.v161DeltaA;
-    project.deltaC <- capital;
-    project.deltaP <- profit;
-  }
+  project.deltaR <- revenue;
+  project.deltaE <- entry.v161DeltaE;
+  project.deltaA <- entry.v161DeltaA;
+  project.deltaC <- capital;
+  project.deltaP <- profit;
   return project;
 }
 
@@ -279,27 +322,19 @@ function OpexEstimProjectFromFleet(entry)
   local dC = entry.planePrice;
   local dP = dR - dE - dA;
   if (dR <= 0 || dP <= 0 || dC <= 0) return null;
-  local budget = dC + ((ESTIM_UNIFIE & 2) != 0 ? 0 : 1000);
   return {
     mode = "fleet", kind = "fleet", cargo = line.cargo,
     src = line.stationA, dst = ("stationB" in line) ? line.stationB : line.stationA,
-    payload = tranche, distance = 0, capital = dC, budgetCapital = budget,
+    payload = tranche, distance = 0, capital = dC, budgetCapital = dC,
     deltaR = dR, deltaE = dE, deltaA = dA, deltaC = dC, deltaP = dP,
     revenueAnnual = dR, profitAnnual = dP, estimMarginalModeled = true,
     v161NetMarginalModeled = true, v161Source = entry.v161Source,
     v161ModelPerPlane = dP,
     roi = (dP * 1000) / dC, expectedOpcodes = PROJECT_ROAD_TRANSACTION_OPS,
-    budgetScore = OpexProjectScore(dR, budget),
+    budgetScore = OpexProjectScore(dR, dC),
     opcodeScore = OpexProjectScore(dR, PROJECT_ROAD_TRANSACTION_OPS),
     planningOpcodes = 0, economicsDate = AIDate.GetCurrentDate(),
   };
-}
-
-/* Marge de caisse AIR selon le nombre d'aeroports neufs. `plan` reste dans la
- * signature : les appelants le passent, il n'est plus lu. */
-function OpexAirRequiredMargin(newAirports, plan = null)
-{
-  return (newAirports == 2) ? 30000 : (newAirports == 1 ? 12000 : 2000);
 }
 
 function OpexProjectFromAir(catalog, plan, planningOps)
@@ -312,15 +347,11 @@ function OpexProjectFromAir(catalog, plan, planningOps)
       economics.capital <= 0) return null;
   if (decisionEconomics.profitAnnual <= 0 || decisionEconomics.revenueAnnual <= 0 ||
       decisionEconomics.capital <= 0) return null;
-  local newAirports = (("reuseA" in plan) && plan.reuseA ? 0 : 1) + (("reuseB" in plan) && plan.reuseB ? 0 : 1);
-  local margin = OpexAirRequiredMargin(newAirports, plan);
-  local budgetCapital = economics.capital + margin;
-  if ((ESTIM_UNIFIE & 2) != 0) budgetCapital = economics.capital;
+  local budgetCapital = economics.capital;
   if (("immobilise" in economics) && economics.immobilise > 0) {
     budgetCapital += economics.immobilise;
   }
-  local decisionBudgetCapital = decisionEconomics.capital + margin;
-  if ((ESTIM_UNIFIE & 2) != 0) decisionBudgetCapital = decisionEconomics.capital;
+  local decisionBudgetCapital = decisionEconomics.capital;
   if (("immobilise" in decisionEconomics) && decisionEconomics.immobilise > 0) {
     decisionBudgetCapital += decisionEconomics.immobilise;
   }
@@ -352,8 +383,7 @@ function OpexProjectFromWater(catalog, plan, planningOps)
   local economics = plan.economics;
   if (economics.profitAnnual <= 0 || economics.revenueAnnual <= 0 ||
       economics.capital <= 0) return null;
-  local budgetCapital = economics.capital + WATER_CAPITAL_MARGIN;
-  if ((ESTIM_UNIFIE & 2) != 0) budgetCapital = economics.capital;
+  local budgetCapital = economics.capital;
   if (("immobilise" in economics) && economics.immobilise > 0) {
     budgetCapital += economics.immobilise;
   }
@@ -393,4 +423,22 @@ function OpexProjectRememberAll(winners, project, stats)
   }
   stats.modeAlternatives++;
   winners[key].push(project);
+}
+
+OpexAirOrdinaryFleetProject <- OpexProjectFromFleet;
+function OpexAirCrashProject(entry)
+{
+  if (entry != null && ("crashEngine" in entry)) {
+    local line = entry.line;
+    local capital = entry.planePrice;
+    return { mode = "fleet", kind = "fleet", cargo = line.cargo, src = line.stationA,
+        dst = line.stationB, payload = entry, distance = 0, capital = capital,
+        budgetCapital = capital, profitAnnual = entry.profit, revenueAnnual = entry.revenue,
+        profitIsObserved = true, roi = OpexProjectScore(entry.profit, capital),
+        expectedOpcodes = PROJECT_ROAD_TRANSACTION_OPS, planningOpcodes = 0,
+        budgetScore = OpexProjectScore(entry.revenue, capital),
+        opcodeScore = OpexProjectScore(entry.revenue, PROJECT_ROAD_TRANSACTION_OPS),
+        economicsDate = AIDate.GetCurrentDate() };
+  }
+  return OpexAirOrdinaryFleetProject(entry);
 }

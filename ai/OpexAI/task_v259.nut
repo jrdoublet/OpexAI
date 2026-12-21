@@ -5,8 +5,8 @@
  * Au plus un pont evalue/remplace par passage de la file reactive (curseur).
  * Decision economique sans nombre arbitraire :
  *   - remplacer si vitesse pont < vitesse max des vehicules ET si un modele plus rapide existe pour la longueur
- *   - gain = temps gagne par rotation * profit des vehicules de la ligne (part du cycle sur le pont)
- *   - payer si gain * vie restante des vehicules >= cout mesure (AITestMode + AIAccounting)
+ *   - recette additionnelle = part du cycle gagnee x recette brute de la ligne
+ *   - payer si la marge calibree et le score sont positifs et si la caisse suffit
  *   - priorite aux ponts des lignes les plus rentables
  * Zero opcode au defaut hors garde O(1). */
 
@@ -82,7 +82,7 @@ function OpexV259LineProfit(line)
 
 function OpexV259LineMaxVehicleSpeed(line)
 {
-  if (line == null) return 0;
+  if (line == null || typeof line != "table") return 0;
   local maxSp = 0;
   if (("vehicles" in line) && line.vehicles != null) {
     foreach (v in line.vehicles) {
@@ -92,34 +92,18 @@ function OpexV259LineMaxVehicleSpeed(line)
       }
     }
   }
-  if (maxSp <= 0 && ("loco" in line) && line.loco != null) {
-    maxSp = AIEngine.GetMaxSpeed(line.loco);
+  if (maxSp <= 0) {
+    local locoId = OpexRailEngineOf(line);
+    if (locoId != null && AIEngine.IsValidEngine(locoId)) {
+      maxSp = AIEngine.GetMaxSpeed(locoId);
+    } else if (("loco" in line) && typeof line.loco == "table" && ("speed" in line.loco) && line.loco.speed != null) {
+      maxSp = line.loco.speed;
+    }
   }
   if (maxSp <= 0 && ("effectiveSpeed" in line) && line.effectiveSpeed != null) {
     maxSp = line.effectiveSpeed;
   }
   return maxSp;
-}
-
-function OpexV259LineRemainingYears(line)
-{
-  if (line == null) return 0.0;
-  local sumYears = 0.0;
-  local nVeh = 0;
-  if (("vehicles" in line) && line.vehicles != null) {
-    foreach (v in line.vehicles) {
-      if (AIVehicle.IsValidVehicle(v)) {
-        local remDays = AIVehicle.GetMaxAge(v) - AIVehicle.GetAge(v);
-        if (remDays > 0) sumYears += remDays.tofloat() / 365.0;
-        nVeh++;
-      }
-    }
-  }
-  if (nVeh > 0) return sumYears / nVeh.tofloat();
-  if (("loco" in line) && line.loco != null) {
-    return AIEngine.GetMaxAge(line.loco).tofloat() / 365.0;
-  }
-  return 0.0;
 }
 
 function OpexV259MeasureBridgeCost(vtype, newBridgeType, start, end)
@@ -232,7 +216,8 @@ function OpexAI::_v259EvaluateAndRenew(item)
   local oldSpeed = AIBridge.GetMaxSpeed(oldBridgeType);
   local maxVehSpeed = OpexV259LineMaxVehicleSpeed(line);
 
-  local len = AIMap.DistanceManhattan(start, end) + 1;
+  local bridgeDist = AIMap.DistanceManhattan(start, end);
+  local len = bridgeDist + 1;
   local bridges = AIBridgeList_Length(len);
   if (bridges.IsEmpty()) {
     if (DECISION_LOG) OpexDecide("V259_BRIDGE", "line=" + lineId + " tiles=" + start + "->" + end
@@ -261,7 +246,6 @@ function OpexAI::_v259EvaluateAndRenew(item)
     return;
   }
 
-  local bridgeDist = AIMap.DistanceManhattan(start, end);
   local traversals = (("doubleTrack" in line) && line.doubleTrack == 1) ? 1 : 2;
   local oldDays = (traversals * bridgeDist).tofloat() / (0.036 * oldSpeed);
   local newDays = (traversals * bridgeDist).tofloat() / (0.036 * newSpeed);
@@ -276,31 +260,22 @@ function OpexAI::_v259EvaluateAndRenew(item)
   if (cycleDays < 1.0) cycleDays = 1.0;
 
   local cycleFraction = savedDays / cycleDays;
-  local lineProfit = OpexV259LineProfit(line);
-  local gain = (cycleFraction * lineProfit).tointeger();
-  local remainingYears = OpexV259LineRemainingYears(line);
-
+  local revenue = OpexV259LineProfit(line);
   local cost = OpexV259MeasureBridgeCost(vtype, bestBridgeType, start, end);
   if (cost <= 0) cost = AIBridge.GetPrice(bestBridgeType, len);
 
-  local totalGain = gain.tofloat() * remainingYears;
-  local estimViable = true;
-  if ((ESTIM_UNIFIE & 4) != 0) {
-    /* Rotation plus courte : recette additionnelle sur la meme ligne, sans
-     * depense courante nouvelle ni amortissement du pont (infrastructure). */
-    local revenue = lineProfit;
-    if (("vehicles" in line) && line.vehicles != null)
-      foreach (vehicle in line.vehicles)
-        if (AIVehicle.IsValidVehicle(vehicle)) revenue += AIVehicle.GetRunningCost(vehicle);
-    local mode = vtype == AIVehicle.VT_RAIL ? "rail" : "road";
-    local project = OpexEstimVProject(mode, cycleFraction * revenue, 0, 0, cost,
-        -1, null, line.distance);
-    OpexEstimVLog("V259", lineId, project);
-    gain = project.deltaP;
-    estimViable = project.deltaP > 0 && project.score > 0;
-  }
-  if (((ESTIM_UNIFIE & 4) != 0 && !estimViable)
-      || ((ESTIM_UNIFIE & 4) == 0 && totalGain < cost.tofloat())) {
+  /* Rotation plus courte : recette additionnelle sur la meme ligne, sans
+   * depense courante nouvelle ni amortissement du pont (infrastructure). */
+  if (("vehicles" in line) && line.vehicles != null)
+    foreach (vehicle in line.vehicles)
+      if (AIVehicle.IsValidVehicle(vehicle)) revenue += AIVehicle.GetRunningCost(vehicle);
+  local mode = vtype == AIVehicle.VT_RAIL ? "rail" : "road";
+  local project = OpexEstimVProject(mode, cycleFraction * revenue, 0, 0, cost,
+      -1, null, line.distance);
+  OpexEstimVLog("V259", lineId, project);
+  local gain = project.deltaP;
+  local estimViable = project.deltaP > 0 && project.score > 0;
+  if (!estimViable) {
     if (DECISION_LOG) OpexDecide("V259_BRIDGE", "line=" + lineId + " tiles=" + start + "->" + end
       + " old_type=" + oldBridgeType + " old_speed=" + oldSpeed
       + " new_type=" + bestBridgeType + " new_speed=" + bestSpeed

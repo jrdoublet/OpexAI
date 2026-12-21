@@ -4,7 +4,8 @@
  * _runNextTask. */
 /* R4 : seuil d'admission, pas estimation du cout total d'une paire AIR.
  * Garder 2000 opcodes de marge de dispatch plutot qu'exiger plus qu'un tick
- * complet (10000). Une tranche peut suspendre la VM : ne pas enchainer alors
+ * complet (10000). Les 2000 restent une marge historique, sans calibration
+ * citee par la revue 07/12 etape 03 P3-6. Une tranche peut suspendre la VM : ne pas enchainer alors
  * sur le budget neuf, rendre la main a la boucle d'evenements. */
 function OpexC121CatalogCanContinue(owner, continuationTick)
 {
@@ -17,35 +18,27 @@ function OpexC121CatalogCanContinue(owner, continuationTick)
 function OpexC78StartCatalogAirRebuild(owner, task, ym, fleetPlan, refreshReason,
                                        c76Full = false, c76Quarter = 0, c76Reason = null)
 {
+  /* Every phase is required to finish. Let catalog use its synchronous
+   * rebuild if any phase has failed, including after a reload. */
+  if (OpexAirPhaseFailed(owner)) {
+    owner._rebuildCatalogProjects = OpexRebuildCatalogAfterAirError;
+    return false;
+  }
   if (MODE_AIR && owner._generationStageMonth < 0)
     owner._generationStageMonth = ym;
-  local stage = OPEX_STAGE_COMPLETE;
-  if (STAGED_BOOTSTRAP && owner._generationStage < OPEX_STAGE_COMPLETE) {
-    stage = owner._generationStage;
-  }
-  local doAir = stage == OPEX_STAGE_AIR_ONLY || stage == OPEX_STAGE_AIR_RAIL
-      || stage == OPEX_STAGE_COMPLETE;
-  if (MODE_AIR) {
-    /* Estampille annee * 12 + mois (1..12) : decembre reste dans son annee. */
-    local firstYear = owner._generationStageMonth >= 0
-        ? (owner._generationStageMonth - 1) / 12 : AIDate.GetYear(AIDate.GetCurrentDate());
-    if (AIDate.GetYear(AIDate.GetCurrentDate()) == firstYear) doAir = true;
-  }
   local hasAir = owner._catalog != null
       && ((("airCombos" in owner._catalog) && owner._catalog.airCombos != null
            && owner._catalog.airCombos.len() > 0)
           || owner._catalog.airport != null);
-  if (!doAir || !hasAir) return false;
+  if (!hasAir) return false;
   /* Le catalogue C121 est decoupe quelle que soit la taille du vivier. */
   if (!("towns" in owner._catalog) || owner._catalog.towns == null) return false;
 
-  local band = stage == OPEX_STAGE_AIR_ONLY ? PAX_BAND_AIR_ONLY
-      : (stage == OPEX_STAGE_AIR_RAIL ? PAX_BAND_AIR_RAIL : PAX_BAND_ALL);
   task.c78AirRebuild <- {
     ym = ym,
-    stage = stage,
+    stage = OPEX_STAGE_COMPLETE,
     phase = "primary",
-    band = band,
+    band = PAX_BAND_ALL,
     fleetPlan = fleetPlan,
     plans = [],
     cursor = {},
@@ -54,8 +47,6 @@ function OpexC78StartCatalogAirRebuild(owner, task, ym, fleetPlan, refreshReason
     partialPending = false,
     partialBestPlan = null,
     lastPublishedCount = 0,
-    tickSlices = 0,
-    lastSliceTick = -1,
     airOps = 0,
     regenOps = 0,
     refreshReason = refreshReason,
@@ -68,6 +59,33 @@ function OpexC78StartCatalogAirRebuild(owner, task, ym, fleetPlan, refreshReason
   };
   OpexV147ArmPhases(owner);
   return true;
+}
+
+function OpexAirPhaseFailed(owner)
+{
+  return "air_cat_scan" in owner._failedTasks || "air_cat_publish" in owner._failedTasks
+      || "air_cat_apply" in owner._failedTasks;
+}
+
+function OpexScheduleCatalogRetry(owner)
+{
+  local catalog = owner._taskQueue[0];
+  owner._portfolioInvalidated = true;
+  catalog.enabled = true;
+  catalog.dueCycle = owner._taskCycle + 1;
+}
+
+function OpexRebuildCatalogAfterAirError(fleetPlan)
+{
+  /* V276 otherwise supplies the previously published plans as a complete
+   * override. Force OpexBuildProjects to scan before catalog acknowledges. */
+  this._rebuildProjects(fleetPlan, {complete = false});
+}
+
+function OpexAI::_continueAirCatalogPhase(task, year)
+{
+  if (task.name in this._failedTasks) return false;
+  return this._dispatchTaskGuarded(task, year, this._dispatchAirCatalogPhase);
 }
 
 function OpexC78RequeueInitialCatalogSlice(owner, task)
@@ -160,14 +178,9 @@ function OpexC78PublishPartialAir(owner, s)
       airOps = s.airOps,
     };
     local spPartial = PROBE_SPAN_TRACE ? OpexSpanBegin("catalog.rebuild") : null;
-    /* AIR 03/10 1 : seulement le lot partiel. La phase apply plus bas garde
-     * le rebuild complet. Premiere publication (aucun projet de ce scan) :
-     * rebuild, il n'y a pas encore de groupes a completer. */
+    /* Le premier lot peut deja completer un portefeuille existant. */
     local publishCounts = null;
-    if (owner._projects != null && ("lastPublishedCount" in s) && s.lastPublishedCount > 0) {
-      publishCounts = OpexAir0310PublishIncremental(owner, s.plans, s.lastPublishedCount,
-          s.airOps, partialAir.airPlan);
-    } else if (EB14_PROGRESSIVE && owner._projects != null && ("lastPublishedCount" in s)) {
+    if (owner._projects != null && ("lastPublishedCount" in s)) {
       publishCounts = OpexAir0310PublishIncremental(owner, s.plans, s.lastPublishedCount,
           s.airOps, partialAir.airPlan);
     }
@@ -211,11 +224,10 @@ function OpexC78PublishPartialAir(owner, s)
     return false;
 }
 
-/* EB-14 only: finish an AIR scan without rebuilding unrelated RAIL/ROAD.
- * Kept outside ApplyAir so the frozen OFF branch remains visibly unchanged. */
+/* Terminer le scan AIR sans regenerer les autres modes. */
 function OpexEB14ApplyAir(owner, s)
 {
-  if (!EB14_PROGRESSIVE || owner._projects == null) return false;
+  if (owner._projects == null) return false;
   return OpexAir0310PublishIncremental(owner, s.plans,
       s.lastPublishedCount, s.airOps, s.bestPlan) != null;
 }
@@ -237,8 +249,6 @@ function OpexEB14AcknowledgeAirOnly(owner, snapshot)
       sumRev += consumed[layer];
     }
     owner._c76ModeConsumedRevision.rawset("air", sumRev);
-  }
-  if (PO02_INDEPENDENT_EXPIRY && snapshot != null) {
     PO02_LAST_PUBLISH_DATE["air"] = AIDate.GetCurrentDate();
   }
   owner._po01cPending = true;
@@ -264,11 +274,13 @@ function OpexC78ApplyAir(owner, task, year, s)
     s.regenOps += OpexOpsMeasureEnd(rebuildMark);
     if (C39_INVALIDATION_PROBE) {
       local reason = s.c76Full && s.c76Reason != null ? s.c76Reason : s.refreshReason;
+      // Conversion de sonde historique : 186000 ops/jour, arrondi par demi-diviseur.
+      // Pas une conversion API ; calibration non citee (revue 07/12 etape 03 P3-6).
       local regenDays = (s.regenOps + 93000) / 186000;
       owner._c76RecordRegen("full", s.regenOps, regenDays, year, reason);
     }
     if (s.c76Full) {
-      if (EB14_PROGRESSIVE && PO01C_REGEN_SPLIT) {
+      if (PO01C_REGEN_SPLIT) {
         OpexEB14AcknowledgeAirOnly(owner,
             ("c76StartRevisions" in s) ? s.c76StartRevisions : null);
       } else if (("c76StartRevisions" in s)
@@ -302,7 +314,7 @@ function OpexC78ContinueCatalogAirRebuild(owner, task, year)
    * passe par un _rebuildProjects complet ; les republications suivantes passent par
    * OpexAir0310PublishIncremental si AIR0310_INCREMENTAL_PUBLISH est actif (defaut),
    * ou se replient sur un _rebuildProjects complet sinon. advanceStage=false garde
-   * le bootstrap sur sa meme etape jusqu'au lot exact en phase apply. */
+   * le meme cargo fret jusqu'au lot exact en phase apply. */
   if (("partialPending" in s) && s.partialPending)
     return OpexC78PublishPartialAir(owner, s);
 
@@ -313,6 +325,9 @@ function OpexC78ContinueCatalogAirRebuild(owner, task, year)
   local liveOps = AIController.GetOpsTillSuspend();
   local sliceBudget = liveOps;
   if (sliceBudget <= 0) sliceBudget = 1;
+  /* Plafonds historiques inertes au budget moteur par defaut
+   * (revue du 07/12, rapport 02 P3-4). Garder ces comparaisons :
+   * les retirer changerait les opcodes executes. */
   if (sliceBudget > AIR_PLAN_SLICE_OPS) sliceBudget = AIR_PLAN_SLICE_OPS;
   if (sliceBudget > 150000) sliceBudget = 150000;
   local mark = OpexOpsMeasureBegin();
@@ -323,16 +338,6 @@ function OpexC78ContinueCatalogAirRebuild(owner, task, year)
       sliceBudget, AIController.GetTick() + BUILD_TICK_MARGIN);
 
   local sliceOps = OpexOpsMeasureEnd(mark);
-  if (CATALOG_COST_ACTIVE != null) CATALOG_COST_ACTIVE.airOps += sliceOps;
-  if (CATALOG_COST_ACTIVE != null) {
-    CATALOG_COST_ACTIVE.c121Slices++;
-    CATALOG_COST_ACTIVE.c121LastSliceOps = sliceOps;
-    if (sliceOps > CATALOG_COST_ACTIVE.c121MaxSliceOps)
-      CATALOG_COST_ACTIVE.c121MaxSliceOps = sliceOps;
-    if (s.lastSliceTick == mark.tick) s.tickSlices++;
-    else s.tickSlices = 1;
-    s.lastSliceTick = mark.tick;
-  }
   s.airOps += sliceOps;
   s.regenOps += sliceOps;
   if (!("done" in s.cursor) || !s.cursor.done) {
@@ -346,14 +351,6 @@ function OpexC78ContinueCatalogAirRebuild(owner, task, year)
     return false;
   }
 
-  if (s.phase == "primary" && s.stage == OPEX_STAGE_AIR_ONLY && s.plans.len() == 0) {
-    s.phase = "fallback";
-    s.band = PAX_BAND_AIR_RAIL;
-    s.cursor = {};
-    s.bestPlan = null;
-    OpexC78RequeueInitialCatalogSlice(owner, task);
-    return false;
-  }
   s.bestPlan = best;
   s.phase = "apply";
   OpexC78RequeueInitialCatalogSlice(owner, task);
@@ -367,8 +364,8 @@ function OpexAI::_dispatchCatalog(task, year)
       this._generationStageMonth = year * 12 + AIDate.GetMonth(AIDate.GetCurrentDate());
     C121_CATALOG_FIRST_YEAR_ACTIVE = year == (this._generationStageMonth - 1) / 12
         && OpexV293AirEngineBuildable()
-        && !(EB14_PROGRESSIVE && this._airBuilt
-            && !(EB14_AIR_ROAD_YEAR_GUARD && MODE_ROAD));
+        && (!this._airBuilt || MODE_ROAD)
+        && !OpexModePrioRailFirst();
   }
   if (C121_CATALOG_TOWN_BATCH_DATE != AIDate.GetCurrentDate()) {
     C121_CATALOG_TOWN_BATCH_DATE = AIDate.GetCurrentDate();
@@ -396,7 +393,6 @@ function OpexAI::_dispatchCatalog(task, year)
     local sliceDone = OpexC78ContinueCatalogAirRebuild(this, task, year);
     if (spSlice != null) OpexSpanEnd(spSlice);
     if (!sliceDone) {
-      CATALOG_COST_ACTIVE = null;
       if (C56_TASK_TRACE) OpexC56TaskLog("TASK_EXIT", task.name, this._taskCycle);
       return false;
     }
@@ -427,11 +423,13 @@ function OpexAI::_dispatchCatalog(task, year)
   local c76LayerChanged = false;
   local c76PeriodicDue = false;
   local c76ReloadDue = false;
-  local c76CurQuarter = 0;
+  local c76CurYear = 0;
   {
     c76LayerChanged = this._c76AnyLayerChanged();
-    c76CurQuarter = year;
-    c76PeriodicDue = (this._c76LastRegenQuarter < 0 || c76CurQuarter > this._c76LastRegenQuarter);
+    c76CurYear = year;
+    /* _c76LastRegenQuarter contient une annee ; le nom historique du champ
+     * et la cle sauvee lastRegenQuarter sont conserves pour la persistance. */
+    c76PeriodicDue = (this._c76LastRegenQuarter < 0 || c76CurYear > this._c76LastRegenQuarter);
     c76ReloadDue = this._c76ForceReloadRegen;
     local cadenceFresh = this._lastCatalogMonth == ym;
     if (cadenceFresh && this._projects != null && !stale && !this._portfolioInvalidated
@@ -454,14 +452,9 @@ function OpexAI::_dispatchCatalog(task, year)
     this._catalog.refresh(this._budget, year);
     local refreshOps = OpexOpsMeasureEnd(refreshMark);
     PORTFOLIO_REFRESH_PROBE_REFRESH_OPS += refreshOps;
-    if (CATALOG_COST_ACTIVE != null) CATALOG_COST_ACTIVE.refreshOps += refreshOps;
     PORTFOLIO_REFRESH_PROBE_REFRESH_COUNT++;
   } else {
-    if (CATALOG_COST_ACTIVE != null) {
-      local catalogRefreshMark = OpexOpsMeasureBegin();
-      this._catalog.refresh(this._budget, year);
-      CATALOG_COST_ACTIVE.refreshOps += OpexOpsMeasureEnd(catalogRefreshMark);
-    } else this._catalog.refresh(this._budget, year);
+    this._catalog.refresh(this._budget, year);
   }
   this._advanceRailSearchThroughput();
   local fleetPlan = null;
@@ -484,14 +477,9 @@ function OpexAI::_dispatchCatalog(task, year)
       c80Modes = this._c80ModeRegenModes();
     }
     if (c80Modes != null) {
-      local modeMark = CATALOG_COST_ACTIVE != null ? OpexOpsMeasureBegin() : null;
       local spModeRegen = PROBE_SPAN_TRACE ? OpexSpanBegin("catalog.mode_regen") : null;
       this._c80DoModeRegen(c80Modes, "layers", year);
       if (spModeRegen != null) OpexSpanEnd(spModeRegen);
-      if (CATALOG_COST_ACTIVE != null) {
-        CATALOG_COST_ACTIVE.path = "mode";
-        CATALOG_COST_ACTIVE.modeRegenOps += OpexOpsMeasureEnd(modeMark);
-      }
     } else if (c76NeedFullRegen) {
       local c76Reason = c76ReloadDue ? "reload"
           : (c76LayerChanged ? "layers"
@@ -499,39 +487,31 @@ function OpexAI::_dispatchCatalog(task, year)
           : (budgetStale ? "budget"
           : (c76PeriodicDue ? "periodic" : "initial"))));
       if (OpexC78StartCatalogAirRebuild(this, task, ym, fleetPlan, refreshReason,
-                                        true, c76CurQuarter, c76Reason)) {
-        CATALOG_COST_ACTIVE = null;
+                                        true, c76CurYear, c76Reason)) {
         if (C56_TASK_TRACE) OpexC56TaskLog("TASK_EXIT", task.name, this._taskCycle);
         return false;
       }
       local c76Mark = C39_INVALIDATION_PROBE ? OpexOpsMeasureBegin() : null;
       local spRebuild = PROBE_SPAN_TRACE ? OpexSpanBegin("catalog.rebuild") : null;
-      this._rebuildProjects(fleetPlan);
+      this._rebuildCatalogProjects(fleetPlan);
       if (spRebuild != null) OpexSpanEnd(spRebuild);
       this._advanceRailSearchThroughput();
       if (C39_INVALIDATION_PROBE) {
         local c76Ops = OpexOpsMeasureEnd(c76Mark);
+        // Meme conversion historique de sonde que regenDays, pas une mesure de jours API.
         local c76Days = (c76Ops + 93000) / 186000;
         this._c76RecordRegen("full", c76Ops, c76Days, year, c76Reason);
       }
       this._c76AcknowledgeAllLayers();
-      this._c76LastRegenQuarter = c76CurQuarter;
+      this._c76LastRegenQuarter = c76CurYear;
       this._c76ForceReloadRegen = false;
     } else {
       // Regeneration evitee : reselection du vivier existant sous capital courant
-      local reselectMark = CATALOG_COST_ACTIVE != null ? OpexOpsMeasureBegin() : null;
-
       local budgetNow = OpexAvailableCapital();
       this._projects = OpexReselectProjects(
           this._projects, budgetNow, this._abandonedPairs, this._lines);
 
       this._c76RecordAvoided(year);
-      if (CATALOG_COST_ACTIVE != null) {
-        CATALOG_COST_ACTIVE.path = "reselect";
-        CATALOG_COST_ACTIVE.reselectOps += OpexOpsMeasureEnd(reselectMark);
-        CATALOG_COST_ACTIVE.considered = this._projects.stats.budgetConsidered;
-        CATALOG_COST_ACTIVE.selected = this._projects.best.len();
-      }
     }
   }
   this._lastCatalogMonth = ym;
@@ -764,11 +744,6 @@ function OpexAI::_dispatchCatalog(task, year)
    * Cette tache ne construit rien elle-meme, donc B0 est exact. */
   OpexSign(anchor, "IB|" + yy + "|" + this._projects.capitalBudget + "|"
            + this._projects.stats.selectedCapital + "|B0");
-  if (CATALOG_COST_ACTIVE != null) {
-    OpexCatalogCostLog(CATALOG_COST_ACTIVE);
-    delete task.catalogCost;
-    CATALOG_COST_ACTIVE = null;
-  }
   if (C56_TASK_TRACE) OpexC56TaskLog("TASK_EXIT", task.name, this._taskCycle);
   return true;
 }
@@ -948,6 +923,8 @@ function OpexAI::_dispatchScrap(task, year)
   local spScrap = PROBE_SPAN_TRACE ? OpexSpanBegin("scrap.rollback") : null;
   OpexAirProcessRollbacks(this._lines);
   if (spScrap != null) OpexSpanEnd(spScrap);
+  /* RAIL-LINE-HEALTH : revue mensuelle de l'acceptation en gare B. */
+  OpexRailLineHealthStep(this, year);
   spScrap = PROBE_SPAN_TRACE ? OpexSpanBegin("scrap.lines") : null;
   this._scrapDeadLines(year);
   if (spScrap != null) OpexSpanEnd(spScrap);
@@ -1042,24 +1019,16 @@ function OpexAI::_dispatchExpand(task, year)
 
   /* G6S1 : le bloc RAIL_REFLEET (second train, double voie) vit dans _expandRailLines. */
 
-  if (PFIX_CATALOG_MODE_CUT) {
-    if (MODE_RAIL) this._expandRailLines(year);
-  } else {
-    this._expandRailLines(year);
-  }
+  this._expandRailLines(year);
   if (C56_TASK_TRACE) OpexC56TaskLog("TASK_EXIT", task.name, this._taskCycle);
   return true;
 }
 function OpexAI::_dispatchRefleet(task, year)
 {
-  if (ROAD1Y_SPREAD_STOPS > 0) OpexRoad1ySpreadStep(this);
+  if (ROAD_ONLY) OpexRoad1ySpreadStep(this);
   this._refleetRoadLines(year);
-  if (ROAD1Y_WEAK > 0) OpexRoad1yWeakStep(this, year);
-  if (PFIX_CATALOG_MODE_CUT) {
-    if (MODE_WATER) this._refleetCrashedWaterLines(year);
-  } else {
-    this._refleetCrashedWaterLines(year);
-  }
+  if (ROAD_ONLY) OpexRoad1yWeakStep(this, year);
+  this._refleetCrashedWaterLines(year);
   if (C56_TASK_TRACE) OpexC56TaskLog("TASK_EXIT", task.name, this._taskCycle);
   return true;
 }
@@ -1074,4 +1043,103 @@ function OpexAI::_dispatchRepay(task, year)
   this._v292TryBuildHq(year);
   if (C56_TASK_TRACE) OpexC56TaskLog("TASK_EXIT", task.name, this._taskCycle);
   return true;
+}
+
+/* Review 02 P2-1. Install after AIR and Save/Load, before instantiation.
+ * The first pass of a new VM (including a reload) always reads live lines.
+ * A report can change deadStreak, and an external trigger (health, mail or
+ * feeder) can start scrapping between reports. Invalidate BEFORE either
+ * operation, including when a task throws after a partial change. */
+function OpexInstallOpcodeScrap()
+{
+  OpexAI._opcodeScrapIdle <- null;
+  OpexAI._opcodeReportLines <- OpexAI._reportLines;
+  OpexAI._opcodeTriggerScrap <- OpexAI._triggerScrapLine;
+  OpexAI._opcodeScrapLines <- OpexAI._scrapDeadLines;
+  OpexAI._reportLines <- OpexOpcodeReportLines;
+  OpexAI._triggerScrapLine <- OpexOpcodeTriggerScrap;
+  OpexAI._scrapDeadLines <- OpexOpcodeScrapLines;
+}
+
+function OpexOpcodeReportLines(year)
+{
+  this._opcodeScrapIdle = null;
+  return this._opcodeReportLines(year);
+}
+
+function OpexOpcodeTriggerScrap(line, criterion)
+{
+  this._opcodeScrapIdle = null;
+  return this._opcodeTriggerScrap(line, criterion);
+}
+
+function OpexOpcodeScrapLines(year)
+{
+  /* Unknown, idle or active. New lines start healthy. Recovery tickets
+   * marked scrapping but without deadStreak are skipped by both originals.
+   * An active sale keeps every pass until the lines are removed. */
+  if (this._opcodeScrapIdle == null) {
+    local idle = true;
+    foreach (line in this._lines) {
+      if (("deadStreak" in line) && (line.scrapping || line.deadStreak >= DEAD_STREAK_THRESHOLD)) {
+        idle = false;
+        break;
+      }
+    }
+    this._opcodeScrapIdle = idle;
+  }
+  if (this._opcodeScrapIdle) return;
+  local count = this._lines.len();
+  this._opcodeScrapLines(year);
+  if (count != this._lines.len()) this._opcodeScrapIdle = null;
+}
+
+/* Only old saves can supply needsRefleet on a ship. No new line or event
+ * sets it today. Keep the original routine for any outstanding request. */
+function OpexInstallOpcodeWater()
+{
+  OpexAI._opcodeWaterIdle <- false;
+  OpexAI._opcodeWaterLines <- OpexAI._refleetCrashedWaterLines;
+  OpexAI._refleetCrashedWaterLines <- OpexOpcodeWaterLines;
+}
+
+function OpexOpcodeWaterLines(year)
+{
+  if (this._opcodeWaterIdle) return;
+  foreach (line in this._lines) {
+    if (("mode" in line) && line.mode == "water" && ("needsRefleet" in line) && line.needsRefleet)
+      return this._opcodeWaterLines(year);
+  }
+  this._opcodeWaterIdle = true;
+}
+
+/* Keep only the permutation and its exact numeric inputs, never the lines.
+ * Equal yields can move in the native sort, so reuse indices, not identities
+ * or a new tie breaker. Preserve integer vs float comparisons as well. */
+function OpexInstallOpcodeFleetSort()
+{
+  ::OPEX_OPCODE_FLEET_SORT <- null;
+  ::OpexAirFleetSortSelect = OpexOpcodeFleetSort;
+}
+
+function OpexOpcodeFleetSort(airLines)
+{
+  local prior = OPEX_OPCODE_FLEET_SORT;
+  local same = prior != null && prior.values.len() == airLines.len();
+  local values = [];
+  foreach (i, line in airLines) {
+    local value = OpexAirFleetYield(line);
+    if (same && (prior.values[i] != value || typeof prior.values[i] != typeof value)) same = false;
+    values.append(value);
+  }
+  if (!same) {
+    local order = [];
+    foreach (i, value in values) order.append({ index = i, lineYield = value });
+    order.sort(OpexAirFleetYieldCompare);
+    prior = { values = values, order = order };
+    ::OPEX_OPCODE_FLEET_SORT = prior;
+  }
+  local out = [];
+  foreach (item in prior.order) out.append(airLines[item.index]);
+  return out;
 }

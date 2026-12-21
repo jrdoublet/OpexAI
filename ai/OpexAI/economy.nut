@@ -19,10 +19,11 @@
  */
 
 /* Note de gare supposee en regime etabli, en pourcent.
- * CALIBRE le 2026-08-28 sur 9 lignes pax reelles (2 campagnes de 10 ans, graine 42, OpenTTD
+ * Origine historique : calibration du 2026-08-28 sur 9 lignes pax (2 campagnes de 10 ans, graine 42, OpenTTD
  * 15.3) : AIStation.GetCargoRating() mesure en regime etabli donne 49-55 par ligne (moyenne
  * 52,8), tres loin des 75 supposes ici avant. Voir results/opex_predict_vs_actual.json et le rapport
- * de la tache "predit vs reel" pour le detail ligne par ligne. */
+ * de la tache "predit vs reel" pour le detail ligne par ligne. Cette provenance ne qualifie
+ * pas la prediction du code courant (resultats anterieurs au 09/09, AGENTS.md). */
 const STATION_RATING_PCT = 50;
 
 /* Valeur initiale identique au reglage actif (ancien reglage rail_terrain_factor=100, retire en V236).
@@ -30,29 +31,34 @@ const STATION_RATING_PCT = 50;
  * sa reactivation isolee a echoue a la porte A du 07/10. */
 RAIL_TERRAIN_FACTOR <- 100;
 
+/* Revue 07/12, 08 P2-1 (revue_p2_fix bit 1) : AICargo.GetCargoIncome rend le revenu d'UNE unite,
+ * tronque a la livre ; le jeu ne tronque qu'une fois par livraison. Sur 20 tuiles, 7,62 GBP de
+ * voyageur deviennent 7 (-8 %), ce qui penalise les lignes courtes. Le moteur calcule
+ * dist x facteur_temps x unites, lineaire en dist x unites : demander le revenu a une distance
+ * multipliee par k, puis diviser par k. k est borne par 65535 / distance, la distance que lit un
+ * rappel de cargaison NewGRF (uint16) ; 65535 x 255 reste sous 2^32 (entier moteur non signe). */
+function OpexCargoIncomeUnit(cargo, distance, days)
+{
+  if ((REVUE_P2_FIX & 1) == 0 || typeof distance != "integer" || distance <= 0)
+    return AICargo.GetCargoIncome(cargo, distance, days);
+  local k = 65535 / distance;
+  if (k <= 1) return AICargo.GetCargoIncome(cargo, distance, days);
+  return AICargo.GetCargoIncome(cargo, distance * k, days).tofloat() / k;
+}
+
 /* Cout d'opportunite du capital immobilise en transit, en pour mille (docs/taches.md S3 quater & C9).
  * 0 = inerte, 1000 = cout complet inspire de lostOpportunity dans AAAHogEx. */
 TRANSIT_COST_PERMILLE <- 0;
 
-/* Intervalle cible entre deux ramassages, en jours. Vient du bareme : la tranche la mieux notee
- * est "moins de 15 s" de temps reel, soit ~6,8 jours de jeu a 74 ticks/jour. */
+/* Cible historique de 7 jours entre ramassages. Le bareme corrige ci-dessous utilise
+ * 3 cycles de 185/74 jours, soit 7.5 jours pour son premier seuil : 7 est une cible,
+ * pas la conversion exacte de l'ancien texte en secondes de temps reel. */
 const TARGET_HEADWAY_DAYS = 7;
 
-/* Le constructeur realise une voie simple avec un train, ou deux voies dediees avec deux
- * trains. Le classement ne doit donc pas attribuer du revenu a une flotte qu'il ne construit
- * pas. Les plafonds routiers ont leur propre constante plus bas. */
-const MAX_RAIL_TRAINS = 2;
-
-/* ESTIM-1 lot 4 : primitives physiques communes a tous les modes. Le mois
- * de planification est une moyenne calendaire; l'ancien 30/30.4 reste sous OFF. */
+/* Duree moyenne du mois de planification, commune aux modes. */
 function OpexEstimDaysPerMonth()
 {
   return 365.0 / 12.0;
-}
-
-function OpexEstimMonthDays(legacyDays)
-{
-  return (ESTIM_UNIFIE & 8) != 0 ? OpexEstimDaysPerMonth() : legacyDays;
 }
 
 function OpexEstimRivalAvailableMonthly(monthly, transportedPercent)
@@ -110,7 +116,8 @@ function OpexCeilDiv(a, b)
  * en parallele, 74 ticks par jour). Chaque trajet charge finit par un dechargement et repart apres
  * un chargement : deux operations par trajet voyageurs (a chaque extremite) comme par aller-retour
  * fret (dechargement au puits, chargement mecanique a la source ; l'attente de cargaison du plein
- * chargement reste comptee a part dans loadDays). 0 = inerte. */
+ * chargement reste comptee a part dans loadDays). Ce calcul est actif sans reglage V216f.
+ * Les 5 unites par tranche sont l'hypothese vanilla load_amount, non une mesure NewGRF. */
 function OpexRailStationDwellDays(wagon)
 {
   if (wagon == null || wagon.capacity <= 0) return 0.0;
@@ -124,7 +131,7 @@ function OpexLoadedTripsPerMonth(oneWayDays, roundTripDays, bidirectional)
   /* 30 / duree, sans plafond : ceil(30 / legDays) etait favorable de 1,20x a 1,63x sur les
    * 155 lignes mesurees (mediane 1,27x). Une fraction est une capacite MENSUELLE moyenne, pas un
    * demi-convoi a construire ; les arrondis ne reviennent qu'au nombre entier de convois. */
-  return ((ESTIM_UNIFIE & 8) != 0 ? OpexEstimDaysPerMonth() : 30.0) / legDays;
+  return OpexEstimDaysPerMonth() / legDays;
 }
 
 /* Le bareme du jeu donne 130 / 95 / 50 / 25 points de ramassage sous 6,8 / 13,5 / 27 / 47 jours
@@ -195,10 +202,9 @@ function OpexStationRatingForHeadway(headwayDays)
 function OpexLineEconomics(catalog, cargo, distance, monthlyUnits, kind, fixedPlatformLength = 0,
                            routeDistance = null, profile = null, cruiseCache = null,
                            wagonOverride = null, locoChoicesOverride = null, secondary = null,
-                           longGood = false, v233Single = false)
+                           longGood = false)
 {
-  local longModel = V233_LONG_GOOD > 0 && longGood;
-  local monoLong = longModel && v233Single && V233L_CONSTRUCT > 0;
+  local longModel = longGood;
   local setupMark = profile != null ? OpexOpsMeasureBegin() : null;
   local freightDetail = profile != null && kind == "freight" && C41_RAIL_FREIGHT_ECONOMICS_DETAIL_PROFILE;
   local freightSetupDetail = profile != null && kind == "freight" && C41_RAIL_FREIGHT_ECONOMICS_SETUP_PROFILE;
@@ -220,7 +226,7 @@ function OpexLineEconomics(catalog, cargo, distance, monthlyUnits, kind, fixedPl
    * unites/mois avec 1,9 trajet charge par mois demande ceil(68/(30*1,9)) = 2 wagons, pas le wagon
    * unique produit par la formule ancienne qui le divisait d'abord par ses 3 trains.
    *
-   * La seconde boucle est bornee par MAX_RAIL_TRAINS = 2, le maximum realisable par le
+   * La seconde boucle est bornee par deux trains, le maximum realisable par le
    * constructeur (une rame par voie dediee). Elle ne boucle
    * jamais sur les moteurs : pour chaque nombre de rames elle compare le revenu de la note issue du
    * bareme au capital et au cout courant. Le gagnant est le profit maximal, et l'egalite garde moins
@@ -267,11 +273,10 @@ function OpexLineEconomics(catalog, cargo, distance, monthlyUnits, kind, fixedPl
     profile.freightEconomicsReferenceCalls++;
   }
   local consistMark = freightSetupDetail ? OpexOpsMeasureBegin() : null;
-  local calibrationRating = STATION_RATING_PCT;
-  if ((ESTIM_UNIFIE & 8) != 0)
-    calibrationRating = OpexStationRatingForHeadway(referenceRoundTripDays / OpexEstimRailPhysicalTrainCap());
+  local maxTrains = OpexEstimRailPhysicalTrainCap();
+  local calibrationRating = OpexStationRatingForHeadway(referenceRoundTripDays / maxTrains);
   local calibrationOffered = (monthlyUnits * calibrationRating) / 100.0;
-  if (longModel && !monoLong) calibrationOffered /= 2.0; // deux rames partageant le debit observe.
+  if (longModel) calibrationOffered /= 2.0; // deux rames partageant le debit observe.
   /* RAIL-CONSIST : AAAHogEx exploite des rames fret ~2,7x plus capacitaires (240 contre 90
    * unites, 40x5 rail seul du 02/11) et garde une note de gare ~210/255 contre ~143 : une rame
    * plus longue reste a quai en chargement complet. Borne par le quai et max_train_length. */
@@ -280,8 +285,8 @@ function OpexLineEconomics(catalog, cargo, distance, monthlyUnits, kind, fixedPl
   /* RAIL-CONSIST-HEADROOM (defaut 0) : rame fret dimensionnee pour (100 + marge) % de l'offre
    * calibree, donc quai plus long et place pour la croissance de note et de production, au lieu
    * d'une rame exactement ajustee a la production du jour. Le revenu reste borne par `offered`. */
-  if (RAIL_CONSIST_HEADROOM_PCT > 0 && kind == "freight")
-    calibrationOffered = calibrationOffered * (100 + RAIL_CONSIST_HEADROOM_PCT) / 100.0;
+  if (kind == "freight")
+    calibrationOffered = calibrationOffered * 200 / 100.0;
   local wagons = OpexCeilDiv(calibrationOffered, wagon.capacity * referenceTrips);
   if (wagons < 1) wagons = 1;
   if (wagons > maxWagons) wagons = maxWagons;
@@ -341,8 +346,7 @@ function OpexLineEconomics(catalog, cargo, distance, monthlyUnits, kind, fixedPl
   local wagons2 = 0;
   if (secondary != null && secondary.monthly > 0 && (secondary.cargo in catalog.wagonByCargo)) {
     wagon2 = catalog.wagonByCargo[secondary.cargo];
-    local secondaryRating = (ESTIM_UNIFIE & 8) != 0 ? calibrationRating : STATION_RATING_PCT;
-    wagons2 = OpexCeilDiv((secondary.monthly * secondaryRating) / 100.0, wagon2.capacity * tripsPerMonth);
+    wagons2 = OpexCeilDiv((secondary.monthly * calibrationRating) / 100.0, wagon2.capacity * tripsPerMonth);
     if (wagons2 < 1) wagons2 = 1;
     if (wagons + wagons2 > maxWagons) wagons2 = maxWagons - wagons;
     local loco2 = wagons2 > 0 ? choices[wagons + wagons2 - 1] : null;
@@ -380,12 +384,12 @@ function OpexLineEconomics(catalog, cargo, distance, monthlyUnits, kind, fixedPl
       ? fixedPlatformLength
       : OpexRailWantedPlatformLength(wagons + wagons2, catalog.platformLength);
   local effectiveTrackCost = (catalog.costTrackPerTile * RAIL_TERRAIN_FACTOR) / 100;
-  local infraCost = travelDist * effectiveTrackCost + 2 * platformLength * catalog.costStation
-      + (RAIL_DEPOT_COST ? catalog.costRailDepot : 0);
-  if (longModel && !monoLong) {
-    infraCost = 2 * travelDist * effectiveTrackCost + 4 * platformLength * catalog.costStation
-        + (RAIL_DEPOT_COST ? 2 * catalog.costRailDepot : 0);
+  local infraCost = travelDist * effectiveTrackCost + 2 * platformLength * catalog.costStation;
+  if (longModel) {
+    infraCost = 2 * travelDist * effectiveTrackCost + 4 * platformLength * catalog.costStation;
   }
+  /* Repli historique de 20 ans si l'age du catalogue est inconnu ; aucune duree physique
+   * de locomotive n'est garantie par cette valeur (revue 07/12, rapport 08). */
   local locoLife = loco.ageYears > 0 ? loco.ageYears : 20;
   if (freightSetupDetail) {
     profile.freightEconomicsCapitalOps += OpexOpsMeasureEnd(capitalMark);
@@ -401,8 +405,8 @@ function OpexLineEconomics(catalog, cargo, distance, monthlyUnits, kind, fixedPl
   }
   local loopMark = profile != null ? OpexOpsMeasureBegin() : null;
   local best = null;
-  local startTrains = (!monoLong && longModel) ? 2 : 1;
-  local maxTrains = monoLong ? 1 : ((ESTIM_UNIFIE & 8) != 0 ? OpexEstimRailPhysicalTrainCap() : MAX_RAIL_TRAINS);
+  local startTrains = longModel ? 2 : 1;
+  local monthDays = OpexEstimDaysPerMonth();
   for (local trains = startTrains; trains <= maxTrains; trains++) {
     local headwayDays = roundTripDays / trains;
     local effectiveHeadway = headwayDays;
@@ -411,10 +415,10 @@ function OpexLineEconomics(catalog, cargo, distance, monthlyUnits, kind, fixedPl
        * Un convoi de fret charge a 100 % (OF_FULL_LOAD_ANY, builder_rail.nut:1188).
        * Tant que le train charge a quai, time_since_pickup = 0 (130 points de ramassage).
        * La gare n'est vide que pendant le trajet aller-retour moins le temps passe en chargement. */
-      local loadDays = monthlyUnits > 0 ? (perTrain * ((ESTIM_UNIFIE & 8) != 0 ? OpexEstimDaysPerMonth() : 30.0)) / monthlyUnits : 0;
+      local loadDays = monthlyUnits > 0 ? (perTrain * monthDays) / monthlyUnits : 0;
       /* V163 : OF_FULL_LOAD_ANY part des que l'UN des cargos remplit ses wagons. */
       if (wagon2 != null) {
-        local loadDays2 = (perTrain2 * ((ESTIM_UNIFIE & 8) != 0 ? OpexEstimDaysPerMonth() : 30.0)) / secondary.monthly;
+        local loadDays2 = (perTrain2 * monthDays) / secondary.monthly;
         if (loadDays2 < loadDays) loadDays = loadDays2;
       }
       local absentDays = roundTripDays - loadDays;
@@ -426,8 +430,10 @@ function OpexLineEconomics(catalog, cargo, distance, monthlyUnits, kind, fixedPl
     local monthlyCapacity = trains * perTrain * tripsPerMonth;
     local carried = (offered < monthlyCapacity ? offered : monthlyCapacity).tointeger();
     local paidDays = incomeDays;
+    /* 15.0 est le demi-mois forfaitaire du modele de remplissage (30 / 2 jours) ;
+     * cette expression ne reprend pas la conversion ESTIM du mois en 365/12 jours. */
     if (longModel && offered > 0) paidDays = OpexCeilDiv(oneWayDays + dwellDays / 2 + perTrain * 15.0 / offered, 1);
-    local revenueAnnual = (12 * carried * AICargo.GetCargoIncome(cargo, distance, paidDays)).tointeger();
+    local revenueAnnual = (12 * carried * OpexCargoIncomeUnit(cargo, distance, paidDays)).tointeger();
     local vehicleCost = trains * (loco.price + wagons * wagon.price);
     local carried2 = 0;
     local revenue2 = 0;
@@ -435,7 +441,7 @@ function OpexLineEconomics(catalog, cargo, distance, monthlyUnits, kind, fixedPl
       local offered2 = secondary.monthly * stationRating / 100.0;
       local capacity2 = trains * perTrain2 * tripsPerMonth;
       carried2 = (offered2 < capacity2 ? offered2 : capacity2).tointeger();
-      revenue2 = (12 * carried2 * AICargo.GetCargoIncome(secondary.cargo, distance, incomeDays)).tointeger();
+      revenue2 = (12 * carried2 * OpexCargoIncomeUnit(secondary.cargo, distance, incomeDays)).tointeger();
       revenueAnnual += revenue2;
       vehicleCost += trains * wagons2 * wagon2.price;
     }
@@ -660,7 +666,7 @@ function OpexApplyRoadEconomics(candidate, economics, actualDistance = null)
  *
  *  1. Le plafond de quai. docs/mecanique_jeu.md S11 : "un arret de bus n'accueille au plus que
  *     DEUX bus a la fois", idem pour une aire de chargement camion. Au-dela les vehicules font la
- *     queue SUR LA ROUTE et se bloquent. Le modele rail a son propre plafond MAX_RAIL_TRAINS et
+ *     queue SUR LA ROUTE et se bloquent. Le modele rail a son propre plafond OpexEstimRailPhysicalTrainCap et
  *     prescrirait donc une flotte auto-congestionnee. OpexRoadPhysicalVehicleCap(1, 1) = 2 est la traduction
  *     directe de la regle du jeu, pas une precaution. Le classement ici reste borne a 2.
  *  2. Le rendement de vitesse. Un vehicule routier traverse des villes, s'arrete a chaque
@@ -679,60 +685,6 @@ const ROAD_SPEED_EFFICIENCY_PCT = 60;
 /* Seuil global entre deux arrets bus. Cette constante est aussi verifiee au dernier moment par
  * le constructeur : un candidat mis en cache ne peut donc pas contourner la regle. */
 const ROAD_BUS_STOP_MIN_DISTANCE = 6;
-
-/* ROAD100-30a : AITile.GetCargoProduction ne retourne PAS des PASS/mois
- * mais des PRODUCERS (maisons/industries) dans le bassin de couverture.
- * Comme B9 AIR, convertir seulement la part de producteurs appartenant
- * a la ville cible en part de sa vraie production mensuelle.
- * Ce resultat est une estimation ex ante : chaque maison n'a pas la meme
- * production, la concurrence et la notation devront toujours etre
- * jugees au profit_year reel apres chantier. Aucun waiting AAA.
- * OFF : la fonction n'est jamais appelee. */
-function OpexRoad100PaxSiteMonthly(townId, cargo, siteTile, coverage)
-{
-  local out = { monthly = 0, siteProducers = 0, townProducers = 0,
-      townMonthly = 0, totalSiteProducers = 0, ops = 0 };
-  if (!AITown.IsValidTown(townId) || !AIMap.IsValidTile(siteTile)
-      || cargo < 0 || coverage < 0) return out;
-  local mark = OpexOpsMeasureBegin();
-  local population = AITown.GetPopulation(townId);
-  local radius = 4 + (sqrt(population > 0 ? population : 0) / 8).tointeger();
-  if (radius > 20) radius = 20;
-  local center = AITown.GetLocation(townId);
-  out.townProducers = AITile.GetCargoProduction(center, cargo, 1, 1, radius);
-  out.townMonthly = AITown.GetLastMonthProduction(townId, cargo);
-  if (out.townProducers <= 0 || out.townMonthly <= 0) {
-    out.ops = OpexOpsMeasureEnd(mark);
-    return out;
-  }
-  local x = AIMap.GetTileX(siteTile);
-  local y = AIMap.GetTileY(siteTile);
-  local xmin = x - coverage;
-  local ymin = y - coverage;
-  local xmax = x + coverage;
-  local ymax = y + coverage;
-  if (xmin < 0) xmin = 0;
-  if (ymin < 0) ymin = 0;
-  if (xmax >= AIMap.GetMapSizeX()) xmax = AIMap.GetMapSizeX() - 1;
-  if (ymax >= AIMap.GetMapSizeY()) ymax = AIMap.GetMapSizeY() - 1;
-  local producing = AITileList();
-  producing.AddRectangle(AIMap.GetTileIndex(xmin, ymin),
-      AIMap.GetTileIndex(xmax, ymax));
-  producing.Valuate(AITile.GetCargoProduction, cargo, 1, 1, 0);
-  producing.KeepAboveValue(0);
-  foreach (tile, producers in producing) out.totalSiteProducers += producers;
-  local fromTown = AITileList();
-  fromTown.AddList(producing);
-  fromTown.Valuate(AITile.GetClosestTown);
-  fromTown.KeepValue(townId);
-  producing.KeepList(fromTown);
-  foreach (tile, producers in producing) out.siteProducers += producers;
-  local usable = out.siteProducers;
-  if (usable > out.townProducers) usable = out.townProducers;
-  out.monthly = (out.townMonthly * usable) / out.townProducers;
-  out.ops = OpexOpsMeasureEnd(mark);
-  return out;
-}
 
 function OpexRoadPhysicalVehicleCap(nStopsA, nStopsB)
 {
@@ -765,13 +717,9 @@ function OpexRoadLineEconomics(catalog, cargo, distance, monthlyUnits, engine, k
   /* Ce `offered` sert au DIMENSIONNEMENT, comme `calibrationOffered` au rail : la note a plat de
    * calibrage, avant de connaitre la frequence reelle. La demande effective est recalculee plus
    * bas sous pricing_fix, une fois le nombre de vehicules connu. */
-  local paxRatingCap = (ROAD1Y_PAX_ECONOMY && kind == "pax")
-      ? (ROAD1Y_FLEET > 0 ? (ROAD1Y_FLEET * 2) : 2)
-      : OpexRoadPhysicalVehicleCap(1, 1);
+  local paxRatingCap = OpexRoadPhysicalVehicleCap(1, 1);
   if (fleetCapOverride > 0 && fleetCapOverride > paxRatingCap) paxRatingCap = fleetCapOverride;
-  local volumeRating = (ESTIM_UNIFIE & 8) != 0
-      ? OpexStationRatingForHeadway(roundTripDays.tofloat() / paxRatingCap)
-      : STATION_RATING_PCT;
+  local volumeRating = OpexStationRatingForHeadway(roundTripDays.tofloat() / paxRatingCap);
   local offered = (monthlyUnits * volumeRating) / 100;
   if (offered <= 0) return null;
 
@@ -794,23 +742,11 @@ function OpexRoadLineEconomics(catalog, cargo, distance, monthlyUnits, engine, k
   /* ROAD100-31 : sur deux vrais quais joints, garder le contrat
    * historique 8 exact et autoriser seulement 3..7 apres preuve
    * physique par le constructeur, jamais pour un preplan. */
-  if (ROAD100_PAX_INITIAL_BERTH_FLEET && kind == "pax"
-      && fleetCapOverride >= 3 && fleetCapOverride <= 7)
-    roadVehicleCap = fleetCapOverride;
   if (fleetCapOverride == 30 && kind == "pax") roadVehicleCap = 30;
 
   if (vehicles > roadVehicleCap) vehicles = roadVehicleCap;
-  if (ROAD1Y_PAX_ECONOMY && kind == "pax") {
-    local road1yPaxCap = ROAD1Y_FLEET > 0 ? (ROAD1Y_FLEET * 2) : 8;
-    if (fleetCapOverride > 0 && fleetCapOverride > road1yPaxCap)
-      road1yPaxCap = fleetCapOverride;
-    roadVehicleCap = road1yPaxCap;
-    vehicles = vehiclesForVolume;
-    if (vehicles < 1) vehicles = 1;
-    if (vehicles > roadVehicleCap) vehicles = roadVehicleCap;
-  }
-  if (ROAD1Y_FREIGHT > 0 && kind == "freight") {
-    if (ROAD1Y_FREIGHT > roadVehicleCap) roadVehicleCap = ROAD1Y_FREIGHT;
+  if (ROAD_ONLY && kind == "freight") {
+    if (12 > roadVehicleCap) roadVehicleCap = 12;
     vehicles = vehiclesForVolume;
     if (vehicles < 1) vehicles = 1;
     if (vehicles > roadVehicleCap) vehicles = roadVehicleCap;
@@ -821,11 +757,10 @@ function OpexRoadLineEconomics(catalog, cargo, distance, monthlyUnits, engine, k
     /* Flux par rotation : a chaque visite, seulement ce qui s'est accumule pendant le headway,
      * plafonne a la capacite. Deux bus ne doublent pas la demande, ils se partagent le quai. */
     local headwayDays = roundTripDays.tofloat() / vehicles;
-    local waitingOneEnd = (monthlyUnits.tofloat() / 2.0) * headwayDays /
-        ((ESTIM_UNIFIE & 8) != 0 ? OpexEstimDaysPerMonth() : 30.0);
+    local monthDays = OpexEstimDaysPerMonth();
+    local waitingOneEnd = (monthlyUnits.tofloat() / 2.0) * headwayDays / monthDays;
     local pickup = waitingOneEnd < engine.capacity ? waitingOneEnd : engine.capacity.tofloat();
-    local visitsOneEnd = vehicles.tofloat() *
-        ((ESTIM_UNIFIE & 8) != 0 ? OpexEstimDaysPerMonth() : 30.0) / roundTripDays;
+    local visitsOneEnd = vehicles.tofloat() * monthDays / roundTripDays;
     local flowCarried = (2.0 * visitsOneEnd * pickup).tointeger();
     if (flowCarried < carried) carried = flowCarried;
   }
@@ -836,7 +771,7 @@ function OpexRoadLineEconomics(catalog, cargo, distance, monthlyUnits, engine, k
 
   /* Le paiement OpenTTD depend du temps de parcours en transit, pas de la duree au terminus */
   local incomeDays = OpexCeilDiv(transitDays, 1);
-  local revenueAnnual = (12 * carried * AICargo.GetCargoIncome(cargo, distance, incomeDays)).tointeger();
+  local revenueAnnual = (12 * carried * OpexCargoIncomeUnit(cargo, distance, incomeDays)).tointeger();
 
   /* Capital : le trace lui-meme (le L de Manhattan, ou routeDistance si le trace est connu), les deux arrets et le
    * depot. La borne est basse pour la meme raison que sur le rail -- les tuiles de route deja
@@ -849,13 +784,18 @@ function OpexRoadLineEconomics(catalog, cargo, distance, monthlyUnits, engine, k
   /* ROAD1Y-next3 : la voirie deja posee n'est pas payee, mais le bareme
    * facture tout le corridor. N>0 retire N tuiles du capital des seules
    * paires PAX 96-127. Le profit annuel ne bouge pas. A 0, test faux. */
-  if (ROAD1Y_NEXT3 > 0 && kind == "pax" && distance >= 96 && distance <= 127) {
-    local credited = infraDist - ROAD1Y_NEXT3;
+  if (ROAD_ONLY && kind == "pax" && distance >= 96 && distance <= 127) {
+    local credited = infraDist - 56;
     if (credited < 0) credited = 0;
     infraDist = credited;
   }
-  local infraCost = infraDist * catalog.costRoadPerTile + 2 * stopCost + catalog.costRoadDepot;
+  /* Revue 08 P2-3 (revue_p2_fix bit 2) : BT_ROAD est le prix d'UNE piece (demi-tuile) ; une tuile
+   * neuve en porte deux, comme le comptent les feeders (airport_feeder_siting.nut, city_feeder.nut). */
+  local roadPieces = (REVUE_P2_FIX & 2) != 0 ? 2 : 1;
+  local infraCost = infraDist * roadPieces * catalog.costRoadPerTile + 2 * stopCost + catalog.costRoadDepot;
 
+  /* Repli historique de 12 ans, distinct du repli rail ; ce n'est pas une valeur
+   * lue dans l'API du moteur (revue 07/12, rapport 08, inventaire des nombres). */
   local life = engine.ageYears > 0 ? engine.ageYears : 12;
   local amortAnnual = vehicleCost / life + ((infraCost * INFRA_AMORT_PCT / 100) / INFRA_LIFE_YEARS);
   local runningAnnual = vehicles * engine.runningCost;

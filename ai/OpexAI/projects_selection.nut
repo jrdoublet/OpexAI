@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 jrdoublet
-/* Extrait de projects.nut (R14) : Politiques de selection : slots early/defensifs, C121/C122, reserve AIR, selection financable. Requis depuis projects.nut. */
+/* Extrait de projects.nut (R14) : slots early/defensifs, C121/C122 et selection financable. Requis depuis projects.nut. */
 
 /* Diagnostic R1/R3, jamais un reglage de politique. Le harnais active uniquement
  * cette constante dans une COPIE test-only identifiee et hachee. Etat transitoire,
@@ -237,30 +237,28 @@ function OpexC121PressureAdvanceYear()
     openPermille = openPermille,
   };
   C121_AIR_PROJECT_REALIZATION_YEARS_OBSERVED++;
-  if (C121_AIR_PROJECT_REALIZATION_ADAPTIVE || C122_AIR_REGIME_SHADOW) {
-    if (C121_AIR_PROJECT_REALIZATION_REGIME < 0
-        && C121_AIR_PROJECT_REALIZATION_YEARS_OBSERVED
-            >= C121_AIR_PROJECT_REALIZATION_CLASSIFY_YEARS) {
-      local efficiency = pressured >= C121_AIR_PROJECT_REALIZATION_MIN_PRESSURED
-          && contestablePermille >= C121_AIR_PROJECT_REALIZATION_MIN_CONTESTABLE_PERMILLE
-          && openPermille >= 0
-          && openPermille <= C121_AIR_PROJECT_REALIZATION_MAX_OPEN_PERMILLE;
-      C121_AIR_PROJECT_REALIZATION_REGIME = efficiency ? 1 : 0;
-      /* Le regime agit sur l'admission au portefeuille, qui est recalculee
-       * lors de la publication, et non sur le choix moteur memoise. */
+  if (C121_AIR_PROJECT_REALIZATION_REGIME < 0
+      && C121_AIR_PROJECT_REALIZATION_YEARS_OBSERVED
+          >= C121_AIR_PROJECT_REALIZATION_CLASSIFY_YEARS) {
+    local efficiency = pressured >= C121_AIR_PROJECT_REALIZATION_MIN_PRESSURED
+        && contestablePermille >= C121_AIR_PROJECT_REALIZATION_MIN_CONTESTABLE_PERMILLE
+        && openPermille >= 0
+        && openPermille <= C121_AIR_PROJECT_REALIZATION_MAX_OPEN_PERMILLE;
+    C121_AIR_PROJECT_REALIZATION_REGIME = efficiency ? 1 : 0;
+    if (OpexProbeText()) {
       OpexDiagLog("C121_STRATEGY_LOCK source_year=" + C121_AIR_PRESSURE_PREV.year
           + " observed_years=" + C121_AIR_PROJECT_REALIZATION_YEARS_OBSERVED
           + " pressured=" + pressured + " contestable_permille=" + contestablePermille
           + " open_permille=" + openPermille
           + " regime=" + (efficiency ? "efficiency" : "race"));
-    } else {
-      local regimeName = C121_AIR_PROJECT_REALIZATION_REGIME < 0 ? "observe"
-          : (C121_AIR_PROJECT_REALIZATION_REGIME == 1 ? "efficiency" : "race");
-      OpexDiagLog("C121_STRATEGY source_year=" + C121_AIR_PRESSURE_PREV.year
-          + " observed_years=" + C121_AIR_PROJECT_REALIZATION_YEARS_OBSERVED
-          + " regime=" + regimeName + " locked="
-          + (C121_AIR_PROJECT_REALIZATION_REGIME >= 0 ? 1 : 0));
     }
+  } else if (OpexProbeText()) {
+    local regimeName = C121_AIR_PROJECT_REALIZATION_REGIME < 0 ? "observe"
+        : (C121_AIR_PROJECT_REALIZATION_REGIME == 1 ? "efficiency" : "race");
+    OpexDiagLog("C121_STRATEGY source_year=" + C121_AIR_PRESSURE_PREV.year
+        + " observed_years=" + C121_AIR_PROJECT_REALIZATION_YEARS_OBSERVED
+        + " regime=" + regimeName + " locked="
+        + (C121_AIR_PROJECT_REALIZATION_REGIME >= 0 ? 1 : 0));
   }
   C121_AIR_PRESSURE_ACCUM = OpexC121PressureNewAccum(year);
 }
@@ -271,26 +269,15 @@ function OpexC121PressureAdvanceYear()
  * classification AIR et reste gere par OpexC121PressureAdvanceYear. */
 function OpexC121RecordPressureSnapshot(state)
 {
-  if ((!C121_AIR_PROJECT_REALIZATION_ADAPTIVE
-      && !C122_AIR_REGIME_SHADOW)
-      || state == null || !("slotRemaining" in state)) return;
+  if (state == null || !("slotRemaining" in state)) return;
   OpexC121PressureAdvanceYear();
-  local open = 0;
-  local competitor = 0;
-  local locked = 0;
-  local other = 0;
   foreach (townId, remaining in state.slotRemaining) {
-    if (remaining >= 2) open++;
-    else if (remaining == 1) competitor++;
-    else if (remaining == 0) locked++;
-    else other++;
     if (!(townId in C121_AIR_PRESSURE_ACCUM.towns)) {
       C121_AIR_PRESSURE_ACCUM.towns.rawset(townId, remaining);
     } else if (remaining < C121_AIR_PRESSURE_ACCUM.towns[townId]) {
       C121_AIR_PRESSURE_ACCUM.towns[townId] = remaining;
     }
   }
-  local observed = open + competitor + locked + other;
   C121_AIR_PRESSURE_ACCUM.samples++;
 }
 
@@ -382,9 +369,9 @@ function OpexProjectRefreshEarlySlot(project, state)
   OpexProjectSetEarlySlotField(project, "earlySlotPopB", popB);
 }
 
-/* C78 : annotation strictement separee d'early-slot. Ce helper n'est appele
- * que sous C77, afin de ne pas ajouter de travail par candidat au chemin par
- * defaut air_early_slot=1. */
+/* C78 : annotation distincte d'early-slot, actualisee sans garde C77 par la selection
+ * et le reclassement du top-K AIR. Chaque appel courant recoit un etat construit
+ * par OpexDefensiveSlotSelectionState ; le retour sur etat null reste defensif. */
 function OpexProjectRefreshDefensiveSlot(project, state)
 {
   if (project == null || state == null) return;
@@ -554,10 +541,8 @@ function OpexProjectFitFleetToBudget(project, capitalBudget)
   if (line == null || (("scrapping" in line) && line.scrapping)) return null;
   local have = ("vehCount" in line) ? line.vehCount : line.vehicles.len();
   if (("baseVehicles" in entry) && have != entry.baseVehicles) return null;
-  local purchaseBudget = capitalBudget - 1000; // tampon d'OpexAirAddPlane
-  if ((ESTIM_UNIFIE & 2) != 0) purchaseBudget = capitalBudget;
-  if (entry.planePrice <= 0 || entry.want <= 0 || purchaseBudget < entry.planePrice) return null;
-  local quantity = (purchaseBudget / entry.planePrice).tointeger();
+  if (entry.planePrice <= 0 || entry.want <= 0 || capitalBudget < entry.planePrice) return null;
+  local quantity = (capitalBudget / entry.planePrice).tointeger();
   if (quantity >= entry.want) return project;
 
   /* Une seule tranche par demande, jamais des +1 concurrents pour la meme ligne.
@@ -568,9 +553,8 @@ function OpexProjectFitFleetToBudget(project, capitalBudget)
   reduced.want = quantity;
   fitted.payload = reduced;
   fitted.capital = quantity * entry.planePrice;
-  fitted.budgetCapital = fitted.capital + 1000;
-  if ((ESTIM_UNIFIE & 2) != 0) fitted.budgetCapital = fitted.capital;
-  if ((ESTIM_UNIFIE & 4) != 0 && ("deltaR" in project)) {
+  fitted.budgetCapital = fitted.capital;
+  if (("deltaR" in project)) {
     fitted.deltaR = (project.deltaR / entry.want) * quantity;
     fitted.deltaE = (project.deltaE / entry.want) * quantity;
     fitted.deltaA = (project.deltaA / entry.want) * quantity;
@@ -586,11 +570,7 @@ function OpexProjectFitFleetToBudget(project, capitalBudget)
   return fitted;
 }
 
-/* C121 split : le plancher absolu continue de lire project.profitAnnual, qui
- * represente la valeur long terme max-profit. Seul le classement fundScore peut
- * consommer la profondeur portfolio. La calibration C70/C82 est multiplicative
- * pour un meme projet/moteur : appliquer au profit portfolio le meme facteur que
- * celui mesure sur le profit long terme preserve exactement ce calibrage. */
+/* Instrumentation du profit calibre utilise pour fundScore. */
 function OpexProjectFundProfit(project)
 {
   local calibMark = PROBE_SPAN_TRACE ? OpexOpsMeasureBegin() : null;
@@ -663,237 +643,6 @@ function OpexSelectRejectLogTopK(dropped, best, limit)
   OpexDecide("SELECT_REJECT", "pair=" + pairStr + " type=" + typeStr + " reason=topk rank=" + limit + " score=" + score + " top=" + topScore);
 }
 
-/* P2 : quote economique du trace deja termine. Le devis de commandes exact
- * (OpexQuoteRailCapital) n'est disponible qu'a l'execution : aucun test-mode
- * ni commande de construction ne doit etre lance pendant le classement. */
-function OpexP2PreparedRailQuote(project, capitalBudget, abandonedPairs)
-{
-  if (project == null || !("mode" in project) || project.mode != "rail"
-      || !("payload" in project) || project.payload == null
-      || !("cargo" in project) || !AICargo.IsValidCargo(project.cargo)
-      || !("economicsDate" in project)
-      || project.economicsDate != AIDate.GetCurrentDate()
-      || !("profitAnnual" in project) || project.profitAnnual <= 0
-      || !("capital" in project) || project.capital <= 0
-      || OpexCandidateIsAbandoned(project, abandonedPairs)) return 0;
-  local payload = project.payload;
-  if (!("railPlan" in payload) || payload.railPlan == null) return 0;
-  local plan = payload.railPlan;
-  if (!("ok" in plan) || plan.ok != true
-      || !("planA" in plan) || plan.planA == null
-      || !("planB" in plan) || plan.planB == null
-      || !("tiles" in plan) || plan.tiles == null || plan.tiles.len() < 2
-      || !("capital" in plan) || plan.capital <= 0
-      || !("capital" in payload) || payload.capital != plan.capital
-      || project.capital != plan.capital) return 0;
-  local finance = OpexProjectFinanceCapital(project);
-  if (finance <= 0 || finance > capitalBudget) return 0;
-  return plan.capital;
-}
-
-/* L'adversaire est strictement une nouvelle ligne rail PASS/MAIL deja tracee,
- * ou AIR avec devis economique de la date. Flottes/V252, ROAD et WATER exclus. */
-function OpexP2OpportunityRival(project, capitalBudget, abandonedPairs)
-{
-  if (project == null || !("mode" in project) || !("profitAnnual" in project)
-      || project.profitAnnual <= 0 || !("fundScore" in project)
-      || project.fundScore <= 0) return false;
-  local finance = OpexProjectFinanceCapital(project);
-  if (finance <= 0 || finance > capitalBudget) return false;
-  if (project.mode == "rail") {
-    if (!("cargo" in project) || !AICargo.IsValidCargo(project.cargo)
-        || !(AICargo.HasCargoClass(project.cargo, AICargo.CC_PASSENGERS)
-            || AICargo.HasCargoClass(project.cargo, AICargo.CC_MAIL)))
-      return false;
-    return OpexP2PreparedRailQuote(project, capitalBudget, abandonedPairs) > 0;
-  }
-  if (project.mode != "air" || !("payload" in project)
-      || project.payload == null || !("economicsDate" in project)
-      || project.economicsDate != AIDate.GetCurrentDate()
-      || OpexCandidateIsAbandoned(project, abandonedPairs)) return false;
-  local plan = project.payload;
-  if (!("economics" in plan) || plan.economics == null
-      || !("decisionEconomics" in plan) || plan.decisionEconomics == null
-      || !("capital" in plan.economics) || plan.economics.capital <= 0
-      || !("capital" in plan.decisionEconomics) || plan.decisionEconomics.capital <= 0
-      || !("profitAnnual" in plan.decisionEconomics)
-      || plan.decisionEconomics.profitAnnual != project.profitAnnual
-      || !("decisionConstructionCapital" in project)
-      || project.decisionConstructionCapital != plan.decisionEconomics.capital
-      || !("decisionFinanceCapital" in project)
-      || project.decisionFinanceCapital <= 0) return false;
-  return true;
-}
-
-/* Le top-K a DEJA ete finance individuellement et trie par C77, score, revenu.
- * Une seule permutation adjacente, strictement gagnante apres +8 %; aucune
- * mutation du score, du plan, de _bs* ou des alternatives en mode 1. */
-function OpexP2OpportunityTopK(affordable, capitalBudget, abandonedPairs, mode)
-{
-  local mark = OpexOpsMeasureBegin();
-  /* Seulement ON : chaque election rend les anciennes traces inexploitables.
-   * Ne rien annoter en SHADOW et ne rien sauvegarder au Load. */
-  if (mode == 2) P2_OPPORTUNITY_STAMP++;
-  local chosenIndex = -1;
-  local chosenQuote = 0;
-  local chosenScore = 0.0;
-  local chosenRivalScore = 0.0;
-  for (local i = 1; i < affordable.len(); i++) {
-    local freight = affordable[i];
-    if (freight == null || !("kind" in freight) || freight.kind != "freight"
-        || !("cargo" in freight) || !AICargo.IsValidCargo(freight.cargo)
-        || AICargo.HasCargoClass(freight.cargo, AICargo.CC_PASSENGERS)
-        || AICargo.HasCargoClass(freight.cargo, AICargo.CC_MAIL)
-        || !("fundScore" in freight) || freight.fundScore <= 0) continue;
-    local quote = OpexP2PreparedRailQuote(freight, capitalBudget, abandonedPairs);
-    if (quote <= 0) continue;
-    local rival = affordable[i - 1];
-    if (!OpexP2OpportunityRival(rival, capitalBudget, abandonedPairs)
-        || OpexProjectDefensiveAirPriority(rival) != OpexProjectDefensiveAirPriority(freight))
-      continue;
-    local freightScore = OpexProjectSelectionScore(freight, "fundScore");
-    local rivalScore = OpexProjectSelectionScore(rival, "fundScore");
-    if (freight.fundScore < rival.fundScore * 0.93
-        || freight.profitAnnual < rival.profitAnnual * 0.80
-        || freightScore > rivalScore || freightScore * 1.08 <= rivalScore)
-      continue;
-    if (chosenIndex < 0 || freightScore > chosenScore) {
-      chosenIndex = i;
-      chosenQuote = quote;
-      chosenScore = freightScore;
-      chosenRivalScore = rivalScore;
-    }
-  }
-  /* La mesure inclut le scan; retirer tout changement si le cout supplementaire
-   * depasse 50 000 opcodes. Aucun etat n'est conserve entre deux selections. */
-  local spent = OpexOpsMeasureEnd(mark);
-  local applied = false;
-  if (chosenIndex >= 0 && mode == 2 && spent < 50000) {
-    local prior = affordable[chosenIndex - 1];
-    affordable[chosenIndex - 1] = affordable[chosenIndex];
-    affordable[chosenIndex] = prior;
-    spent = OpexOpsMeasureEnd(mark);
-    if (spent <= 50000) {
-      applied = true;
-      local promoted = affordable[chosenIndex - 1];
-      if (("payload" in promoted) && promoted.payload != null) {
-        promoted.payload.rawset("p2OpportunityKey", OpexProjectAttemptKey(promoted) + "|" + chosenQuote);
-        promoted.payload.rawset("p2OpportunityStamp", P2_OPPORTUNITY_STAMP);
-      }
-    } else {
-      affordable[chosenIndex] = affordable[chosenIndex - 1];
-      affordable[chosenIndex - 1] = prior;
-    }
-  }
-  /* Le smoke 1x1 a expose 184 logs `none` sans promotion : l'instrumentation
-   * perturbait les trajectoires alors qu'aucune opportunite n'existait.
-   * Ne tracer que les conflits prouvables ou leur refus d'opcodes. */
-  if (DECISION_LOG && chosenIndex >= 0) {
-    if (mode == 2 && !applied && spent >= 50000) {
-      OpexDecide("P2_OPPORTUNITY", "action=ops_reject"
-          + " mode=" + mode + " topk=" + affordable.len() + " ops=" + spent
-          + " budget=" + capitalBudget);
-    } else {
-      local freight = affordable[applied ? chosenIndex - 1 : chosenIndex];
-      local rival = affordable[applied ? chosenIndex : chosenIndex - 1];
-      local key = OpexProjectAttemptKey(freight) + "|" + chosenQuote;
-      OpexDecide("P2_OPPORTUNITY", "action=" + (applied ? "promote" : "shadow")
-          + " mode=" + mode + " key=" + key
-          + " rank_before=" + chosenIndex + " rank_after=" + (applied ? chosenIndex - 1 : chosenIndex)
-          + " rival=" + OpexProjectAttemptKey(rival)
-          + " cargo=" + AICargo.GetCargoLabel(freight.cargo)
-          + " src=" + freight.src + " dst=" + freight.dst + " quote=" + chosenQuote
-          + " finance=" + OpexProjectFinanceCapital(freight)
-          + " rival_finance=" + OpexProjectFinanceCapital(rival)
-          + " budget=" + capitalBudget + " tier=" + OpexProjectDefensiveAirPriority(freight)
-          + " fund=" + freight.fundScore + " rival_fund=" + rival.fundScore
-          + " rank_score=" + chosenScore + " rival_rank_score=" + chosenRivalScore
-          + " boosted_score=" + chosenScore * 1.08
-          + " profit=" + freight.profitAnnual + " rival_profit=" + rival.profitAnnual
-          + " ops=" + spent);
-    }
-  }
-}
-
-/* MULTI-1 : ne considerer que les ROUTES deja financables dans le TOP-K final.
- * Le classement initial et les tiers C77 sont calcules avant cet appel ;
- * aucune generation, devis ou API concurrente. OFF ne l'appelle jamais. */
-function OpexMulti1RoadPromote(affordable, capitalBudget, level)
-{
-  if (affordable == null || affordable.len() < 2 || !MODE_AIR || !MODE_RAIL || !MODE_ROAD) return;
-  local year = AIDate.GetYear(AIDate.GetCurrentDate());
-  if (year < 1971 || year > 1973) return;
-  local head = affordable[0];
-  if (head == null || head.mode == "road" || head.profitAnnual <= 0
-      || !("fundScore" in head) || head.fundScore <= 0
-      || OpexProjectDefensiveAirPriority(head) != 0) return;
-  local limit = affordable.len() < 8 ? affordable.len() : 8;
-  for (local i = 1; i < limit; i++) {
-    local road = affordable[i];
-    if (road == null || road.mode != "road" || road.profitAnnual <= 0
-        || !("fundScore" in road) || road.fundScore < 0.85 * head.fundScore
-        || road.profitAnnual < 0.60 * head.profitAnnual
-        || OpexProjectFinanceCapital(road) > capitalBudget) continue;
-    OpexDiagLog("MULTI1_ROAD_PRIORITY year=" + year
-        + " action=" + (level == 2 ? "promote" : "shadow") + " rank=" + i
-        + " head_mode=" + head.mode + " head_score=" + head.fundScore
-        + " head_profit=" + head.profitAnnual + " head_capital=" + OpexProjectFinanceCapital(head)
-        + " road_score=" + road.fundScore + " road_profit=" + road.profitAnnual
-        + " road_capital=" + OpexProjectFinanceCapital(road));
-    if (level == 2) {
-      affordable.remove(i);
-      affordable.insert(0, road);
-    }
-    return;
-  }
-}
-
-/* MULTI-1 second experiment: defer an unprepared RAIL search only for an
- * already funded AIR alternative of comparable profit and score. The C77
- * defensive tier has already been computed and must not be bypassed. */
-function OpexMulti1AirOverRail(affordable, capitalBudget, level)
-{
-  if (affordable == null || affordable.len() < 2 || !MODE_AIR || !MODE_RAIL || !MODE_ROAD) return;
-  local date = AIDate.GetCurrentDate();
-  local year = AIDate.GetYear(date);
-  if (year < 1971 || year > 1973) return;
-  local head = affordable[0];
-  if (head == null || head.mode != "rail" || head.profitAnnual <= 0
-      || !("fundScore" in head) || head.fundScore <= 0
-      || OpexProjectDefensiveAirPriority(head) != 0) return;
-  if (("payload" in head) && head.payload != null
-      && ("railPlan" in head.payload) && head.payload.railPlan != null) return;
-  local limit = affordable.len() < 8 ? affordable.len() : 8;
-  for (local i = 1; i < limit; i++) {
-    local air = affordable[i];
-    if (air == null || air.mode != "air" || air.profitAnnual <= 0
-        || !("fundScore" in air) || air.fundScore < 0.80 * head.fundScore
-        || air.profitAnnual < 0.70 * head.profitAnnual
-        || OpexProjectDefensiveAirPriority(air) != 0
-        || OpexProjectFinanceCapital(air) > capitalBudget) continue;
-    if (!("payload" in air) || air.payload == null
-        || !("siteA" in air.payload) || !("siteB" in air.payload)
-        || air.payload.siteA == null || air.payload.siteB == null
-        || !("town" in air.payload.siteA) || !("town" in air.payload.siteB)
-        || air.payload.siteA.town == null || air.payload.siteB.town == null
-        || !("tile" in air.payload.siteA.town)
-        || !("tile" in air.payload.siteB.town)) continue;
-    OpexDiagLog("MULTI1_AIR_OVER_RAIL year=" + year
-        + " date=" + year + "-" + AIDate.GetMonth(date) + "-" + AIDate.GetDayOfMonth(date)
-        + " action=" + (level == 2 ? "promote" : "shadow") + " rank=" + i
-        + " src=" + air.payload.siteA.town.tile + " dst=" + air.payload.siteB.town.tile
-        + " air_score=" + air.fundScore + " air_profit=" + air.profitAnnual
-        + " air_capital=" + OpexProjectFinanceCapital(air)
-        + " rail_score=" + head.fundScore + " rail_profit=" + head.profitAnnual
-        + " rail_capital=" + OpexProjectFinanceCapital(head));
-    if (level == 2) {
-      affordable.remove(i);
-      affordable.insert(0, air);
-    }
-    return;
-  }
-}
-
 /* ROAD1Y freight : admission explicite et bornee du fret routier dans le
  * vivier de selection (limit = PROJECT_TOP_K). Remplace le doublement des
  * profits/ratios fret (biais d'admission qui faussait aussi classement et
@@ -902,7 +651,7 @@ function OpexMulti1AirOverRail(affordable, capitalBudget, level)
  * limit / 4. Si le vivier en contient moins de limit / 4, les manquants
  * prennent une place libre ou celle des derniers projets non fret, puis sont
  * inseres a leur rang reel. Aucune valeur economique n'est modifiee.
- * Appele seulement si ROAD1Y_FREIGHT > 0 ; modifie le vivier `best` en place. */
+ * Appele seulement si ROAD_ONLY ; modifie le vivier `best` en place. */
 function OpexRoad1yFreightPoolAdmit(best, pool, field, limit, realSelection)
 {
   local quota = limit / 4;
@@ -952,12 +701,6 @@ function OpexProjectSelectAffordable(alternatives, capitalBudget, limit, realSel
    * les modes. Le budget fourni represente la caisse mobilisable. */
   local fittedAlternatives = [];
   foreach (project in alternatives) {
-    /* Final selection fence: a cached C121/PO01C rail pax project may have
-     * been produced before the opt-in filter. Never fund its construction. */
-    if (PAX_AIR_FIRST_RAIL_OFF && project != null
-        && project.mode == "rail" && project.kind == "pax") continue;
-    if (PAX_AIR_FIRST_FEEDER_ONLY && project != null
-        && project.mode == "road" && project.kind == "pax") continue;
     local fitMark = PROBE_SPAN_TRACE ? OpexOpsMeasureBegin() : null;
     local fitted = OpexProjectFitFleetToBudget(project, capitalBudget);
     if (R1_R3_TEST_ONLY) fitted = OpexR1R3FitTrace(project, fitted, capitalBudget);
@@ -967,20 +710,9 @@ function OpexProjectSelectAffordable(alternatives, capitalBudget, limit, realSel
   alternatives = fittedAlternatives;
   local spStates = PROBE_SPAN_TRACE ? OpexSpanBegin("pub.select.score.states") : null;
   /* Avant plancher et filtre. */
-  /* [!] LE PLANCHER DE PROFIT ABSOLU, ET POURQUOI IL EXISTE (banc du 2026-09-02,
-   * results/bench_isolation_3y_20seeds.json). Le tri au seul RATIO profit/capital a ete mesure isole :
-   * il fait bien ce qu'on lui demandait sur le volume -- 21,4 -> 27,2 gares, +27 %, le SEUL des
-   * quatre reglages a le bouger -- mais il coute -24,4 % de valeur et -30,7 % de profit annuel.
-   *
-   * Mecanisme : un ratio favorise les tout petits projets bon marche, dont le profit absolu est
-   * negligeable. Comme main.nut n'en batit qu'UN par cycle (maxBatch = 1), chaque cycle est alors
-   * consomme par une ligne mediocre, et les gros projets rentables ne sont jamais atteints. C'est
-   * exactement le risque " cheap-first " que l'analyse avait nomme d'avance.
-   *
-   * Le correctif garde le ratio -- c'est lui qui apporte le volume -- mais n'admet au classement
-   * que les projets dont le profit annuel atteint une fraction du MEILLEUR profit financable du
-   * moment. Le plancher est relatif, donc il ne depend ni de l'epoque, ni de la taille de la carte,
-   * ni de l'inflation : a 0 il reproduit exactement le comportement mesure ci-dessus. */
+  /* Le plancher relatif historique a ete retire par V93 : floorProfit est fixe a zero.
+   * Le repli plus bas exige floorProfit > 0 et ne s'execute donc pas dans ce code.
+   * Les gardes de rentabilite et le score financier restent celles de la boucle courante. */
   local floorProfit = 0;
 
   local affordable = [];
@@ -1005,7 +737,7 @@ function OpexProjectSelectAffordable(alternatives, capitalBudget, limit, realSel
   }
   if (spStates != null) OpexSpanEnd(spStates);
 
-  local road1yFreightPool = ROAD1Y_FREIGHT > 0 ? [] : null;
+  local road1yFreightPool = ROAD_ONLY ? [] : null;
   foreach (project in alternatives) {
     local fundMark = PROBE_SPAN_TRACE ? OpexOpsMeasureBegin() : null;
     local slotMark = null;
@@ -1040,9 +772,7 @@ function OpexProjectSelectAffordable(alternatives, capitalBudget, limit, realSel
     if (project.mode == "air" && ("decisionFinanceCapital" in project)
         && project.decisionFinanceCapital > 0)
       decisionFinanceCapital = project.decisionFinanceCapital;
-    local scoreDecisionFinanceCapital = decisionFinanceCapital;
-    if ((ESTIM_UNIFIE & 16) != 0)
-      scoreDecisionFinanceCapital = OpexEstimRailScoreCapital(project, scoreDecisionFinanceCapital);
+    local scoreDecisionFinanceCapital = OpexEstimRailScoreCapital(project, decisionFinanceCapital);
     /* C121 : un renfort d'avion est un vrai projet economique concurrent d'une
      * nouvelle ligne. L'exemption historique C69 lui donnerait un denominateur
      * ~= prix avion alors que les lignes AIR sont bornees par K_dec, ce qui
@@ -1054,7 +784,20 @@ function OpexProjectSelectAffordable(alternatives, capitalBudget, limit, realSel
     project.fundScore <- OpexProjectScore(OpexProjectFundProfit(project),
         (kDec > scoreDecisionFinanceCapital && !fleetExemptDecision)
             ? kDec : scoreDecisionFinanceCapital);
-    if (DECISION_LOG && (ESTIM_UNIFIE & 16) != 0 && project.mode == "rail"
+    /* Revue 07/12 P0-1 (ancien profit_floor_fix, bit 1) : un projet que son propre profit
+     * calibre donne deficitaire n'entre pas dans le classement (seuil 0 GBP, comme V252/V284 :
+     * deltaP <= 0). */
+    if (OpexProjectFundProfit(project) <= 0) {
+      if (fundMark != null) {
+        OpexSpanAgg("pub.select.score.fund_score", fundMark);
+        fundMark = null;
+      }
+      if (PROBE_SELECT_REJECT && project.mode == "air") {
+        OpexSelectRejectLog(project, "calib_profit", affordable, scoreKey, kDec);
+      }
+      continue;
+    }
+    if (DECISION_LOG && project.mode == "rail"
         && ESTIM16_RAIL_SCORE_TRACES < 32) {
       ESTIM16_RAIL_SCORE_TRACES++;
       OpexDecide("ESTIM16_RAIL_SCORE", "dist=" + project.distance
@@ -1114,15 +857,20 @@ function OpexProjectSelectAffordable(alternatives, capitalBudget, limit, realSel
       if (project.mode == "air" && ("decisionFinanceCapital" in project)
           && project.decisionFinanceCapital > 0)
         decisionFinanceCapital = project.decisionFinanceCapital;
-      local scoreDecisionFinanceCapital = decisionFinanceCapital;
-      if ((ESTIM_UNIFIE & 16) != 0)
-        scoreDecisionFinanceCapital = OpexEstimRailScoreCapital(project, scoreDecisionFinanceCapital);
+      local scoreDecisionFinanceCapital = OpexEstimRailScoreCapital(project, decisionFinanceCapital);
       local fleetExemptDecision = project.mode == "fleet"
           && !OpexC121ProjectHasRealization(project)
           && !(("v161NetMarginalModeled" in project) && project.v161NetMarginalModeled);
       project.fundScore <- OpexProjectScore(OpexProjectFundProfit(project),
           (kDec > scoreDecisionFinanceCapital && !fleetExemptDecision)
               ? kDec : scoreDecisionFinanceCapital);
+      if (OpexProjectFundProfit(project) <= 0) {
+        if (fundMark != null) {
+          OpexSpanAgg("pub.select.score.fund_score", fundMark);
+          fundMark = null;
+        }
+        continue;
+      }
       if (fundMark != null) {
         OpexSpanAgg("pub.select.score.fund_score", fundMark);
         fundMark = null;
@@ -1178,28 +926,17 @@ function OpexProjectSelectAffordable(alternatives, capitalBudget, limit, realSel
           + " finance=" + OpexProjectFinanceCapital(project) + " budget=" + capitalBudget);
     }
   }
-  if (DECISION_LOG && realSelection && FRONT_PAX2_BOUNDED_OVERLAP == 2) {
-    for (local fp2Rank = 0; fp2Rank < affordable.len(); fp2Rank++) {
-      local fp2Project = affordable[fp2Rank];
-      if (fp2Project.mode != "air" || !("payload" in fp2Project)
-          || fp2Project.payload == null || !("frontPax2Id" in fp2Project.payload)) continue;
-      OpexDecide("FRONT_PAX2_TOPK", "id=" + fp2Project.payload.frontPax2Id
-          + " rank=" + fp2Rank + " profit=" + fp2Project.profitAnnual
-          + " finance=" + OpexProjectFinanceCapital(fp2Project)
-          + " budget=" + capitalBudget + " kdec=" + kDec);
-    }
-  }
-  if (realSelection && P2_RAIL_CARGO_OPPORTUNITY_RANK > 0)
-    OpexP2OpportunityTopK(affordable, capitalBudget, abandonedPairs, P2_RAIL_CARGO_OPPORTUNITY_RANK);
-  if (realSelection && MULTI1_ROAD_PRIORITY > 0)
-    OpexMulti1RoadPromote(affordable, capitalBudget, MULTI1_ROAD_PRIORITY);
-  if (realSelection && MULTI1_AIR_OVER_RAIL > 0)
-    OpexMulti1AirOverRail(affordable, capitalBudget, MULTI1_AIR_OVER_RAIL);
   if (DECISION_LOG)
     OpexEstimDTraceTopK(alternatives, affordable, capitalBudget, kDec, realSelection);
   if (spEpilogue != null) OpexSpanEnd(spEpilogue);
   if (spSelect != null) OpexSpanEnd(spSelect);
   return affordable;
+}
+
+/* A score egal, garder le premier en cas d'egalite de recette annuelle. */
+function OpexKeepPriorRevenue(priorRevenue, nextRevenue)
+{
+  return priorRevenue >= nextRevenue;
 }
 
 /* Early-slot ne falsifie ni profitAnnual ni revenueAnnual. Le bonus n'existe
@@ -1269,7 +1006,7 @@ function OpexProjectInsertDefensive(best, project, field, limit, applyEarlySlot 
         if (priorScore > projectScore) {
           keepsPrior = true;
         } else if (priorScore == projectScore) {
-          keepsPrior = (priorRevenue >= projectRevenue);
+          keepsPrior = OpexKeepPriorRevenue(priorRevenue, projectRevenue);
         }
       }
       if (keepsPrior) {
@@ -1302,7 +1039,7 @@ function OpexProjectInsertDefensive(best, project, field, limit, applyEarlySlot 
         local projectRegimeTier = OpexC122AirRegimeTier(project);
         local priorRegimeTier = OpexC122AirRegimeTier(prior);
         local economicKeepsPrior = priorScore > projectScore
-            || (priorScore == projectScore && prior.revenueAnnual >= project.revenueAnnual);
+            || (priorScore == projectScore && OpexKeepPriorRevenue(prior.revenueAnnual, project.revenueAnnual));
         if (priorRegimeTier > projectRegimeTier && !economicKeepsPrior) {
           OpexC122TraceShadow("prior", project, prior, projectC77Tier, priorC77Tier,
               projectRegimeTier, priorRegimeTier, field);
@@ -1312,7 +1049,7 @@ function OpexProjectInsertDefensive(best, project, field, limit, applyEarlySlot 
         }
       }
       if (priorScore > projectScore) break;
-      if (priorScore == projectScore && prior.revenueAnnual >= project.revenueAnnual) break;
+      if (priorScore == projectScore && OpexKeepPriorRevenue(prior.revenueAnnual, project.revenueAnnual)) break;
       pos--;
     }
   }
@@ -1457,9 +1194,9 @@ function OpexProjectsStampSelectionStats(stats, projects, alternatives, funded, 
         && ("planePrice" in p.payload) && p.payload.planePrice > 0) {
       local planePrice = p.payload.planePrice;
       local want = ("want" in p.payload) ? p.payload.want : 1;
-      local fitQty = ((capitalBudget - ((ESTIM_UNIFIE & 2) != 0 ? 0 : 1000)) / planePrice).tointeger();
+      local fitQty = (capitalBudget / planePrice).tointeger();
       if (fitQty < 0) fitQty = 0;
-      if (fitQty < want) cap = (fitQty + 1) * planePrice + ((ESTIM_UNIFIE & 2) != 0 ? 0 : 1000);
+      if (fitQty < want) cap = (fitQty + 1) * planePrice;
     }
     if (cap > capitalBudget && (nextCap < 0 || cap < nextCap)) nextCap = cap;
   }
@@ -1526,15 +1263,10 @@ function OpexEnsureSelection(owner)
   if ("_lazyMaterializedYear" in owner) owner._lazyMaterializedYear++;
 }
 
-/* V279 : Filtre AIR memoise sous estampille d'invalidation.
- * Mode 1 : revalidation incrementale exacte (utilise le cache si estampille valide, sauf creneau secondaire).
- * Mode 2 : controle actif (evalue l'historique a chaque appel, compare avec la memoisation, alerte sur divergence). */
+/* Grandes cartes : revalidation incrementale sous estampille.
+ * Le second creneau doit etre revalide a chaque passage. */
 function OpexFilterAirAlternativesV279Memo(alternatives, abandonedPairs = null, lines = null)
 {
-  if (V279_RESELECT_MEMO == 0) {
-    return OpexFilterAirAlternativesStillValid(alternatives, abandonedPairs, lines);
-  }
-
   local month = OpexAir0310SiteValidityMonth();
   local hasLines = (lines != null);
   if (month != V279_LAST_MONTH
@@ -1565,11 +1297,6 @@ function OpexFilterAirAlternativesV279Memo(alternatives, abandonedPairs = null, 
   local stationLimitedTowns = null;
   local validity = null;
 
-  if (V279_RESELECT_MEMO == 2) {
-    stationLimitedTowns = {};
-    validity = OpexAir0310SiteValidityBegin(stationLimitedTowns);
-  }
-
   foreach (project in alternatives) {
     if (project != null && ("mode" in project) && project.mode == "air") {
       local plan = ("payload" in project) ? project.payload : null;
@@ -1582,128 +1309,41 @@ function OpexFilterAirAlternativesV279Memo(alternatives, abandonedPairs = null, 
 
       local stampValid = !isSecondSlot && ("_v279Stamp" in project) && project._v279Stamp == V279_FILTER_STAMP_ID;
 
-      if (V279_RESELECT_MEMO == 1) {
-        if (stampValid) {
-          V279_HITS++;
-          if (project._v279Live) live.append(project);
-          continue;
-        }
-
-        V279_MISSES++;
-        if (validity == null) {
-          stationLimitedTowns = {};
-          validity = OpexAir0310SiteValidityBegin(stationLimitedTowns);
-        }
-        local isLive = false;
-        if (plan != null && !OpexCandidateIsAbandoned(project, abandonedPairs)) {
-          if (("siteA" in plan) && ("siteB" in plan) && ("airport" in plan) && ("plane" in plan)) {
-            local reuseA = ("reuseA" in plan) && plan.reuseA;
-            local reuseB = ("reuseB" in plan) && plan.reuseB;
-            local keyA = (reuseA ? "R|" : "N|") + plan.airport.type + "|" + plan.plane.planeType + "|" + plan.siteA.anchor;
-            local keyB = (reuseB ? "R|" : "N|") + plan.airport.type + "|" + plan.plane.planeType + "|" + plan.siteB.anchor;
-            if (OpexAir0310SiteValidityOk(validity, keyA,
-                  plan.siteA, plan.airport, plan.plane, reuseA, stationLimitedTowns)
-                && OpexAir0310SiteValidityOk(validity, keyB,
-                  plan.siteB, plan.airport, plan.plane, reuseB, stationLimitedTowns)) {
-              isLive = true;
-            }
-          }
-        }
-        if (!isSecondSlot) {
-          project.rawset("_v279Stamp", V279_FILTER_STAMP_ID);
-          project.rawset("_v279Live", isLive);
-        }
-        if (isLive) live.append(project);
-      } else if (V279_RESELECT_MEMO == 2) {
-        local histLive = false;
-        if (plan != null && !OpexCandidateIsAbandoned(project, abandonedPairs)) {
-          if (("siteA" in plan) && ("siteB" in plan) && ("airport" in plan) && ("plane" in plan)) {
-            local reuseA = ("reuseA" in plan) && plan.reuseA;
-            local reuseB = ("reuseB" in plan) && plan.reuseB;
-            local keyA = (reuseA ? "R|" : "N|") + plan.airport.type + "|" + plan.plane.planeType + "|" + plan.siteA.anchor;
-            local keyB = (reuseB ? "R|" : "N|") + plan.airport.type + "|" + plan.plane.planeType + "|" + plan.siteB.anchor;
-            if (OpexAir0310SiteValidityOk(validity, keyA,
-                  plan.siteA, plan.airport, plan.plane, reuseA, stationLimitedTowns)
-                && OpexAir0310SiteValidityOk(validity, keyB,
-                  plan.siteB, plan.airport, plan.plane, reuseB, stationLimitedTowns)) {
-              histLive = true;
-            }
-          }
-        }
-
-        if (stampValid) {
-          V279_HITS++;
-          local memoLive = ("_v279Live" in project) ? project._v279Live : false;
-          if (memoLive != histLive) {
-            local townA = (plan != null && ("siteA" in plan) && ("town" in plan.siteA) && plan.siteA.town != null && ("id" in plan.siteA.town)) ? plan.siteA.town.id : -1;
-            local townB = (plan != null && ("siteB" in plan) && ("town" in plan.siteB) && plan.siteB.town != null && ("id" in plan.siteB.town)) ? plan.siteB.town.id : -1;
-            local diffMsg = "filter town_a=" + townA + " town_b=" + townB + " memo=" + (memoLive ? 1 : 0) + " hist=" + (histLive ? 1 : 0) + " stamp=" + V279_FILTER_STAMP_ID;
-            OpexDecide("V279_CHECK", diffMsg);
-            if (!DECISION_LOG) {
-              AILog.Warning("V279_CHECK " + diffMsg);
-            }
-          }
-        } else {
-          V279_MISSES++;
-        }
-
-        if (!isSecondSlot) {
-          project.rawset("_v279Stamp", V279_FILTER_STAMP_ID);
-          project.rawset("_v279Live", histLive);
-        }
-        if (histLive) live.append(project);
+      if (stampValid) {
+        V279_HITS++;
+        if (project._v279Live) live.append(project);
+        continue;
       }
+
+      V279_MISSES++;
+      if (validity == null) {
+        stationLimitedTowns = {};
+        validity = OpexAir0310SiteValidityBegin(stationLimitedTowns);
+      }
+      local isLive = false;
+      if (plan != null && !OpexCandidateIsAbandoned(project, abandonedPairs)) {
+        if (("siteA" in plan) && ("siteB" in plan) && ("airport" in plan) && ("plane" in plan)) {
+          local reuseA = ("reuseA" in plan) && plan.reuseA;
+          local reuseB = ("reuseB" in plan) && plan.reuseB;
+          local keyA = (reuseA ? "R|" : "N|") + plan.airport.type + "|" + plan.plane.planeType + "|" + plan.siteA.anchor;
+          local keyB = (reuseB ? "R|" : "N|") + plan.airport.type + "|" + plan.plane.planeType + "|" + plan.siteB.anchor;
+          if (OpexAir0310SiteValidityOk(validity, keyA,
+                plan.siteA, plan.airport, plan.plane, reuseA, stationLimitedTowns)
+              && OpexAir0310SiteValidityOk(validity, keyB,
+                plan.siteB, plan.airport, plan.plane, reuseB, stationLimitedTowns)) {
+            isLive = true;
+          }
+        }
+      }
+      if (!isSecondSlot) {
+        project.rawset("_v279Stamp", V279_FILTER_STAMP_ID);
+        project.rawset("_v279Live", isLive);
+      }
+      if (isLive) live.append(project);
     } else {
       live.append(project);
     }
   }
-  return live;
-}
-
-/* ROAD100-25 : au moment exact de la publication du portefeuille (sync ET
- * PO01C), les lignes actuelles priment sur un snapshot de generation ancien.
- * Le constructeur continue a verifier la ville au dernier instant ; ce filtre
- * n'ajoute ni abandon persistant, ni revenu estime, ni nouveau score. */
-function OpexRoad100FilterLiveBusTownProjects(alternatives, lines)
-{
-  if (!ROAD100_PAX_LIVE_FILTER || lines == null) return alternatives;
-  local served = {};
-  foreach (line in lines) {
-    if (line == null || !("mode" in line) || line.mode != "road"
-        || (("scrapping" in line) && line.scrapping)
-        || !("cargo" in line) || line.cargo < 0
-        || !AICargo.HasCargoClass(line.cargo, AICargo.CC_PASSENGERS)) continue;
-    local aTown = (("srcTown" in line) && line.srcTown >= 0)
-        ? line.srcTown : AITile.GetClosestTown(line.originA);
-    local bTown = (("dstTown" in line) && line.dstTown >= 0)
-        ? line.dstTown : AITile.GetClosestTown(line.originB);
-    if (aTown >= 0) served.rawset(aTown, true);
-    if (bTown >= 0) served.rawset(bTown, true);
-  }
-  if (served.len() == 0) return alternatives;
-  local live = [];
-  local dropped = 0;
-  foreach (project in alternatives) {
-    if (project != null && ("mode" in project) && project.mode == "road"
-        && ("kind" in project) && project.kind == "pax"
-        && ("payload" in project) && project.payload != null
-        && !(ROAD1Y_PAX_SITES && ("road1yBusSite" in project.payload))
-        && !(("isRoadExtension" in project.payload) && project.payload.isRoadExtension)
-        && !(ROAD100_MULTICATCHMENT
-             && ("road100MultiCatchment" in project.payload)
-             && project.payload.road100MultiCatchment)) {
-      local towns = OpexGetCandidateTownEndpoints(project.payload);
-      if ((towns.srcTown >= 0 && (towns.srcTown in served))
-          || (towns.dstTown >= 0 && (towns.dstTown in served))) {
-        dropped++;
-        continue;
-      }
-    }
-    live.append(project);
-  }
-  if (DECISION_LOG && dropped > 0) OpexDecide("ROAD100_PAX_LIVE",
-      "phase=reselect dropped=" + dropped + " before=" + alternatives.len()
-      + " after=" + live.len() + " served_towns=" + served.len());
   return live;
 }
 
@@ -1736,21 +1376,20 @@ function OpexReselectProjects(projects, capitalBudget, abandonedPairs = null, li
   }
   if (spPubMerge != null) OpexSpanEnd(spPubMerge);
   local spPubFilt = PROBE_SPAN_TRACE ? OpexSpanBegin("pub.select.filter") : null;
-  alternatives = (V279_RESELECT_MEMO != 0)
+  alternatives = V279_LARGE_MAP
       ? OpexFilterAirAlternativesV279Memo(alternatives, abandonedPairs, lines)
       : OpexFilterAirAlternativesStillValid(alternatives, abandonedPairs, lines);
-  if (ROAD100_PAX_LIVE_FILTER)
-    alternatives = OpexRoad100FilterLiveBusTownProjects(alternatives, lines);
   /* EB-14 publie RAIL directement dans candidateGroups. Ce parcours de
    * re-selection (contrairement a OpexBuildProjects) doit proteger la
    * premiere liaison AIR : publier un RAIL ne lui donne pas le droit de
    * consommer sa tresorerie avant la premiere construction AIR. */
-  if (EB14_PROGRESSIVE && MODE_AIR && C121_CATALOG_FIRST_YEAR_ACTIVE) {
+  if (MODE_AIR && C121_CATALOG_FIRST_YEAR_ACTIVE) {
     local airFirst = [];
     foreach (project in alternatives)
       if (project.mode == "air") airFirst.append(project);
     alternatives = airFirst;
   }
+  if (OpexModePrioHoldsAir()) alternatives = OpexModePrioWithoutAir(alternatives);
   if (spPubFilt != null) OpexSpanEnd(spPubFilt);
   local spPubScore = PROBE_SPAN_TRACE ? OpexSpanBegin("pub.select.score") : null;
   funded = OpexProjectSelectAffordable(alternatives, capitalBudget, PROJECT_TOP_K, true, abandonedPairs);
@@ -1792,7 +1431,7 @@ function OpexReselectProjects(projects, capitalBudget, abandonedPairs = null, li
   OpexProjectsStampSelectionStats(projects.stats, projects, alternatives, funded, capitalBudget, null);
 
   projects.best = funded;
-  if (EB14_PROGRESSIVE && DECISION_LOG && DEBUG_SIGNS)
+  if (DECISION_LOG && DEBUG_SIGNS)
     OpexEB14RailTraceSelection(funded);
   if ((MODE_AIR && MODE_RAIL) && railReadyStock != null) {
     if ("railReadyStock" in projects) projects.railReadyStock = railReadyStock;

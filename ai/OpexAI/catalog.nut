@@ -1,13 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 jrdoublet
-/* Etage 0 : le catalogue.
- *
- * Mesure 2026-08-28 (results/catalogue_churn.json, 1970-1989) : un rafraichissement complet
- * coute ~21 500 opcodes. Sonde 1950-2000 (results/catalogue_churn_1950_2000.json) : electrique
- * 1967, INTERNATIONAL 1990, monorail 2000, maglev pas encore. Une campagne 1970-1989 a deja
- * l'electrique ; elle ne voit pas INTERNATIONAL. On prend le DERNIER type de rail disponible
- * (ci-dessous) : en 1970 c'est ELECTRIC, en 2000 ce serait MONO -- hors de nos 20 ans.
- * Toujours aucun motif d'optimiser le rafraichissement annuel.
+/* Catalogue des cargos, materiels, producteurs et destinations.
+ * Les rafraichissements complets et cibles sont pilotes par l'ordonnanceur et C80.
+ * Le type de rail suit rail_engine_value : plus petit ID disponible sous bit 4 (defaut 5),
+ * plus grand ID sinon ; le choix economique du bit 8 peut ensuite le remplacer.
  */
 
 /* Nombre nominal de wagons qui tient dans un quai de `platformLength` tuiles.
@@ -17,8 +13,8 @@
  * OpexBuildTrains, pas une marge cachee. NoAI 15.3 ne donne pas la longueur avant construction :
  * le constructeur relit donc chaque vehicule reel et rejette un NewGRF plus long plutot que de
  * croire cette deduction vanilla. */
-/* Le dernier type disponible est le plus grand RailTypeID numerique. La voie
- * native trie par ID decroissant ; PO01C conserve sa boucle avec checkpoints. */
+/* Preference par ID de type disponible : minimum sous bit 4, maximum sinon.
+ * Le catalogue natif trie les IDs ; PO01C conserve sa boucle avec checkpoints. */
 function OpexRailTypePreferred(candidate, chosen)
 {
   /* RAIL-ENGINE-VALUE bit 4 : voie classique (plus petit type disponible), comme AAAHogEx. */
@@ -26,7 +22,7 @@ function OpexRailTypePreferred(candidate, chosen)
   return candidate > chosen;
 }
 
-/* RAIL-ENGINE-VALUE (bit 1, defaut 0) : a vitesse soutenue egale (bit 2 : a 10 % pres), la
+/* RAIL-ENGINE-VALUE (bit 1 actif au defaut 5) : a vitesse soutenue egale (bit 2 : a 10 % pres), la
  * locomotive au cout annuel le plus bas (entretien + achat / duree de vie) l'emporte, pourvu
  * qu'elle garde au moins la moitie de l'acceleration de l'autre. Le Floss '47' diesel (160 km/h,
  * prix 18, entretien 140) est ainsi prefere au SH '30' electrique (160 km/h, 26, 180) que la regle
@@ -83,8 +79,10 @@ function OpexRailEconomicDistances()
   return [48, 96, 192];
 }
 
-/* Part du trajet supposee en rampe montante : HYPOTHESE de terrain (les rampes ne sont connues
- * qu'apres A*), la seule constante du choix economique. */
+/* Part du trajet supposee en rampe montante : hypothese de terrain avant A*.
+ * Les distances 48/96/192, la note 0.5, l'echantillon de 16 producteurs et la tolerance de
+ * 3 % du choix economique sont aussi des parametres historiques : aucune calibration de
+ * ces valeurs n'est citee dans la revue du 07/12 (rapport 08, inventaire, bit 8). */
 RAIL_GRADE_FRACTION <- 0.125;
 /* Bande d'ex aequo economique (pour cent) du choix de locomotive. */
 RAIL_ENGINE_TIE_PCT <- 3;
@@ -268,9 +266,10 @@ function OpexRailWagonsForType(railType, freightMultiplier)
     if ((cargo in wagons) && capacity <= wagons[cargo].capacity) continue;
     local cargoWeight = AICargo.GetWeight(cargo, capacity);
     if (AICargo.IsFreight(cargo)) cargoWeight *= freightMultiplier;
+    local wagonWeight = AIEngine.GetWeight(e);
     local entry = {
       id = e, capacity = capacity, speed = AIEngine.GetMaxSpeed(e), price = AIEngine.GetPrice(e),
-      weight = AIEngine.GetWeight(e), fullWeight = AIEngine.GetWeight(e) + cargoWeight,
+      weight = wagonWeight, fullWeight = wagonWeight + cargoWeight,
       runningCost = AIEngine.GetRunningCost(e), ageYears = AIEngine.GetMaxAge(e) / 365,
     };
     if (cargo in wagons) wagons[cargo] = entry;
@@ -397,7 +396,10 @@ function OpexRailTypeEconomic(types, maxWagons, freightMultiplier)
       local detail = "";
       foreach (loco in locos) {
         local score = OpexRailLocoScore(loco, wagon, refWagons, cargo, distance, cache, flow, infra);
-        detail += " " + AIEngine.GetName(loco.id) + "=" + (score == null ? "x" : (score * 1000).tointeger());
+        /* GetName ne entre pas dans le score. probes=2 le garde (masque non nul). */
+        if (OpexProbeText()) {
+          detail += " " + AIEngine.GetName(loco.id) + "=" + (score == null ? "x" : (score * 1000).tointeger());
+        }
         if (score != null && (best == null || score > best)) best = score;
       }
       if (DECISION_LOG) OpexDiagLog("RAIL_LOCO_VALUE type=" + t + " cargo=" + AICargo.GetCargoLabel(cargo) + " flow=" + flow.tointeger() + detail);
@@ -405,8 +407,10 @@ function OpexRailTypeEconomic(types, maxWagons, freightMultiplier)
     }
     if (n == 0) continue;
     local score = sum / n;
-    OpexDiagLog("RAIL_TYPE_VALUE type=" + t + " roi_permille=" + (score * 1000).tointeger()
-        + " locos=" + locos.len() + " cargos=" + n + " capital=" + OpexRailLineCapital(infra, distance, refWagons).tointeger());
+    if (OpexProbeText()) {
+      OpexDiagLog("RAIL_TYPE_VALUE type=" + t + " roi_permille=" + (score * 1000).tointeger()
+          + " locos=" + locos.len() + " cargos=" + n + " capital=" + OpexRailLineCapital(infra, distance, refWagons).tointeger());
+    }
     if (chosen < 0 || score > chosenScore || (score == chosenScore && t > chosen)) {
       chosen = t;
       chosenScore = score;
@@ -711,9 +715,8 @@ class OpexCatalog {
 }
 
 /* M3/G12 : reproduit STRICTEMENT le departage locomotive courant pour un wagon alternatif.
- * Cette fonction n'est appelee que lorsque equipment_roi_probe=1 ; le chemin livre continue
- * d'utiliser la boucle historique inline ci-dessous. Le resultat sert uniquement a donner a
- * OpexLineEconomics un couple wagon/locomotive physiquement coherent pour le diagnostic. */
+ * La sonde equipment_roi_probe et le cache du lot O utilisent ce calcul.
+ * Le chemin par defaut garde la boucle inline ci-dessous. */
 function OpexM3RailLocoChoices(railLocos, wagon, maxWagons)
 {
   local choices = [];
@@ -775,6 +778,45 @@ function OpexM3RailLocoChoices(railLocos, wagon, maxWagons)
   return choices;
 }
 
+/* Lot O, bit 2048. Only the pure composition choice is reusable. Every
+ * refresh still reads live infrastructure, vehicle prices and availability.
+ * The ordered key covers every integer read by M3 and OpexRailLocoBetter.
+ * Keep IDs, never old entries: the selected object must belong to this
+ * generation's railLocos, including on ties and after a price change. */
+function OpexRailIndexChoices(catalog, maxWagons)
+{
+  local locos = catalog.railLocos;
+  local cache = OPEX_RAIL_CHOICES;
+  local same = cache != null && cache.limit == maxWagons && cache.policy == RAIL_ENGINE_VALUE
+      && cache.keys.len() == locos.len();
+  local keys = [];
+  local current = {};
+  foreach (i, loco in locos) {
+    local key = loco.id + ":" + loco.speed + ":" + loco.power + ":" + loco.weight
+        + ":" + loco.tractiveEffort + ":" + loco.price + ":" + loco.runningCost + ":" + loco.ageYears;
+    if (same && cache.keys[i] != key) same = false;
+    keys.append(key);
+    current.rawset(loco.id, loco);
+  }
+  if (!same) {
+    cache = { limit = maxWagons, policy = RAIL_ENGINE_VALUE, keys = keys, cargos = {} };
+    OPEX_RAIL_CHOICES = cache;
+  }
+  foreach (cargo, wagon in catalog.wagonByCargo) {
+    local saved = cargo in cache.cargos ? cache.cargos[cargo] : null;
+    local choices = [];
+    if (saved != null && saved.weight == wagon.fullWeight && saved.speed == wagon.speed) {
+      foreach (id in saved.ids) choices.append(id == null ? null : current[id]);
+    } else {
+      choices = OpexM3RailLocoChoices(locos, wagon, maxWagons);
+      local ids = [];
+      foreach (loco in choices) ids.append(loco == null ? null : loco.id);
+      cache.cargos.rawset(cargo, { weight = wagon.fullWeight, speed = wagon.speed, ids = ids });
+    }
+    catalog.locoByCargoWagons.rawset(cargo, choices);
+  }
+}
+
 /* Le materiel roulant disponible AUJOURD'HUI, et ce que coute la voie.
  *
  * Necessaire a l'etage 1 : sans la vitesse du convoi on ne sait pas estimer le temps de trajet,
@@ -787,7 +829,7 @@ function OpexCatalog::_refreshRail()
   this.railLocos = [];
   this.wagonByCargo = {};
   this.locoByCargoWagons = {};
-    this.locoByCargoWagonsDist = {};
+  this.locoByCargoWagonsDist = {};
   this.wagonChoicesByCargo = {};
 
   /* `station_spread` est la borne que CmdBuildRailStation controle sur `length`. Dans OpenTTD
@@ -799,18 +841,8 @@ function OpexCatalog::_refreshRail()
   this.freightTrainMultiplier = AIGameSettings.GetValue("vehicle.freight_trains");
   this.railCoverage = AIStation.GetCoverageRadius(AIStation.STATION_TRAIN);
   if (this.platformLength < 1 || this.freightTrainMultiplier < 1 || this.railCoverage < 1) return;
-  if (PFIX_CATALOG_MODE_CUT && !MODE_RAIL) {
-    this.railType = -1;
-    this.costTrackPerTile = 0;
-    this.costStation = 0;
-    this.costRailDepot = 0;
-    this.costRailSignal = 0;
-    return;
-  }
-
-  /* Dernier type disponible. 1970 = ELECTRIC (intro 1967). 2000 = MONO : ne pas
-   * allonger une campagne jusque-la sans figer le type. Maglev pas encore en 2000
-   * (results/catalogue_churn_1950_2000.json). */
+  /* Types disponibles pour la compagnie : preference par ID, puis choix economique
+   * optionnel. Aucun type ni aucune date d'introduction n'est code en dur ici. */
   local types = AIRailTypeList();
   types.Valuate(AIRail.IsRailTypeAvailable);
   types.KeepValue(1);
@@ -820,7 +852,7 @@ function OpexCatalog::_refreshRail()
    * 3 ans de partie ou un seul type est disponible, et instable des qu'il y en a plusieurs.
    * Voir docs/mecanique_jeu.md S15.1. */
   /* OPCODE-AILIST L3 : la cle de tri native est l'ID, pas la valeur disponible=1.
-   * Ainsi Begin() rend exactement le maximum numerique choisi historiquement. */
+   * Begin() rend le maximum historique, ou le minimum sous bit 4 (actif au defaut). */
   types.Sort(AIList.SORT_BY_ITEM, AIList.SORT_DESCENDING);
   if ((RAIL_ENGINE_VALUE & 4) != 0) types.Sort(AIList.SORT_BY_ITEM, AIList.SORT_ASCENDING);
   local chosen = types.IsEmpty() ? -1 : types.Begin();
@@ -831,8 +863,8 @@ function OpexCatalog::_refreshRail()
   AIRail.SetCurrentRailType(chosen);
   this.costTrackPerTile = AIRail.GetBuildCost(chosen, AIRail.BT_TRACK);
   this.costStation = AIRail.GetBuildCost(chosen, AIRail.BT_STATION);
-  /* Le depot rail etait le seul cout d'infrastructure absent du modele, alors que la route
-   * et l'eau comptent le leur et que builder_rail.nut le paie reellement. */
+  /* Prix du depot disponible aux devis qui le comptent, dont OpexRailLineCapital.
+   * Le classement initial d'OpexLineEconomics ne l'inclut pas dans son infraCost. */
   this.costRailDepot = AIRail.GetBuildCost(chosen, AIRail.BT_DEPOT);
   this.costRailSignal = AIRail.GetBuildCost(chosen, AIRail.BT_SIGNAL);
 
@@ -853,9 +885,10 @@ function OpexCatalog::_refreshRail()
        * AICargo.GetWeight livre le poids nu, donc le multiplicateur lu ci-dessus est indispensable
        * pour que la masse utilisee par le catalogue soit celle du convoi plein reel. */
       if (AICargo.IsFreight(cargo)) cargoWeight *= this.freightTrainMultiplier;
+      local wagonWeight = AIEngine.GetWeight(e);
       local entry = {
         id = e, capacity = capacity, speed = AIEngine.GetMaxSpeed(e), price = AIEngine.GetPrice(e),
-        weight = AIEngine.GetWeight(e), fullWeight = AIEngine.GetWeight(e) + cargoWeight,
+        weight = wagonWeight, fullWeight = wagonWeight + cargoWeight,
         runningCost = AIEngine.GetRunningCost(e), ageYears = AIEngine.GetMaxAge(e) / 365,
       };
       if (EQUIPMENT_ROI_PROBE) {
@@ -1135,9 +1168,11 @@ function OpexCatalog::_refreshAir()
       }
     }
   }
-  OpexDiagLog("_refreshAir: combos=" + this.airCombos.len()
-    + " airport=" + (this.airport != null ? "YES" : "NULL")
-    + " plane=" + (this.plane != null ? "YES" : "NULL"));
+  if (OpexProbeText()) {
+    OpexDiagLog("_refreshAir: combos=" + this.airCombos.len()
+      + " airport=" + (this.airport != null ? "YES" : "NULL")
+      + " plane=" + (this.plane != null ? "YES" : "NULL"));
+  }
 }
 
 /* Coques refittables : la capacite reelle depend du depot et du GRF. */
@@ -1191,7 +1226,6 @@ function OpexCatalog::_refreshRoad()
   this.costRoadBusStop = 0;
   this.costRoadTruckStop = 0;
   this.costRoadDepot = 0;
-  if (PFIX_CATALOG_MODE_CUT && !MODE_ROAD) return;
   if (!AIRoad.IsRoadTypeAvailable(AIRoad.ROADTYPE_ROAD)) return;
   this.roadType = AIRoad.ROADTYPE_ROAD;
   AIRoad.SetCurrentRoadType(this.roadType);
@@ -1280,6 +1314,8 @@ function OpexCatalog::_refreshTowns()
     /* Indexation des marchandises complexes et cargos urbains acceptes par la ville (Goods, Food, Mail, etc.) */
     foreach (cargo in this.cargos) {
       if (cargo == this.paxCargo) continue;
+      /* Rayon de repli historique 4 si le catalogue rail n'en fournit pas ; il n'est pas
+       * deduit ici du mode consommateur (revue 07/12, rapport 08, P3-7). */
       local acceptance = AITile.GetCargoAcceptance(tile, cargo, 2, 2, this.railCoverage > 0 ? this.railCoverage : 4);
       local acceptValid = acceptance >= 8; // EB-10 (adopte le 20/11/2026) : plus d'acceptation express fictive.
       if (acceptValid) {
@@ -1293,8 +1329,9 @@ function OpexCatalog::_refreshTowns()
   OpexC121CatalogSeedTownPopulations(this.towns);
 }
 
-/* Revision par ville : 5 % et au moins 20 habitants, pour eviter les oscillations
- * des tres petites villes. */
+/* Revision par ville : 5 % et au moins 20 habitants. Seuils historiques pour limiter
+ * les invalidations ; aucune mesure de leur effet sur le choix C121 n'est citee dans
+ * la revue du 07/12 (rapport 08, inventaire des nombres). */
 function OpexC121CatalogSeedTownPopulations(towns)
 {
   foreach (town in towns) {
@@ -1310,8 +1347,9 @@ function OpexC121CatalogSeedTownPopulations(towns)
   }
 }
 
-/* Huit villes au plus par tour catalogue. La production n'a pas d'evenement
- * NoAI ; chaque ville revient au plus apres ceil(N/8) tours utiles. */
+/* Huit villes au plus par tour catalogue : quota historique, sans calibration d'opcodes
+ * citee dans la revue du 07/12. La production n'a pas d'evenement NoAI ; chaque ville
+ * revient au plus apres ceil(N/8) tours utiles. */
 function OpexC121CatalogTownProductionBatch(catalog)
 {
   if (catalog == null || catalog.towns == null || catalog.towns.len() == 0 || catalog.paxCargo < 0) return false;
@@ -1338,9 +1376,8 @@ function OpexC121CatalogTownProductionBatch(catalog)
     if (mail < 0) mail = 0;
     if (id in C121_CATALOG_TOWN_PROD) {
       local old = C121_CATALOG_TOWN_PROD[id];
-      /* La demande C121 emploie le volume mensuel, mais une oscillation de
-       * quelques unites ne change pas materiellement le choix d'un avion.
-       * Comparer au dernier volume ayant invalide le plan, pas au mois
+      /* Seuils historiques de 10 unites et 20 % : aucun seuil de changement d'avion
+       * n'est derive ici. Comparer au dernier volume ayant invalide le plan, pas au mois
        * precedent : les petites variations finissent ainsi par s'accumuler. */
       if ((abs(pax - old.pax) >= 10 && abs(pax - old.pax) * 100 >= old.pax * 20)
           || (abs(mail - old.mail) >= 10 && abs(mail - old.mail) * 100 >= old.mail * 20)) {
@@ -1399,6 +1436,53 @@ function OpexCatalog::_refreshIndustries()
   }
 }
 
+/* Lot O, 08 P2-4. Pendant ce seul rafraichissement synchrone, chaque
+ * type memorise les tableaux a alimenter, producteurs puis accepteurs.
+ * Les listes API et les insertions de cles gardent leur ordre d'origine.
+ * L'iterateur PO01C conserve ses propres points de reprise. */
+function OpexRefreshIndustryBuckets()
+{
+  /* Les producteurs et les volumes qui ordonnent V276 viennent de ce catalogue. */
+  V276_CARGO_ORDER = null;
+  this.industries = [];
+  this.producers = {};
+  this.acceptors = {};
+
+  local list = AIIndustryList();
+  for (local i = list.Begin(); !list.IsEnd(); i = list.Next()) {
+    if (!AIIndustry.IsValidIndustry(i)) continue;
+    local type = AIIndustry.GetIndustryType(i);
+    if (!AIIndustryType.IsValidIndustryType(type)) continue;
+    this.industries.append({ id = i, tile = AIIndustry.GetLocation(i), type = type });
+  }
+
+  local byType = {};
+  foreach (k, industry in this.industries) {
+    local industryMark = PROBE_SPAN_TRACE ? OpexOpsMeasureBegin() : null;
+    local type = industry.type;
+    if (!(type in byType)) {
+      local prodList = AIIndustryType.IsValidIndustryType(type) ? AIIndustryType.GetProducedCargo(type) : null;
+      local accList = AIIndustryType.IsValidIndustryType(type) ? AIIndustryType.GetAcceptedCargo(type) : null;
+      local produced = this._cargoArray(prodList);
+      local accepted = this._cargoArray(accList);
+      local rows = [];
+      foreach (cargo in produced) {
+        if (!(cargo in this.producers)) this.producers.rawset(cargo, []);
+        rows.append(this.producers[cargo]);
+      }
+      foreach (cargo in accepted) {
+        if (!(cargo in this.acceptors)) this.acceptors.rawset(cargo, []);
+        rows.append(this.acceptors[cargo]);
+      }
+      byType.rawset(type, { rows = rows, transformer = produced.len() > 0 && accepted.len() > 0 });
+    }
+    local group = byType[type];
+    industry.isTransformer <- group.transformer;
+    foreach (row in group.rows) row.append(k);
+    if (industryMark != null) OpexSpanAgg("catalog.industry", industryMark);
+  }
+}
+
 function OpexCatalog::_cargoArray(list)
 {
   local out = [];
@@ -1429,18 +1513,15 @@ function OpexCatalog::refresh(budget, year)
   spStep = PROBE_SPAN_TRACE ? OpexSpanBegin("catalog.refresh.towns") : null;
   this._refreshTowns();
   if (spStep != null) OpexSpanEnd(spStep);
-  if (CATALOG_COST_ACTIVE != null) CATALOG_COST_ACTIVE.catalogTowns = this.towns.len();
   budget.end("cat_towns");
 
   budget.begin();
   spStep = PROBE_SPAN_TRACE ? OpexSpanBegin("catalog.refresh.industries") : null;
   this._refreshIndustries();
   if (spStep != null) OpexSpanEnd(spStep);
-  if (CATALOG_COST_ACTIVE != null) CATALOG_COST_ACTIVE.catalogIndustries = this.industries.len();
   budget.end("cat_industries");
 
   budget.begin();
-  local airRefreshMark = CATALOG_COST_ACTIVE != null ? OpexOpsMeasureBegin() : null;
   spStep = PROBE_SPAN_TRACE ? OpexSpanBegin("catalog.refresh.air") : null;
   this._refreshAir();
   {
@@ -1455,12 +1536,6 @@ function OpexCatalog::refresh(budget, year)
                 ? C121_CATALOG_AIRPORT_REV[airportType] : 0) + 1);
       }
     }
-  }
-  if (CATALOG_COST_ACTIVE != null) {
-    CATALOG_COST_ACTIVE.engineRefreshOps += OpexOpsMeasureEnd(airRefreshMark);
-    CATALOG_COST_ACTIVE.engineChoices = 0;
-    foreach (airportType, choices in this.airPlaneChoicesByAirport)
-      CATALOG_COST_ACTIVE.engineChoices += choices.len();
   }
   if (spStep != null) OpexSpanEnd(spStep);
   budget.end("cat_air");

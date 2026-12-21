@@ -1,26 +1,21 @@
-<!--
-Maintainer note (remove before publishing): set the release date when 1.0.0
-is published (PUB-43/PUB-44).
--->
-
 # Changelog
 
 All notable changes to OpexAI are documented in this file. Version numbers
 follow [Semantic Versioning](https://semver.org): the major version changes
 when savegames of the previous version can no longer be loaded.
 
-## [1.0.0] - unreleased
+## [1.0.0] - 2026-12-21
 
 First public release. Internal AI version 9 (`GetVersion`); requires OpenTTD 15
-or later (AI API 15).
+or later (AI API 15). Tested with OpenTTD 15.3; also runs on OpenTTD 16.0.
 
 ### Features
 
-- Multimodal company: railways, road vehicles (buses and trucks), aircraft and
-  ships. Each mode can be switched off in the settings.
+- Multimodal company: railways, road vehicles (buses and trucks) and aircraft.
+  Each mode can be switched off in the settings.
 - Route selection that compares candidates across modes by expected return on
   investment, within the money available to the company.
-- Construction of stations, track, roads, airports, docks and depots, followed
+- Construction of stations, track, roads, airports and depots, followed
   by vehicle purchases and fleet growth on existing lines.
 - Savegame support: the AI state is stored in the savegame and restored on
   load.
@@ -35,10 +30,14 @@ or later (AI API 15).
   [user guide](docs/user/README.md#settings).
 - No debug signs on the map and no decision log by default.
 - Difficulty levels Easy, Medium, Hard (default) and Custom control fair-play
-  rules towards other companies; they are not an economic handicap.
+  rules towards other companies. Easy and Medium are clearly weaker opponents
+  than Hard.
 
 ### Known limitations
 
 - Tested only in the temperate climate, on maps from 256x256 to 1024x1024
-  tiles, starting in 1970, with default OpenGFX vehicles and no NewGRFs.
+  tiles, starting in 1930 and 1970, with default OpenGFX vehicles and no
+  NewGRFs.
+- Ships are experimental: the code for docks and ships is included, but no
+  ships were built in our test games.
 - Savegames from development versions earlier than 1.0.0 cannot be loaded.

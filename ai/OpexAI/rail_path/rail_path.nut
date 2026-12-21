@@ -83,7 +83,9 @@
  *    niveau : cost.level_crossing sur la tuile de route.
  * 8. Ponts : cherches quand la tuile droit devant n'est pas constructible (eau, rail, route,
  *    maison...) ou est une cote. La premiere tuile d'atterrissage constructible est testee par
- *    AIBridge.BuildBridge (deux essais au plus), avec le type que la pose choisira (le plus
+ *    AIBridge.BuildBridge (deux essais au plus ; rail_bridge_all_landings = 1 : toutes les
+ *    arrivees valides jusqu'a max_bridge_length, un ouvrage chacune), avec le type que la
+ *    pose choisira (le plus
  *    rapide), resultat garde par (tuile, sens). Tunnels : cherches quand la tuile courante est
  *    une pente inclinee dans le sens de marche ; AITunnel.GetOtherTunnelEnd donne l'autre
  *    bout, AITunnel.BuildTunnel le valide. Aucun ouvrage ne part d'une route (la tete la
@@ -239,7 +241,15 @@ class OpexRailPath
   _nOps = 0;
   _nStructOk = 0;
   _nStructBad = 0;
+  /* rail_bridge_all_landings : ouvrages empiles au-dela du premier d'une tete de pont. */
+  _nLandings = 0;
+  /* rail_cross_guard : tuiles distinctes refusees sur un rail deja la (cles = tuiles, cumul des
+   * relances et des alternatives de frontiere) et premiere d'entre elles (-1 = aucune). */
+  _crossTiles = null;
+  _crossFirst = -1;
   _initOps = 0;
+  /* RAIL_ABND_PROBE (decision_log seulement) : table partagee par les segments d'une recherche. */
+  _dbg = null;
 
   constructor()
   {
@@ -283,6 +293,7 @@ class OpexRailPath
     this._restarts = 0;
     this._ResetCounters();
     this._Init();
+    if (DECISION_LOG && this._dbg == null) this._dbg = OpexRailAbndProbeNew(sources, goals);
     if (mark != null) this._initOps = OpexOpsMeasureEnd(mark);
   }
 
@@ -382,7 +393,7 @@ class OpexRailPath
             if (db >= 0 && db != (da ^ 1)) dm = db;
           }
         }
-      } else if (dist == 1 && V233_LONG_GOOD > 0 && node.len() >= 3 && node[2] != null) {
+      } else if (dist == 1 && node.len() >= 3 && node[2] != null) {
         /* Approche (V233) : vrai grand-parent, pour que le premier pas respecte l'interdit des
          * 90 degres ; elle ouvre le chemin rendu, que v233_long_good.nut retire ensuite. */
         local approach = node[2];
@@ -426,6 +437,8 @@ class OpexRailPath
     local maxCost = this._maxCost;
     local guided = this._guide != null;
     local srcStruct = this._sourceStructs;
+    /* RAIL_ABND_PROBE : suivi par noeud developpe sous decision_log seulement. */
+    local dbg = (DECISION_LOG && this._goalCount > 0) ? this._dbg : null;
     /* Tests de pose (pentes, routes, ponts, tunnels) : jamais de construction reelle. */
     local testMode = AITestMode();
     local pops = 0;
@@ -449,7 +462,10 @@ class OpexRailPath
       }
       local t = tiles[n];
       local ent = tab[t];
-      if ((ent & bitOf[c]) != 0) continue;
+      if ((ent & bitOf[c]) != 0) {
+        if (dbg != null && (t in goals)) dbg.gClosed++;
+        continue;
+      }
       local g = gs[n];
       if ((ent & OPEX_RP_CLOSED) == 0) {
         gFirst[t] <- g;
@@ -467,10 +483,21 @@ class OpexRailPath
           }
           this._nScans++;
           this._nScanSteps += steps;
-          if (a > 0 && tiles[a] == t) continue;
+          if (a > 0 && tiles[a] == t) {
+            if (dbg != null && (t in goals)) dbg.gLoop++;
+            continue;
+          }
         }
       }
       tab[t] = ent | closeOf[c];
+      if (dbg != null) {
+        local dg = this._CellMin(t % this._mx, t / this._mx);
+        if (dbg.near < 0 || dg < dbg.near) {
+          dbg.near = dg;
+          dbg.tile = t;
+          dbg.nearIter = dbg.pops + pops;
+        }
+      }
 
       local d1 = c & 3;
       local cb = c << 2;
@@ -521,6 +548,7 @@ class OpexRailPath
     if (!this._finished) this._CompleteAtHead();
     this._consumed = pops;
     this._nPops += pops;
+    if (dbg != null) dbg.pops += pops;
     if (mark != null) this._nOps += OpexOpsMeasureEnd(mark);
     if (!this._finished) return false;
     this._LogEnd(this._result == null ? "NOPA" : "OK");
@@ -678,6 +706,9 @@ class OpexRailPath
     this._nOps = 0;
     this._nStructOk = 0;
     this._nStructBad = 0;
+    this._nLandings = 0;
+    this._crossTiles = {};
+    this._crossFirst = -1;
   }
 
   /* Pente -> classe constructible + plat (bit 4) + axes ou la voie droite monte (8 = X,
@@ -901,6 +932,12 @@ class OpexRailPath
    * Jamais depuis une sortie d'ouvrage : saut d'arrivee refuse par la pose. */
   function _PushExits(n, t, c, g, free, pt, extra, extraStraight)
   {
+    /* RAIL_ABND_PROBE : issue de chaque lead d'arrivee developpe (decision_log seulement). */
+    local dbg = DECISION_LOG ? this._dbg : null;
+    if (dbg != null) {
+      dbg.gExp++;
+      if ((c & OPEX_RP_STRUCT) != 0) dbg.gStruct++;
+    }
     if ((c & OPEX_RP_STRUCT) != 0) return;
     local exits = this._goalExits[t];
     local cb = c << 2;
@@ -910,6 +947,11 @@ class OpexRailPath
       local ex = exits[i];
       local dir = exits[i + 1];
       local step = this._trans[cb + dir];
+      /* Piece d'essai refusee : xBuild = xSeen - xTrans - xCost - xPush (OpexRailAbndProbeLog). */
+      if (dbg != null) {
+        dbg.xSeen++;
+        if (step < 0) dbg.xTrans++;
+      }
       if (step < 0) continue;
       local ng = g + step;
       if (free == 0) {
@@ -919,9 +961,11 @@ class OpexRailPath
         if (dir == d1) ng += extraStraight;
       }
       if (this._guide != null) ng = (ex in this._guide) ? g + (ng - g) / 2 : g + (ng - g) * 2;
+      if (dbg != null && ng > this._maxCost) dbg.xCost++;
       if (ng > this._maxCost) continue;
       local m = this._AddNode(ex, n, ng, OPEX_RP_EXIT | cc0 | dir);
       this._open.AddItem(-m, ng);
+      if (dbg != null) dbg.xPush++;
     }
   }
 
@@ -942,7 +986,10 @@ class OpexRailPath
   function _Complete(m)
   {
     local bad = this._PlainFailures(m);
+    local dbg = DECISION_LOG ? this._dbg : null;
+    if (dbg != null) dbg.xPop++;
     if (bad.len() > 0 && this._restarts < OPEX_RP_MAX_RESTARTS) {
+      if (dbg != null) dbg.xRestart++;
       this._restarts++;
       foreach (t in bad) this._unplain[t] <- true;
       this._Init();
@@ -971,7 +1018,16 @@ class OpexRailPath
       if (a <= 0) break;
       local tb = tiles[b];
       local cb = codes[b];
-      if (((cb | nxc) & OPEX_RP_STRUCT) == 0 && (tb in tab) && (tab[tb] & OPEX_RP_PLAIN) != 0) {
+      /* rail_cross_guard : la classe de tb date de son sondage ; si du rail y a ete pose depuis,
+       * la piece ferait un aiguillage. La relance resonde tb (classe 0, bloquee) : detour ou pont. */
+      if (((cb | nxc) & OPEX_RP_STRUCT) == 0 && OpexRailCrossGuardPiece(tiles[a], tb, nx)) {
+        if (this._crossTiles == null) this._crossTiles = {};
+        if (!(tb in this._crossTiles)) {
+          if (this._crossFirst < 0) this._crossFirst = tb;
+          this._crossTiles[tb] <- true;
+        }
+        out.push(tb);
+      } else if (((cb | nxc) & OPEX_RP_STRUCT) == 0 && (tb in tab) && (tab[tb] & OPEX_RP_PLAIN) != 0) {
         this._nTests++;
         if (!AIRail.BuildRail(tiles[a], tb, nx) && AIError.GetLastError() != AIError.ERR_NOT_ENOUGH_CASH) {
           out.push(tb);
@@ -1054,31 +1110,45 @@ class OpexRailPath
   {
     local d1 = c & 3;
     local key = t * 4 + d1;
-    local far = -1;
-    if (key in this._bridgeAt) {
-      far = this._bridgeAt[key];
-    } else {
-      far = this._FindBridge(t, d1);
-      this._bridgeAt[key] <- far;
-    }
-    if (far >= 0) this._PushStruct(n, t, far, c, g, true);
+    this._TryBridges(n, t, c, g, key, d1);
   }
 
-  /* Premier atterrissage constructible droit devant ; deux essais de pont au plus. */
-  function _FindBridge(t, d1)
+  /* rail_bridge_all_landings : un ouvrage par arrivee valide ; le cache (tuile, sens) garde
+   * la liste. landings = ouvrages empiles au-dela du premier par tete. */
+  function _TryBridges(n, t, c, g, key, d1)
   {
+    local lands = null;
+    if (key in this._bridgeAt) {
+      lands = this._bridgeAt[key];
+    } else {
+      lands = this._FindBridges(t, d1);
+      this._bridgeAt[key] <- lands;
+    }
+    local before = this._nStructs;
+    foreach (far in lands) this._PushStruct(n, t, far, c, g, true);
+    local pushed = this._nStructs - before;
+    if (pushed > 1) this._nLandings += pushed - 1;
+  }
+
+  /* rail_bridge_all_landings (fige a 1 le 20/12) : arret sur une tuile interdite ou au bord
+   * de la carte, exclusion du pont que la pose ferait en tunnel (GetOtherTunnelEnd relie les
+   * deux bouts), sans limite de refus : toutes les arrivees jusqu'a _maxBridge, de la plus
+   * proche a la plus lointaine. L'ancien _FindBridge (premiere arrivee, deux refus au plus)
+   * ne subsiste que dans la sous-classe de franchissement (rail_track2_bridge.nut). */
+  function _FindBridges(t, d1)
+  {
+    local out = [];
     local tab = this._tab;
     local off = this._offs[d1];
     local mx = this._mx;
     local row = t / mx;
     local alongX = d1 < 2;
-    local tries = 0;
     for (local k = 1; k + 1 <= this._maxBridge; k++) {
       local h = t + off * k;
-      if (!AIMap.IsValidTile(h) || (alongX && h / mx != row)) return -1;
+      if (!AIMap.IsValidTile(h) || (alongX && h / mx != row)) break;
       if (h in tab) {
         local e = tab[h];
-        if ((e & OPEX_RP_FORBID) != 0) return -1;
+        if ((e & OPEX_RP_FORBID) != 0) break;
         if (k == 1 || (e & OPEX_RP_LAND) == 0) continue;
       } else if (k == 1 || !AITile.IsBuildable(h)) {
         continue;
@@ -1086,16 +1156,10 @@ class OpexRailPath
       local bridge = this._BridgeType(k + 1);
       if (bridge < 0) continue;
       this._nBridgeTests++;
-      if (AIBridge.BuildBridge(AIVehicle.VT_RAIL, bridge, t, h)) {
-        /* La pose deduit un tunnel quand GetOtherTunnelEnd relie les deux bouts (chemin
-         * lu dans un sens ou dans l'autre) : ce pont-la serait pose en tunnel. */
-        if (AITunnel.GetOtherTunnelEnd(t) != h && AITunnel.GetOtherTunnelEnd(h) != t) return h;
-        continue;
-      }
-      tries++;
-      if (tries >= 2) return -1;
+      if (!AIBridge.BuildBridge(AIVehicle.VT_RAIL, bridge, t, h)) continue;
+      if (AITunnel.GetOtherTunnelEnd(t) != h && AITunnel.GetOtherTunnelEnd(h) != t) out.push(h);
     }
-    return -1;
+    return out;
   }
 
   function _BridgeType(len)
@@ -1171,8 +1235,46 @@ class OpexRailPath
         + " scans=" + this._nScans + " scan_steps=" + this._nScanSteps
         + " goals=" + this._goalCount + " ops=" + this._nOps + " init_ops=" + this._initOps
         + " struct_ok=" + this._nStructOk + " struct_bad=" + this._nStructBad
-        + " restarts=" + this._restarts);
+        + " restarts=" + this._restarts + " landings=" + this._nLandings);
+    if (this._crossFirst >= 0) {
+      local first = this._crossFirst;
+      OpexDecide("RAIL_CROSS_GUARD", "where=search out=" + outcome + " refused=" + this._crossTiles.len()
+          + " first=" + AIMap.GetTileX(first) + "," + AIMap.GetTileY(first)
+          + " owner=" + AITile.GetOwner(first) + " tracks=" + AIRail.GetRailTracks(first)
+          + " restarts=" + this._restarts);
+    }
   }
+}
+
+/* RAIL_ABND_PROBE : Manhattan exacte du couple (lead source, lead d'arrivee) le plus proche
+ * parmi toutes les sources, puis plus petite Manhattan au but atteinte par un noeud developpe
+ * (near, -1 avant le premier) et iteration cumulee ou elle l'a ete (nearIter ; pops = cumul
+ * des iterations de tous les segments qui partagent la table). Issue des leads d'arrivee :
+ * gClosed / gLoop = retrait d'un noeud sur un lead d'arrivee ecarte avant developpement (etat
+ * deja ferme, anti-boucle) ; gExp = lead d'arrivee developpe, dont gStruct = en sortie
+ * d'ouvrage (aucune sortie de quai) ; par sortie de quai : xTrans = pas interdit (coude serre,
+ * 90 degres, demi-tour), xSeen = sorties examinees (piece d'essai refusee = xSeen - xTrans -
+ * xCost - xPush), xCost = au-dela de max_cost, xPush =
+ * sortie empilee ; xPop = sortie retiree de la file (conclusion), dont xRestart = relance sur
+ * piece refusee. Une sortie empilee jamais retiree est restee dans la file (plafond) ou a ete
+ * perdue a une coupure. cuts / plansB / joinA / joinB : renseignes par builder_rail.nut.
+ * Creee sous decision_log seulement. */
+function OpexRailAbndProbeNew(sources, goals)
+{
+  local probe = { start = -1, goal = -1, manh = -1, near = -1, tile = -1, nearIter = -1, pops = 0,
+                  gClosed = 0, gLoop = 0, gExp = 0, gStruct = 0, xSeen = 0, xTrans = 0, xCost = 0,
+                  xPush = 0, xPop = 0, xRestart = 0, cuts = 0, plansB = goals.len(), joinA = -1, joinB = -1 };
+  foreach (src in sources) {
+    foreach (node in goals) {
+      local d = AIMap.DistanceManhattan(src[0], node[0]);
+      if (probe.manh < 0 || d < probe.manh) {
+        probe.manh = d;
+        probe.start = src[0];
+        probe.goal = node[0];
+      }
+    }
+  }
+  return probe;
 }
 
 /* Fabrique unique des appelants (builder_rail.nut, probe_v307.nut). */

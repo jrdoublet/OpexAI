@@ -40,7 +40,6 @@ function OpexAI::_onVehicleAutoreplaced(event)
     if (replaceEvt != null) {
       local oldVehicle = replaceEvt.GetOldVehicleID();
       local newVehicle = replaceEvt.GetNewVehicleID();
-      if (RS_JOURNAL.len() > 0) OpexRSAutoreplaced(oldVehicle, newVehicle);
       local remapLineVehicles = 0;
       local remapLineVehicle = 0;
       local remapScrapVehicles = 0;
@@ -68,6 +67,15 @@ function OpexAI::_onVehicleAutoreplaced(event)
           if (mode == "unknown") mode = lineMode;
           remapLineVehicle++;
           line.vehicle = newVehicle;
+        }
+        if (("mailPlanes" in line) && line.mailPlanes != null) {
+          for (local i = 0; i < line.mailPlanes.len(); i++) {
+            if (line.mailPlanes[i] != oldVehicle) continue;
+            tracked = true;
+            line.mailPlanes[i] = newVehicle;
+          }
+          if (("airMailAction" in line) && line.airMailAction.vehicle == oldVehicle)
+            line.airMailAction.vehicle = newVehicle;
         }
         if ("scrapVehicles" in line) {
           local hasNew = false;
@@ -157,6 +165,10 @@ function OpexAI::_onIndustryClose(event)
   if (probeEvt != null) {
     this._markDirty("industry_close", ["industries"], ["rail", "road"], true, true,
                     "industry", probeEvt.GetIndustryID());
+    /* v233l_reemit : les couples d'une usine fermee quittent la table. */
+    OpexV233LReemitDropIndustry(probeEvt.GetIndustryID(), "industry_closed");
+    /* RAIL-LINE-HEALTH : marquer les lignes fret rail dont c'est la source. */
+    OpexLineHealthOnIndustryClose(this, probeEvt.GetIndustryID());
   }
 
   return;
@@ -246,6 +258,16 @@ function OpexAI::_onSubsidyExpired(event)
 }
 function OpexAI::_onVehicleLost(event)
 {
+  /* rail_lost_guard bit 1 : le train perdu est note sur sa ligne rail (veto d'achat). */
+  {
+    local lostEvt = AIEventVehicleLost.Convert(event);
+    local lostVehicle = lostEvt != null ? lostEvt.GetVehicleID() : -1;
+    if (lostEvt != null && AIVehicle.IsValidVehicle(lostVehicle)
+        && AIVehicle.GetVehicleType(lostVehicle) == AIVehicle.VT_RAIL) {
+      local lostLine = OpexFindLineForVehicle(this._lines, lostVehicle);
+      if (lostLine != null && ("mode" in lostLine) && lostLine.mode == "rail") OpexRailLostNote(lostLine, lostVehicle);
+    }
+  }
 
   /* C41.4 : mesurer d'abord la qualite de l'attribution evenement -> ligne avant de
    * concevoir une reparation. La lecture de _lines est volontairement directe : un
@@ -492,6 +514,68 @@ function OpexAI::_onStationFirstVehicle(event)
                    + " line=" + lineId + " rating=" + initialRating
                    + " tile=" + stLoc);
       }
+    }
+  }
+  return;
+}
+
+function OpexReviewVehicleCrashed(event)
+{
+  this._originalVehicleCrashed(event);
+  local crash = AIEventVehicleCrashed.Convert(event);
+  if (crash == null) return;
+  local vehicle = crash.GetVehicleID();
+  // Le repli spatial du journal peut designer une autre ligne, surtout pour le courrier.
+  foreach (line in this._lines) {
+    if (line == null) continue;
+    local changed = false;
+    foreach (field in ["vehicles", "scrapVehicles", "mailPlanes"]) {
+      if (!(field in line) || typeof line[field] != "array") continue;
+      for (local i = line[field].len() - 1; i >= 0; i--) {
+        if (line[field][i] != vehicle) continue;
+        line[field].remove(i);
+        if (field == "mailPlanes" && "airMailReplace" in line) line.airMailReplace++;
+        changed = true;
+      }
+    }
+    if ("vehicle" in line && line.vehicle == vehicle) {
+      line.vehicle = ("vehicles" in line && typeof line.vehicles == "array"
+          && line.vehicles.len() > 0) ? line.vehicles[0] : -1;
+      changed = true;
+    }
+    if (changed) OpexDropFleetProjection(this, line);
+  }
+}
+
+function OpexAirCrashEvent(event)
+{
+
+  local crash = AIEventVehicleCrashed.Convert(event);
+  if (crash != null) {
+    local vehicle = crash.GetVehicleID();
+    local reason = crash.GetCrashReason();
+    local site = crash.GetCrashSite();
+    local victims = crash.GetVictims();
+    local line = OpexFindLineForVehicle(this._lines, vehicle, site);
+    local lineId = line != null ? line.lineId : -1;
+    local mode = line != null && ("mode" in line) ? line.mode : "unknown";
+    if (mode == "air" && AICompany.IsMine(crash.GetVehicleOwner())
+        && (reason == AIEventVehicleCrashed.CRASH_PLANE_LANDING
+            || reason == AIEventVehicleCrashed.CRASH_AIRCRAFT_NO_AIRPORT
+            || reason == AIEventVehicleCrashed.CRASH_FLOODED)) {
+      OpexAirRecordCrash(this, line, vehicle);
+    }
+
+    if (C52_CRASH_LOG || DECISION_LOG) {
+      OpexDecide("VEHICLE_CRASHED", "vehicle=" + vehicle + " reason=" + reason
+                 + " mode=" + mode + " line=" + lineId + " site=" + site + " victims=" + victims);
+    }
+
+    if (reason == AIEventVehicleCrashed.CRASH_TRAIN) {
+      local year = AIDate.GetYear(AIDate.GetCurrentDate());
+      OpexSign(AIMap.GetTileIndex(1, 1), "XC|" + (year % 100)
+               + "|" + lineId + "|" + vehicle + "|" + AIMap.GetTileX(site) + "|"
+               + AIMap.GetTileY(site) + "|" + victims);
     }
   }
   return;

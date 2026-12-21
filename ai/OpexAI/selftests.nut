@@ -115,7 +115,7 @@ function OpexAI::_c80RunSelfTest()
 
   local ir1 = OpexWorkerStep(this._activeWorker, budgetOps, deadlineTick);
   if (ir1 != "running" || interWorker.state.stepCount != 1) {
-    OpexDiagLog("C80 selftest FAIL intercalation worker initial step failed");
+    OpexDiagLog("C80 selftest FAIL interleaving worker initial step failed");
     this._clearReactiveQueue();
     this._activeWorker = null;
     return false;
@@ -126,7 +126,7 @@ function OpexAI::_c80RunSelfTest()
 
   local tickResult = this._runOrchestratorTick();
   if (!tickResult) {
-    OpexDiagLog("C80 selftest FAIL intercalation tick returned false");
+    OpexDiagLog("C80 selftest FAIL interleaving tick returned false");
     this._clearReactiveQueue();
     this._activeWorker = null;
     return false;
@@ -159,7 +159,7 @@ function OpexAI::_c80RunSelfTest()
   this._activeWorker = null;
 
   if (this._reactiveQueue.len() != 0 || this._activeWorker != null) {
-    OpexDiagLog("C80 selftest FAIL state not clean after intercalation test");
+    OpexDiagLog("C80 selftest FAIL state not clean after interleaving test");
     this._clearReactiveQueue();
     this._activeWorker = null;
     return false;
@@ -441,6 +441,7 @@ function OpexAI::_c76RunSelfTest()
   }
   local savedRevs = this._c76SaveRevisions();
   local savedForceReload = this._c76ForceReloadRegen;
+  // Bit 8 : retirer les consommations du test avant le chargeur qui fusionne les registres.
 
   // Reinitialiser a un etat neutre
   this._c76Revisions = {
@@ -463,12 +464,20 @@ function OpexAI::_c76RunSelfTest()
   // 1. Aucune couche incrementee -> regeneration evitee
   if (this._c76AnyLayerChanged()) {
     OpexDiagLog("C76 selftest FAIL: initial state reports layer changed");
+    if ((SAVE_REVIEW_FIX & 8) != 0) {
+      this._c76ModeConsumed = {};
+      this._c76ModeConsumedRevision = {};
+    }
     this._c76LoadRevisions(savedRevs);
     this._c76ForceReloadRegen = savedForceReload;
     return false;
   }
   if (this._c76ModeNeedsRegen("air") || this._c76ModeNeedsRegen("water") || this._c76ModeNeedsRegen("rail_pax")) {
     OpexDiagLog("C76 selftest FAIL: initial state reports mode needs regen");
+    if ((SAVE_REVIEW_FIX & 8) != 0) {
+      this._c76ModeConsumed = {};
+      this._c76ModeConsumedRevision = {};
+    }
     this._c76LoadRevisions(savedRevs);
     this._c76ForceReloadRegen = savedForceReload;
     return false;
@@ -478,18 +487,30 @@ function OpexAI::_c76RunSelfTest()
   this._c76BumpLayer("towns", false);
   if (!this._c76AnyLayerChanged()) {
     OpexDiagLog("C76 selftest FAIL: towns bump did not mark any layer changed");
+    if ((SAVE_REVIEW_FIX & 8) != 0) {
+      this._c76ModeConsumed = {};
+      this._c76ModeConsumedRevision = {};
+    }
     this._c76LoadRevisions(savedRevs);
     this._c76ForceReloadRegen = savedForceReload;
     return false;
   }
   if (!this._c76ModeNeedsRegen("air")) {
     OpexDiagLog("C76 selftest FAIL: air did not need regen after towns bump");
+    if ((SAVE_REVIEW_FIX & 8) != 0) {
+      this._c76ModeConsumed = {};
+      this._c76ModeConsumedRevision = {};
+    }
     this._c76LoadRevisions(savedRevs);
     this._c76ForceReloadRegen = savedForceReload;
     return false;
   }
   if (!this._c76ModeNeedsRegen("water")) {
     OpexDiagLog("C76 selftest FAIL: water did not need regen after towns bump");
+    if ((SAVE_REVIEW_FIX & 8) != 0) {
+      this._c76ModeConsumed = {};
+      this._c76ModeConsumedRevision = {};
+    }
     this._c76LoadRevisions(savedRevs);
     this._c76ForceReloadRegen = savedForceReload;
     return false;
@@ -499,12 +520,20 @@ function OpexAI::_c76RunSelfTest()
   this._c76AcknowledgeAllLayers();
   if (this._c76AnyLayerChanged()) {
     OpexDiagLog("C76 selftest FAIL: layers still changed after acknowledge");
+    if ((SAVE_REVIEW_FIX & 8) != 0) {
+      this._c76ModeConsumed = {};
+      this._c76ModeConsumedRevision = {};
+    }
     this._c76LoadRevisions(savedRevs);
     this._c76ForceReloadRegen = savedForceReload;
     return false;
   }
   if (this._c76ModeNeedsRegen("air")) {
     OpexDiagLog("C76 selftest FAIL: air still needs regen after acknowledge");
+    if ((SAVE_REVIEW_FIX & 8) != 0) {
+      this._c76ModeConsumed = {};
+      this._c76ModeConsumedRevision = {};
+    }
     this._c76LoadRevisions(savedRevs);
     this._c76ForceReloadRegen = savedForceReload;
     return false;
@@ -514,18 +543,30 @@ function OpexAI::_c76RunSelfTest()
   this._c76BumpLayer("industries", false);
   if (!this._c76AnyLayerChanged()) {
     OpexDiagLog("C76 selftest FAIL: industries bump did not mark layer changed");
+    if ((SAVE_REVIEW_FIX & 8) != 0) {
+      this._c76ModeConsumed = {};
+      this._c76ModeConsumedRevision = {};
+    }
     this._c76LoadRevisions(savedRevs);
     this._c76ForceReloadRegen = savedForceReload;
     return false;
   }
   if (this._c76ModeNeedsRegen("water")) {
     OpexDiagLog("C76 selftest FAIL: water needed regen after industries bump (unexpected)");
+    if ((SAVE_REVIEW_FIX & 8) != 0) {
+      this._c76ModeConsumed = {};
+      this._c76ModeConsumedRevision = {};
+    }
     this._c76LoadRevisions(savedRevs);
     this._c76ForceReloadRegen = savedForceReload;
     return false;
   }
   if (this._c76ModeNeedsRegen("air")) {
     OpexDiagLog("C76 selftest FAIL: air needed regen after industries bump (unexpected)");
+    if ((SAVE_REVIEW_FIX & 8) != 0) {
+      this._c76ModeConsumed = {};
+      this._c76ModeConsumedRevision = {};
+    }
     this._c76LoadRevisions(savedRevs);
     this._c76ForceReloadRegen = savedForceReload;
     return false;
@@ -537,6 +578,10 @@ function OpexAI::_c76RunSelfTest()
   if (!this._hasReactiveIntentions()) {
     OpexDiagLog("C76 selftest FAIL: event bump did not enqueue reactive regen");
     this._clearReactiveQueue();
+    if ((SAVE_REVIEW_FIX & 8) != 0) {
+      this._c76ModeConsumed = {};
+      this._c76ModeConsumedRevision = {};
+    }
     this._c76LoadRevisions(savedRevs);
     this._c76ForceReloadRegen = savedForceReload;
     return false;
@@ -546,6 +591,10 @@ function OpexAI::_c76RunSelfTest()
     local pk = (popped != null) ? popped.key : "null";
     OpexDiagLog("C76 selftest FAIL: expected key regen, got " + pk);
     this._clearReactiveQueue();
+    if ((SAVE_REVIEW_FIX & 8) != 0) {
+      this._c76ModeConsumed = {};
+      this._c76ModeConsumedRevision = {};
+    }
     this._c76LoadRevisions(savedRevs);
     this._c76ForceReloadRegen = savedForceReload;
     return false;
@@ -553,6 +602,10 @@ function OpexAI::_c76RunSelfTest()
   this._clearReactiveQueue();
 
   // Restauration propre de l'etat
+  if ((SAVE_REVIEW_FIX & 8) != 0) {
+    this._c76ModeConsumed = {};
+    this._c76ModeConsumedRevision = {};
+  }
   this._c76LoadRevisions(savedRevs);
   this._c76ForceReloadRegen = savedForceReload;
 

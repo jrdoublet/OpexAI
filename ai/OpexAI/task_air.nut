@@ -56,6 +56,8 @@ function OpexAirBatchPlanStillLive(plan, lines)
   }
   if (reuseA && !OpexAirBatchHubHasCapacity(plan.siteA.anchor, plan.plane, lines)) return false;
   if (reuseB && !OpexAirBatchHubHasCapacity(plan.siteB.anchor, plan.plane, lines)) return false;
+  /* AIR-CADENCE-SUM : premier avion d'une ligne nouvelle sur un aeroport deja desservi. */
+  if ((reuseA || reuseB) && !OpexAirCadenceSumPlanAllows(plan, lines)) return false;
   foreach (line in lines) {
     if (!("mode" in line) || line.mode != "air") continue;
     if ((line.originA == plan.siteA.town.tile && line.originB == plan.siteB.town.tile) ||
@@ -69,15 +71,7 @@ function OpexAirTownServedIndexed(town, lines, ctx)
 {
   if (town == null || !("tile" in town)) return false;
   if (town.tile in ctx.airTownServed) return ctx.airTownServed[town.tile];
-  local served = false;
-  if (lines != null) {
-    foreach (orig in ctx.airOrigins) {
-      if (AIMap.DistanceManhattan(town.tile, orig) < 15) {
-        served = true;
-        break;
-      }
-    }
-  }
+  local served = OpexAirTownServedCatchment(town, lines);
   ctx.airTownServed.rawset(town.tile, served);
   return served;
 }
@@ -135,6 +129,7 @@ function OpexAirBatchPlanStillLiveIndexed(plan, lines, ctx)
   }
   if (reuseA && !OpexAirBatchHubHasCapacityIndexed(plan.siteA.anchor, plan.plane, ctx)) return false;
   if (reuseB && !OpexAirBatchHubHasCapacityIndexed(plan.siteB.anchor, plan.plane, ctx)) return false;
+  if ((reuseA || reuseB) && !OpexAirCadenceSumPlanAllows(plan, lines)) return false;
   local pairKey = plan.siteA.town.tile + "|" + plan.siteB.town.tile;
   if (pairKey in ctx.airLinePairs) return false;
   return true;
@@ -168,6 +163,9 @@ function OpexAI::_tryBuildAirProject(year, project, rank, builtCount, passDiscar
         if (townAId >= 0) OpexC60ObserveTownRating("air", "build_precheck", townAId);
         if (townBId >= 0) OpexC60ObserveTownRating("air", "build_precheck", townBId);
       }
+      /* Quotas historiques de lignes AIR (30 nouvelles par an, 250 au total), distincts
+       * du plafond de vehicules du jeu. Aucune calibration citee par la revue du 07/12,
+       * rapport 17, P3-5 ; le controle des slots vehicules reste separe. */
       local maxPerYear = 30;
       local maxTotal = 250;
       local airLinesThisYear = 0;
@@ -190,6 +188,14 @@ function OpexAI::_tryBuildAirProject(year, project, rank, builtCount, passDiscar
         return { outcome = "rejected", discards = passDiscards };
       }
 
+      /* MODE-PRIORITAIRE : seul point de depense d'une ligne AIR ; un projet deja selectionne
+       * avant la decision n'est pas bati pendant que l'air est retenu. */
+      if (OpexModePrioHoldsAir()) {
+        if (DECISION_LOG || C63_INVEST_PROBE || MONTHLY_FUNNEL || C78_SLOT_INTERCEPT_PROBE
+            || C122_AIR_THREAT_PROBE) passDiscards.append({ rank = i, mode = "air", src = plan.siteA.town.tile, dst = plan.siteB.town.tile, reason = "mode_prio_hold", extra = "" });
+        return { outcome = "rejected", discards = passDiscards };
+      }
+
       local spChoose = PROBE_SPAN_TRACE ? OpexSpanBegin("build.air.choose_plan") : null;
       local buildPlan = plan;
       if (spChoose != null) OpexSpanEnd(spChoose);
@@ -198,15 +204,11 @@ function OpexAI::_tryBuildAirProject(year, project, rank, builtCount, passDiscar
       local money = AICompany.GetBankBalance(AICompany.COMPANY_SELF);
       local newAirports = (("reuseA" in plan) && plan.reuseA ? 0 : 1) + (("reuseB" in plan) && plan.reuseB ? 0 : 1);
       if (EQUIPMENT_ROI_PROBE) OpexM3ProbeAirEquipment(this._catalog, plan, "portfolio_selected");
-      local requiredMargin = OpexAirRequiredMargin(newAirports, buildPlan);
       local capital = ("capital" in buildPlan) ? buildPlan.capital
           : (newAirports * buildPlan.airport.price + buildPlan.plane.price);
-      local need = capital + requiredMargin;
-      if ((ESTIM_UNIFIE & 2) != 0) {
-        local immobilise = ("economics" in buildPlan) && buildPlan.economics != null
-            && ("immobilise" in buildPlan.economics) ? buildPlan.economics.immobilise : 0;
-        need = OpexEstimFinanceCapital("air", capital, plan.distance, false, immobilise);
-      }
+      local immobilise = ("economics" in buildPlan) && buildPlan.economics != null
+          && ("immobilise" in buildPlan.economics) ? buildPlan.economics.immobilise : 0;
+      local need = OpexEstimFinanceCapital("air", capital, plan.distance, false, immobilise);
       if (spCash != null) OpexSpanEnd(spCash);
       if (money < need) {
         if (C50_CHRONOLOGY_PROBE) this._logC50CashRefusal("air", i, capital, plan.economics.profitAnnual, project.roi, plan.siteA.town.tile, plan.siteB.town.tile, need, money);
@@ -305,26 +307,19 @@ function OpexAI::_tryBuildAirProject(year, project, rank, builtCount, passDiscar
           }
           passDiscards = [];
           local cargoStr = AICargo.GetCargoLabel(this._catalog.paxCargo);
-          local fp2Trace = ("frontPax2Id" in plan) ? (" fp2=" + plan.frontPax2Id + " fp2_scan=" + plan.frontPax2Scan) : "";
-          OpexDecide("PROJECT_CHOSEN", "rank=" + i + " mode=air cargo=" + cargoStr + " src=" + plan.siteA.town.tile + " dst=" + plan.siteB.town.tile + " dist=" + plan.distance + " cost=" + plan.capital + " profit=" + plan.economics.profitAnnual + " roi=" + project.roi + fp2Trace);
-          OpexDecide("AIR_BUILD", "arm=" + plan.arm + " line=" + this._nextLineId + " src=" + plan.siteA.town.tile + " dst=" + plan.siteB.town.tile + " src_town=" + plan.siteA.town.id + " dst_town=" + plan.siteB.town.id + " dist=" + plan.distance + " profit=" + buildPlan.economics.profitAnnual + " cost=" + buildPlan.capital + " planes=" + result.vehicles.len() + " engine=" + buildPlan.plane.id + fp2Trace);
+          OpexDecide("PROJECT_CHOSEN", "rank=" + i + " mode=air cargo=" + cargoStr + " src=" + plan.siteA.town.tile + " dst=" + plan.siteB.town.tile + " dist=" + plan.distance + " cost=" + plan.capital + " profit=" + plan.economics.profitAnnual + " roi=" + project.roi);
+          OpexDecide("AIR_BUILD", "arm=" + plan.arm + " line=" + this._nextLineId + " src=" + plan.siteA.town.tile + " dst=" + plan.siteB.town.tile + " src_town=" + plan.siteA.town.id + " dst_town=" + plan.siteB.town.id + " dist=" + plan.distance + " profit=" + buildPlan.economics.profitAnnual + " cost=" + buildPlan.capital + " planes=" + result.vehicles.len() + " engine=" + buildPlan.plane.id);
         }
         if (C56_TASK_TRACE) OpexC56TaskLog("AIR_BUILT", ("arm" in plan) ? plan.arm : "unknown", "-",
             "line=" + this._nextLineId + " profit=" + buildPlan.economics.profitAnnual + " cost=" + buildPlan.capital
             + " stA=" + AIStation.GetStationID(result.stationA) + " stB=" + AIStation.GetStationID(result.stationB));
         this._airBuilt = true;
-        /* La premiere liaison AIR est deja batie : sous EB-14, permettre au
-         * stock RAIL publie en arriere-plan de concurrencer les achats suivants. */
-        if (EB14_PROGRESSIVE) {
-          /* Ablation ROUTE : la garde C121 du temoin dure jusqu'a fin de l'annee.
-           * Ne change ni OFF ni AIR/RAIL si le reglage est a zero. */
-          if (!(EB14_AIR_ROAD_YEAR_GUARD && MODE_ROAD))
-            C121_CATALOG_FIRST_YEAR_ACTIVE = false;
-          /* Le rail deja publie doit redevenir selectable au passage suivant. */
-          if (this._projects != null) {
-            if ("selectionStale" in this._projects) this._projects.selectionStale = true;
-            else this._projects.selectionStale <- true;
-          }
+        /* Avec ROUTE, conserver la priorite C121 jusqu'a la fin de l'annee.
+         * Sinon le stock RAIL publie peut concurrencer les prochains achats. */
+        if (!MODE_ROAD) C121_CATALOG_FIRST_YEAR_ACTIVE = false;
+        if (this._projects != null) {
+          if ("selectionStale" in this._projects) this._projects.selectionStale = true;
+          else this._projects.selectionStale <- true;
         }
         OpexAir0310InvalidateSiteValidity();
         this._lines.append({
@@ -353,10 +348,10 @@ function OpexAI::_tryBuildAirProject(year, project, rank, builtCount, passDiscar
           isLowRatio = false, opcodeRatio = -1,   /* plan, pas de candidat : sans objet */
           lineId = this._nextLineId,
         });
-        OpexRailRepairNoteConstruction();
-        if (V279_RESELECT_MEMO != 0) OPEX_LINES_REVISION++;
+        if (V279_LARGE_MAP) OPEX_LINES_REVISION++;
         OpexC121AttachLineShadow(this._lines[this._lines.len() - 1], this._nextLineId, buildPlan, result);
         local builtLine = this._lines[this._lines.len() - 1];
+        OpexAirPickupSet(this, builtLine, result.vehicle, buildPlan);
         builtLine.targetAirPlanes <- ("c121TargetPlanes" in builtLine)
             ? builtLine.c121TargetPlanes
             : (("targetPlanes" in buildPlan) ? buildPlan.targetPlanes : result.vehicles.len());
@@ -391,57 +386,14 @@ function OpexAI::_tryBuildAirProject(year, project, rank, builtCount, passDiscar
 
   return { outcome = "rejected", discards = passDiscards };
 }
-/* Dimensionnement progressif de l'air. Une prediction de population ne peut plus acheter une
- * flotte entiere au demarrage. Apres au moins une annee, on ajoute au plus UN avion par ligne et
- * par an si (1) les appareils existants gagnent de l'argent et (2) au moins une charge utile
- * complete attend dans les deux aeroports. Un echec de cash est reporte a l'annee suivante : la
- * file ne le resonde pas a chaque cycle et ne gaspille donc pas d'opcodes. */
-/* Load per completed leg, not per polling tick. C117 already observes the
- * maximum load while RUNNING (never the unloading/loading phase), capacity
- * and order transitions. Its first partial leg after construction/Load is
- * excluded. Only the line cargo is measured; mail is not added to passengers.
- * airLoad is a bounded integer-only table, preserved by OpexSaveProjectLine;
- * per-vehicle C117 observations are reconstructed after Load. */
-function OpexAirLoadRecord(line, load, capacity, now)
-{
-  if (capacity <= 0 || load < 0 || load > capacity) return;
-  if (!("airLoad" in line) || now - line.airLoad.date > 180) {
-    line.airLoad <- { legs = [], cursor = 0, load = 0, capacity = 0, date = now };
-  }
-  local window = line.airLoad;
-  if (window.legs.len() == 12) {
-    local old = window.legs[window.cursor];
-    window.load -= old[0];
-    window.capacity -= old[1];
-    window.legs[window.cursor] = [load, capacity];
-  } else {
-    window.legs.append([load, capacity]);
-  }
-  window.cursor = (window.cursor + 1) % 12;
-  window.load += load;
-  window.capacity += capacity;
-  window.date = now;
-  if (DECISION_LOG) OpexDecide("AIR_LOAD", "line=" + line.lineId
-      + " samples=" + window.legs.len() + " load_pct=" + OpexAirLoadPct(line));
-}
-
-function OpexAirLoadPct(line)
-{
-  if (!("airLoad" in line) || line.airLoad.capacity <= 0) return -1;
-  return (100.0 * line.airLoad.load / line.airLoad.capacity).tointeger();
-}
-
-function OpexAirLoadBlocksGrowth(line)
-{
-  if (AIR_LOAD_MIN_PCT <= 0 || !("mode" in line) || line.mode != "air") return false;
-  if (("needsRefleet" in line) && line.needsRefleet) return false;
-  if (!("airLoad" in line) || line.airLoad.legs.len() < 6) return false;
-  if (AIDate.GetCurrentDate() - line.airLoad.date > 180) return false;
-  return OpexAirLoadPct(line) < AIR_LOAD_MIN_PCT;
-}
+/* Dimensionnement progressif de l'air. La cadence minimale est AIR_FLEET_CADENCE_DAYS
+ * (7 jours), completee par les observations et les gardes C121 de chaque ligne.
+ * Sous la cible C121, un seul renfort est propose a la fois ; sinon le stock au sol
+ * et les plafonds de piste bornent la demande. Les appelants courants demandent un plan :
+ * le portefeuille arbitre ensuite l'achat. Ce n'est pas une limite d'un avion par an. */
 
 /* Cause du refus de croissance d'une flotte aerienne, une seule fois par ligne et par an.
- * Codes : Y deja grandie cette annee, V aucun avion vivant, D ligne morte, L profit negatif,
+ * Codes : Y cadence minimale non ecoulee, V aucun avion vivant, D ligne morte, L profit negatif,
  * C plafond physique de l'aeroport atteint, S un an de mauvaise sante,
  * K ligne en cours de rebut, M tresorerie, X l'achat a echoue,
  * F remplissage mesure insuffisant (croissance seulement). */
@@ -487,13 +439,12 @@ function OpexAirFleetRefusal(line, year, code)
     else if (code == "D") reasonStr = "dead_line";
     else if (code == "L") reasonStr = "negative_profit";
     else if (code == "C") reasonStr = "airport_capacity_reached";
+    else if (code == "Q") reasonStr = "cadence_sum";
     else if (code == "S") reasonStr = "poor_health_streak";
     else if (code == "K") reasonStr = "scrapping";
     else if (code == "M") reasonStr = "insufficient_cash";
     else if (code == "X") reasonStr = "purchase_failed";
-    else if (code == "F") reasonStr = "low_load_factor";
-    OpexDecide("AIR_FLEET", "action=refuse line=" + line.lineId + " reason=" + reasonStr + " planes=" + have + " yield=" + yieldVal
-        + (code == "F" ? " load_pct=" + OpexAirLoadPct(line) : ""));
+    OpexDecide("AIR_FLEET", "action=refuse line=" + line.lineId + " reason=" + reasonStr + " planes=" + have + " yield=" + yieldVal);
   }
 }
 /* Indicateur de tri seulement : jamais remplacer un delta n -> n+1 manquant
@@ -609,11 +560,6 @@ function OpexAI::_resizeAirFleets(year, plan = null)
       if (plan != null && C69_BOTTLENECK_PROBE) OpexC73RecordRejection("fleet", "no_live_aircraft", 1);
       continue;
     }
-    if (AIR_LOAD_MIN_PCT > 0 && OpexAirLoadBlocksGrowth(line)) {
-      OpexAirFleetRefusal(line, year, "F");
-      if (plan != null && C69_BOTTLENECK_PROBE) OpexC73RecordRejection("fleet", "low_load_factor", 1);
-      continue;
-    }
     local c121BelowTarget = ("targetAirPlanes" in line)
         && line.targetAirPlanes > have;
     local c121FirstLiveEntry = false;
@@ -691,11 +637,22 @@ function OpexAI::_resizeAirFleets(year, plan = null)
       }
       if (spCap != null) OpexSpanAgg("fleet.cadence_cap", spCap);
     }
-    if (have >= physicalMaxPlanes) {
+    /* Les avions postaux occupent les memes creneaux. */
+    if (have + OpexAirMailCount(line) >= physicalMaxPlanes) {
+      /* Un postal tient le creneau que la regle pax reclame. */
+      OpexAirMailPaxBlocked(line, this._catalog, routesIndex, have, physicalMaxPlanes);
       local spRef = PROBE_SPAN_TRACE ? OpexOpsMeasureBegin() : null;
       OpexAirFleetRefusal(line, year, "C");
       if (spRef != null) OpexSpanAgg("fleet.refusal", spRef);
       if (plan != null && C69_BOTTLENECK_PROBE) OpexC73RecordRejection("fleet", "airport_capacity_reached", 1);
+      continue;
+    }
+    /* AIR-CADENCE-SUM : un avion de plus doit tenir dans le creneau de piste des deux aeroports,
+     * toutes lignes comprises (OpexAirAddPlane refait le test au moteur effectivement achete). */
+    if (!OpexAirCadenceSumAllows("" + line.lineId, line.stationA, line.stationB,
+        OpexAirCadenceSumLineEngine(line), this._lines)) {
+      OpexAirFleetRefusal(line, year, "Q");
+      if (plan != null && C69_BOTTLENECK_PROBE) OpexC73RecordRejection("fleet", "cadence_sum", 1);
       continue;
     }
     local maxPlanesForAirport = physicalMaxPlanes;
@@ -714,25 +671,11 @@ function OpexAI::_resizeAirFleets(year, plan = null)
       continue;
     }
 
-    local planePrice = (this._catalog.plane != null) ? this._catalog.plane.price : 30000;
-    if (("vehicles" in line)) {
-      foreach (v in line.vehicles) {
-        if (!AIVehicle.IsValidVehicle(v) || AIVehicle.GetVehicleType(v) != AIVehicle.VT_AIR) continue;
-        local ownPrice = AIEngine.GetPrice(AIVehicle.GetEngineType(v));
-        if (ownPrice > 0) planePrice = ownPrice;
-        break;
-      }
-    }
-    /* Croissance d'une ligne aerienne EXISTANTE : aucun aeroport a batir, donc rien que
-     * cette marge doive couvrir. 88 refus insufficient_cash pour 3 acceptations mesures
-     * sur 3 parties x 2 ans (results/diag_1v1_decisions.json). */
-    local need = planePrice + 2000;
-    if ((ESTIM_UNIFIE & 2) != 0)
-      need = OpexEstimFinanceCapital("fleet", planePrice, 0);
     local addedThisPass = 0;
     local maxAddedPerPass = 4;
     /* C14 : Dimensionnement dynamique de flotte par le stock au sol (AAAHogEx route.nut:2896-2921).
-     * Si AIR_FLEET_BUFFER >= 0 : calcule buildNum = (maxWait - bottom) / capacity.
+     * AIR_FLEET_BUFFER est fixe a 0 par settings.nut ; le chemin hors cible C121
+     * calcule buildNum = (maxWait - bottom) / capacity.
      * Si buildNum < 1 : refus W (pas assez de cargo au sol).
      * Sinon : autorise jusqu'a min(buildNum, 4). */
     if (c121BelowTarget) {
@@ -776,17 +719,6 @@ function OpexAI::_resizeAirFleets(year, plan = null)
       local targetNeed = line.targetAirPlanes - have;
       if (targetNeed > 0 && maxAddedPerPass > targetNeed) maxAddedPerPass = targetNeed;
     }
-    /* Un renfort V252 qui change de moteur passe toujours ; P3 vise seulement
-     * l'addition d'une capacite deja en service. Cette recherche supplementaire
-     * est bornee aux preuves de veto P3 en shadow/ON, jamais en OFF. */
-    local p3Upgrade = false;
-    if (P3_AIR_FLEET_YIELD > 0 && have >= 2) {
-      local p3Direct = OpexP3MatureEvidence(line, have, planePrice);
-      if (p3Direct != null && p3Direct.veto)
-        p3Upgrade = OpexP3HasEngineUpgrade(line, this._catalog);
-      if (plan == null && P3_AIR_FLEET_YIELD == 2
-          && p3Direct != null && p3Direct.veto && !p3Upgrade) continue;
-    }
     if (plan != null) {
       /* Mode a blanc : on ne touche ni a la tresorerie ni a la ligne. Le test de capital est celui
        * du portefeuille, pas celui d'ici -- c'est tout l'objet de l'arbitrage. */
@@ -810,7 +742,6 @@ function OpexAI::_resizeAirFleets(year, plan = null)
           v161Profit = nextMargin.profit, v161Engine = nextMargin.engine,
           v161Source = nextMargin.source
         };
-        if (p3Upgrade) fleetEntry.p3EngineUpgrade <- true;
         if (c121FirstLiveEntry) fleetEntry.c121FirstLive <- true;
         fleetEntry.v161Neighbours <- neighbours;
         plan.append(fleetEntry);
@@ -835,9 +766,14 @@ function OpexAI::_resizeAirFleets(year, plan = null)
           OpexC73RecordRejection("fleet", "marginal_unavailable_or_negative", 1);
         break;
       }
-      need = nextMargin.price + 2000;
-      if ((ESTIM_UNIFIE & 2) != 0)
+      local need;
+      if ((MAGIC_FIX & 2) != 0) {
+        /* Prix moteur du marginal. OpexAirAddPlane chiffre le refit au hangar
+         * une fois le modele effectivement achete choisi. */
+        need = nextMargin.price;
+      } else {
         need = OpexEstimFinanceCapital("fleet", nextMargin.price, 0);
+      }
       local money = AICompany.GetBankBalance(AICompany.COMPANY_SELF);
       if (money < need) {
         local spRef = PROBE_SPAN_TRACE ? OpexOpsMeasureBegin() : null;
@@ -846,7 +782,7 @@ function OpexAI::_resizeAirFleets(year, plan = null)
         break;
       }
       local spAdd = PROBE_SPAN_TRACE ? OpexOpsMeasureBegin() : null;
-      local locked = ((ESTIM_UNIFIE & 1) != 0) ? nextMargin.engine : null;
+      local locked = nextMargin.engine;
       local grown = OpexAirAddPlane(line, this._catalog, this._lines, locked);
       if (spAdd != null) OpexSpanAgg("fleet.add_plane", spAdd);
       routesIndex = null;
@@ -860,7 +796,7 @@ function OpexAI::_resizeAirFleets(year, plan = null)
       }
       if (grown.added <= 0) {
         local spRef = PROBE_SPAN_TRACE ? OpexOpsMeasureBegin() : null;
-        OpexAirFleetRefusal(line, year, "X");
+        OpexAirFleetRefusal(line, year, (grown.reason == "CADENCE_SUM") ? "Q" : "X");
         if (spRef != null) OpexSpanAgg("fleet.refusal", spRef);
         break;
       }
@@ -876,8 +812,12 @@ function OpexAI::_resizeAirFleets(year, plan = null)
         local yieldVal = OpexAirFleetYield(line);
         OpexDecide("AIR_FLEET", "action=grow line=" + line.lineId + " yield=" + yieldVal + " planes_before=" + (have - addedThisPass) + " planes_after=" + have + " added=" + addedThisPass);
       }
-      OpexDiagLog("[AIR_FLEET] line=" + line.lineId + " added=" + addedThisPass + " total=" + have);
-      OpexSign(AIMap.GetTileIndex(1, 10 + line.lineId), "FG|" + (year % 100) + "|" + line.lineId + "|" + have + "|K");
+      if (OpexProbeText()) {
+        OpexDiagLog("[AIR_FLEET] line=" + line.lineId + " added=" + addedThisPass + " total=" + have);
+      }
+      if (DEBUG_SIGNS) {
+        OpexSign(AIMap.GetTileIndex(1, 10 + line.lineId), "FG|" + (year % 100) + "|" + line.lineId + "|" + have + "|K");
+      }
     }
   }
 

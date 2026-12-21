@@ -6,50 +6,68 @@
  * stub OpenTTD may build a depot whose bus cannot enter the road at all.
  * Only the single new depot and its single new spur can be rolled back.
  */
-PAX_AIR_FEEDER_DEPOT_DIAG <- {};
-
-function OpexAirportFeederFindDepotOnExistingRoad(sourceStop, sourceFront,
-                                                 hubStop, roadType)
-{
-  if (!("attempts" in PAX_AIR_FEEDER_DEPOT_DIAG))
-    PAX_AIR_FEEDER_DEPOT_DIAG = { attempts = 0, noFront = 0,
-        noConnectedPath = 0, noDepotSite = 0, found = 0 };
-  PAX_AIR_FEEDER_DEPOT_DIAG.attempts++;
-  if (sourceStop == null || hubStop == null || sourceFront == null
-      || !AIMap.IsValidTile(sourceStop) || !AIMap.IsValidTile(hubStop)
-      || !AIMap.IsValidTile(sourceFront)) return null;
-  AIRoad.SetCurrentRoadType(roadType);
-  local hubFront = OpexAirportFeederRoadFront(hubStop);
-  if (hubFront == null || !AIRoad.IsRoadTile(sourceFront)
-      || !AIRoad.IsRoadTile(hubFront)) {
-    PAX_AIR_FEEDER_DEPOT_DIAG.noFront++;
-    return null;
-  }
-  /* A real connected road, not a Manhattan/straight-line proposal. */
-  local edges = OpexRoadBfsPath(sourceFront, hubFront, 128);
-  if (edges == null || edges.len() < 3) {
-    PAX_AIR_FEEDER_DEPOT_DIAG.noConnectedPath++;
-    return null;
-  }
-  local depot = OpexRoadFindDepot(edges,
-      { tile = sourceStop, front = sourceFront },
-      { tile = hubStop, front = hubFront }, true);
-  if (depot == null || !AIMap.IsValidTile(depot.tile)
-      || !AIMap.IsValidTile(depot.front)
-      || !AITile.IsBuildable(depot.tile)
-      || !AIRoad.IsRoadTile(depot.front)
-      || !AIRoad.HasRoadType(depot.front, roadType)) {
-    PAX_AIR_FEEDER_DEPOT_DIAG.noDepotSite++;
-    return null;
-  }
-  PAX_AIR_FEEDER_DEPOT_DIAG.found++;
-  return depot;
-}
 
 /* Retry another real depot site when traffic blocks the one selected in
  * AITestMode. The new source stop and route are already physically built,
  * so both candidates must use the CURRENT connected road graph. At most
  * two extra depot sites are considered by the calling transaction. */
+/* City feeders may use an existing bidirectional branch off the service
+ * trace. Search with the same reachability budget as depot validation.
+ * The expanded trace is only a search index: no branch is built or removed. */
+function OpexCityFeederFindDepot(edges, stopA, stopB, roadType,
+                                excludedSites = null, excludedFronts = null)
+{
+  AIRoad.SetCurrentRoadType(roadType);
+  local queue = [stopA.front];
+  local seen = {};
+  seen.rawset(stopA.front, true);
+  local connected = [];
+  /* Seed the whole proven service trace before exploring side branches. */
+  local tail = stopA.front;
+  foreach (edge in edges) {
+    if (edge.from != tail || !AIRoad.HasRoadType(edge.from, roadType)
+        || !AIRoad.HasRoadType(edge.to, roadType)
+        || !AIRoad.AreRoadTilesConnected(edge.from, edge.to)
+        || !AIRoad.AreRoadTilesConnected(edge.to, edge.from)) return null;
+    connected.append(edge);
+    tail = edge.to;
+    if (!(tail in seen)) {
+      seen.rawset(tail, true);
+      queue.append(tail);
+    }
+  }
+  if (tail != stopB.front) return null;
+  local head = 0;
+  local searchLimit = queue.len() + OPEX_AIRPORT_FEEDER_MAX_BFS;
+  local dirs = [[1,0],[-1,0],[0,1],[0,-1]];
+  while (head < queue.len() && head < searchLimit) {
+    local cur = queue[head++];
+    foreach (d in dirs) {
+      local x = AIMap.GetTileX(cur) + d[0];
+      local y = AIMap.GetTileY(cur) + d[1];
+      if (!OpexRoadInMap(x, y)) continue;
+      local next = AIMap.GetTileIndex(x, y);
+      if (next in seen || !AIRoad.IsRoadTile(next)
+          || !AIRoad.HasRoadType(next, roadType)) continue;
+      if (!AIRoad.AreRoadTilesConnected(cur, next)
+          || !AIRoad.AreRoadTilesConnected(next, cur)) continue;
+      seen.rawset(next, true);
+      queue.append(next);
+      connected.append({from = cur, to = next});
+    }
+  }
+  if (!(stopB.front in seen)) return null;
+  local rejected = excludedSites == null ? {} : clone excludedSites;
+  while (true) {
+    local site = OpexRoadFindDepot(connected, stopA, stopB, true,
+        rejected, excludedFronts);
+    if (site == null) return null;
+    if (AITile.IsBuildable(site.tile) && !AIRoad.IsRoadTile(site.tile)
+        && AIRoad.HasRoadType(site.front, roadType)) return site;
+    rejected.rawset(site.tile, true);
+  }
+}
+
 function OpexAirportFeederAlternateDepot(plan, roadType, excludedSites,
                                         excludedFronts)
 {
@@ -61,9 +79,15 @@ function OpexAirportFeederAlternateDepot(plan, roadType, excludedSites,
   AIRoad.SetCurrentRoadType(roadType);
   local hubFront = OpexAirportFeederRoadFront(plan.hubStop);
   if (hubFront == null) return null;
-  local edges = OpexRoadBfsPath(plan.sourceFront, hubFront, 128);
+  // Meme plafond que la revalidation du trajet (airport_feeder.nut).
+  local edges = OpexRoadBfsPath(plan.sourceFront, hubFront, OPEX_AIRPORT_FEEDER_MAX_BFS);
   if (edges == null || edges.len() < 3) return null;
-  local nextDepot = OpexRoadFindDepot(edges,
+  local nextDepot = ("cityFeeder" in plan && plan.cityFeeder)
+      ? OpexCityFeederFindDepot(edges,
+          { tile = plan.sourceStop, front = plan.sourceFront },
+          { tile = plan.hubStop, front = hubFront }, roadType,
+          excludedSites, excludedFronts)
+      : OpexRoadFindDepot(edges,
       { tile = plan.sourceStop, front = plan.sourceFront },
       { tile = plan.hubStop, front = hubFront }, true,
       excludedSites, excludedFronts);
@@ -78,6 +102,29 @@ function OpexAirportFeederAlternateDepot(plan, roadType, excludedSites,
 
 /* Returns true exclusively for a physically connected depot, never for
  * an unproven successful BuildRoadDepot command. No airport is touched. */
+/* Quote each remaining depot operation in native test mode before spending. */
+function OpexCityFeederDepotCanSpend(plan, owner, roadType, stubNeeded)
+{
+  if (!("cityFeeder" in plan) || !plan.cityFeeder) return true;
+  if (owner == null || !(plan.cargo in owner._catalog.roadEngineByCargo)) return false;
+  local engine = owner._catalog.roadEngineByCargo[plan.cargo].id;
+  local quote = AIRoad.GetBuildCost(roadType, AIRoad.BT_DEPOT);
+  if (stubNeeded) {
+    local costs = AIAccounting();
+    local test = AITestMode();
+    if (!AIRoad.BuildRoad(plan.depotFront, plan.depot)
+        || !AIRoad.BuildRoadDepot(plan.depot, plan.depotFront)) return false;
+    quote = costs.GetCosts();
+  } else {
+    local costs = AIAccounting();
+    local test = AITestMode();
+    if (!AIRoad.BuildRoadDepot(plan.depot, plan.depotFront)) return false;
+    quote = costs.GetCosts();
+  }
+  return OpexCityFeederCanSpend(owner, engine, quote + AIEngine.GetPrice(engine), true,
+      ("fundScore" in plan) ? plan.fundScore : null);
+}
+
 function OpexAirportFeederBuildDepot(plan, roadType, owner = null)
 {
   if (plan == null || !("newDepot" in plan) || !plan.newDepot
@@ -111,6 +158,7 @@ function OpexAirportFeederBuildDepot(plan, roadType, owner = null)
       if (DECISION_LOG) OpexDecide("AIRPORT_FEEDER_DEPOT",
           "stage=stub result=already_connected attempt=" + attempt);
     } else {
+      if (!OpexCityFeederDepotCanSpend(plan, owner, roadType, true)) return false;
       local builtStub = AIRoad.BuildRoad(plan.depotFront, plan.depot);
       failure = builtStub ? 0 : AIError.GetLastError();
       if (!builtStub && failure == AIError.ERR_VEHICLE_IN_THE_WAY) {
@@ -124,6 +172,7 @@ function OpexAirportFeederBuildDepot(plan, roadType, owner = null)
             && AITile.IsBuildable(plan.depot)
             && AIRoad.IsRoadTile(plan.depotFront)
             && !AIRoad.AreRoadTilesConnected(plan.depotFront, plan.depot)) {
+          if (!OpexCityFeederDepotCanSpend(plan, owner, roadType, true)) return false;
           builtStub = AIRoad.BuildRoad(plan.depotFront, plan.depot);
           failure = builtStub ? 0 : AIError.GetLastError();
         }
@@ -132,9 +181,9 @@ function OpexAirportFeederBuildDepot(plan, roadType, owner = null)
         plan.newDepotStubBuilt <- true;
         if (("recoveryTicket" in plan) && plan.recoveryTicket != null)
           plan.recoveryTicket.newDepotStubBuilt = true;
-        if (owner != null) owner._saveProjection = null;
+        OpexSaveProjectionDrop(owner, ("recoveryTicket" in plan) ? plan.recoveryTicket : null);
         stubConnected = AIRoad.AreRoadTilesConnected(plan.depotFront, plan.depot);
-        if (stubConnected) {
+        if (stubConnected && OpexCityFeederDepotCanSpend(plan, owner, roadType, false)) {
           depotBuilt = AIRoad.BuildRoadDepot(plan.depot, plan.depotFront);
           if (!depotBuilt) failure = AIError.GetLastError();
           depotTile = depotBuilt && AIRoad.IsRoadDepotTile(plan.depot);
@@ -160,7 +209,7 @@ function OpexAirportFeederBuildDepot(plan, roadType, owner = null)
     }
     if (("recoveryTicket" in plan) && plan.recoveryTicket != null)
       plan.recoveryTicket.newDepotStubBuilt = false;
-    if (owner != null) owner._saveProjection = null;
+    OpexSaveProjectionDrop(owner, ("recoveryTicket" in plan) ? plan.recoveryTicket : null);
     excludedSites.rawset(plan.depot, true);
     /* A bus blocking the road frontage can obstruct ALL adjacent depot
      * tiles. Skip that frontage as well instead of retrying beside it. */
@@ -179,7 +228,7 @@ function OpexAirportFeederBuildDepot(plan, roadType, owner = null)
       plan.recoveryTicket.depotFront = plan.depotFront;
       plan.recoveryTicket.newDepotStubBuilt = false;
     }
-    if (owner != null) owner._saveProjection = null;
+    OpexSaveProjectionDrop(owner, ("recoveryTicket" in plan) ? plan.recoveryTicket : null);
     if (DECISION_LOG) OpexDecide("AIRPORT_FEEDER_DEPOT",
         "stage=alternate attempt=" + (attempt + 1));
   }

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 jrdoublet
-/* Dimensionnement des rames fret de RAIL-GROW (rail_grow, defaut 1 depuis le 17/11).
+/* Dimensionnement des rames fret de RAIL-GROW.
  *
  * Constat du 04/11 (docs/cloud_capacite-rame_20261104.md) :
  *  - les rames Opex sont dimensionnees sur la demande OBSERVEE, elle-meme
@@ -13,22 +13,57 @@
  * copie des ordres, adoption) ; la taille visee est la production REELLE de
  * l'industrie x note cible 75 % sur un cycle et demi, bornee par le quai, et
  * une rame remplie n'est plus revue par V257 (drapeau railFill).
- * Traction : la meme regle que V284 (aucune perte de vitesse) ; si aucune
- * locomotive ne tient la vitesse, la taille descend jusqu'a +1 wagon.
+ * Traction : le debit doit augmenter a chaque allongement. Si aucune
+ * locomotive ne le permet, la taille descend jusqu'a +1 wagon.
  * Historique : le reglage rail_fill (porte 250 kGBP / deux ans) a ete retire
  * le 20/11 (porte A echec, subsume par RAIL-GROW) ; les noms RAIL_FILL_* et
  * OpexRailFill* restent ceux du code partage. */
 
-RAIL_FILL_TARGET_RATING <- 75;   // % : une rame toujours en chargement a la source
+/* 75 % et 3/2 cycle : cibles historiques, sans derivation citee en revue
+ * du 07/12, etape 28 P3-5. Les conversions mensuelles ci-dessous supposent
+ * 30 jours ; c'est une approximation, pas la longueur d'un mois calendaire. */
+RAIL_FILL_TARGET_RATING <- 75;   // % : cible de note, non mesuree sur la gare courante
 RAIL_FILL_CYCLES <- 3;           // numerateur : 3/2 cycle de cargaison par rame
-RAIL_FILL_RESERVE <- 50000;      // meme reserve que la revalidation V284 au depot
+RAIL_FILL_RESERVE <- 50000;      // Reserve voyageurs hors calcul RSR.
+
+/* Capacite REELLE approximative mensuelle de la rame (offres sur 30 jours) :
+ * meme formule trajet + temps de gare que V233L, AUCUNE ecriture en jeu.
+ * Une rame non valide n'ajoute pas de capacite fictive. */
+function OpexInvestStallLineCapacity(line)
+{
+  if (line == null || !("vehicles" in line) || line.vehicles == null
+      || !("cargo" in line) || !("distance" in line)) return 0.0;
+  local dist = ("routeDistance" in line) && line.routeDistance > 0
+      ? line.routeDistance : line.distance;
+  if (dist <= 0) return 0.0;
+  local total = 0.0;
+  foreach (train in line.vehicles) {
+    if (!AIVehicle.IsValidVehicle(train)
+        || AIVehicle.GetVehicleType(train) != AIVehicle.VT_RAIL
+        || AIVehicle.GetNumWagons(train) < 2) continue;
+    local wagonId = AIVehicle.GetWagonEngineType(train, 1);
+    if (!AIEngine.IsWagon(wagonId)) continue;
+    local wagon = OpexV257Engine(wagonId, line.cargo, true);
+    local loco = OpexV257Engine(AIVehicle.GetEngineType(train), line.cargo, false);
+    if (wagon == null || loco == null || wagon.capacity <= 0) continue;
+    local speed = OpexRailEffectiveSpeed(loco, wagon,
+        AIVehicle.GetNumWagons(train) - 1, dist);
+    if (speed <= 0) continue;
+    local oneWay = dist / (0.036 * speed);
+    local cycle = 2.0 * oneWay + OpexRailStationDwellDays(wagon);
+    if (cycle <= 0) continue;
+    local capacity = AIVehicle.GetCapacity(train, line.cargo);
+    if (capacity > 0) total += capacity * 30.0 / cycle;
+  }
+  return total;
+}
 
 function OpexRailFillLog(line, fields)
 {
   if (DECISION_LOG) OpexDecide("RFILL", "line=" + line.lineId + " " + fields);
 }
 
-/* RAIL-GROW (rail_grow=1, defaut 0) : offre mensuelle reelle de la gare amont, non censuree par
+/* RAIL-GROW : offre mensuelle reelle de la gare amont, non censuree par
  * la rame en service : production de l'industrie a la note cible, partagee a parts egales entre
  * les gares qui captent cette industrie (concurrent ou seconde gare). */
 function OpexRailGrowIndustry(line)
@@ -68,18 +103,69 @@ function OpexRailGrowWants(line, vehicle, wagon, number, waiting, capacity)
 {
   /* Deux rames pleines a quai : preuve directe, meme si l'industrie est partagee ou inconnue. */
   if (capacity > 0 && waiting >= 2 * capacity) return true;
-  local current = OpexV257Engine(AIVehicle.GetEngineType(vehicle), line.cargo, false);
-  if (current == null || wagon == null || wagon.capacity <= 0) return false;
-  local distance = ("routeDistance" in line) ? line.routeDistance : line.distance;
-  local speed = OpexRailEffectiveSpeed(current, wagon, number, distance);
-  if (speed <= 0) return false;
-  local cycleDays = 2.0 * distance.tofloat() / (0.036 * speed);
-  local units = OpexRailGrowMonthly(line) * cycleDays * RAIL_FILL_CYCLES / (2.0 * 30.0);
-  return units > number * wagon.capacity;
+  if (wagon == null || wagon.capacity <= 0) return false;
+  return OpexRailGrowUnits(line, vehicle, wagon, number) > number * wagon.capacity;
 }
 
-/* RAIL-GROW, journal de decision seulement : premier motif qui ecarte chaque ligne fret a une
- * rame du balayage V284, dans l'ordre de ses gardes. Lecture seule. */
+/* Offre reelle d'un cycle et demi a la vitesse de la rame en service (`number`
+ * wagons), en unites de cargaison ; -1 si elle ne se calcule pas. Partagee par
+ * OpexRailGrowWants et RAIL-PLATFORM-EXTEND (journal des grandeurs comparees). */
+function OpexRailGrowUnits(line, vehicle, wagon, number)
+{
+  local current = OpexV257Engine(AIVehicle.GetEngineType(vehicle), line.cargo, false);
+  if (current == null || wagon == null || wagon.capacity <= 0) return -1;
+  local distance = ("routeDistance" in line) ? line.routeDistance : line.distance;
+  local speed = OpexRailEffectiveSpeed(current, wagon, number, distance);
+  if (speed <= 0) return -1;
+  local cycleDays = 2.0 * distance.tofloat() / (0.036 * speed);
+  return OpexRailGrowMonthly(line) * cycleDays * RAIL_FILL_CYCLES / (2.0 * 30.0);
+}
+
+/* Grandeurs comparees par OpexRailGrowWants, pour un journal why=no_want. */
+function OpexRailGrowWantsFields(line, vehicle, wagon, number, waiting, capacity)
+{
+  return " waiting=" + waiting + " capacity=" + capacity
+      + " units=" + OpexRailGrowUnits(line, vehicle, wagon, number).tointeger()
+      + " carried=" + number * wagon.capacity + " monthly=" + OpexRailGrowMonthly(line).tointeger();
+}
+
+/* Locomotive que RAIL-GROW retiendrait pour une rame de `n` wagons (rame en
+ * service a `number`) : +1 wagon par le balayage V284 (OpexV284Select, stock
+ * et kDec), au-dela par OpexRailFillPlan (memes arguments que lui). null = aucune
+ * locomotive ne tient la regle de traction (journal V284 reason=traction). */
+function OpexRailGrowEquipment(line, vehicle, wagon, number, n, waiting, kDec)
+{
+  if (n == number + 1)
+    return OpexV284Equipment(line, vehicle, wagon, n, false, waiting, kDec);
+  return OpexV284Equipment(line, vehicle, wagon, n);
+}
+
+/* RAIL-PLATFORM-EXTEND >= 2 : date (line.railGrowWant, sauvegardee avec la
+ * ligne) du dernier balayage V284 ou le juge de RAIL-GROW (OpexRailGrowWants)
+ * voulait des wagons, aux memes gardes que OpexV284Select (rame homogene de la
+ * cargaison, stock d'au moins un wagon). Pris avant le quota par ligne et que la
+ * rame soit au plafond ou non : V284 ne juge pas la demande d'une rame au
+ * plafond. Les mois productifs d'une industrie secondaire restent ainsi notes. */
+function OpexRailGrowNoteWant(line, date)
+{
+  local vehicle = line.vehicles[0];
+  if (!AIVehicle.IsValidVehicle(vehicle) || AIVehicle.GetVehicleType(vehicle) != AIVehicle.VT_RAIL) return;
+  local number = AIVehicle.GetNumWagons(vehicle) - 1;
+  if (number < 1) return;
+  local wagonId = AIVehicle.GetWagonEngineType(vehicle, 1);
+  if (!AIEngine.IsWagon(wagonId) || AIEngine.GetCargoType(wagonId) != line.cargo) return;
+  local station = AIStation.GetStationID(line.stationA);
+  if (!AIStation.IsValidStation(station)) return;
+  local waiting = AIStation.GetCargoWaiting(station, line.cargo);
+  local capacity = AIVehicle.GetCapacity(vehicle, line.cargo);
+  local wagon = OpexV257Engine(wagonId, line.cargo, true);
+  if (wagon == null || capacity <= 0 || wagon.capacity <= 0 || waiting < wagon.capacity) return;
+  if (OpexRailGrowWants(line, vehicle, wagon, number, waiting, capacity)) line.rawset("railGrowWant", date);
+}
+
+/* RAIL-GROW, journal de decision : motifs partiels du balayage des lignes a une rame.
+ * Ne reproduit pas toutes les gardes de V284 ; OpexRailGrowIndustry peut mettre
+ * a jour le cache railGrowIndustry de la ligne. */
 function OpexRailGrowDiag(owner, state, date, kDec)
 {
   local counts = { lines = 0, no_profit = 0, quota = 0, no_wait = 0, at_limit = 0, stopped = 0,
@@ -94,7 +180,7 @@ function OpexRailGrowDiag(owner, state, date, kDec)
     if (!("lastProfit" in line) || line.lastProfit <= 0) { counts.no_profit++; continue; }
     if ((line.lineId in state.dates) && date < state.dates[line.lineId]) { counts.quota++; continue; }
     local vehicle = line.vehicles[0];
-    if (OpexRSProtected(line) || line.depot == null || !AIRail.IsRailDepotTile(line.depot)
+    if (line.depot == null || !AIRail.IsRailDepotTile(line.depot)
         || !AIVehicle.IsValidVehicle(vehicle) || (("railLoop" in line) && line.railLoop == 1)) {
       counts.other++; continue;
     }
@@ -159,8 +245,9 @@ function OpexRailFillTarget(line, wagon, number, maxWagons, speed)
   return target;
 }
 
-/* Plus grande taille <= cible qu'une locomotive tient sans perte de vitesse
- * et que la caisse paie avec la reserve V284. null = garder le +1 historique. */
+/* Plus grande taille <= cible qu'une locomotive tient avec un debit accru
+ * et que la caisse paie avec la reserve V284. null = garder le +1 historique.
+ * Entretien de la rame visee sur le delai de retour de la rame en service. */
 function OpexRailFillPlan(line, vehicle, wagon, number, maxWagons, waiting = 0, kDec = -1)
 {
   local current = OpexV257Engine(AIVehicle.GetEngineType(vehicle), line.cargo, false);
@@ -168,15 +255,26 @@ function OpexRailFillPlan(line, vehicle, wagon, number, maxWagons, waiting = 0, 
   local distance = ("routeDistance" in line) ? line.routeDistance : line.distance;
   local speed = OpexRailEffectiveSpeed(current, wagon, number, distance);
   local target = OpexRailFillTarget(line, wagon, number, maxWagons, speed);
-  for (local n = target; n > number + 1; n -= (RAIL_GROW && n - number > 3 ? (n - number) / 2 : 1)) {
-    local equipment = PFIX_V284_GROW_SCORE
-        ? OpexV284Equipment(line, vehicle, wagon, n, false, waiting, kDec)
-        : OpexV284Equipment(line, vehicle, wagon, n);
+  local leadDays = OpexV284ReturnDays(line, vehicle, wagon, number);
+  local highest = number;
+  /* Only the wagon bill is guaranteed monotone: V284 can change engine
+   * or reject a project on throughput/score. Bisect the necessary cash
+   * bound, then check actual equipment from the largest survivor down. */
+  local low = number + 1, high = target;
+  local funds = OpexAvailableCapital();
+  while (low <= high) {
+    local mid = low + (high - low) / 2;
+    if (mid * wagon.price <= funds) { highest = mid; low = mid + 1; }
+    else high = mid - 1;
+  }
+  for (local n = highest; n > number; n--) {
+    local equipment = OpexRailGrowEquipment(line, vehicle, wagon, number, n, waiting, kDec);
     if (equipment == null) continue;
     local loco = OpexV257Engine(equipment.engine, line.cargo, false);
     if (loco == null) continue;
-    local price = loco.price + n * wagon.price;
-    if (OpexAvailableCapital() < price + RAIL_FILL_RESERVE) continue;
+    local price = OpexV284GrossPrice(loco, wagon, n);
+    local reserve = OpexV284RunningReserve(OpexV284ConsistAnnual(loco, wagon, n, line, false), leadDays);
+    if (OpexAvailableCapital() < price + reserve) continue;
     OpexRailFillLog(line, "action=plan old_wagons=" + number + " target=" + target
         + " chosen=" + n + " max=" + maxWagons
         + " production=" + OpexRailGrowProduction(line)
@@ -187,4 +285,115 @@ function OpexRailFillPlan(line, vehicle, wagon, number, maxWagons, waiting = 0, 
   OpexRailFillLog(line, "action=fallback_plus_one old_wagons=" + number
       + " target=" + target + " max=" + maxWagons);
   return null;
+}
+
+/* P1-13 : memes fenetres qu'OpexRailDensifyArrivals (rail_densify.nut).
+ * Pas de RAIL-GROW dans OpexV284Select (demi-mois de 28 jours), puis deux mois de
+ * 30 jours d'OpexRailGrowUnits. Mois moyen sur quatre ans (3*365+366)/48,
+ * OpenTTD 15.3, src/timer/timer_game_common.h, TimerGameConst. */
+const RAIL_GROW_SAMPLE_DAYS = 14;
+const RAIL_GROW_SAMPLE_MAX_DAYS = 60;
+const RAIL_GROW_MONTH_DAYS = 30.4375;
+
+/* La table ne contient que des entiers. Synchroniser ce seul champ avec
+ * la copie superficielle d'OpexSaveProjectLine, sans l'invalider.
+ * OpexSaveProjectionInvalidate et _refreshSaveProjection conservent
+ * soit le cache courant, soit son secours (plafond MAX_SL_OPS de Save). */
+function OpexRailGrowStoreSample(owner, line, sample)
+{
+  local cache = owner._saveProjection;
+  if (cache == null) cache = owner._saveProjectionPrev;
+  local copy = cache != null && (line in cache) ? cache[line] : null;
+  if (sample != null) {
+    line.rawset("railGrowSample", sample);
+    if (copy != null) copy.rawset("railGrowSample", sample);
+  } else {
+    delete line.railGrowSample;
+    if (copy != null && ("railGrowSample" in copy)) delete copy.railGrowSample;
+  }
+}
+
+/* Le second train peut disparaitre avant le prochain releve. Purger des
+ * l'adoption, avant que V284 ne bascule la projection en copie de secours. */
+function OpexRailGrowAdopt(owner, line, pending)
+{
+  if ("railGrowSample" in line) OpexRailGrowStoreSample(owner, line, null);
+  OpexRailGrowAdoptBase(owner, line, pending);
+}
+
+/* V284 ne dimensionne qu'une rame unique. Ne jamais reutiliser
+ * l'encours d'un autre train, meme dans la quinzaine ou apres Load. */
+function OpexRailGrowSampleArrivals(owner, line, date)
+{
+  if (line.vehicles.len() != 1 || line.trains != 1 || !AIVehicle.IsValidVehicle(line.vehicles[0])) {
+    if ("railGrowSample" in line) OpexRailGrowStoreSample(owner, line, null);
+    return;
+  }
+  local vehicle = line.vehicles[0];
+  local old = ("railGrowSample" in line) ? line.railGrowSample : null;
+  if (old != null && (!("vehicle" in old) || old.vehicle != vehicle)) old = null;
+  if (old != null && date - old.date < RAIL_GROW_SAMPLE_DAYS) return;
+  local station = AIStation.GetStationID(line.stationA);
+  if (!AIStation.IsValidStation(station)) return;
+  local waiting = AIStation.GetCargoWaitingFrom(station, station, line.cargo);
+  local onboard = AIVehicle.GetCargoLoad(vehicle, line.cargo);
+  local rate = 0, expiry = date;
+  if (old != null) {
+    local days = date - old.date;
+    local received = waiting - old.stock + max(0, onboard - old.onboard);
+    if (days <= RAIL_GROW_SAMPLE_MAX_DAYS && received > 0) {
+      rate = (received * RAIL_GROW_MONTH_DAYS / days).tointeger();
+      expiry = date + RAIL_GROW_SAMPLE_MAX_DAYS;
+    } else if (date <= old.until) {
+      rate = old.rate;
+      expiry = old.until;
+    }
+  }
+  OpexRailGrowStoreSample(owner, line, {vehicle = vehicle, date = date, stock = waiting,
+      onboard = onboard, rate = rate, until = expiry});
+}
+
+function OpexRailGrowMonthlyObserved(line)
+{
+  local production = OpexRailGrowProduction(line);
+  if (production <= 0) return 0.0;
+  local industry = OpexRailGrowIndustry(line);
+  local stations = max(1, AIIndustry.GetAmountOfStationsAround(industry));
+  local target = production.tofloat() * RAIL_FILL_TARGET_RATING / 100.0;
+  local equal = target / stations;
+  local sample = ("railGrowSample" in line) ? line.railGrowSample : null;
+  if (stations == 1 || sample == null || !("vehicle" in sample) || line.vehicles.len() != 1
+      || line.trains != 1 || sample.vehicle != line.vehicles[0] || sample.rate <= 0
+      || AIDate.GetCurrentDate() > sample.until) return equal;
+  /* Une livraison entre deux releves masque les chargements. La borne
+   * observee peut relever le partage egal, dans la limite de la production. */
+  local transported = AIIndustry.GetLastMonthTransported(industry, line.cargo);
+  if (transported <= 0) return equal;
+  local observed = target * min(sample.rate, transported) / transported;
+  return observed > equal ? observed : equal;
+}
+
+/* Point de passage V284 par ligne fret a rame unique, avant le quota.
+ * La reservation de RAIL-DENSIFY garde la priorite. */
+function OpexRailGrowLineReserved(line)
+{
+  if (::OpexV284LineReserved(line)) return true;
+  OpexRailGrowSampleArrivals(this.growOwner, line, this.growDate);
+  return false;
+}
+
+/* Squirrel transmet la table receveuse aux appels imbriques. Specialiser
+ * uniquement ce balayage, sans changer les globales en cours d'execution.
+ * V233 garde l'offre de base jusque dans OpexEstimV284Project et ne fait
+ * aucun releve dans sa tranche V233L_SLICE_OPS. */
+function OpexRailGrowSelect(owner, year, v233Input = false)
+{
+  local scan = { select = OpexRailGrowSelectBase };
+  if (v233Input) scan.OpexRailGrowMonthly <- OpexRailGrowMonthlyBase;
+  else {
+    scan.growOwner <- owner;
+    scan.growDate <- AIDate.GetCurrentDate();
+    scan.OpexV284LineReserved <- OpexRailGrowLineReserved;
+  }
+  return scan.select(owner, year, v233Input);
 }

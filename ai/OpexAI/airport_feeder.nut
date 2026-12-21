@@ -1,18 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 jrdoublet
-/* PAX-AIR-FIRST phase 2, prototype BUS reel, opt-in par l'appelant.
+/* Primitives de desserte routiere chargees par task_road.nut et reutilisees
+ * par FEEDERS-VILLES. Le siting, le raccord et le depot de cette famille
+ * construisent aussi l'infrastructure ; ce module achete le vehicule et
+ * pose ses ordres apres validation du plan.
  *
- * Ce module n'est pas importe par defaut. Le caller doit fournir un
- * classificateur de constructibilite independant, PAS OpexAirFindSite :
- * null / budget epuise / absence de catchment ne sont pas des preuves.
- *
- * Version volontairement conservative : REUTILISER un arret BUS source,
- * un arret BUS joint a un aeroport et un depot ROUTE deja existants.
- * Aucune station/route/depot n'est construite ou detruite ici. Le seul
- * chantier physique est l'achat d'un bus et la pose de ses deux ordres.
- * Il faut etendre le siting/depot avec des transactions avant d'ouvrir
- * le mecanisme aux villes sans arret ni depot utilisable.
- *
+ * Le contrat ci-dessous appartient au chemin historique PAX-AIR-FIRST
+ * non-ville, sans appelant courant. Son classificateur doit etre independant
+ * d'OpexAirFindSite : null, budget epuise ou absence de captage ne sont pas
+ * des preuves d'impossibilite.
  * Contrat du classificateur classifyTown(townId) : table avec
  * version=1, townId, status="airport_unbuildable", complete=true,
  * unknown=false, checkedTick=GetTick(). Le classificateur autonome
@@ -22,10 +18,13 @@
  * aussi les certificats geometriques externes, meme "complete=true" :
  * l'exhaustivite doit etre implementee et validee separement.
  */
+/* Montants fixes historiques, sans calibration citee en revue du 07/12,
+ * etape 21 P3-2 ; MIN_RESERVE ne sert qu'au chemin non-ville historique. */
 OPEX_AIRPORT_FEEDER_MAX_SPEND <- 120000;
 OPEX_AIRPORT_FEEDER_MIN_RESERVE <- 150000;
 /* 4 recherches aller/retour (source-hub, depot-source) de 128
- * expansions maximum chacune, 4 voisins au plus par expansion. */
+ * expansions maximum chacune, 4 voisins cardinaux au plus par expansion.
+ * Le plafond 128 est historique, sans derivation mesuree citee en revue 21 P3-2. */
 OPEX_AIRPORT_FEEDER_MAX_BFS <- 128;
 
 /* Limite exactement celle du moteur OpenTTD : le plafond 2 est SUPPRIME
@@ -205,6 +204,75 @@ function OpexAirportFeederRoadReachable(from, to, roadType, maxNodes)
   return false;
 }
 
+/* Lot O, 21 P2-3. Ordre et graphe identiques, y compris les refus
+ * de ponts et tunnels. TileXY(x,y) = y * largeur + x (OpenTTD 15.3,
+ * map_func.h:385-388). Le filtre historique exclut les lignes et colonnes
+ * extremes : un debordement horizontal aboutit toujours a une colonne
+ * extreme, donc aucune fausse connexion entre deux lignes de la carte. */
+function OpexAirportFeederRoadIndexed(from, to, roadType, maxNodes)
+{
+  if (from == to || !AIMap.IsValidTile(from)) return false;
+  local width = AIMap.GetMapSizeX();
+  local lastColumn = width - 1;
+  local lastRow = width * (AIMap.GetMapSizeY() - 1);
+  local dirs = [1, -1, width, -width];
+  local queue = [from];
+  local seen = {};
+  seen.rawset(from, true);
+  local head = 0;
+  while (head < queue.len() && head < maxNodes) {
+    local tile = queue[head++];
+    foreach (d in dirs) {
+      local next = tile + d;
+      if (next in seen || next < width || next >= lastRow) continue;
+      local column = next % width;
+      if (column == 0 || column == lastColumn) continue;
+      if (next != to && (!AIRoad.IsRoadTile(next)
+          || !AIRoad.HasRoadType(next, roadType))) continue;
+      if (!AIRoad.AreRoadTilesConnected(tile, next)) continue;
+      if (next == to) return true;
+      seen.rawset(next, true);
+      queue.append(next);
+    }
+  }
+  return false;
+}
+
+/* Variante diagnostique de OpexAirportFeederRoadReachable (DECISION_LOG seulement) :
+ * distingue "found", "budget" (file non vide arretee a maxNodes) et "network".
+ * OpexAirportFeederRoadReachable reste inchangee au defaut. */
+function OpexAirportFeederRoadReachableDiag(from, to, roadType, maxNodes)
+{
+  if (from == to) return "network";
+  local queue = [from];
+  local seen = {};
+  seen.rawset(from, true);
+  local head = 0;
+  local expanded = 0;
+  local dirs = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+  while (head < queue.len() && expanded < maxNodes) {
+    local tile = queue[head++];
+    expanded++;
+    local x = AIMap.GetTileX(tile);
+    local y = AIMap.GetTileY(tile);
+    foreach (d in dirs) {
+      local nx = x + d[0];
+      local ny = y + d[1];
+      if (nx <= 0 || ny <= 0 || nx >= AIMap.GetMapSizeX() - 1
+          || ny >= AIMap.GetMapSizeY() - 1) continue;
+      local next = AIMap.GetTileIndex(nx, ny);
+      if (next in seen) continue;
+      if (next != to && (!AIRoad.IsRoadTile(next)
+          || !AIRoad.HasRoadType(next, roadType))) continue;
+      if (!AIRoad.AreRoadTilesConnected(tile, next)) continue;
+      if (next == to) return "found";
+      seen.rawset(next, true);
+      queue.append(next);
+    }
+  }
+  return head < queue.len() ? "budget" : "network";
+}
+
 /* Revalidation du plan EXISTANT, sans chantier ni demolition. Quatre BFS
  * exigent source->hub->source et depot->source->depot (128 expans. chacun).
  * plan = {townId, airportTile, sourceStop, hubStop, depot}.
@@ -346,7 +414,8 @@ function OpexAirportFeederBuild(catalog, lines, plan, classifyTown = null,
   local result = { ok = false, reason = "DISABLED", vehicle = null,
                    sourceStation = -1, hubStation = -1,
                    parentLine = -1, actualCost = 0 };
-  if (!OpexAirportFeederEnabled(optIn)) return result;
+  local city = plan != null && ("cityFeeder" in plan) && plan.cityFeeder;
+  if (city ? !OpexCityFeederEnabled() : !OpexAirportFeederEnabled(optIn)) return result;
   if (maxSpend < 0 || maxSpend > OPEX_AIRPORT_FEEDER_MAX_SPEND
       || cashReserve < -1) {
     result.reason = "LIMITS"; return result;
@@ -354,8 +423,13 @@ function OpexAirportFeederBuild(catalog, lines, plan, classifyTown = null,
   local cap = maxSpend > 0 && maxSpend <= OPEX_AIRPORT_FEEDER_MAX_SPEND
       ? maxSpend : OPEX_AIRPORT_FEEDER_MAX_SPEND;
   local reserve = cashReserve >= 0 ? cashReserve : OPEX_AIRPORT_FEEDER_MIN_RESERVE;
-  local checked = OpexAirportFeederValidate(catalog, lines, plan, classifyTown, optIn);
+  local checked = city ? OpexCityFeederValidate(catalog, lines, plan)
+      : OpexAirportFeederValidate(catalog, lines, plan, classifyTown, optIn);
   if (!checked.ok) { result.reason = checked.reason; return result; }
+  if (city) reserve = OpexCityFeederCashReserve(checked.engine.id)
+      + OpexCityFeederPriorityCapital(plan.cityOwner, true,
+          ("fundScore" in plan) ? plan.fundScore : null);
+  local cargo = city ? plan.cargo : catalog.paxCargo;
   result.sourceStation = checked.sourceStation;
   result.hubStation = checked.hubStation;
   result.parentLine = checked.parentLine;
@@ -364,13 +438,27 @@ function OpexAirportFeederBuild(catalog, lines, plan, classifyTown = null,
   }
   local price = AIEngine.GetPrice(checked.engine.id);
   local before = AICompany.GetBankBalance(AICompany.COMPANY_SELF);
+  if (city) before = OpexAvailableCapital();
   if (price <= 0 || price > cap || before - price < reserve) {
     result.reason = "CASH"; return result;
   }
-  if (AIVehicle.GetBuildWithRefitCapacity(plan.depot, checked.engine.id, catalog.paxCargo) <= 0) {
+  if (AIVehicle.GetBuildWithRefitCapacity(plan.depot, checked.engine.id, cargo) <= 0) {
     result.reason = "REFIT"; return result;
   }
-  local bus = AIVehicle.BuildVehicleWithRefit(plan.depot, checked.engine.id, catalog.paxCargo);
+  if (city) {
+    if (!OpexCityFeederCanSpend(plan.cityOwner, checked.engine.id, price, true,
+          ("fundScore" in plan) ? plan.fundScore : null)
+        || !OpexCityFeederAdmission(catalog, lines, plan, checked.sourceStation,
+            plan.cityOwner)) {
+      result.reason = "CITY_RECHECK"; return result;
+    }
+    reserve = OpexCityFeederCashReserve(checked.engine.id)
+        + OpexCityFeederPriorityCapital(plan.cityOwner, true,
+          ("fundScore" in plan) ? plan.fundScore : null);
+    before = OpexAvailableCapital();
+    if (before - price < reserve) { result.reason = "CASH"; return result; }
+  }
+  local bus = AIVehicle.BuildVehicleWithRefit(plan.depot, checked.engine.id, cargo);
   if (!AIVehicle.IsValidVehicle(bus)) {
     result.reason = "BUILD_BUS"; return result;
   }
@@ -383,11 +471,14 @@ function OpexAirportFeederBuild(catalog, lines, plan, classifyTown = null,
   result.actualCost = before - AICompany.GetBankBalance(AICompany.COMPANY_SELF);
   local validBus = AIVehicle.IsStoppedInDepot(bus)
       && AIVehicle.GetVehicleType(bus) == AIVehicle.VT_ROAD
-      && AIVehicle.GetCapacity(bus, catalog.paxCargo) > 0
+      && AIVehicle.GetCapacity(bus, cargo) > 0
       && AIRoad.RoadVehHasPowerOnRoad(AIVehicle.GetRoadType(bus), catalog.roadType);
   if (validBus && result.actualCost <= cap
-      && AICompany.GetBankBalance(AICompany.COMPANY_SELF) >= reserve) {
+      && (city ? OpexAvailableCapital() : AICompany.GetBankBalance(AICompany.COMPANY_SELF)) >= reserve) {
     local srcFlags = AIOrder.OF_NONE | AIOrder.OF_NON_STOP_INTERMEDIATE;
+    /* A city feeder leaves its stop full: the fleet is sized on the stock
+     * measured there, so a bus never carries empty seats to the hub. */
+    if (city) srcFlags = srcFlags | AIOrder.OF_FULL_LOAD_ANY;
     local hubFlags = AIOrder.OF_TRANSFER | AIOrder.OF_NO_LOAD
         | AIOrder.OF_NON_STOP_INTERMEDIATE;
     validBus = AIOrder.AreOrderFlagsValid(plan.sourceStop, srcFlags)

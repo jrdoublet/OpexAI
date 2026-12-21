@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
 """PUB-40: deterministic BaNaNaS/GitHub packager and validator for OpexAI.
 
 Builds a reproducible OpexAI-<version>.tar archive containing the public
@@ -10,7 +11,10 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import importlib.util
 import io
+import json
+import os
 from pathlib import Path
 import re
 import shutil
@@ -19,22 +23,60 @@ import sys
 import tarfile
 import tempfile
 
+if __package__:
+    from . import ai_files, leak_scan
+else:
+    import ai_files
+    import leak_scan
+
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_AI_DIR = ROOT / "ai" / "OpexAI"
 DEFAULT_SCHEMA_SCRIPT = ROOT / "src" / "opexai_schema.py"
+PUBLIC_SETTINGS_SNAPSHOT = ROOT / "tools" / "public_settings.json"
 
-OPTIONAL_ROOT_FILES = ("LICENSE", "readme.txt", "changelog.txt")
-FORBIDDEN_NAMES_LOWER = frozenset({"claude.md", "license.txt", "license.md"})
-EXCLUDED_DIR_NAMES = frozenset({"tests", "test", "journaux", "logs", "__pycache__", ".git"})
-PUBLIC_SETTING_NAMES = frozenset({
-    "difficulty",
-    "use_trains",
-    "use_road_vehicles",
-    "use_aircraft",
-    "use_ships",
-    "show_signs",
-    "log_level",
-})
+
+def _load_schema_module(schema_script: Path):
+    """Import once per resolved source, including tools/ and direct CLI imports.
+
+    Nothing is imported until a public-setting contract is requested. The module
+    key is derived from the full source path, so fixtures and other repositories
+    have independent schemas, while the two packager import styles share one.
+    """
+    source = schema_script.resolve()
+    identity = os.fsencode(os.path.normcase(str(source)))
+    name = "_opexai_public_schema_" + hashlib.sha256(identity).hexdigest()
+    if name not in sys.modules:
+        spec = importlib.util.spec_from_file_location(name, source)
+        if spec is None or spec.loader is None:
+            raise RuntimeError("Cannot import the OpexAI public-setting schema")
+        module = importlib.util.module_from_spec(spec)
+        # Standard import ordering also supports dataclasses and self imports.
+        sys.modules[name] = module
+        try:
+            spec.loader.exec_module(module)
+        except BaseException:
+            del sys.modules[name]
+            raise
+    return sys.modules[name]
+
+
+def load_public_setting_names(
+    schema_script: Path = DEFAULT_SCHEMA_SCRIPT,
+    snapshot: Path = PUBLIC_SETTINGS_SNAPSHOT,
+) -> frozenset[str]:
+    """Lazily use the cached lab schema, or read the public generated manifest."""
+    if schema_script.is_file():
+        return frozenset(_load_schema_module(schema_script).public_specs())
+    names = json.loads(snapshot.read_text(encoding="utf-8"))
+    if (not isinstance(names, list) or not names
+            or any(not isinstance(name, str) or not name for name in names)
+            or len(set(names)) != len(names)):
+        raise ValueError("Invalid generated public settings manifest")
+    return frozenset(names)
+
+OPTIONAL_ROOT_FILES = ai_files.OPTIONAL_ROOT_FILES
+FORBIDDEN_NAMES_LOWER = ai_files.FORBIDDEN_NAMES_LOWER
+EXCLUDED_DIR_NAMES = ai_files.EXCLUDED_DIR_NAMES
 LEGACY_DIFFICULTY_KEYS = ("easy_value", "medium_value", "hard_value", "custom_value")
 
 FIXED_MTIME = 0
@@ -45,6 +87,10 @@ FIXED_GNAME = ""
 DIR_MODE = 0o755
 FILE_MODE = 0o644
 
+# Historical publication policy, preserved here: sans source trouvée for these
+# three limits in OpenTTD 15.3. They are not engine constants.
+# src/network/core/config.h:45-46 defines TCP_MTU/COMPAT_MTU, and :66 defines
+# NETWORK_CONTENT_DESC_LENGTH; none equals these historical limits.
 BANANAS_MAX_PACKET_BYTES = 1400
 MAX_DESCRIPTION_CHARS = 200
 MAX_BANANAS_DESCRIPTION_BYTES = 600
@@ -57,17 +103,6 @@ NUT_COMMENT_OR_STRING_RE = re.compile(
 IMPORT_CALL_RE = re.compile(r"\bimport\s*\(")
 
 
-def _join(*parts: str) -> str:
-    """Join fragments so this source does not contain the text it searches for."""
-    return "".join(parts)
-
-
-# A literal personal directory in this file would fail the public-tree scan.
-_HOME_MARK = _join("/", "home", "/")
-_WIN_MARK = _join("C:", "\\", "Users")
-HOME_PATH_RE = re.compile(re.escape(_HOME_MARK), re.IGNORECASE)
-WIN_USERS_RE = re.compile(r"c:[\\/]users\b", re.IGNORECASE)
-EMAIL_RE = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
 DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 SEMVER_RE = re.compile(r"^\d+\.\d+\.\d+$")
 
@@ -76,27 +111,77 @@ class PackageValidationError(ValueError):
     """Raised when one or more PUB-40 / §6 validations fail."""
 
     def __init__(self, errors: list[str]) -> None:
-        self.errors = list(errors)
+        self.errors = [leak_scan.redact_path(str(err)) for err in errors]
         super().__init__("\n".join(self.errors))
+
+
+def _walk_relative_no_symlink_or_dotdot(
+    base: Path,
+    parts: tuple[str, ...],
+    label: str,
+) -> None:
+    """Walk relative components below base without checking ancestors above base."""
+    cur = base
+    for part in parts:
+        if part == ".":
+            continue
+        if part == "..":
+            raise ValueError(f"{label} must not contain '..'")
+        cur = cur / part
+        if cur.is_symlink():
+            raise ValueError(f"{label} must not be a symlink")
+
+
+def _reject_symlink_dir(
+    path: Path,
+    label: str,
+    *,
+    anchor: Path | None = None,
+) -> None:
+    """Reject a symlink directory, '..' traversal, or resolved escape from anchor/cwd.
+
+    Symlinks are checked only on the target itself and components below the anchor
+    (repository root or current working directory for relative paths), never on
+    ancestors above the anchor (such as a symlinked TMPDIR).
+    """
+    if ".." in path.parts:
+        raise ValueError(f"{label} must not contain '..'")
+    if path.is_symlink():
+        raise ValueError(f"{label} must not be a symlink")
+    cwd = Path(os.getcwd())
+    if not path.is_absolute():
+        _walk_relative_no_symlink_or_dotdot(cwd, path.parts, label)
+    resolved_path = path.resolve()
+    if not path.is_absolute():
+        resolved_cwd = cwd.resolve()
+        try:
+            resolved_path.relative_to(resolved_cwd)
+        except ValueError as exc:
+            raise ValueError(f"{label} must remain inside working directory") from exc
+    if anchor is not None:
+        if ".." in anchor.parts:
+            raise ValueError("Repository root must not contain '..'")
+        if anchor.is_symlink():
+            raise ValueError("Repository root must not be a symlink")
+        if not anchor.is_absolute():
+            _walk_relative_no_symlink_or_dotdot(cwd, anchor.parts, "Repository root")
+        resolved_anchor = anchor.resolve()
+        # Compare absolute lexical paths, not resolved paths: resolving would
+        # hide a symlink component. Path also respects Windows drive/path case.
+        raw_abs = Path(os.path.abspath(path))
+        anchor_abs = Path(os.path.abspath(anchor))
+        if raw_abs.is_relative_to(anchor_abs):
+            rel_parts = raw_abs.relative_to(anchor_abs).parts
+            _walk_relative_no_symlink_or_dotdot(anchor_abs, rel_parts, label)
+            try:
+                resolved_path.relative_to(resolved_anchor)
+            except ValueError as exc:
+                raise ValueError(f"{label} must remain inside repository root") from exc
 
 
 def is_whitelisted_ai_file(rel_path: Path) -> bool:
     """Return True iff rel_path (relative to package root) is allowed in the package."""
-    if not rel_path.parts:
-        return False
-    if any(part.lower() in EXCLUDED_DIR_NAMES for part in rel_path.parts[:-1]):
-        return False
-    name = rel_path.name
-    lower = name.lower()
-    if lower in FORBIDDEN_NAMES_LOWER:
-        return False
-    if len(rel_path.parts) == 1 and name in OPTIONAL_ROOT_FILES:
-        return True
-    if rel_path.suffix == ".nut":
-        if lower.startswith("test_") or lower.endswith("_test.nut"):
-            return False
-        return True
-    return False
+    return ai_files.is_whitelisted_ai_file(rel_path)
 
 
 def copy_whitelisted_sources(
@@ -105,18 +190,30 @@ def copy_whitelisted_sources(
     repo_root: Path | None = None,
 ) -> list[str]:
     """Copy whitelisted files from ai_dir (and optional root docs/LICENSE) into staging_dir."""
-    ai_dir = Path(ai_dir).resolve()
+    ai_dir_raw = Path(ai_dir)
+    repo_root_raw = Path(repo_root) if repo_root is not None else None
+    _reject_symlink_dir(ai_dir_raw, "AI source directory", anchor=repo_root_raw)
+    ai_dir = ai_dir_raw.resolve()
     staging_dir = Path(staging_dir).resolve()
     if not ai_dir.is_dir():
-        raise FileNotFoundError(f"AI source directory not found: {ai_dir}")
+        raise FileNotFoundError(
+            f"AI source directory not found: {leak_scan.redact_path(str(ai_dir))}"
+        )
 
     staging_dir.mkdir(parents=True, exist_ok=True)
     copied: set[str] = set()
 
     for src in sorted(ai_dir.rglob("*")):
+        rel = src.relative_to(ai_dir)
+        if ai_files.is_excluded_ai_path(rel):
+            continue
+        if src.is_symlink():
+            if is_whitelisted_ai_file(rel) or src.is_dir():
+                safe_rel = leak_scan.redact_path(rel.as_posix())
+                raise ValueError(f"Symlink is not allowed in package: {safe_rel}")
+            continue
         if not src.is_file():
             continue
-        rel = src.relative_to(ai_dir)
         if not is_whitelisted_ai_file(rel):
             continue
         dst = staging_dir / rel
@@ -124,12 +221,15 @@ def copy_whitelisted_sources(
         shutil.copyfile(src, dst)
         copied.add(rel.as_posix())
 
-    if repo_root is not None:
-        repo_root = Path(repo_root).resolve()
+    if repo_root_raw is not None:
+        repo_root = repo_root_raw.resolve()
         for fname in OPTIONAL_ROOT_FILES:
             if fname in copied:
                 continue
             candidate = repo_root / fname
+            if candidate.is_symlink():
+                safe_fname = leak_scan.redact_path(fname)
+                raise ValueError(f"Symlink is not allowed in package: {safe_fname}")
             if candidate.is_file():
                 shutil.copyfile(candidate, staging_dir / fname)
                 copied.add(fname)
@@ -152,7 +252,7 @@ def generate_public_profile(
     ]
     proc = subprocess.run(cmd, check=False, capture_output=True, text=True)
     if proc.returncode != 0:
-        detail = (proc.stderr or proc.stdout or "").strip()
+        detail = leak_scan.redact_path((proc.stderr or proc.stdout or "").strip())
         raise RuntimeError(
             f"Public profile generation failed (rc={proc.returncode}): {detail}"
         )
@@ -218,12 +318,19 @@ def validate_package_dir(
     source_info_path: Path | None = None,
 ) -> tuple[list[str], dict]:
     """Run all §6 and BaNaNaS §1.3 validations on a staged package directory."""
-    pkg_dir = Path(pkg_dir).resolve()
+    pkg_dir_raw = Path(pkg_dir)
     errors: list[str] = []
     metadata: dict = {}
 
+    try:
+        _reject_symlink_dir(pkg_dir_raw, "Package directory")
+    except ValueError as exc:
+        return [str(exc)], metadata
+    pkg_dir = pkg_dir_raw.resolve()
     if not pkg_dir.is_dir():
-        return [f"Package directory does not exist: {pkg_dir}"], metadata
+        return [
+            f"Package directory does not exist: {leak_scan.redact_path(str(pkg_dir))}"
+        ], metadata
 
     all_files = sorted(p for p in pkg_dir.rglob("*") if p.is_file())
     rel_paths = [p.relative_to(pkg_dir) for p in all_files]
@@ -233,35 +340,38 @@ def validate_package_dir(
         if required not in rel_posix:
             errors.append(f"Missing required file: {required}")
 
+    inventory: dict[str, bytes] = {}
     for path, rel in zip(all_files, rel_paths):
         posix = rel.as_posix()
+        safe_posix = leak_scan.redact_path(posix)
         lower_name = rel.name.lower()
         if lower_name in FORBIDDEN_NAMES_LOWER:
-            errors.append(f"Forbidden file in package: {posix}")
+            errors.append(f"Forbidden file in package: {safe_posix}")
         elif not is_whitelisted_ai_file(rel):
-            errors.append(f"Non-whitelisted file in package: {posix}")
+            errors.append(f"Non-whitelisted file in package: {safe_posix}")
 
         raw = path.read_bytes()
+        inventory[posix] = raw
         non_ascii = [(i, b) for i, b in enumerate(raw) if b >= 0x80]
         if non_ascii:
             errors.append(
-                f"Non-ASCII byte(s) in {posix}: count={len(non_ascii)}, first={non_ascii[0]!r}"
+                f"Non-ASCII byte(s) in {safe_posix}: count={len(non_ascii)}, first={non_ascii[0]!r}"
             )
 
         text = raw.decode("ascii", errors="replace")
 
-        if HOME_PATH_RE.search(text):
-            errors.append(f"Personal path '{_HOME_MARK}' found in {posix}")
-        if WIN_USERS_RE.search(text):
-            errors.append(f"Personal path '{_WIN_MARK}' found in {posix}")
-        email_m = EMAIL_RE.search(text)
-        if email_m:
-            errors.append(f"Email address '{email_m.group(0)}' found in {posix}")
-
         if rel.suffix == ".nut":
             code = strip_nut_comments_and_strings(text)
             if IMPORT_CALL_RE.search(code):
-                errors.append(f"Forbidden BaNaNaS import() call found in {posix}")
+                errors.append(f"Forbidden BaNaNaS import() call found in {safe_posix}")
+
+    closure = ai_files.inspect_require_closure(inventory)
+    errors.extend(closure["errors"])
+    metadata["orphan_nut_files"] = closure["orphan_nut_files"]
+
+    for finding in leak_scan.scan_tree(pkg_dir, skip_dirs=()):
+        safe_path = leak_scan.redact_path(finding.path)
+        errors.append(f"Leak scan ({finding.rule}) in {safe_path}:{finding.line}")
 
     info_path = pkg_dir / "info.nut"
     if info_path.is_file():
@@ -280,9 +390,21 @@ def validate_package_dir(
         if not info["api_version"]:
             errors.append("info.nut missing non-empty GetAPIVersion()")
         if not info["short_name"] or len(info["short_name"]) != 4:
-            errors.append(f"info.nut GetShortName() must be 4 ASCII chars, got {info['short_name']!r}")
+            safe_short = (
+                leak_scan.redact_path(info["short_name"])
+                if info["short_name"] is not None
+                else None
+            )
+            errors.append(
+                f"info.nut GetShortName() must be 4 ASCII chars, got {safe_short!r}"
+            )
         if not info["date"] or not DATE_RE.match(info["date"]):
-            errors.append(f"info.nut GetDate() must be YYYY-MM-DD, got {info['date']!r}")
+            safe_date = (
+                leak_scan.redact_path(info["date"])
+                if info["date"] is not None
+                else None
+            )
+            errors.append(f"info.nut GetDate() must be YYYY-MM-DD, got {safe_date!r}")
         if info["url"] is None:
             errors.append("info.nut missing GetURL()")
 
@@ -322,18 +444,19 @@ def validate_package_dir(
                 )
 
         if expected_version is not None:
+            safe_ver = leak_scan.redact_path(expected_version)
             if not expected_version or any(ch in expected_version for ch in ("/", "\\", "..", " ", "\t", "\n")):
-                errors.append(f"Invalid --version string: {expected_version!r}")
+                errors.append(f"Invalid --version string: {safe_ver!r}")
             elif not expected_version.isascii():
-                errors.append(f"--version must be pure ASCII: {expected_version!r}")
+                errors.append(f"--version must be pure ASCII: {safe_ver!r}")
             elif expected_version.isdigit():
                 if version is not None and int(expected_version) != version:
                     errors.append(
-                        f"Inconsistent version: --version={expected_version} != info.nut GetVersion()={version}"
+                        f"Inconsistent version: --version={safe_ver} != info.nut GetVersion()={version}"
                     )
             elif not SEMVER_RE.match(expected_version):
                 errors.append(
-                    f"Invalid --version format {expected_version!r} (expected integer matching GetVersion or SemVer X.Y.Z)"
+                    f"Invalid --version format {safe_ver!r} (expected integer matching GetVersion or SemVer X.Y.Z)"
                 )
             package_version = expected_version
         else:
@@ -341,15 +464,20 @@ def validate_package_dir(
         metadata["package_version"] = package_version
 
         settings = info["settings"]
-        if len(settings) != 7:
-            errors.append(f"Public info.nut must declare exactly 7 settings, found {len(settings)}")
-        declared_names = [s["name"] for s in settings]
-        if set(declared_names) != PUBLIC_SETTING_NAMES:
+        public_setting_names = load_public_setting_names()
+        if len(settings) != len(public_setting_names):
             errors.append(
-                f"Public info.nut setting names mismatch: expected {sorted(PUBLIC_SETTING_NAMES)}, got {sorted(n or '' for n in declared_names)}"
+                f"Public info.nut must declare exactly {len(public_setting_names)} settings, "
+                f"found {len(settings)}"
+            )
+        declared_names = [s["name"] for s in settings]
+        if set(declared_names) != public_setting_names:
+            safe_declared = sorted(leak_scan.redact_path(n or "") for n in declared_names)
+            errors.append(
+                f"Public info.nut setting names mismatch: expected {sorted(public_setting_names)}, got {safe_declared}"
             )
         for s in settings:
-            sname = s["name"] or "<unnamed>"
+            sname = leak_scan.redact_path(s["name"]) if s["name"] else "<unnamed>"
             if s["default_value"] is None:
                 errors.append(f"Public setting '{sname}' missing default_value")
             if s["legacy_keys"]:
@@ -381,6 +509,7 @@ def validate_package_dir(
             )
 
     metadata["files"] = rel_posix
+    errors = [leak_scan.redact_path(err) for err in errors]
     return errors, metadata
 
 
@@ -457,8 +586,11 @@ def package_opexai(
     already_public skips the schema generator. The public repository already
     contains the generated profile and does not ship the generator.
     """
-    ai_dir_resolved = Path(ai_dir).resolve()
-    repo_root_resolved = Path(repo_root).resolve()
+    ai_dir_raw = Path(ai_dir)
+    repo_root_raw = Path(repo_root)
+    _reject_symlink_dir(ai_dir_raw, "AI source directory", anchor=repo_root_raw)
+    ai_dir_resolved = ai_dir_raw.resolve()
+    repo_root_resolved = repo_root_raw.resolve()
 
     with tempfile.TemporaryDirectory(prefix="opexai_pkg_") as tmp:
         staging_dir = Path(tmp) / "stage"
@@ -480,7 +612,9 @@ def package_opexai(
         tar_path = _resolve_output_tar_path(out, tar_name, repo_root_resolved)
 
         if ai_dir_resolved in tar_path.parents or tar_path == ai_dir_resolved:
-            raise ValueError(f"Output path must not be inside ai/OpexAI: {tar_path}")
+            raise ValueError(
+                f"Output path must not be inside ai/OpexAI: {leak_scan.redact_path(str(tar_path))}"
+            )
 
         tar_bytes = build_deterministic_tar_bytes(staging_dir, root_dir_name)
         md5_hex = hashlib.md5(tar_bytes).hexdigest()
@@ -502,6 +636,7 @@ def package_opexai(
             "size_bytes": len(tar_bytes),
             "file_count": len(metadata["files"]),
             "files": metadata["files"],
+            "orphan_nut_files": metadata["orphan_nut_files"],
             "dry_run": dry_run,
         }
 
@@ -557,16 +692,20 @@ def main(argv: list[str] | None = None) -> int:
             schema_script=args.schema_script,
             already_public=args.already_public,
         )
-    except (PackageValidationError, ValueError, FileNotFoundError, RuntimeError) as exc:
-        print(f"ERROR: {exc}", file=sys.stderr)
+    except (PackageValidationError, ValueError, OSError, RuntimeError) as exc:
+        print(f"ERROR: {leak_scan.redact_path(str(exc))}", file=sys.stderr)
         return 1
 
     mode = "DRY-RUN" if result["dry_run"] else "WROTE"
-    print(f"{result['md5']}  {result['archive_name']}")
+    safe_archive_name = leak_scan.redact_path(str(result["archive_name"]))
+    safe_tar_path = leak_scan.redact_path(str(result["tar_path"]))
+    print(f"{result['md5']}  {safe_archive_name}")
+    for name in result["orphan_nut_files"]:
+        print(f"WARNING: .nut not reachable from main.nut/info.nut: {leak_scan.redact_path(name)}")
     print(
         f"[{mode}] version={result['version']} files={result['file_count']} "
         f"bytes={result['size_bytes']} md5_prefix8={result['md5_prefix8']} "
-        f"path={result['tar_path']}"
+        f"path={safe_tar_path}"
     )
     return 0
 

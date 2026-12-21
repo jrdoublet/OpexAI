@@ -2,7 +2,8 @@
 // Copyright (C) 2026 jrdoublet
 /* V308 : mesure passive ponctuelle des blocs 8x8, defaut 0.
  * Verite exhaustive (64 tuiles), V307 5 points, quinconce 6 points, court-circuit
- * decisif, decalage de parite et variante plat/sec. Aucun effet sur le routage. */
+ * decisif, decalage de parite et variante plat/sec. Le parcours des blocs
+ * n'utilise pas le generateur aleatoire du script, partage avec le rail. */
 
 V308_V307 <- [[4, 4], [2, 2], [6, 2], [2, 6], [6, 6]];
 V308_PERIPHERAL <- [[3, 1], [6, 2], [1, 5], [4, 6]];
@@ -139,17 +140,38 @@ function OpexV308ArmFields(name, arm)
 
 function OpexV308CartoProbe()
 {
-  local nx = AIMap.GetMapSizeX() / 8, ny = AIMap.GetMapSizeY() / 8;
-  if (nx < 3 || ny < 3) {
+  /* Protocole V308 historique : 400 mesures de blocs 8x8, sans le pourtour
+   * d'un bloc dont les tuiles en bord de carte peuvent etre invalides.
+   * Locaux a la sonde : aucune initialisation ajoutee quand elle est eteinte. */
+  local sampleCount = 400, blockSide = 8, borderBlocks = 1;
+  local nx = AIMap.GetMapSizeX() / blockSide, ny = AIMap.GetMapSizeY() / blockSide;
+  local width = nx - 2 * borderBlocks, height = ny - 2 * borderBlocks;
+  if (width <= 0 || height <= 0) {
     OpexDecide("V308_START", "n=0 reason=map_too_small");
     return;
   }
-  OpexDecide("V308_START", "n=400 side=8 year_offset=" + V307_PROBE_YEAR
+
+  /* Grille repartie sur tout le rectangle interieur. Le nombre de colonnes
+   * approche sqrt(n * largeur / hauteur), arrondi vers le haut et borne par
+   * la largeur et n ; calcul entier sans bibliotheque ni tirage aleatoire.
+   * S'il existe moins de 400 blocs, les visiter tous avant de repeter. */
+  local distinctCount = width * height;
+  if (distinctCount > sampleCount) distinctCount = sampleCount;
+  local columns = 1;
+  while (columns < width && columns < distinctCount
+      && columns * columns * height < distinctCount * width) columns++;
+  local rows = (distinctCount + columns - 1) / columns;
+
+  OpexDecide("V308_START", "n=" + sampleCount + " side=" + blockSide + " year_offset=0"
       + " mapx=" + AIMap.GetMapSizeX() + " mapy=" + AIMap.GetMapSizeY());
-  for (local i = 0; i < 400; i++) {
-    /* Exclure les blocs du pourtour, dont les tuiles en bord de carte sont invalides. */
-    local bx = 1 + AIBase.RandRange(nx - 2);
-    local by = 1 + AIBase.RandRange(ny - 2);
+  for (local i = 0; i < sampleCount; i++) {
+    local sample = i % distinctCount, row = sample / columns;
+    local rowColumns = distinctCount - row * columns;
+    if (rowColumns > columns) rowColumns = columns;
+    /* Milieux des cellules : (colonne + 1/2) * largeur / colonnes, en entiers.
+     * La derniere ligne repartit aussi ses points sur toute la largeur. */
+    local bx = borderBlocks + ((2 * (sample % columns) + 1) * width) / (2 * rowColumns);
+    local by = borderBlocks + ((2 * row + 1) * height) / (2 * rows);
     local truth = OpexV308Truth(bx, by);
     local v307 = OpexV308Arm(bx, by, 0);
     local full6 = OpexV308Arm(bx, by, 1);
@@ -167,14 +189,14 @@ function OpexV308CartoProbe()
         + OpexV308ArmFields("short6", short6) + OpexV308ArmFields("parity6", parity6)
         + OpexV308ArmFields("flatdry6", flatdry6));
   }
-  OpexDecide("V308_END", "n=400");
+  OpexDecide("V308_END", "n=" + sampleCount);
 }
 
 /* Identique a V307 : une fois apres le demarrage, jamais apres un chargement. */
 function OpexV308MaybeRun(loadedFromSave)
 {
   if (V308_DONE || loadedFromSave) return;
-  if (AIDate.GetYear(AIDate.GetCurrentDate()) < OPEX_START_YEAR + V307_PROBE_YEAR) return;
+  if (AIDate.GetYear(AIDate.GetCurrentDate()) < OPEX_START_YEAR) return;
   V308_DONE = true;
   OpexV308CartoProbe();
 }

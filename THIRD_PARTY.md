@@ -31,7 +31,7 @@ See [LICENSE](LICENSE) for the full text of the GNU General Public License versi
 >
 > Both files are own code under `GPL-3.0-or-later`
 > (`Copyright (C) 2026 jrdoublet`). **OpexAI no longer contains any
-> `GPL-2.0-only` code**; all 111 `.nut` files under `ai/OpexAI/` carry the
+> `GPL-2.0-only` code**; all published `.nut` files under `ai/OpexAI/` carry the
 > `GPL-3.0-or-later` SPDX header.
 
 ---
@@ -88,11 +88,15 @@ OpexAI was developed and benchmarked against, but contains no code from:
 
 ## 2. Re-verified Component Inventory (Audit §2.2 updated 2026-11-22)
 
-Every component from `docs/agy_specs/PUBLICATION_AUDIT_20261119.md` §2.2 has
-been re-verified against the working tree on 2026-11-22 (then 114 `.nut` files under
-`ai/OpexAI/`: 109 own `.nut` files + 5 files in `ai/OpexAI/pathfinder_v90/`). Updated
-on 2026-11-23 for PUB-05: 111 own `.nut` files (109 at the top level + 2 in
-`ai/OpexAI/rail_path/`), none derived from third-party code:
+The initial publication audit was re-verified on 2026-11-22 and updated on
+2026-11-23 for PUB-05. Its resolved findings are recorded in the
+[attribution notice above](#1-attribution-notice-for-repository-and-bananas-readmetxt)
+and in the inventory below; no laboratory-only document is required to read them.
+
+The current set of published `.nut` files is selected by
+[`tools/ai_files.py`](tools/ai_files.py), shared by the snapshot and archive builders.
+The license contracts check this selection, including nested source directories,
+for the declared SPDX header. No fixed source-file count is maintained here.
 
 | Component | Location | Tracked in Git | License Verified | Origin / Author | Usage by OpexAI | Compatible with GPL v3 (`GPL-3.0-or-later`)? | Action / Public Repo Status |
 |---|---|---|---|---|---|---|---|

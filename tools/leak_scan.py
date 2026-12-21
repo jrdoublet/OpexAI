@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
 """PUB-11 publication guard (stdlib only, no network or Git operations).
 
 Usage: python3 tools/leak_scan.py TREE [--exceptions reviewed.json]
@@ -8,6 +9,12 @@ Exceptions default to an empty list. JSON entries require exact relative ``path`
 Only the explicit noreply address forms below are automatically allowed.
 This is a heuristic guard, not a proof of absence of secrets. Compressed/encrypted
 payloads are not decompressed; publication snapshots should contain source/text.
+
+Home-path matches include spaces and stop at a line break, tab, single/double
+quote, backtick, angle bracket or end of text. Unquoted prose after a path may
+therefore be redacted too. Literal delimiter characters inside filenames and
+shell/URL escape syntax are not parsed; such paths can still be only partly
+redacted. This boundary is shared by detection, exact exceptions and diagnostics.
 """
 
 from __future__ import annotations
@@ -47,15 +54,109 @@ def _colons(*parts):
 # Needles are concatenated. A literal home directory, loopback name or private
 # network in this file would be reported when the public tree scans itself.
 _HOME = _c("/", "home", "/")
+_TMP = _c("/", "t", "mp")
+_ROOT = _c("/", "root")
+_MAC_USERS = _c("/", "Users", "/")
+_MNT = _c("/", "mnt", "/")
+_USERS_DIR = _c("U", "sers")
+_DASH_HOME = _c("-", "home", "-")
+_DASH_USERS = _c("-", "Users", "-")
+_DASH_ROOT = _c("-", "root", "-")
 _LOOP = _c("local", "host")
 _BOX = _c("BH", "6001")
+_DESKTOP = _c("DESK", "TOP", "-")
+_LAPTOP = _c("LAP", "TOP", "-")
+_WIN_HOST = _c("W", "IN", "-")
+_VPS_HOST = _c("v", "ps", "-")
+_IP_HOST = _c("i", "p", "-")
+_ANTHROPIC_DOMAIN = _dots("anthropic", "com")
+_GITHUB_DOMAIN = _dots("github", "com")
+_GITHUB_NOREPLY_DOMAIN = _dots("users", "noreply", "github", "com")
+
+_IP_RE = re.compile(
+    r"(?<![\w.])(?:\d{1,3}\.){3}\d{1,3}(?![\w]|\.\w)"
+    r"|(?<![\w:])(?:[0-9a-fA-F]{0,4}:){2,}(?:[0-9a-fA-F:]|\.(?=\d))*(?:%[\w-]+(?:\.[\w-]+)*)?(?![\w:]|\.\w)"
+)
+
+_INTERNAL_TLDS = frozenset({
+    "internal",
+    "intranet",
+    "local",
+    "localdomain",
+    "lan",
+    "corp",
+    _LOOP,
+})
+
+# Public domains legitimately referenced by the published repository.
+ALLOWED_PUBLIC_DOMAINS = frozenset({
+    "openttd.org",
+    "github.com",
+    "gnu.org",
+    "fsf.org",
+    "semver.org",
+})
+
+# Bare public-hostname TLD lists (ea83743e baseline, extended with md/sh at 3+ labels).
+# Bare three-or-more-label names ending in ai are handled separately to exclude
+# the exact Squirrel attribute worker.state.ai, while preserving network contexts.
+# Network contexts (URI authority `://`, protocol-relative `//`, Windows UNC `\\`,
+# remote commands ssh/scp/sftp/rsync, and `email`) match any syntactic TLD `[a-z]{2,}`
+# or `xn--...`.
+_PUBLIC_TLDS_2 = (
+    "com|org|io|dev|edu|gov|mil|int|arpa|eu|be|fr|de|uk|ca|nl|ch|au|br|jp|cn|ru|"
+    "se|fi|dk|cz|ie|pt|nz|kr|sg|es|pl|hu|ro|sk|bg|hr|lt|lv|ee|lu|gr|tr|ua|mx|ar|"
+    "cl|tw|hk|vn|th|ph|za|il|ae|sa|mt|cy|ovh|xyz|app|cloud|host|gg|biz|pro|tech|"
+    "online|example|xn--[a-z0-9-]+"
+)
+_PUBLIC_TLDS_3 = (
+    _PUBLIC_TLDS_2
+    + "|net|info|site|store|space|digital|network|services|systems|hosting|server|"
+    "it|at|no|us|co|me|is|in|by|li|si|st|tv|cc|ws|nu|cx|vc|ac|im|je|"
+    "mc|su|kz|ge|az|rs|al|ba|mk|fo|gl|my|md|sh"
+)
+
+_REMOTE_CMD_RE = re.compile(r"(?i:\b(?:ssh|scp|sftp|rsync)(?=\s)[^\r\n;|&]*)")
+_REMOTE_HOST_ARG_RE = re.compile(
+    r"(?i:(?<![/\\@A-Za-z0-9_.-])"
+    r"(?:[a-z_][a-z0-9._-]*@)?"
+    r"(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+"
+    r"(?:[a-z]{2,}|xn--[a-z0-9-]+)\.?"
+    r"(?=[:\s\"'<>)\]},;]|$))"
+)
+_SHELL_TOKEN_RE = re.compile(
+    r'&&|\|\||[;|&]|(?:[^\s;|&"\']|"(?:\\.|[^"\\\r\n])*"|\'(?:[^\'\\\r\n]|\\.)*\')+|[^\s;|&]+'
+)
+_REMOTE_SHORT_OPTS_WITH_ARG = {
+    "ssh": frozenset("BbcDEeFIiJLlmOopQRSWw"),
+    "sftp": frozenset("BbcDFiJloPRSs"),
+    "scp": frozenset("cFiJloPS"),
+    "rsync": frozenset("efTM"),
+}
+_REMOTE_LONG_OPTS_WITH_ARG = frozenset({
+    "--rsh", "--filter", "--temp-dir", "--exclude", "--exclude-from",
+    "--include", "--include-from", "--files-from", "--port",
+    "--password-file", "--bwlimit", "--timeout", "--contimeout",
+    "--address", "--log-file", "--log-file-format", "--out-format",
+    "--chmod", "--chown", "--usermap", "--groupmap", "--iconv",
+    "--compare-dest", "--copy-dest", "--link-dest", "--backup-dir",
+    "--suffix", "--partial-dir", "--max-size", "--min-size",
+    "--block-size", "--modify-window", "--remote-option", "--rsync-path",
+    "--sockopts", "--debug", "--info", "--skip-compress",
+})
+_BARE_SSH_HOST_RE = re.compile(r"(?i:(?:[a-z_][a-z0-9._-]*@)?[a-z][a-z0-9-]+)(?=$|:(?!//))")
+_BARE_COPY_HOST_RE = re.compile(r"(?i:(?:[a-z_][a-z0-9._-]*@)?[a-z][a-z0-9-]+)(?=:(?!//))")
+_BARE_HOST_BOUNDARY = r"(?:(?<=//)(?<!///)|(?<=\\\\)(?<!\\\\\\)|(?<![/\\@A-Za-z0-9_.-]))"
+
+# Keep spaces inside native home paths; see the documented diagnostic boundary.
+_HOME_PATH_TAIL = r'''[^\r\n\t"'<>`]*'''
 
 PATTERNS = {
     "secret": re.compile(
-        r"\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|"
+        r"(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|"
         r"sk-(?:proj-|ant-)?[A-Za-z0-9_-]{20,}|AKIA[A-Z0-9]{16}|"
         r"ASIA[A-Z0-9]{16}|xox[baprs]-[A-Za-z0-9-]{10,}|"
-        r"eyJ[A-Za-z0-9_-]+\.eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+)\b"
+        r"eyJ[A-Za-z0-9_-]+\.eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+)"
         r"|-----BEGIN (?:[A-Z0-9 ]+ )?PRIVATE KEY-----"
         r"|(?i:\b(?:api[_-]?key|access[_-]?token|auth[_-]?token|secret|"
         r"password|passwd|client[_-]?secret)\b[\"']?\s*[:=]\s*[\"']"
@@ -67,15 +168,34 @@ PATTERNS = {
         r"|(?i:\bbasic\s+[A-Za-z0-9+/=]{8,})"
     ),
     "home-path": re.compile(
-        _HOME + r"(?:[^\s\"'<>]+)?|(?i:[a-z]:[\\/]+Users(?:[\\/]+[^\s\"'<>]*)?)"
+        r"(?i:" + _HOME + _HOME_PATH_TAIL + r")"
+        r"|(?i:(?:(?<![A-Za-z0-9._/-])|(?<=://))" + _TMP + r"(?:/" + _HOME_PATH_TAIL + r"|(?![A-Za-z0-9._-])))"
+        r"|(?i:(?:(?<![A-Za-z0-9._/-])|(?<=://))" + _ROOT + r"(?:/" + _HOME_PATH_TAIL + r"|(?=$|[\s\"'<>`])))"
+        r"|(?i:" + _MAC_USERS + _HOME_PATH_TAIL + r")"
+        r"|(?i:" + _MNT + r"[a-z]/" + _USERS_DIR + r"(?:/" + _HOME_PATH_TAIL + r"|\b))"
+        r"|(?i:[a-z]:[\\/]+" + _USERS_DIR + r"(?:[\\/]+" + _HOME_PATH_TAIL + r")?)"
+        r"|(?i:(?<![A-Za-z0-9])(?:" + _DASH_HOME + r"|" + _DASH_USERS + r")[A-Za-z0-9._ ]+-" + _HOME_PATH_TAIL + r")"
+        r"|(?i:(?<![A-Za-z0-9])" + _DASH_ROOT + r"[A-Za-z0-9._]+" + _HOME_PATH_TAIL + r")"
     ),
     "email": re.compile(r"[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?\.[A-Za-z]{2,}"),
-    "private-ip": re.compile(r"(?<![\w.])(?:\d{1,3}\.){3}\d{1,3}(?![\w.])|(?<![\w:])(?:[0-9a-fA-F]{0,4}:){2,}[0-9a-fA-F:.]*(?:%[\w.-]+)?"),
+    "private-ip": _IP_RE,
+    "public-ip": _IP_RE,
     "internal-hostname": re.compile(
         r"(?i:\b(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+"
-        r"(?:internal|intranet|local|lan|corp|" + _LOOP + r")\b|\b" + _LOOP
+        r"(?:internal|intranet|local|localdomain|lan|corp|" + _LOOP + r")\b|\b" + _LOOP
         + r"\b|\b" + _BOX + r"\b)"
-        r"|(?i:(?<=://)[a-z][a-z0-9-]*(?=[:/\s]|$))"
+        r"|(?i:(?<=://)[a-z][a-z0-9-]*(?=[:/?#\s\"'<>)\]},;]|$))"
+        r"|(?<![.\w-])(?:" + _DESKTOP + r"|" + _LAPTOP + r"|" + _WIN_HOST + r")[A-Z0-9]+(?![.\w-])"
+        r"|(?i:(?<![.\w-])(?:" + _VPS_HOST + r"[a-z0-9][a-z0-9-]*|" + _IP_HOST + r"(?:\d{1,3}-){3}\d{1,3})(?![.\w-]))"
+    ),
+    "public-hostname": re.compile(
+        r"(?i:(?<=://)(?:[a-z0-9._-]+@)?(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+(?:[a-z]{2,}|xn--[a-z0-9-]+)\.?(?=[:/?#\s\"'<>)\]},;]|$))"
+        r"|(?i:(?<=//)(?<!///)(?:[a-z0-9._-]+@)?(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+(?:[a-z]{2,}|xn--[a-z0-9-]+)\.?(?=[:/?#]))"
+        r"|(?i:(?<=\\\\)(?<!\\\\\\)(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+(?:[a-z]{2,}|xn--[a-z0-9-]+)\.?(?=\\|[\s\"'<>)\]},;]|$))"
+        r"|(?i:" + _BARE_HOST_BOUNDARY + r"(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.){2,}(?:" + _PUBLIC_TLDS_3 + r")\b\.?(?![A-Za-z0-9_-]|\.[A-Za-z0-9_-]|\())"
+        r"|(?i:" + _BARE_HOST_BOUNDARY + r"[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.(?:" + _PUBLIC_TLDS_2 + r")\b\.?(?![A-Za-z0-9_-]|\.[A-Za-z0-9_-]|\())"
+        r"|(?i:" + _BARE_HOST_BOUNDARY + r"(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)*[a-z0-9]*(?:-[a-z0-9]+|\d+[a-z0-9-]*)\.(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)*(?:net|info|it|at|no|us|co|me|ai|md|sh)\b\.?(?![A-Za-z0-9_-]|\.[A-Za-z0-9_-]|\())"
+        r"|(?i:" + _BARE_HOST_BOUNDARY + r"(?!(?-i:worker\.state\.ai)\b(?!\.[a-z0-9]))(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.){2,}ai\b\.?(?![A-Za-z0-9_-]|\.[A-Za-z0-9_-]|\())"
     ),
 }
 
@@ -93,10 +213,83 @@ PRIVATE_NETWORKS = tuple(ipaddress.ip_network(value) for value in (
 
 def _noreply(value):
     local, domain = value.lower().rsplit("@", 1)
-    return local in ("noreply", "no-reply") or domain == "users.noreply.github.com"
+    return (
+        domain == _GITHUB_NOREPLY_DOMAIN
+        or (local == "noreply" and domain in (_ANTHROPIC_DOMAIN, _GITHUB_DOMAIN))
+    )
+
+
+def _is_public_ip(address) -> bool:
+    """True when stdlib ipaddress classifies the address as globally routable."""
+    return address.is_global and not (
+        address.is_private
+        or address.is_reserved
+        or address.is_loopback
+        or address.is_link_local
+        or address.is_multicast
+        or address.is_unspecified
+    )
+
+
+def _allowed_public_domain(host: str) -> bool:
+    host = host.lower().rstrip(".")
+    return any(host == domain or host.endswith("." + domain) for domain in ALLOWED_PUBLIC_DOMAINS)
+
+
+def _iter_bare_remote_hosts(text, cmd_match):
+    """Yield dotless host operands (aliases or host:path) in ssh/scp/sftp/rsync commands."""
+    cmd = cmd_match.group().split(None, 1)[0].lower()
+    args_start = cmd_match.start() + len(cmd)
+    short_with_arg = _REMOTE_SHORT_OPTS_WITH_ARG[cmd]
+    expect_opt_value = False
+    after_double_dash = False
+    for tok_match in _SHELL_TOKEN_RE.finditer(text, args_start, cmd_match.end()):
+        tok = tok_match.group()
+        if tok in ("&&", "||", ";", "|", "&"):
+            break
+        if expect_opt_value:
+            expect_opt_value = False
+            continue
+        if not after_double_dash and tok == "--":
+            after_double_dash = True
+            continue
+        if not after_double_dash and tok.startswith("-") and len(tok) > 1:
+            if tok.startswith("--"):
+                if "=" not in tok and tok.lower() in _REMOTE_LONG_OPTS_WITH_ARG:
+                    expect_opt_value = True
+            else:
+                for idx, ch in enumerate(tok[1:], 1):
+                    if ch in short_with_arg:
+                        if idx == len(tok) - 1:
+                            expect_opt_value = True
+                        break
+            continue
+        start, end = tok_match.span()
+        if end - start >= 2 and text[start] in "\"'`" and text[end - 1] == text[start]:
+            start += 1
+            end -= 1
+        while end > start and text[end - 1] in ",;)]}`\"'":
+            end -= 1
+        while start < end and text[start] in "([`\"'":
+            start += 1
+        if start >= end:
+            continue
+        operand = text[start:end]
+        if cmd in ("ssh", "sftp"):
+            if not operand.startswith(("/", "./", "../", "~", "\\")):
+                host_match = _BARE_SSH_HOST_RE.match(text, start, end)
+                if host_match is not None:
+                    yield host_match
+            break
+        if not operand.startswith(("/", "./", "../", "~", "\\")):
+            host_match = _BARE_COPY_HOST_RE.match(text, start, end)
+            if host_match is not None:
+                yield host_match
 
 
 def _matches(text):
+    seen_public_spans = set()
+    seen_internal_spans = set()
     for rule, pattern in PATTERNS.items():
         for match in pattern.finditer(text):
             value = match.group()
@@ -109,17 +302,49 @@ def _matches(text):
                     continue
             if rule == "email" and _noreply(value):
                 continue
-            if rule == "private-ip":
+            if rule in ("private-ip", "public-ip"):
                 try:
                     address = ipaddress.ip_address(value.split("%", 1)[0])
                 except ValueError:
                     continue
                 if isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped:
                     address = address.ipv4_mapped
-                if not any(address.version == network.version and address in network
-                           for network in PRIVATE_NETWORKS):
+                if rule == "private-ip":
+                    if not any(address.version == network.version and address in network
+                               for network in PRIVATE_NETWORKS):
+                        continue
+                elif not _is_public_ip(address):
                     continue
+            if rule == "public-hostname":
+                host = value.rsplit("@", 1)[-1].lower().rstrip(".")
+                tld = host.rsplit(".", 1)[-1]
+                if tld in _INTERNAL_TLDS:
+                    continue
+                if "@" not in value and _allowed_public_domain(host):
+                    continue
+                seen_public_spans.add(match.span())
+            elif rule == "internal-hostname":
+                seen_internal_spans.add(match.span())
             yield rule, match
+    for cmd_match in _REMOTE_CMD_RE.finditer(text):
+        args_start = cmd_match.start() + len(cmd_match.group().split(None, 1)[0])
+        for host_match in _REMOTE_HOST_ARG_RE.finditer(text, args_start, cmd_match.end()):
+            if host_match.span() in seen_public_spans:
+                continue
+            host_part = host_match.group()
+            host = host_part.rsplit("@", 1)[-1].lower().rstrip(".")
+            tld = host.rsplit(".", 1)[-1]
+            if tld in _INTERNAL_TLDS:
+                continue
+            if "@" not in host_part and _allowed_public_domain(host):
+                continue
+            seen_public_spans.add(host_match.span())
+            yield "public-hostname", host_match
+        for bare_match in _iter_bare_remote_hosts(text, cmd_match):
+            if bare_match.span() in seen_internal_spans:
+                continue
+            seen_internal_spans.add(bare_match.span())
+            yield "internal-hostname", bare_match
 
 
 def _validate_exceptions(entries):
@@ -151,7 +376,7 @@ def load_exceptions(path):
 SKIP_DIR_NAMES = frozenset({".git", ".hg", ".svn"})
 
 
-def scan_tree(root, exceptions=()):
+def scan_tree(root, exceptions=(), *, skip_dirs=SKIP_DIR_NAMES):
     """Scan filenames and every regular file, without following symlinks.
 
     Line 0 denotes a filename or a filesystem finding. Read errors, symlinks and
@@ -161,6 +386,7 @@ def scan_tree(root, exceptions=()):
     """
     exceptions = _validate_exceptions(exceptions)
     allowed = {(entry["path"], entry["rule"], entry["value"]) for entry in exceptions}
+    skip_set = frozenset(skip_dirs)
     root = Path(root)
     if root.is_symlink() or not root.is_dir():
         raise ValueError("Scan root must be an existing directory, not a symlink")
@@ -180,7 +406,7 @@ def scan_tree(root, exceptions=()):
         findings.add(Finding(relative, 0, "read-error"))
 
     for directory, dirs, files in os.walk(root, followlinks=False, onerror=walk_error):
-        dirs[:] = sorted(name for name in dirs if name not in SKIP_DIR_NAMES)
+        dirs[:] = sorted(name for name in dirs if name not in skip_set)
         for name in dirs + sorted(files):
             path = Path(directory) / name
             relative = path.relative_to(root).as_posix()
@@ -207,20 +433,25 @@ def scan_tree(root, exceptions=()):
     return sorted(findings, key=lambda finding: (finding.path, finding.line, finding.rule))
 
 
+def redact_path(path: str) -> str:
+    """Replace matched spans, including spaces up to the home-path boundary."""
+    spans = sorted((match.start(), match.end()) for _, match in _matches(path))
+    # Replacing right to left also safely redacts overlapping match spans.
+    merged = []
+    for start, end in spans:
+        if merged and start <= merged[-1][1]:
+            merged[-1] = (merged[-1][0], max(end, merged[-1][1]))
+        else:
+            merged.append((start, end))
+    for start, end in reversed(merged):
+        path = path[:start] + "[redacted]" + path[end:]
+    return path
+
+
 def print_findings(findings):
     """Do not print matched values, even if a filename contains one."""
     for finding in findings:
-        path = finding.path
-        spans = sorted((match.start(), match.end()) for _, match in _matches(path))
-        # Replacing right to left also safely redacts overlapping match spans.
-        merged = []
-        for start, end in spans:
-            if merged and start <= merged[-1][1]:
-                merged[-1] = (merged[-1][0], max(end, merged[-1][1]))
-            else:
-                merged.append((start, end))
-        for start, end in reversed(merged):
-            path = path[:start] + "[redacted]" + path[end:]
+        path = redact_path(finding.path)
         print(f"{json.dumps(path, ensure_ascii=True)}:{finding.line}: {finding.rule}")
     print(f"{len(findings)} finding(s)")
 

@@ -51,6 +51,16 @@ function OpexDoubleGrowVerifyRoute(tiles, planA, planB)
   if (!OpexRailEndConnected(tiles[0], tiles[1], tiles[2], "A") ||
       !OpexRailEndConnected(tiles[last], tiles[last - 1], tiles[last - 2], "B"))
     return false;
+  return OpexRailTrackInteriorWhole(tiles, own);
+}
+
+/* Continuite d'une voie posee, cases 1..n-2 : a nous, ouvrages entiers, pieces raccordees. Sert
+ * aussi a rail_track_guard bit 2 quand les plans de quai ne sont pas connus (reprise apres Load,
+ * conversion V181). */
+function OpexRailTrackInteriorWhole(tiles, own)
+{
+  if (tiles == null || tiles.len() < 3) return false;
+  local last = tiles.len() - 1;
   for (local i = 1; i < last; i++) {
     local prev = tiles[i - 1];
     local cur = tiles[i];

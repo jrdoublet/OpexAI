@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 jrdoublet
-/* V278 experimental, OFF au defaut. Les courses C83 et les appels synchrones
- * conservent le pipeline historique. Aucun etat n'est ajoute a Save(). */
+/* V278 : v278_air_lazy_sites vaut 2 (auto) au defaut, actif des 1024x1024 tuiles.
+ * Les courses C83 et les appels synchrones conservent le pipeline historique.
+ * Aucun etat n'est ajoute a Save(). */
 function OpexV278LazyEnabled(ctx)
 {
   return ctx.sliced && ctx.targetTownId < 0;

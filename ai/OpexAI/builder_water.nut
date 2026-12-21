@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 jrdoublet
 /* Liaison maritime passagers v1 : pas de canal, ecluse ni bouee. */
+/* Pools 12/4, distance 45, sondes 720/96, marge BFS 24 et plafond 12000 :
+ * bornes historiques sans derivation citee en revue du 07/12, etape 21 P3-1.
+ * Le plafond 8 ne borne pas les quatre voisins cardinaux d'un quai. */
 WATER_TOWN_POOL <- 12;
 WATER_TOWN_MIN_DISTANCE <- 45;
 WATER_MAX_SITE_PROBES <- 720;
@@ -8,7 +11,6 @@ WATER_MAX_WATER_TILES <- 8;
 WATER_MAX_DEPOT_PROBES <- 96;
 WATER_BFS_MARGIN <- 24;
 WATER_BFS_MAX_NODES <- 12000;
-WATER_CAPITAL_MARGIN <- 50000;
 WATER_PROJECT_POOL <- 4;
 
 function OpexWaterInMap(x, y)
@@ -32,6 +34,7 @@ function OpexWaterTownServed(town, lines)
   if (lines == null) return false;
   foreach (line in lines) {
     if (!("mode" in line) || line.mode != "water") continue;
+    /* Rayon historique de 15 cases, non derive du captage d'un quai (revue 21 P3-1). */
     if (AIMap.DistanceManhattan(town.tile, line.originA) < 15) return true;
     if (AIMap.DistanceManhattan(town.tile, line.originB) < 15) return true;
   }
@@ -222,11 +225,55 @@ function OpexWaterFindConnection(siteA, siteB)
       local ny = y + offset[1];
       if (nx < minX || nx > maxX || ny < minY || ny > maxY) continue;
       local next = AIMap.GetTileIndex(nx, ny);
+      if (next in seen) continue;
       if (!AITile.IsWaterTile(next)) continue;
       if (!AIMarine.AreWaterTilesConnected(current, next)) continue;
-      if (!(next in seen)) { seen.rawset(next, distance + 1); queue.append(next); }
+      seen.rawset(next, distance + 1);
+      queue.append(next);
     }
   }
+  return -1;
+}
+
+/* Lot O, 21 P2-2. Les fronts des quais sont dans le rectangle initial
+ * (au plus deux pas depuis la terre du quai, marge de 24 depuis 51680b0b).
+ * La tuile (x,y) vaut y * largeur + x, y compris
+ * sur carte non carree (OpenTTD 15.3, map_func.h:385-388). Garder quatre
+ * entrees, meme en bordure, pour les reprises PO01C dans l'ordre initial.
+ * La table des destinations evite un parcours par noeud defile. */
+function OpexWaterFindIndexed(siteA, siteB)
+{
+  local ax = AIMap.GetTileX(siteA.dock);
+  local ay = AIMap.GetTileY(siteA.dock);
+  local bx = AIMap.GetTileX(siteB.dock);
+  local by = AIMap.GetTileY(siteB.dock);
+  local width = AIMap.GetMapSizeX();
+  local minX = max(0, min(ax, bx) - WATER_BFS_MARGIN);
+  local minY = max(0, min(ay, by) - WATER_BFS_MARGIN);
+  local maxX = min(width - 1, max(ax, bx) + WATER_BFS_MARGIN);
+  local maxY = min(AIMap.GetMapSizeY() - 1, max(ay, by) + WATER_BFS_MARGIN);
+  local queue = [];
+  local seen = {}, targets = {};
+  foreach (water in siteB.waterTiles) targets[water] <- true;
+  foreach (water in siteA.waterTiles) { queue.append(water); seen.rawset(water, 0); }
+  local head = 0;
+  while (head < queue.len() && head < WATER_BFS_MAX_NODES) {
+    local current = queue[head++];
+    local distance = seen[current];
+    if (current in targets) return distance;
+    local x = AIMap.GetTileX(current), y = AIMap.GetTileY(current);
+    local neighbours = [x < maxX ? current + 1 : null, x > minX ? current - 1 : null,
+                        y < maxY ? current + width : null, y > minY ? current - width : null];
+    foreach (next in neighbours) {
+      if (next == null || next in seen) continue;
+      if (!AITile.IsWaterTile(next)) continue;
+      if (!AIMarine.AreWaterTilesConnected(current, next)) continue;
+      seen.rawset(next, distance + 1);
+      queue.append(next);
+    }
+  }
+  if (C56_TASK_TRACE) OpexC56TaskLog("PAIR", "bfs_stop", "-",
+      "reason=" + (head < queue.len() ? "budget" : "rectangle") + " nodes=" + head);
   return -1;
 }
 
@@ -280,7 +327,7 @@ function OpexWaterFindDepot(siteA, siteB)
 
 /* Economie maritime avant construction. La capacite du catalogue est une approximation de refit,
  * comme pour la route ; le constructeur relit la capacite exacte dans le depot. */
-/* `navigableDistance` (tuiles d'eau reellement parcourues, ex-BFS/desormais Lakes+BFS reduit)
+/* `navigableDistance` (tuiles d'eau du chemin trouve par le BFS borne)
  * sert au temps de trajet -- un detour cotier doit rester lent. `tariffDistance` (Manhattan
  * entre les deux quais) sert UNIQUEMENT au revenu : le jeu paie sur la distance a vol d'oiseau
  * entre stations, jamais sur la distance parcourue (bug corrige le 2026-09-09, voir
@@ -292,14 +339,15 @@ function OpexWaterEconomics(catalog, navigableDistance, tariffDistance, orderDis
   foreach (ship in catalog.ships) {
     if (ship.capacity <= 0 || ship.speed <= 0) continue;
     if (ship.maxOrderDistance > 0 && orderDistance > ship.maxOrderDistance) continue;
-    local effectiveSpeed = ship.speed / 2;
+    local effectiveSpeed = (SPEED_UNITS_FIX & 4) != 0 ? ship.speed : ship.speed / 2;
     if (effectiveSpeed < 1) effectiveSpeed = 1;
     local oneWayDays = (navigableDistance * 1000) / (36 * effectiveSpeed);
     if (oneWayDays < 1) oneWayDays = 1;
     local roundTripDays = 2 * oneWayDays;
     local headwayDays = roundTripDays;
     /* Division entiere Squirrel corrigee (bug 2026-09-09) : un aller simple de 35 jours donnait
-     * 30/35 = 0, force a 1, ce qui triplait la capacite transportee sur les longs trajets. */
+     * 30/35 = 0, force a 1, ce qui triplait la capacite transportee sur les longs trajets.
+     * Le mois de 30 jours reste une approximation historique du mois calendaire. */
     local tripsPerMonth = 30.0 / oneWayDays.tofloat();
     if (tripsPerMonth < 1.0) tripsPerMonth = 1.0;
     local stationRating = OpexStationRatingForHeadway(headwayDays);
@@ -311,6 +359,8 @@ function OpexWaterEconomics(catalog, navigableDistance, tariffDistance, orderDis
     local infraCapital = 2 * catalog.costDock + catalog.costWaterDepot;
     local capital = infraCapital + ship.price;
     local runningAnnual = ship.runningCost;
+    /* 20 ans : duree d'amortissement forfaitaire historique, pas l'age maximal
+     * du navire lu par l'API (revue du 07/12, etape 21 P3-1). */
     local amortAnnual = ((infraCapital * INFRA_AMORT_PCT / 100) / INFRA_LIFE_YEARS) + ship.price / 20;
     local profitAnnual = revenueAnnual - runningAnnual - amortAnnual;
     local immobilise = (TRANSIT_COST_PERMILLE > 0)
@@ -419,10 +469,12 @@ function OpexWaterPlans(catalog, lines = null, projects = null, profile = null, 
         continue;
       }
       if (profile != null) profile.pairs_after_range++;
+      /* 22 % : fraction de population historique sans calibration citee
+       * en revue 21 P3-1 ; ce n'est pas une production lue autour des quais. */
       local monthlyPax = ((sites[a].town.pop + sites[b].town.pop) * 22) / 100;
 
       /* Distance TARIFAIRE (Manhattan entre quais, pas entre centres-villes) : corrige
-       * inconditionnellement (bug independant du choix Lakes/BFS ci-dessous), voir
+       * inconditionnellement, independamment du calcul de distance navigable ; voir
        * OpexWaterEconomics. */
       local tariffDistance = AIMap.DistanceManhattan(sites[a].dock, sites[b].dock);
       local navigableDistance = -1;

@@ -28,10 +28,8 @@ function OpexAI::_tryBuildWaterProject(year, project, rank, builtCount, passDisc
         return { outcome = "rejected", discards = passDiscards };
       }
       local capital = 2 * this._catalog.costDock + this._catalog.costWaterDepot + this._catalog.maxShipPrice;
-      local need = capital + WATER_CAPITAL_MARGIN;
-      if ((ESTIM_UNIFIE & 2) != 0)
-        need = OpexEstimFinanceCapital("water", project.capital, project.distance, false,
-            ("immobilise" in plan.economics) ? plan.economics.immobilise : 0);
+      local need = OpexEstimFinanceCapital("water", project.capital, project.distance, false,
+          ("immobilise" in plan.economics) ? plan.economics.immobilise : 0);
       local money = AICompany.GetBankBalance(AICompany.COMPANY_SELF);
       if (money < need) {
         if (C50_CHRONOLOGY_PROBE) this._logC50CashRefusal("water", i, capital, plan.economics.profitAnnual, project.roi, plan.siteA.town.id, plan.siteB.town.id, need, money);
@@ -82,8 +80,7 @@ function OpexAI::_tryBuildWaterProject(year, project, rank, builtCount, passDisc
           isLowRatio = false, opcodeRatio = -1,   /* plan, pas de candidat : sans objet */
           lineId = this._nextLineId,
         });
-        OpexRailRepairNoteConstruction();
-        if (V279_RESELECT_MEMO != 0) OPEX_LINES_REVISION++;
+        if (V279_LARGE_MAP) OPEX_LINES_REVISION++;
         OpexSign(anchor, "PM|" + this._nextLineId + "|W|" + plan.distance + "|"
                          + AICargo.GetCargoLabel(this._catalog.paxCargo));
         this._nextLineId++;

@@ -52,11 +52,6 @@ function OpexGenerateModeProjects(projects, catalog, budget, lines, abandonedPai
         local extra = OpexBuildCandidates(catalog, budget, lines, abandonedPairs,
             null, null, null, null, null, false, true, PAX_BAND_ALL, fallbackCargo,
             entityKind, entityId);
-        if (DECISION_LOG && impossibleTargetCargo) {
-          OpexDecide("RAIL_TARGET_CARGO_SHADOW", "industry=" + entityId
-                     + " cargo=" + fallbackCargo + " opcodes=" + extra.opcodes
-                     + " candidates=" + extra.candidates.len());
-        }
         if (extra.candidates.len() == 0) continue;
         rail = OpexMergeRailCandidateSet(rail, extra);
         freightCargo = fallbackCargo;
@@ -256,13 +251,8 @@ function OpexCandidateIsAbandoned(p, abandonedPairs)
 /* C36.1 : Revalidation rapide d'un candidat deja en memoire contre this._lines.
  * Verifie qu'aucune extremite n'est devenue invalide, qu'aucune ligne identique n'a ete batie,
  * et que les contraintes physiques du mode tiennent toujours. */
-/* C36.1 : Revalidation rapide d'un candidat deja en memoire contre this._lines. */
 function OpexCandidateStillValid(p, lines, abandonedPairs = null)
 {
-  if (PAX_AIR_FIRST_RAIL_OFF && p != null && p.mode == "rail" && p.kind == "pax")
-    return false;
-  if (PAX_AIR_FIRST_FEEDER_ONLY && p != null && p.mode == "road" && p.kind == "pax")
-    return false;
   if (p == null) return false;
   local mode = p.mode;
 
@@ -344,7 +334,9 @@ function OpexCandidateStillValid(p, lines, abandonedPairs = null)
       if (towns.srcTown >= 0) OpexC60ObserveTownRating("rail", "incremental_valid", towns.srcTown);
       if (towns.dstTown >= 0) OpexC60ObserveTownRating("rail", "incremental_valid", towns.dstTown);
     }
-    if (OpexOriginServed(lines, p.src, false) && OpexOriginServed(lines, p.dst, false)) {
+    /* v233l_dest_shared : un candidat V233L garde sa ville desservie (gare B posee par l'entonnoir). */
+    if (OpexOriginServed(lines, p.src, false) && OpexOriginServed(lines, p.dst, false)
+        && !OpexV233LDestSharedCandidate(p)) {
       return false;
     }
     return true;
@@ -402,7 +394,6 @@ function OpexIncrRevalidateIndexContext(lines)
     servedRailOnly = {},
     townBusPaxServed = {},
     roadFreightBusy = {},
-    airOrigins = [],
     airTownServed = {},
     airHubRouteCounts = {},
     airLinePairs = {},
@@ -478,8 +469,6 @@ function OpexIncrRevalidateIndexContext(lines)
 
     /* 5. Aides mode air */
     if (hasMode && mode == "air") {
-      if (hasOriginA && AIMap.IsValidTile(line.originA)) ctx.airOrigins.append(line.originA);
-      if (hasOriginB && AIMap.IsValidTile(line.originB)) ctx.airOrigins.append(line.originB);
       if (hasOriginA && hasOriginB) {
         ctx.airLinePairs.rawset(line.originA + "|" + line.originB, true);
         ctx.airLinePairs.rawset(line.originB + "|" + line.originA, true);
@@ -506,8 +495,6 @@ function OpexCandidateStillValidIndexed(p, lines, abandonedPairs, ctx)
 {
   if (p == null) return false;
   local mode = p.mode;
-  if (PAX_AIR_FIRST_RAIL_OFF && mode == "rail" && p.kind == "pax") return false;
-  if (PAX_AIR_FIRST_FEEDER_ONLY && mode == "road" && p.kind == "pax") return false;
 
   /* 0. Candidat abandonne (echec de trace ou depot) */
   if (OpexCandidateIsAbandoned(p, abandonedPairs)) return false;
@@ -583,7 +570,9 @@ function OpexCandidateStillValidIndexed(p, lines, abandonedPairs, ctx)
       if (towns.srcTown >= 0) OpexC60ObserveTownRating("rail", "incremental_valid", towns.srcTown);
       if (towns.dstTown >= 0) OpexC60ObserveTownRating("rail", "incremental_valid", towns.dstTown);
     }
-    if ((p.src in ctx.servedRailOnly) && (p.dst in ctx.servedRailOnly)) {
+    /* v233l_dest_shared : un candidat V233L garde sa ville desservie (gare B posee par l'entonnoir). */
+    if ((p.src in ctx.servedRailOnly) && (p.dst in ctx.servedRailOnly)
+        && !OpexV233LDestSharedCandidate(p)) {
       return false;
     }
     return true;
@@ -696,9 +685,6 @@ function OpexRailPrepMergeAlternatives(alternatives, railReadyStock)
   foreach (pairKey, entry in railReadyStock) {
     if (pairKey in seen) continue;
     if (entry == null || !("project" in entry) || entry.project == null) continue;
-    /* C121 prepared stock may predate the current experiment's pax veto. */
-    if (PAX_AIR_FIRST_RAIL_OFF && entry.project.mode == "rail"
-        && entry.project.kind == "pax") continue;
     if (!("plan" in entry) || entry.plan == null) continue;
     if (("ok" in entry.plan) && !entry.plan.ok) continue;
     if (("payload" in entry.project) && entry.project.payload != null) {

@@ -3,159 +3,7 @@
 /* Mechanical copies: python3 sweeps/po01c_generate.py.
  * Checkpoints retain VM locals; no captured closures. Never saved. */
 
-function OpexPO01CPaxCandidates(catalog, lines, out, stats, abandonedPairs = null, profile = null, candidateProfile = null, cruiseCache = null, paxBand = PAX_BAND_ALL, targetKind = null, targetId = -1, po01gDiagnostics = null)
-{
-  local po01fSitableCache = clone ::OpexSitableCache;
-  local po01fOriginal = V216_COVER;
-  // Private for the entire producer: intervening consumers cannot seed later pairs.
-  // One cache epoch per producer, not per pair: suspension must not invalidate it.
-  local po01fContext = { used = false, now = AIDate.GetCurrentDate(),
-    diagnostics = po01gDiagnostics, cover = {
-    ownMonth = po01fOriginal.ownMonth, advQuarter = po01fOriginal.advQuarter,
-    own = po01fOriginal.own, adv = clone po01fOriginal.adv,
-    cache = clone po01fOriginal.cache } };
-  if (DECISION_LOG) OpexPO01CWhere("OpexPO01CPaxCandidates", "before_first_yield", -1);
-  local cargo = catalog.paxCargo;
-  if (cargo < 0) { if (DECISION_LOG) OpexPO01CWhere("OpexPO01CPaxCandidates", "after_last_yield", PO01C_WHERE.idx); return; }
-  if (catalog.locoByCargoWagons != null && !(cargo in catalog.locoByCargoWagons)) { if (DECISION_LOG) OpexPO01CWhere("OpexPO01CPaxCandidates", "after_last_yield", PO01C_WHERE.idx); return; }
-  /* V275 bit 4 retire le 24/10 (decision utilisateur) : plus d'attente du rail voyageurs ; les priorites passent par la calibration. */
-  local towns = catalog.towns;
-  local n = towns.len();
-  local produced = [];
-  local served = [];
-  /* V275 bit 1 : villes ou nous avons deja un aeroport. Le rail y partagerait les memes
-   * maisons que nos avions (V216 : 84 % du deficit rail voyageurs vient de nos modes). */
-  local airTowns = null;
-  if (V275_RAIL_PAX_MM & 1) {
-    airTowns = {};
-    foreach (po01eLineIndex, line in lines) {
-    if (OpexOpsMeasureEnd(PO01C_WORK_MARK) >= PO01C_WORK_OPS) {
-      yield null; // PO01C_CHECKPOINT
-    if (DECISION_LOG) OpexPO01CWhere("OpexPO01CPaxCandidates", "rail_pax:air_lines", po01eLineIndex);
-    }
-      if (!("mode" in line) || line.mode != "air") continue;
-      if (("scrapping" in line) && line.scrapping) continue;
-      airTowns.rawset(line.originA, true);
-      airTowns.rawset(line.originB, true);
-    }
-  }
-  local preparationMark = profile != null ? OpexOpsMeasureBegin() : null;
-  for (local i = 0; i < n; i++) {
-    if (OpexOpsMeasureEnd(PO01C_WORK_MARK) >= PO01C_WORK_OPS) {
-      yield null; // PO01C_CHECKPOINT
-    if (DECISION_LOG) OpexPO01CWhere("OpexPO01CPaxCandidates", "rail_pax:production", i);
-    }
-    local p = AITown.GetLastMonthProduction(towns[i].id, cargo);
-    if (p <= 0 && towns[i].pop > 0) p = (towns[i].pop * 22) / 100;
-    produced.append(p);
-    local service = OpexOriginService(lines, towns[i].tile);
-    served.append(service);
-    if (service != null) stats.townsServed++; else stats.townsUnserved++;
-  }
-  local hasMail = V207_RAIL_MAIL && catalog.mailCargo >= 0 && (catalog.mailCargo in catalog.wagonByCargo);
-  local mailProduced = null;
-  if (hasMail) {
-    mailProduced = [];
-    for (local i = 0; i < n; i++) {
-    if (OpexOpsMeasureEnd(PO01C_WORK_MARK) >= PO01C_WORK_OPS) {
-      yield null; // PO01C_CHECKPOINT
-    if (DECISION_LOG) OpexPO01CWhere("OpexPO01CPaxCandidates", "rail_pax:mail", i);
-    }
-      local mp = AITown.GetLastMonthProduction(towns[i].id, catalog.mailCargo);
-      if (mp < 0) mp = 0;
-      mailProduced.append(mp);
-    }
-  }
-  if (profile != null) profile.paxPreparationOps += OpexOpsMeasureEnd(preparationMark);
-  local pairTotalMark = profile != null ? OpexOpsMeasureBegin() : null;
-  if (DECISION_LOG) OpexPO01CWhere("OpexPO01CPaxCandidates", "rail_pax:OpexCatalogBounds", PO01C_WHERE.idx);
-  local bounds = OpexCatalogBounds(catalog);
-  local cellSize = bounds.railMax;
-  if (cellSize < 1) cellSize = 1;
-  local grid = OpexSpatialGrid();
-  if (DECISION_LOG) OpexPO01CWhere("OpexPO01CPaxCandidates", "rail_pax:grid.Build", PO01C_WHERE.idx);
-  grid.Build(towns, cellSize);
-  for (local a = 0; a < n; a++) {
-    if (OpexOpsMeasureEnd(PO01C_WORK_MARK) >= PO01C_WORK_OPS) {
-      yield null; // PO01C_CHECKPOINT
-    if (DECISION_LOG) OpexPO01CWhere("OpexPO01CPaxCandidates", "rail_pax:neighbors", a);
-    }
-    if (DECISION_LOG) OpexPO01CWhere("OpexPO01CPaxCandidates", "rail_pax:grid.GetCandidatesFor", PO01C_WHERE.idx);
-    local neighbors = grid.GetCandidatesFor(a);
-    foreach (b in neighbors) {
-    if (OpexOpsMeasureEnd(PO01C_WORK_MARK) >= PO01C_WORK_OPS) {
-      yield null; // PO01C_CHECKPOINT
-    if (DECISION_LOG) OpexPO01CWhere("OpexPO01CPaxCandidates", "rail_pax:pair", b);
-    }
-      if (targetKind == "town" && targetId >= 0
-          && towns[a].id != targetId && towns[b].id != targetId) continue;
-      local pairDistance = AIMap.DistanceManhattan(towns[a].tile, towns[b].tile);
-      if (!OpexRailPaxPairInBand(bounds, pairDistance, paxBand)) continue;
-      if (C60_TOWN_RATING_PROBE) {
-        OpexC60ObserveTownRating("rail", "candidate_gen", towns[a].id);
-        OpexC60ObserveTownRating("rail", "candidate_gen", towns[b].id);
-      }
-      if (abandonedPairs != null) {
-        local tA = towns[a].id;
-        local tB = towns[b].id;
-        if (tA > tB) { local swap = tA; tA = tB; tB = swap; }
-        local pairKey = "pax|" + cargo + "|" + tA + "|" + tB;
-        if (pairKey in abandonedPairs) continue;
-      }
-      stats.pairsTotal++;
-      if (profile != null) profile.paxPairsScanned++;
-      local sa = served[a];
-      local sb = served[b];
-      if (sa != null || sb != null) {
-        stats.pairsOriginServed++;
-        continue;
-      }
-      if (airTowns != null && ((towns[a].tile in airTowns) || (towns[b].tile in airTowns))) {
-        stats.pairsOriginServed++;
-        continue;
-      }
-      /* Une ligne dessert les deux sens, et chaque sens transporte la production de SON
-       * origine : le debit utile est la somme, pas le minimum. On ignore encore la croissance de
-       * la ville que la desserte provoque (sous-estimation non calibree, plus petite que le
-       * facteur ci-dessus d'apres la mesure). */
-      local prodA = produced[a];
-      local prodB = produced[b];
-      local part = V207_RAIL_PAX_SHARE_PCT > 0 ? V207_RAIL_PAX_SHARE_PCT : TOWN_CATCHMENT_SHARE_PCT;
-      local monthly = ((prodA + prodB) * part) / 100;
-      local secondary = null;
-      if (hasMail) {
-        local mailA = mailProduced[a];
-        local mailB = mailProduced[b];
-        local mailMonthly = ((mailA + mailB) * part) / 100;
-        secondary = { cargo = catalog.mailCargo, monthly = mailMonthly };
-      }
-      local candidateMark = profile != null ? OpexOpsMeasureBegin() : null;
-      if (DECISION_LOG) OpexPO01CWhere("OpexPO01CPaxCandidates", "rail_pax:pair_candidate", PO01C_WHERE.idx);
-      local po01dBox = { value = null };
-    local po01dChild = OpexPO01CMakePaxCandidate(po01dBox, po01fSitableCache, po01fContext, catalog, "pax", cargo, towns[a].tile, towns[b].tile, monthly, false, stats, false, candidateProfile, cruiseCache, secondary);
-    while (po01dChild.getstatus() != "dead") {
-      resume po01dChild;
-      if (po01dChild.getstatus() != "dead") yield null; // PO01C_CHECKPOINT
-    }
-    local candidate = po01dBox.value;
-      if (profile != null) {
-        profile.paxCandidateOps += OpexOpsMeasureEnd(candidateMark);
-        profile.paxCandidateCalls++;
-      }
-      if (candidate != null) {
-        candidate.srcTown <- towns[a].id;
-        candidate.dstTown <- towns[b].id;
-        out.append(candidate);
-      }
-    }
-  }
-  if (profile != null) profile.paxPairTotalOps += OpexOpsMeasureEnd(pairTotalMark);
-  if (DECISION_LOG) OpexPO01CWhere("OpexPO01CPaxCandidates", "after_last_yield", PO01C_WHERE.idx);
-  ::OpexSitableCache = po01fSitableCache;
-  if (po01fContext.used) V216_COVER = po01fContext.cover;
-}
-
-function OpexPO01CFreightCandidates(catalog, lines, out, stats, abandonedPairs = null, profile = null, cruiseCache = null, freightCargo = null, targetKind = null, targetId = -1, p1LongState = null)
+function OpexPO01CFreightCandidates(catalog, lines, out, stats, abandonedPairs = null, profile = null, cruiseCache = null, freightCargo = null, targetKind = null, targetId = -1)
 {
   if (DECISION_LOG) OpexPO01CWhere("OpexPO01CFreightCandidates", "before_first_yield", -1);
   /* C41.44 : les lignes sont immuables pendant une generation ; une ville peut donc reutiliser
@@ -189,12 +37,20 @@ function OpexPO01CFreightCandidates(catalog, lines, out, stats, abandonedPairs =
       if (OPEX_LEVEL_LIMITS && OpexIndustryPrimaryRivalServed(source.id, source.tile)) continue;
       local monthly = AIIndustry.GetLastMonthProduction(source.id, cargo);
       local ss = served[si];
-      local longGood = V233_LONG_GOOD > 0 ? OpexV233LSource(source, cargo, lines) : null;
+      /* Source par cargo : la source n'est servie pour ce cargo que si une de nos lignes
+       * fret le charge deja en A. */
+      local originCargoWhy = null;
+      if (ss != null) {
+        originCargoWhy = OpexOriginCargoWhy(lines, source.tile, cargo);
+        if (originCargoWhy != null) ss = null;
+      }
+      if (RIVAL_FIX_PO01C && ss == null)
+        monthly = OpexEstimRivalAvailableMonthly(monthly,
+            AIIndustry.GetLastMonthTransportedPercentage(source.id, cargo));
+      local longGood = OpexV233LSource(source, cargo, lines);
       local others2 = null;
       local sibling = (ss != null && longGood == null)
           ? OpexRailSiblingParent(catalog, lines, ss, cargo, source, monthly) : null;
-      local stallSecond = INVEST_STALL && ss != null && longGood == null
-          ? OpexInvestStallSecondSourceParent(lines, ss, cargo, source) : null;
       local industryMark = profile != null ? OpexOpsMeasureBegin() : null;
       for (local k = 0; k < sinks.len(); k++) {
     yield null; // PO01C_CHECKPOINT
@@ -214,13 +70,6 @@ function OpexPO01CFreightCandidates(catalog, lines, out, stats, abandonedPairs =
         /* V179 : source neuve, destination deja desservie : on garde la paire, V178 la rattache.
          * Ce chemin n'est pas marque convergent : V264 ne s'execute que dans l'exclusion. */
         local v179Keep = ss == null && sd != null;
-        if (stallSecond != null && sd == null) {
-          local transformer = ("isTransformer" in industries[di]) && industries[di].isTransformer;
-          local second = OpexInvestStallEmitSecondStation(catalog, stats, profile, cruiseCache,
-              cargo, source, industries[di].tile, transformer, stallSecond);
-          if (second != null) out.append(second);
-          continue;
-        }
         if (sibling != null && sd == null) {
           if (OpexRailOpenBAlreadyCovered(catalog, lines, cargo, industries[di].tile, sibling)) {
             stats.pairsOriginServed++;
@@ -234,8 +83,8 @@ function OpexPO01CFreightCandidates(catalog, lines, out, stats, abandonedPairs =
           if (kept != null) out.append(kept);
           continue;
         }
-        /* Une paire A et B deja desservies necessiterait deux jointures.
-         * V264 reste reserve a une origine libre et un puits partage. */
+        /* V264 ne raccorde que la destination B d'une origine A libre. Une soeur qui
+         * reutilise deja A devrait raccorder DEUX gares : aucun plan ne le garantit. */
         if (sibling != null && sd != null) {
           if (DECISION_LOG) OpexDecide("RAIL_OPEN_REJECT", "reason=both_ends_served src="
               + source.tile + " dst=" + industries[di].tile);
@@ -259,14 +108,6 @@ function OpexPO01CFreightCandidates(catalog, lines, out, stats, abandonedPairs =
           continue;
         }
         local isTransformer = ("isTransformer" in industries[di]) && industries[di].isTransformer;
-        /* P1 : les paires hors railMax ne doivent pas evincer les courtes du TopK
-         * papier. En shadow les stats historiques restent identiques. */
-        if (p1LongState != null && monthly > 0
-            && OpexP1LongOffer(p1LongState, catalog, cargo, source, industries[di],
-                               monthly, isTransformer)) {
-          stats.distanceLong++;
-          continue;
-        }
         local candidateMark = profile != null ? OpexOpsMeasureBegin() : null;
         local secondary = null;
         if (DECISION_LOG) OpexPO01CWhere("OpexPO01CFreightCandidates", "rail_freight:pair_candidate", PO01C_WHERE.idx);
@@ -279,6 +120,7 @@ function OpexPO01CFreightCandidates(catalog, lines, out, stats, abandonedPairs =
         }
         if (candidate != null) {
           if (v179Keep) candidate.v179DestServed <- 1;
+          if (originCargoWhy != null) candidate.originCargoKeep <- originCargoWhy;
           out.append(candidate);
         }
       }
@@ -288,12 +130,26 @@ function OpexPO01CFreightCandidates(catalog, lines, out, stats, abandonedPairs =
       if (hasTownSinks) {
         local townMark = profile != null ? OpexOpsMeasureBegin() : null;
         local townSinks = catalog.townAcceptors[cargo];
-        for (local k = 0; k < townSinks.len(); k++) {
+        /* v233l_reemit : les couples retenus de cette source passent d'abord (k < 0), dans
+         * leur part de tranche, puis les villes du curseur (k >= 0). Hors V233L, reemit
+         * est null, reemitSteps vaut 0 et la boucle est l'historique. */
+        local reemit = longGood != null ? OpexV233LReemitBegin(longGood, source, cargo, townSinks) : null;
+        local reemitSteps = reemit != null ? reemit.towns.len() : 0;
+        for (local k = -reemitSteps; k < townSinks.len(); k++) {
     yield null; // PO01C_CHECKPOINT
     if (DECISION_LOG) OpexPO01CWhere("OpexPO01CFreightCandidates", "rail_freight:town_pair", k);
-          if (longGood != null && (k >= V233L_TOWNS || longGood.ops >= V233L_SLICE_OPS)) break;
-          local town = townSinks[longGood != null ? (k + longGood.townStart) % townSinks.len() : k];
-          if (longGood != null && !OpexV233LAdmit(longGood, source, town)) continue;
+          local retained = k < 0 ? OpexV233LReemitNext(reemit, longGood, k + reemitSteps) : null;
+          if (k < 0 && retained == null) { k = -1; continue; } // part des retenus consommee : curseur.
+          if (retained != null && !(retained.key in V233L_REEMIT_PAIRS)) continue; // sorti depuis Begin.
+          /* La premiere ville du curseur reste garantie apres les retenus, comme sans eux. */
+          if (longGood != null && k >= 0 && (k >= V233L_TOWNS || (longGood.ops >= V233L_SLICE_OPS && !(k == 0 && reemit != null)))) break;
+          local town = retained != null ? retained.town : townSinks[longGood != null ? (k + longGood.townStart) % townSinks.len() : k];
+          /* Ville du curseur deja retenue : evaluee par la file des retenus, simple visite ici. */
+          if (reemit != null && retained == null && (town.id in reemit.ids)) { longGood.visits++; continue; }
+          if (longGood != null && !OpexV233LAdmit(longGood, source, town, retained != null)) {
+            if (retained != null) OpexV233LReemitReject(longGood, retained, longGood.reason);
+            continue;
+          }
           if (targetKind == "industry" && targetId >= 0 && source.id != targetId) continue;
           if (targetKind == "town" && targetId >= 0 && town.id != targetId) continue;
           local townGuardMark = (profile != null && C41_RAIL_FREIGHT_TOWN_GUARDS_PROFILE) ? OpexOpsMeasureBegin() : null;
@@ -303,6 +159,7 @@ function OpexPO01CFreightCandidates(catalog, lines, out, stats, abandonedPairs =
             local pairKey = "freight|" + cargo + "|" + source.id + "|t" + town.id;
             if (pairKey in abandonedPairs) {
               if (townGuardMark != null) { profile.freightTownGuardsOps += OpexOpsMeasureEnd(townGuardMark); profile.freightTownGuardsCalls++; }
+              if (retained != null) OpexV233LReemitReject(longGood, retained, "abandoned");
               continue;
             }
           }
@@ -315,12 +172,6 @@ function OpexPO01CFreightCandidates(catalog, lines, out, stats, abandonedPairs =
             if (townServiceCache != null) townServiceCache[town.id] <- st;
           }
           if (townServiceMark != null) { profile.freightTownServiceOps += OpexOpsMeasureEnd(townServiceMark); profile.freightTownServiceCalls++; }
-          if (stallSecond != null && st == null) {
-            local second = OpexInvestStallEmitSecondStation(catalog, stats, profile, cruiseCache,
-                cargo, source, town.tile, false, stallSecond);
-            if (second != null) { second.dstTown <- town.id; out.append(second); }
-            continue;
-          }
           if (sibling != null && st == null) {
             if (OpexRailOpenBAlreadyCovered(catalog, lines, cargo, town.tile, sibling)) {
               stats.pairsOriginServed++;
@@ -336,14 +187,20 @@ function OpexPO01CFreightCandidates(catalog, lines, out, stats, abandonedPairs =
             }
             continue;
           }
-          if ((ss != null && longGood == null) || st != null) {
-            if (longGood != null && DECISION_LOG) OpexV233LLog("REJECT", "industry=" + source.id + " town=" + town.id + " reason=destination_served");
+          /* v233l_dest_shared : la gare de biens V233L est posee par l'entonnoir de site
+           * autour de la ville, pas au centre ; une ligne rail OpexAI deja presente pres
+           * du centre (voyageurs en pratique) ne la bloque donc pas. Seuls les couples
+           * ordinaires (longGood nul, donc sans couple retenu) sont refuses ici. */
+          if (longGood == null && (ss != null || st != null)) {
             stats.pairsOriginServed++;
             if (townGuardMark != null) { profile.freightTownGuardsOps += OpexOpsMeasureEnd(townGuardMark); profile.freightTownGuardsCalls++; }
             continue;
           }
+          if (longGood != null && st != null && DECISION_LOG)
+            OpexV233LLog("DEST_SHARED", "industry=" + source.id + " town=" + town.id + " blocked=" + (st.blocked ? 1 : 0));
           local townMonthly = longGood != null ? longGood.monthly : monthly;
           if (townMonthly <= 0) {
+            if (retained != null) OpexV233LReemitReject(longGood, retained, "no_residual");
             if (townGuardMark != null) { profile.freightTownGuardsOps += OpexOpsMeasureEnd(townGuardMark); profile.freightTownGuardsCalls++; }
             continue;
           }
@@ -353,6 +210,9 @@ function OpexPO01CFreightCandidates(catalog, lines, out, stats, abandonedPairs =
           }
           local candidateMark = profile != null ? OpexOpsMeasureBegin() : null;
           local v233Mark = longGood != null ? OpexOpsMeasureBegin() : null;
+          /* Diagnostic : compteurs avant l'essai, pour nommer la cause du rejet economique. */
+          local v233Before = (longGood != null && DECISION_LOG)
+              ? [stats.economicsUnavailable, stats.profitNonPositive, stats.ratioTooLow] : null;
           if (DECISION_LOG) OpexPO01CWhere("OpexPO01CFreightCandidates", "rail_freight:pair_candidate", PO01C_WHERE.idx);
           local candidate = OpexMakeCandidate(catalog, "freight", cargo, source.tile,
                                               town.tile, townMonthly, longGood != null, stats, false, profile, cruiseCache, null, longGood != null);
@@ -363,6 +223,7 @@ function OpexPO01CFreightCandidates(catalog, lines, out, stats, abandonedPairs =
           }
           if (candidate != null) {
             candidate.dstTown <- town.id;
+            if (originCargoWhy != null && longGood == null) candidate.originCargoKeep <- originCargoWhy;
             if (longGood != null) {
               candidate.v233LongGood <- true;
               candidate.v233InputStation <- longGood.row.station;
@@ -375,22 +236,43 @@ function OpexPO01CFreightCandidates(catalog, lines, out, stats, abandonedPairs =
                 if (DECISION_LOG) OpexV233LLog("REJECT", "industry=" + source.id + " town=" + town.id
                     + " reason=" + siteCheck.reason + " sitable=0 phase=admission");
                 /* Reprendre cette ville au prochain passage si le scan est incomplet. */
+                if (siteCheck.pending && retained != null) { k = -1; continue; } // retenu garde, scan a reprendre.
                 if (siteCheck.pending) { longGood.visits--; break; }
+                if (retained != null) OpexV233LReemitReject(longGood, retained, "site:" + siteCheck.reason);
                 continue;
               }
               if (DECISION_LOG) OpexV233LLog("CANDIDATE", "industry=" + source.id + " town=" + town.id
                   + " distance=" + candidate.distance + " monthly=" + townMonthly + " trains=" + candidate.trains
                   + " wagons=" + candidate.wagons + " profit=" + candidate.profitAnnual + " capital=" + candidate.capital);
+              OpexV233LReemitEmit(source, town, cargo, retained, candidate);
             }
             out.append(candidate);
           } else if (longGood != null && DECISION_LOG) {
             OpexV233LLog("REJECT", "industry=" + source.id + " town=" + town.id
                 + " reason=economics_or_site no_model=" + stats.economicsUnavailable
-                + " profit=" + stats.profitNonPositive + " ratio=" + stats.ratioTooLow + " sitable=" + stats.unsitable);
+                + " profit=" + stats.profitNonPositive + " ratio=" + stats.ratioTooLow + " sitable=" + stats.unsitable
+                + " cause=" + (v233Before == null ? "unknown"
+                    : (stats.economicsUnavailable > v233Before[0] ? "no_model"
+                    : (stats.profitNonPositive > v233Before[1] ? "profit"
+                    : (stats.ratioTooLow > v233Before[2] ? "ratio" : "other"))))
+                + " monthly=" + townMonthly
+                + " distance=" + AIMap.DistanceManhattan(source.tile, town.tile));
           }
+          if (candidate == null && retained != null) OpexV233LReemitReject(longGood, retained, "economics");
         }
         if (profile != null) profile.freightTownOps += OpexOpsMeasureEnd(townMark);
         if (longGood != null) OpexV233LSourceEnd(longGood, source);
+        /* Biens courts : usine V233L liberee, villes plus proches que
+         * V233L_DISTANCE_MIN offertes en paires ordinaires ; le portefeuille arbitre court/long. */
+        if (longGood != null && ss == null && originCargoWhy != null
+            && targetKind != "industry" && targetKind != "town") {
+          for (local k = 0; k < townSinks.len(); k++) {
+    yield null; // PO01C_CHECKPOINT
+    if (DECISION_LOG) OpexPO01CWhere("OpexPO01CFreightCandidates", "rail_freight:short_good", k);
+            OpexOriginCargoShortGood(catalog, lines, out, stats, abandonedPairs, profile, cruiseCache,
+                cargo, source, monthly, townSinks[k], townServiceCache, originCargoWhy);
+          }
+        }
 
       }
     }
@@ -443,23 +325,6 @@ function OpexPO01CRoadFreightCandidates(catalog, lines, out, stats, abandonedPai
     if (cargo == catalog.paxCargo) continue;
     local servedIndustryCargo = servedIndustry;
     local servedTownCargo = servedTown;
-    if (ROAD100_FREIGHT_CARGO_ORIGIN && V276_CAND_SLICES <= 0) {
-      /* Un index per-cargo, sans valuation de terrain et sans double scan PAX. */
-      if (DECISION_LOG) OpexPO01CWhere("OpexPO01CRoadFreightCandidates", "road_freight:OpexRoadFreightServedIndex", PO01C_WHERE.idx);
-      local sameCargoIndex = OpexRoadFreightServedIndex(lines, cargo);
-      servedIndustryCargo = [];
-      servedTownCargo = [];
-      foreach (industry in industries) {
-    yield null; // PO01C_CHECKPOINT
-    if (DECISION_LOG) OpexPO01CWhere("OpexPO01CRoadFreightCandidates", "road_freight:cargo_industry_service", -1);
-        servedIndustryCargo.append(industry.tile in sameCargoIndex);
-      }
-      foreach (town in towns) {
-    yield null; // PO01C_CHECKPOINT
-    if (DECISION_LOG) OpexPO01CWhere("OpexPO01CRoadFreightCandidates", "road_freight:cargo_town_service", -1);
-        servedTownCargo.append(town.tile in sameCargoIndex);
-      }
-    }
     local sinks = (cargo in catalog.acceptors) ? catalog.acceptors[cargo] : [];
     /* C41.20 : la liste est locale au cargo et a cette generation. Les appels API anticipes sont
      * purs ; ils ne changent ni l'industrie, ni le filtre de distance, ni l'ordre des candidats. */
@@ -493,6 +358,9 @@ function OpexPO01CRoadFreightCandidates(catalog, lines, out, stats, abandonedPai
       local source = industries[si];
       if (OPEX_LEVEL_LIMITS && OpexIndustryPrimaryRivalServed(source.id, source.tile)) continue;
       local monthly = AIIndustry.GetLastMonthProduction(source.id, cargo);
+      if (RIVAL_FIX_PO01C && !OpexOriginServed(lines, source.tile, true))
+        monthly = OpexEstimRivalAvailableMonthly(monthly,
+            AIIndustry.GetLastMonthTransportedPercentage(source.id, cargo));
       if (monthly <= 0) { stats.noMonthly++; continue; }
 
       local industryMark = profile != null ? OpexOpsMeasureBegin() : null;
@@ -697,10 +565,12 @@ function OpexPO01CWaterPlans(catalog, lines = null, projects = null, profile = n
         continue;
       }
       if (profile != null) profile.pairs_after_range++;
+      /* 22 % : fraction de population historique sans calibration citee
+       * en revue 21 P3-1 ; ce n'est pas une production lue autour des quais. */
       local monthlyPax = ((sites[a].town.pop + sites[b].town.pop) * 22) / 100;
 
       /* Distance TARIFAIRE (Manhattan entre quais, pas entre centres-villes) : corrige
-       * inconditionnellement (bug independant du choix Lakes/BFS ci-dessous), voir
+       * inconditionnellement, independamment du calcul de distance navigable ; voir
        * OpexWaterEconomics. */
       local tariffDistance = AIMap.DistanceManhattan(sites[a].dock, sites[b].dock);
       local navigableDistance = -1;
@@ -793,18 +663,8 @@ function OpexPO01CRail(catalog)
   catalog.freightTrainMultiplier = AIGameSettings.GetValue("vehicle.freight_trains");
   catalog.railCoverage = AIStation.GetCoverageRadius(AIStation.STATION_TRAIN);
   if (catalog.platformLength < 1 || catalog.freightTrainMultiplier < 1 || catalog.railCoverage < 1) return;
-  if (PFIX_CATALOG_MODE_CUT && !MODE_RAIL) {
-    catalog.railType = -1;
-    catalog.costTrackPerTile = 0;
-    catalog.costStation = 0;
-    catalog.costRailDepot = 0;
-    catalog.costRailSignal = 0;
-    return;
-  }
-
-  /* Dernier type disponible. 1970 = ELECTRIC (intro 1967). 2000 = MONO : ne pas
-   * allonger une campagne jusque-la sans figer le type. Maglev pas encore en 2000
-   * (results/catalogue_churn_1950_2000.json). */
+  /* Types disponibles pour la compagnie : preference par ID, puis choix economique
+   * optionnel. Aucun type ni aucune date d'introduction n'est code en dur ici. */
   local types = AIRailTypeList();
   types.Valuate(AIRail.IsRailTypeAvailable);
   types.KeepValue(1);
@@ -825,8 +685,8 @@ function OpexPO01CRail(catalog)
   AIRail.SetCurrentRailType(chosen);
   catalog.costTrackPerTile = AIRail.GetBuildCost(chosen, AIRail.BT_TRACK);
   catalog.costStation = AIRail.GetBuildCost(chosen, AIRail.BT_STATION);
-  /* Le depot rail etait le seul cout d'infrastructure absent du modele, alors que la route
-   * et l'eau comptent le leur et que builder_rail.nut le paie reellement. */
+  /* Prix du depot disponible aux devis qui le comptent, dont OpexRailLineCapital.
+   * Le classement initial d'OpexLineEconomics ne l'inclut pas dans son infraCost. */
   catalog.costRailDepot = AIRail.GetBuildCost(chosen, AIRail.BT_DEPOT);
   catalog.costRailSignal = AIRail.GetBuildCost(chosen, AIRail.BT_SIGNAL);
 
@@ -848,9 +708,10 @@ function OpexPO01CRail(catalog)
        * AICargo.GetWeight livre le poids nu, donc le multiplicateur lu ci-dessus est indispensable
        * pour que la masse utilisee par le catalogue soit celle du convoi plein reel. */
       if (AICargo.IsFreight(cargo)) cargoWeight *= catalog.freightTrainMultiplier;
+      local wagonWeight = AIEngine.GetWeight(e);
       local entry = {
         id = e, capacity = capacity, speed = AIEngine.GetMaxSpeed(e), price = AIEngine.GetPrice(e),
-        weight = AIEngine.GetWeight(e), fullWeight = AIEngine.GetWeight(e) + cargoWeight,
+        weight = wagonWeight, fullWeight = wagonWeight + cargoWeight,
         runningCost = AIEngine.GetRunningCost(e), ageYears = AIEngine.GetMaxAge(e) / 365,
       };
       if (EQUIPMENT_ROI_PROBE) {
@@ -1036,6 +897,8 @@ function OpexPO01CTowns(catalog)
     foreach (cargo in catalog.cargos) {
     yield null; // PO01C_CHECKPOINT
       if (cargo == catalog.paxCargo) continue;
+      /* Rayon de repli historique 4 si le catalogue rail n'en fournit pas ; il n'est pas
+       * deduit ici du mode consommateur (revue 07/12, rapport 08, P3-7). */
       local acceptance = AITile.GetCargoAcceptance(tile, cargo, 2, 2, catalog.railCoverage > 0 ? catalog.railCoverage : 4);
       local acceptValid = acceptance >= 8; // EB-10 (adopte le 20/11/2026) : plus d'acceptation express fictive.
       if (acceptValid) {
@@ -1220,9 +1083,24 @@ function OpexPO01CAir(catalog)
       }
     }
   }
-  OpexDiagLog("_refreshAir: combos=" + catalog.airCombos.len()
-    + " airport=" + (catalog.airport != null ? "YES" : "NULL")
-    + " plane=" + (catalog.plane != null ? "YES" : "NULL"));
+  {
+    foreach (airportType, choices in catalog.airPlaneChoicesByAirport) {
+      local prices = "";
+      foreach (plane in choices) prices += plane.id + ":" + plane.price + ":" + plane.runningCost + ";";
+      if (!(airportType in C121_CATALOG_AIRPORT_PRICES)
+          || C121_CATALOG_AIRPORT_PRICES[airportType] != prices) {
+        C121_CATALOG_AIRPORT_PRICES.rawset(airportType, prices);
+        C121_CATALOG_AIRPORT_REV.rawset(airportType,
+            (airportType in C121_CATALOG_AIRPORT_REV
+                ? C121_CATALOG_AIRPORT_REV[airportType] : 0) + 1);
+      }
+    }
+  }
+  if (OpexProbeText()) {
+    OpexDiagLog("_refreshAir: combos=" + catalog.airCombos.len()
+      + " airport=" + (catalog.airport != null ? "YES" : "NULL")
+      + " plane=" + (catalog.plane != null ? "YES" : "NULL"));
+  }
 }
 
 function OpexPO01CWater(catalog)
@@ -1260,7 +1138,6 @@ function OpexPO01CRoad(catalog)
   catalog.costRoadBusStop = 0;
   catalog.costRoadTruckStop = 0;
   catalog.costRoadDepot = 0;
-  if (PFIX_CATALOG_MODE_CUT && !MODE_ROAD) return;
   if (!AIRoad.IsRoadTypeAvailable(AIRoad.ROADTYPE_ROAD)) return;
   catalog.roadType = AIRoad.ROADTYPE_ROAD;
   AIRoad.SetCurrentRoadType(catalog.roadType);
@@ -1350,396 +1227,56 @@ function OpexPO01CWaterFindConnection(po01dResult, siteA, siteB)
       local ny = y + offset[1];
       if (nx < minX || nx > maxX || ny < minY || ny > maxY) continue;
       local next = AIMap.GetTileIndex(nx, ny);
+      if (next in seen) continue;
       if (!AITile.IsWaterTile(next)) continue;
       if (!AIMarine.AreWaterTilesConnected(current, next)) continue;
-      if (!(next in seen)) { seen.rawset(next, distance + 1); queue.append(next); }
+      seen.rawset(next, distance + 1);
+      queue.append(next);
     }
   }
   { po01dResult.value = -1; return; }
 }
 
-function OpexPO01CAirFindSite(po01dResult, town, airport, probes, requiredSlotTownId = -1)
+function OpexPO01CWaterFindIndexed(po01dResult, siteA, siteB)
 {
-  if (OPEX_LEVEL_LIMITS && !OpexTownAirportAllowedByLevel(town)) { po01dResult.value = null; return; }
-  if (C60_TOWN_RATING_PROBE) {
-    OpexC60ObserveTownRating("air", "find_site", town.id);
-  }
-  if (probes != null && ("stationLimitedTowns" in probes)
-      && (town.id in probes.stationLimitedTowns)) { po01dResult.value = null; return; }
-  local key = town.id + "_" + airport.type;
-  /* C83 cible : le cache historique est indexe par ville commerciale/type.
-   * Une course au slot exige en plus ClosestTown(anchor)==ville cible ; ne pas
-   * reutiliser ni ecrire ce cache dans ce chemin rare. */
-  local useSiteCache = AIR_SITE_CACHE_ENABLED && requiredSlotTownId < 0;
-  if (useSiteCache && (key in AIR_SITE_CACHE)) {
-    local cachedAnchor = AIR_SITE_CACHE[key];
-    if (cachedAnchor == null) {
-      { po01dResult.value = null; return; }
-    }
-    local offX = airport.width - 1;
-    local offY = airport.height - 1;
-    local mapX = AIMap.GetMapSizeX();
-    local mapY = AIMap.GetMapSizeY();
-    local ax = AIMap.GetTileX(cachedAnchor);
-    local ay = AIMap.GetTileY(cachedAnchor);
-    if (ax + offX < mapX && ay + offY < mapY) {
-      local c4 = cachedAnchor + AIMap.GetTileIndex(offX, offY);
-      if (!AITile.IsWaterTile(cachedAnchor) && !AITile.IsCoastTile(cachedAnchor) && !AITile.IsWaterTile(c4)
-          && !AITile.IsCoastTile(c4) && AIAirport.GetNearestTown(cachedAnchor, airport.type) == town.id && (OpexAirFootprintCheapOk(cachedAnchor, airport))
-          && (OpexAirSiteHasCatchment(cachedAnchor, airport, OpexAirDemandPaxCargo()))) {
-        local ok = false;
-        {
-          {
-            local probe = AITestMode();
-            ok = AIAirport.BuildAirport(cachedAnchor, airport.type, AIStation.STATION_NEW);
-          }
-          if (!ok) {
-            local err = AIError.GetLastError();
-            if (OpexAirRememberTownStationLimit(probes, town, err)) {
-              AIR_SITE_CACHE[key] <- null;
-              { po01dResult.value = null; return; }
-            } else if (err == AIError.ERR_LOCAL_AUTHORITY_REFUSES &&
-                OpexAirFootprintIsFlat(cachedAnchor, airport)) {
-              ok = true;
-            } else if ((err == AIError.ERR_LOCAL_AUTHORITY_REFUSES ||
-                        err == AIError.ERR_FLAT_LAND_REQUIRED) &&
-                       OpexAirCanLevelFootprint(cachedAnchor, airport, town.id)) {
-              /* G7S2 : test-mode seulement ; le terrassement reel est fait par le constructeur. */
-              ok = true;
-            }
-          }
-        }
-        if ("tested" in probes) probes.tested++;
-        if (ok) { po01dResult.value = { town = town, anchor = cachedAnchor }; return; }
-      }
-    }
-    delete AIR_SITE_CACHE[key];
-  }
-
-  /* C96 reste prioritaire. Le chemin historique V94 est conserve (V237) ; au
-   * defaut il etait deja court-circuite par C96. Son comparateur est retire (V239). */
-  {
-    local po01dBox = { value = null };
-    local po01dChild = OpexPO01CAirFindSiteCatchmentListed(po01dBox, town, airport, probes, requiredSlotTownId, key, useSiteCache);
-    while (po01dChild.getstatus() != "dead") {
-      resume po01dChild;
-      yield null; // PO01C_CHECKPOINT
-    }
-    po01dResult.value = po01dBox.value.site; return;
-  }
-
-  /* Le budget global reste borne, mais il est partage entre les villes encore
-   * a sonder. Elargir le vivier ne peut donc pas multiplier sans borne les
-   * AITestMode : davantage de villes donne moins de sondes par ville. */
-  local townsLeft = probes.townsLeft > 0 ? probes.townsLeft : 1;
-  local allowance = (probes.left + townsLeft - 1) / townsLeft;
-  probes.townsLeft--;
-  local used = 0;
-  local execLevels = 0;
-  local w = airport.width;
-  local h = airport.height;
-  local offX = w - 1;
-  local offY = h - 1;
-  local mapX = AIMap.GetMapSizeX();
-  local mapY = AIMap.GetMapSizeY();
-
-  for (local r = 4; r <= AIR_SITE_RADIUS; r++) {
+  local ax = AIMap.GetTileX(siteA.dock);
+  local ay = AIMap.GetTileY(siteA.dock);
+  local bx = AIMap.GetTileX(siteB.dock);
+  local by = AIMap.GetTileY(siteB.dock);
+  local width = AIMap.GetMapSizeX();
+  local minX = max(0, min(ax, bx) - WATER_BFS_MARGIN);
+  local minY = max(0, min(ay, by) - WATER_BFS_MARGIN);
+  local maxX = min(width - 1, max(ax, bx) + WATER_BFS_MARGIN);
+  local maxY = min(AIMap.GetMapSizeY() - 1, max(ay, by) + WATER_BFS_MARGIN);
+  local queue = [];
+  local seen = {}, targets = {};
+  foreach (water in siteB.waterTiles) targets[water] <- true;
+  foreach (water in siteA.waterTiles) {
+    yield null; // PO01C_CHECKPOINT
+ queue.append(water); seen.rawset(water, 0); }
+  local head = 0;
+  while (head < queue.len() && head < WATER_BFS_MAX_NODES) {
     yield null; // PO01C_CHECKPOINT
 
-    for (local dx = -r; dx <= r; dx++) {
+    local current = queue[head++];
+    local distance = seen[current];
+    if (current in targets) { po01dResult.value = distance; return; }
+    local x = AIMap.GetTileX(current), y = AIMap.GetTileY(current);
+    local neighbours = [x < maxX ? current + 1 : null, x > minX ? current - 1 : null,
+                        y < maxY ? current + width : null, y > minY ? current - width : null];
+    foreach (next in neighbours) {
     yield null; // PO01C_CHECKPOINT
 
-      for (local dy = -r; dy <= r; dy++) {
-    yield null; // PO01C_CHECKPOINT
-
-        if (abs(dx) != r && abs(dy) != r) continue;
-        local anchor = town.tile + AIMap.GetTileIndex(dx, dy);
-        if (!AIMap.IsValidTile(anchor)) continue;
-        local ax = AIMap.GetTileX(anchor);
-        local ay = AIMap.GetTileY(anchor);
-        if (ax + offX >= mapX || ay + offY >= mapY) continue;
-        if (OpexAirDistanceToRect(town.tile, anchor, w, h) > 25) continue;
-        if (AITile.IsWaterTile(anchor) || AITile.IsCoastTile(anchor)) continue;
-        local c4 = anchor + AIMap.GetTileIndex(offX, offY);
-        if (AITile.IsWaterTile(c4) || AITile.IsCoastTile(c4)) continue;
-        if (requiredSlotTownId >= 0 && AITile.GetClosestTown(anchor) != requiredSlotTownId) continue;
-        if (AIAirport.GetNearestTown(anchor, airport.type) != town.id) continue;
-
-        {
-          /* Eau/riviere/cote sur toute l'emprise, C4, et IsBuildableRectangle : sans AITestMode.
-           * La sonde ci-dessous ne tourne plus que sur un hit cheap. */
-          if (!OpexAirFootprintCheapOk(anchor, airport)) {
-            if ("cheapSkip" in probes) probes.cheapSkip++;
-            continue;
-          }
-        }
-
-        if (used >= allowance) {
-          OpexAirC78NoteNoSite(probes, "no_site_budget");
-          if (useSiteCache) AIR_SITE_CACHE[key] <- null;
-          { po01dResult.value = null; return; }
-        }
-        if (probes.left <= 0) {
-          OpexAirC78NoteNoSite(probes, "no_site_budget");
-          { po01dResult.value = null; return; }
-        }
-
-        local ok = false;
-        {
-          {
-            local probe = AITestMode();
-            ok = AIAirport.BuildAirport(anchor, airport.type, AIStation.STATION_NEW);
-          }
-          if (!ok) {
-            local err = AIError.GetLastError();
-            if (OpexAirRememberTownStationLimit(probes, town, err)) {
-              if (useSiteCache) AIR_SITE_CACHE[key] <- null;
-              { po01dResult.value = null; return; }
-            } else if (err == AIError.ERR_LOCAL_AUTHORITY_REFUSES &&
-                OpexAirFootprintIsFlat(anchor, airport)) {
-              ok = true;
-            } else if ((err == AIError.ERR_LOCAL_AUTHORITY_REFUSES ||
-                        err == AIError.ERR_FLAT_LAND_REQUIRED) &&
-                       execLevels < 3) {
-              execLevels++;
-              /* G7S2 : test-mode seulement ; le terrassement reel est fait par le constructeur. */
-              if (OpexAirCanLevelFootprint(anchor, airport, town.id)) {
-                ok = true;
-              }
-            }
-          }
-        }
-        used++;
-        probes.left--;
-        if ("tested" in probes) probes.tested++;
-        if (ok) {
-          if (useSiteCache) AIR_SITE_CACHE[key] <- anchor;
-          local found = { town = town, anchor = anchor };
-          { po01dResult.value = found; return; }
-        }
-      }
+      if (next == null || next in seen) continue;
+      if (!AITile.IsWaterTile(next)) continue;
+      if (!AIMarine.AreWaterTilesConnected(current, next)) continue;
+      seen.rawset(next, distance + 1);
+      queue.append(next);
     }
   }
-  if (useSiteCache && (used >= allowance || probes.left > 0)) {
-    AIR_SITE_CACHE[key] <- null;
-  }
-  { po01dResult.value = null; return; }
-}
-
-function OpexPO01CAirFindSiteListed(po01dResult, town, airport, probes, requiredSlotTownId, key, useSiteCache)
-{
-  local townsLeft = probes.townsLeft > 0 ? probes.townsLeft : 1;
-  local allowance = (probes.left + townsLeft - 1) / townsLeft;
-  probes.townsLeft--;
-  local used = 0;
-  local execLevels = 0;
-  local w = airport.width;
-  local h = airport.height;
-  local offX = w - 1;
-  local offY = h - 1;
-  local mapX = AIMap.GetMapSizeX();
-  local mapY = AIMap.GetMapSizeY();
-  local townX = AIMap.GetTileX(town.tile);
-  local townY = AIMap.GetTileY(town.tile);
-
-  for (local r = 4; r <= AIR_SITE_RADIUS; r++) {
-    yield null; // PO01C_CHECKPOINT
-
-    local ring = OpexAirFindSiteRing(town, airport, requiredSlotTownId, townX, townY, r, offX, offY, mapX, mapY);
-    if (ring == null) continue;
-    foreach (anchor, anchorX in ring) {
-    yield null; // PO01C_CHECKPOINT
-
-      if (OpexAirDistanceToRect(town.tile, anchor, w, h) > 25) continue;
-      local c4 = anchor + AIMap.GetTileIndex(offX, offY);
-      if (AITile.IsWaterTile(c4) || AITile.IsCoastTile(c4)) continue;
-
-      {
-        if (!OpexAirFootprintCheapOk(anchor, airport)) {
-          if ("cheapSkip" in probes) probes.cheapSkip++;
-          continue;
-        }
-      }
-
-      if (used >= allowance) {
-        OpexAirC78NoteNoSite(probes, "no_site_budget");
-        if (useSiteCache) AIR_SITE_CACHE[key] <- null;
-        { po01dResult.value = { site = null, used = used, execLevels = execLevels, allowance = allowance }; return; }
-      }
-      if (probes.left <= 0) {
-        OpexAirC78NoteNoSite(probes, "no_site_budget");
-        { po01dResult.value = { site = null, used = used, execLevels = execLevels, allowance = allowance }; return; }
-      }
-
-      local ok = false;
-      {
-        {
-          local probe = AITestMode();
-          ok = AIAirport.BuildAirport(anchor, airport.type, AIStation.STATION_NEW);
-        }
-        if (!ok) {
-          local err = AIError.GetLastError();
-          if (OpexAirRememberTownStationLimit(probes, town, err)) {
-            if (useSiteCache) AIR_SITE_CACHE[key] <- null;
-            { po01dResult.value = { site = null, used = used, execLevels = execLevels, allowance = allowance }; return; }
-          } else if (err == AIError.ERR_LOCAL_AUTHORITY_REFUSES &&
-              OpexAirFootprintIsFlat(anchor, airport)) {
-            ok = true;
-          } else if ((err == AIError.ERR_LOCAL_AUTHORITY_REFUSES ||
-                      err == AIError.ERR_FLAT_LAND_REQUIRED) &&
-                     execLevels < 3) {
-            execLevels++;
-            if (OpexAirCanLevelFootprint(anchor, airport, town.id)) {
-              ok = true;
-            }
-          }
-        }
-      }
-      used++;
-      probes.left--;
-      if ("tested" in probes) probes.tested++;
-      if (ok) {
-        if (useSiteCache) AIR_SITE_CACHE[key] <- anchor;
-        { po01dResult.value = {
-          site = { town = town, anchor = anchor },
-          used = used, execLevels = execLevels, allowance = allowance
-        }; return; }
-      }
-    }
-  }
-  if (useSiteCache && (used >= allowance || probes.left > 0)) {
-    AIR_SITE_CACHE[key] <- null;
-  }
-  { po01dResult.value = { site = null, used = used, execLevels = execLevels, allowance = allowance }; return; }
-}
-
-function OpexPO01CAirFindSiteCatchmentListed(po01dResult, town, airport, probes, requiredSlotTownId, key, useSiteCache)
-{
-  local paxCargo = OpexAirDemandPaxCargo();
-  if (paxCargo < 0) {
-    local po01dBox = { value = null };
-    local po01dChild = OpexPO01CAirFindSiteListed(po01dBox, town, airport, probes, requiredSlotTownId, key, useSiteCache);
-    while (po01dChild.getstatus() != "dead") {
-      resume po01dChild;
-      yield null; // PO01C_CHECKPOINT
-    }
-    po01dResult.value = po01dBox.value; return;
-  }
-
-  local townsLeft = probes.townsLeft > 0 ? probes.townsLeft : 1;
-  local allowance = (probes.left + townsLeft - 1) / townsLeft;
-  probes.townsLeft--;
-  local used = 0;
-  local execLevels = 0;
-  local w = airport.width;
-  local h = airport.height;
-  local offX = w - 1;
-  local offY = h - 1;
-  local mapX = AIMap.GetMapSizeX();
-  local mapY = AIMap.GetMapSizeY();
-  local townX = AIMap.GetTileX(town.tile);
-  local townY = AIMap.GetTileY(town.tile);
-  local best = null;
-  local bestScore = -1;
-  local firstAnchor = -1;
-  local firstScore = -1;
-  local valid = 0;
-  local firstValidRing = -1;
-  local bestRing = -1;
-
-  for (local r = 4; r <= AIR_SITE_RADIUS; r++) {
-    yield null; // PO01C_CHECKPOINT
-
-    if (firstValidRing >= 0 && r > firstValidRing + C96_AIR_SITE_EXTRA_RINGS) break;
-    local ring = OpexAirFindSiteRing(town, airport, requiredSlotTownId, townX, townY, r, offX, offY, mapX, mapY);
-    if (ring == null) continue;
-    foreach (anchor, anchorX in ring) {
-    yield null; // PO01C_CHECKPOINT
-
-      if (OpexAirDistanceToRect(town.tile, anchor, w, h) > 25) continue;
-      local c4 = anchor + AIMap.GetTileIndex(offX, offY);
-      if (AITile.IsWaterTile(c4) || AITile.IsCoastTile(c4)) continue;
-
-      {
-        if (!OpexAirFootprintCheapOk(anchor, airport)) {
-          if ("cheapSkip" in probes) probes.cheapSkip++;
-          continue;
-        }
-      }
-
-      if (used >= allowance || probes.left <= 0) {
-        if (best != null) {
-          OpexAirC96LogChoice(town, airport, firstAnchor, firstScore, best, bestScore,
-              valid, firstValidRing, bestRing, used);
-          if (useSiteCache) AIR_SITE_CACHE[key] <- best.anchor;
-          { po01dResult.value = { site = best, used = used, execLevels = execLevels, allowance = allowance }; return; }
-        }
-        OpexAirC78NoteNoSite(probes, "no_site_budget");
-        if (useSiteCache && used >= allowance) AIR_SITE_CACHE[key] <- null;
-        { po01dResult.value = { site = null, used = used, execLevels = execLevels, allowance = allowance }; return; }
-      }
-
-      local ok = false;
-      {
-        {
-          local probe = AITestMode();
-          ok = AIAirport.BuildAirport(anchor, airport.type, AIStation.STATION_NEW);
-        }
-        if (!ok) {
-          local err = AIError.GetLastError();
-          if (OpexAirRememberTownStationLimit(probes, town, err)) {
-            if (useSiteCache) AIR_SITE_CACHE[key] <- null;
-            { po01dResult.value = { site = null, used = used, execLevels = execLevels, allowance = allowance }; return; }
-          } else if (err == AIError.ERR_LOCAL_AUTHORITY_REFUSES &&
-              OpexAirFootprintIsFlat(anchor, airport)) {
-            ok = true;
-          } else if ((err == AIError.ERR_LOCAL_AUTHORITY_REFUSES ||
-                      err == AIError.ERR_FLAT_LAND_REQUIRED) &&
-                     execLevels < 3) {
-            execLevels++;
-            if (OpexAirCanLevelFootprint(anchor, airport, town.id)) ok = true;
-          }
-        }
-      }
-
-      used++;
-      probes.left--;
-      if ("tested" in probes) probes.tested++;
-      if (!ok) continue;
-
-      if (!OpexAirSiteHasCatchment(anchor, airport, paxCargo)) {
-        if ("deadCatchment" in probes) probes.deadCatchment++;
-        continue;
-      }
-      if (firstValidRing < 0) firstValidRing = r;
-      local score = OpexAirC96SiteCatchmentScore(anchor, airport, paxCargo);
-      valid++;
-      if (firstAnchor < 0) {
-        firstAnchor = anchor;
-        firstScore = score;
-      }
-      if (best == null || score > bestScore) {
-        best = { town = town, anchor = anchor };
-        bestScore = score;
-        bestRing = r;
-      }
-      if (valid >= C96_AIR_SITE_MAX_VALID) {
-        OpexAirC96LogChoice(town, airport, firstAnchor, firstScore, best, bestScore,
-            valid, firstValidRing, bestRing, used);
-        if (useSiteCache) AIR_SITE_CACHE[key] <- best.anchor;
-        { po01dResult.value = { site = best, used = used, execLevels = execLevels, allowance = allowance }; return; }
-      }
-    }
-  }
-
-  if (best != null) {
-    OpexAirC96LogChoice(town, airport, firstAnchor, firstScore, best, bestScore,
-        valid, firstValidRing, bestRing, used);
-    if (useSiteCache) AIR_SITE_CACHE[key] <- best.anchor;
-    { po01dResult.value = { site = best, used = used, execLevels = execLevels, allowance = allowance }; return; }
-  }
-  if (useSiteCache && (used >= allowance || probes.left > 0)) AIR_SITE_CACHE[key] <- null;
-  { po01dResult.value = { site = null, used = used, execLevels = execLevels, allowance = allowance }; return; }
+  if (C56_TASK_TRACE) OpexC56TaskLog("PAIR", "bfs_stop", "-",
+      "reason=" + (head < queue.len() ? "budget" : "rectangle") + " nodes=" + head);
+  { po01dResult.value = -1; return; }
 }
 
 function OpexPO01CAirPlans(po01dResult, catalog, lines = null, maxCapital = 0, projects = null, abandoned = null,
@@ -1784,7 +1321,6 @@ function OpexPO01CAirPlans(po01dResult, catalog, lines = null, maxCapital = 0, p
     hubs = [],
     air0310HubRestored = false,
     air0310HubSkip = null,
-    fp2 = null,
   };
 
   local spPlans = PROBE_SPAN_TRACE ? OpexSpanBegin("air.plans") : null;
@@ -1792,16 +1328,6 @@ function OpexPO01CAirPlans(po01dResult, catalog, lines = null, maxCapital = 0, p
   if (!prepared) {
     if (spPlans != null) OpexSpanEnd(spPlans);
     { po01dResult.value = ctx.bestPlan; return; }
-  }
-
-  if (FRONT_PAX2_BOUNDED_OVERLAP > 0 && paxBand == PAX_BAND_ALL
-      && catalog != null && catalog.bounds != null) {
-    if (resumeState != null && ("frontPax2Bounded" in resumeState)) {
-      ctx.fp2 = resumeState.frontPax2Bounded;
-    } else {
-      ctx.fp2 = OpexFP2NewShortlist(catalog.bounds);
-      if (resumeState != null) resumeState.frontPax2Bounded <- ctx.fp2;
-    }
   }
 
   for (local comboIndex = ctx.comboStart; comboIndex < ctx.combos.len(); comboIndex++) {
@@ -1953,9 +1479,6 @@ function OpexPO01CAirPlansFindSites(po01dResult, ctx, comboIndex, combo, airport
       if (C69_BOTTLENECK_PROBE) OpexC73RecordExamined("air", 1);
       if (OPEX_LEVEL_LIMITS && !OpexTownAirportAllowedByLevel(towns[i], null, -1, ctx.catalog)) {
         /* Levier A : bridage de difficulte (niveaux 0 et 1). Niveaux 2 et 3 : zero opcode. */
-      } else if (towns[i].id in stationLimitedTowns) {
-        if (C69_BOTTLENECK_PROBE) OpexC73RecordRejection("air", "town_station_limit", 1);
-        if (c78Gen) OpexC78Log("C78_AIRTOWN", "year=" + c78Year + " combo=" + airport.type + ":" + plane.id + " town=" + towns[i].id + " rank=" + i + " outcome=town_station_limit");
       } else {
         /* Ne filtrer que les lignes aeriennes existantes : un aeroport ne concurrence pas une
          * gare ferroviaire, et exclure les villes deja servies en rail empechait toute
@@ -2176,9 +1699,6 @@ function OpexPO01CAirPlansDiscoverHubs(po01dResult, ctx, combo, airport, plane)
 
         hubProbes.townsLeft = limit - i;
         if (OPEX_LEVEL_LIMITS && !OpexTownAirportAllowedByLevel(towns[i], null, -1, ctx.catalog)) continue;
-        if (towns[i].id in stationLimitedTowns) {
-          continue;
-        }
         local isServed = OpexAirTownServed(towns[i], lines, servedDiag);
         local c83OwnSecondSlot = isServed && (towns[i].id in c83TopTownIds)
             && OpexAirC83SecondSlotOpen(towns[i]);
@@ -2352,18 +1872,8 @@ function OpexPO01CMakePaxCandidate(po01dResult, po01fSitableCache, po01fContext,
   }
   local distance = AIMap.DistanceManhattan(srcTile, dstTile);
   local bounds = OpexCatalogBounds(catalog);
-  if (V233_LONG_GOOD > 0 && longGood) {
-    if (distance < 150 || distance > 300) { stats.distanceLong++; { po01dResult.value = null; return; } }
-  } else if (DIST_BORNES_UNIFIED) {
-    local w = OpexDistBornesWindow(bounds, "rail", kind == "pax");
-    if (distance < w.minDistance) {
-      stats.distanceShort++;
-      { po01dResult.value = null; return; }
-    }
-    if (distance > w.maxDistance) {
-      stats.distanceLong++;
-      { po01dResult.value = null; return; }
-    }
+  if (longGood) {
+    if (distance < V233L_DISTANCE_MIN || distance > V233L_DISTANCE_MAX) { stats.distanceLong++; { po01dResult.value = null; return; } }
   } else if (kind == "pax") {
     if (distance < bounds.railMin) {
       stats.distanceShort++;
@@ -2373,12 +1883,14 @@ function OpexPO01CMakePaxCandidate(po01dResult, po01fSitableCache, po01fContext,
       stats.distanceLong++;
       { po01dResult.value = null; return; }
     }
-  } else if (distance > ((V269_RAIL_LATE_RELAX > 0
-      && (V269_RELAXED || (DIST_BORNES_V276_FREIGHT
-          && ("distBornesV269Relaxed" in bounds) && bounds.distBornesV269Relaxed))
-      && V269_RAIL_MAX_DIST > bounds.railMax) ? V269_RAIL_MAX_DIST : bounds.railMax)) {
-    stats.distanceLong++;
-    { po01dResult.value = null; return; }
+  } else {
+    local freightCap = (V269_RAIL_LATE_RELAX > 0
+        && V269_RELAXED
+        && V269_RAIL_MAX_DIST > bounds.railMax) ? V269_RAIL_MAX_DIST : bounds.railMax;
+    if (distance > freightCap) {
+      stats.distanceLong++;
+      { po01dResult.value = null; return; }
+    }
   }
   local iterations = OpexRailIterations(distance);
   /* Source seulement, et seulement si origin_sitable = 1. Les 7 a 15 SITEA mesures etaient
@@ -2489,7 +2001,7 @@ function OpexPO01CMakePaxCandidate(po01dResult, po01fSitableCache, po01fContext,
   /* MIN_RATIO reste une mesure et le cout d'opportunite terminal du pathfinder, mais il ne peut
    * plus eliminer un mode AVANT l'arbitrage par couple O/D. La contrainte d'opcodes est appliquee
    * apres la contrainte de capital dans projects.nut. */
-  local minRatio = (kind == "freight") ? 200 : MIN_RATIO;
+  local minRatio = (kind == "freight") ? RAIL_FREIGHT_MIN_OPCODE_RATIO : MIN_RATIO;
   local isLowRatio = (opcodeRatio < minRatio);
   if (isLowRatio) {
     stats.ratioTooLow++;
@@ -2510,7 +2022,10 @@ function OpexPO01CMakePaxCandidate(po01dResult, po01fSitableCache, po01fContext,
    * sur leur ROI estime. */
   local freightBonus = 100;
   local adjustedRoi = (((economics.roi * turnoverBonus) / 100) * freightBonus) / 100;
-  local ratio = opcodeRatio + (adjustedRoi * 15);
+  /* magic_fix bit 8 : le poids 15 (GBP de capital par iteration d'A*) n'a pas de derivation ;
+   * les candidats RAIL sont alors tronques sur la cle du portefeuille (OpexTopKPortfolio) et
+   * ratio redevient la seule mesure profit / iterations. */
+  local ratio = (MAGIC_FIX & 8) != 0 ? opcodeRatio : opcodeRatio + (adjustedRoi * 15);
   local effectiveRoi = (economics.roi * freightBonus) / 100;
 
   stats.accepted++;
@@ -2573,6 +2088,8 @@ function OpexPO01CMakePaxCandidate(po01dResult, po01fSitableCache, po01fContext,
 function OpexPO01CRailOriginSitable(po01dResult, tile, cargo, coverage, wantProduction)
 {
   local po01gWork = 0;
+  /* Marge historique de trois cases au-dela du captage ; aucune derivation
+   * geometrique citee dans la revue 07/12 etape 09 P3-4. */
   local radius = coverage + 3;
   for (local r = 0; r <= radius; r++) {
     if (OpexOpsMeasureEnd(PO01C_WORK_MARK) >= PO01C_WORK_OPS) {
@@ -2616,8 +2133,12 @@ function OpexPO01CV216MarkRect(po01dResult, po01fContext, table, x0, y0, x1, y1,
   local po01gWork = 0;
   if (x0 < 1) x0 = 1;
   if (y0 < 1) y0 = 1;
-  if (x1 > AIMap.GetMapSizeX() - 2) x1 = AIMap.GetMapSizeX() - 2;
-  if (y1 > AIMap.GetMapSizeY() - 2) y1 = AIMap.GetMapSizeY() - 2;
+  local width = AIMap.GetMapSizeX(), maxY = AIMap.GetMapSizeY() - 2;
+  if (x1 > width - 2) x1 = width - 2;
+  if (y1 > maxY) y1 = maxY;
+  local pax, mail;
+  if (ratings != null) { pax = ratings[0]; mail = ratings[1]; }
+  /* Rectangle borne : meme index que GetTileIndex, sans appel par case. */
   for (local x = x0; x <= x1; x++) {
     if (OpexOpsMeasureEnd(PO01C_WORK_MARK) >= PO01C_WORK_OPS) {
       yield null; // PO01C_CHECKPOINT
@@ -2632,15 +2153,15 @@ function OpexPO01CV216MarkRect(po01dResult, po01fContext, table, x0, y0, x1, y1,
     }
     }
 
-      local key = AIMap.GetTileIndex(x, y);
+      local key = x + y * width;
       if (ratings == null) {
         table.rawset(key, true);
       } else if (key in table) {
         local cur = table[key];
-        if (ratings[0] > cur[0]) cur[0] = ratings[0];
-        if (ratings[1] > cur[1]) cur[1] = ratings[1];
+        if (pax > cur[0]) cur[0] = pax;
+        if (mail > cur[1]) cur[1] = mail;
       } else {
-        table.rawset(key, [ratings[0], ratings[1]]);
+        table.rawset(key, [pax, mail]);
       }
     }
   }
@@ -2663,6 +2184,8 @@ function OpexPO01CV216RefreshCover(po01dResult, po01fContext)
   }
   local pax = OpexV216Cargo(AICargo.CC_PASSENGERS);
   local mail = OpexV216Cargo(AICargo.CC_MAIL);
+  local types = [AIStation.STATION_TRAIN, AIStation.STATION_AIRPORT, AIStation.STATION_BUS_STOP,
+                 AIStation.STATION_TRUCK_STOP, AIStation.STATION_DOCK];
   foreach (st, sv in AIStationList(AIStation.STATION_ANY)) {
     if (OpexOpsMeasureEnd(PO01C_WORK_MARK) >= PO01C_WORK_OPS) {
       yield null; // PO01C_CHECKPOINT
@@ -2672,12 +2195,12 @@ function OpexPO01CV216RefreshCover(po01dResult, po01fContext)
     local ratings = [0, 0];
     if (pax != null && AIStation.HasCargoRating(st, pax)) ratings[0] = AIStation.GetCargoRating(st, pax);
     if (mail != null && AIStation.HasCargoRating(st, mail)) ratings[1] = AIStation.GetCargoRating(st, mail);
-    foreach (type in [AIStation.STATION_TRAIN, AIStation.STATION_AIRPORT, AIStation.STATION_BUS_STOP,
-                      AIStation.STATION_TRUCK_STOP, AIStation.STATION_DOCK]) {
+    foreach (type in types) {
     if (OpexOpsMeasureEnd(PO01C_WORK_MARK) >= PO01C_WORK_OPS) {
       yield null; // PO01C_CHECKPOINT
     if (DECISION_LOG) OpexPO01CWhere("OpexPO01CV216RefreshCover", "pax:V216RefreshCover", -1);
     }
+
       if (!AIStation.HasStationType(st, type)) continue;
       local x0 = 99999, y0 = 99999, x1 = -1, y1 = -1, r = 0;
       foreach (tile, tv in AITileList_StationType(st, type)) {
@@ -2769,6 +2292,9 @@ function OpexPO01CV216Coverage(po01dResult, po01fContext, center, cargo, radius)
   local ci = AICargo.HasCargoClass(cargo, AICargo.CC_MAIL) ? 1 : 0;
   local cx = AIMap.GetTileX(center);
   local cy = AIMap.GetTileY(center);
+  local width = AIMap.GetMapSizeX(), maxY = AIMap.GetMapSizeY() - 2;
+  local maxX = width - 2;
+  local own = cover.own;
   local res = { prod = 0, own = 0, adv = 0, ownRating = 0 };
   for (local x = cx - radius; x <= cx + radius; x++) {
     if (OpexOpsMeasureEnd(PO01C_WORK_MARK) >= PO01C_WORK_OPS) {
@@ -2784,13 +2310,13 @@ function OpexPO01CV216Coverage(po01dResult, po01fContext, center, cargo, radius)
     }
     }
 
-      if (x < 1 || y < 1 || x >= AIMap.GetMapSizeX() - 1 || y >= AIMap.GetMapSizeY() - 1) continue;
-      local tile = AIMap.GetTileIndex(x, y);
+      if (x < 1 || y < 1 || x > maxX || y > maxY) continue;
+      local tile = x + y * width;
       if (AITile.GetCargoProduction(tile, cargo, 1, 1, 0) <= 0) continue;
       res.prod++;
-      if (tile in cover.own) {
+      if (tile in own) {
         res.own++;
-        local r = cover.own[tile][ci];
+        local r = own[tile][ci];
         if (r > res.ownRating) res.ownRating = r;
       } else if (tile in adv) {
         res.adv++;

@@ -9,9 +9,10 @@ function OpexAvailableCapital()
   local cash = AICompany.GetBankBalance(AICompany.COMPANY_SELF);
   return cash > 0 ? cash : 0;
 }
-/* Remboursement annuel : une fois la tresorerie confortablement au-dessus du plancher, on
- * rembourse le maximum d'emprunt qui laisse encore ce plancher disponible pour l'annee
- * suivante. SetLoanAmount exige un multiple de GetLoanInterval() ; on arrondit donc le nouvel
+
+/* Remboursement examine chaque mois par _dispatchRepay : au-dessus du plancher de tresorerie,
+ * on rembourse le maximum d'emprunt qui laisse encore ce plancher disponible.
+ * SetLoanAmount exige un multiple de GetLoanInterval() ; on arrondit donc le nouvel
  * emprunt VERS LE HAUT (jamais vers le bas, ce qui rembourserait plus que permis et pourrait
  * passer sous le plancher). */
 function OpexAI::_tryRepayLoan(year)
@@ -45,7 +46,13 @@ function OpexAI::_tryRepayLoan(year)
   }
 
   local repaid = loan - newLoan;
-  AICompany.SetLoanAmount(newLoan);
+  local repaidLoan = AICompany.SetLoanAmount(newLoan);
+  if (!repaidLoan) {
+    if (DECISION_LOG) {
+      OpexDecide("LOAN", "action=repay_failed new_loan=" + newLoan + " loan=" + loan + " err=" + AIError.GetLastErrorString());
+    }
+    return;
+  }
   local anchor = AIMap.GetTileIndex(1, 1);
   OpexSign(anchor, "LR|" + year + "|" + repaid + "|" + newLoan);
   if (DECISION_LOG) {

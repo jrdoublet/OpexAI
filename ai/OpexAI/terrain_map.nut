@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 jrdoublet
 /* C67.2: isolated, reconstructible terrain summaries. C67.4: loaded by OpexAI, but only
- * constructed under c67_terrain_map (task_terrain.nut). budget.nut must be loaded first.
+ * its block ids are shared with water_graph (c67_terrain_map retired, PUB-25 04/12).
+ * budget.nut must be loaded first.
  * No economic consumer and no connectivity claim. */
 
 class OpexTerrainSource {

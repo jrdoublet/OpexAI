@@ -79,8 +79,11 @@ function OpexAirContinueRollback(ticket, lines = null)
     airports.append(tile);
   }
   ticket.airports = airports;
-  if (airports.len() != airportCount)
+  if (airports.len() != airportCount) {
     OpexAir0310InvalidateSiteValidity();
+    OpexAirServedInvalidate();
+    AIR_771_WAIT_TOWNS.clear();
+  }
   return airports.len() == 0;
 }
 
@@ -95,9 +98,9 @@ function OpexAirProcessRollbacks(lines)
     finished = OpexAirContinueRollback(ticket, lines);
   }
   if (finished) {
-    OpexDiagLog("AIR_ROLLBACK_DONE pair=" + ticket.pairKey);
+    if (OpexProbeText()) OpexDiagLog("AIR_ROLLBACK_DONE pair=" + ticket.pairKey);
     OPEX_AIR_ROLLBACKS.remove(0);
-    if (V279_RESELECT_MEMO != 0) OPEX_AIR_ROLLBACK_REVISION++;
+    if (V279_LARGE_MAP) OPEX_AIR_ROLLBACK_REVISION++;
     return;
   }
   /* Construire hors de la file publiee : Save ne doit jamais voir le ticket
@@ -105,7 +108,7 @@ function OpexAirProcessRollbacks(lines)
   local rotated = OPEX_AIR_ROLLBACKS.slice(1);
   rotated.append(ticket);
   OPEX_AIR_ROLLBACKS = rotated;
-  if (V279_RESELECT_MEMO != 0) OPEX_AIR_ROLLBACK_REVISION++;
+  if (V279_LARGE_MAP) OPEX_AIR_ROLLBACK_REVISION++;
 }
 
 /* Une sauvegarde peut couper entre vente et mise a jour du tableau. Purger les
@@ -127,7 +130,7 @@ function OpexAirReconcileRollbacks()
     if (vehicles.len() > 0 || airports.len() > 0) pending.append(ticket);
   }
   OPEX_AIR_ROLLBACKS = pending;
-  if (V279_RESELECT_MEMO != 0) OPEX_AIR_ROLLBACK_REVISION++;
+  if (V279_LARGE_MAP) OPEX_AIR_ROLLBACK_REVISION++;
 }
 
 /* Load : validation de forme uniquement, sans API du monde ni commandes.

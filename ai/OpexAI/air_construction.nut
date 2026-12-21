@@ -12,12 +12,12 @@ function OpexAirRollback(airportA, airportB, planes, pairKey = "")
   local traceId = "";
   /* Enregistrer AVANT toute commande susceptible de suspendre / sauvegarder. */
   OPEX_AIR_ROLLBACKS.append(ticket);
-  if (V279_RESELECT_MEMO != 0) OPEX_AIR_ROLLBACK_REVISION++;
+  if (V279_LARGE_MAP) OPEX_AIR_ROLLBACK_REVISION++;
   OpexAir0310InvalidateSiteValidity();
   if (OpexAirContinueRollback(ticket)) {
     OPEX_AIR_ROLLBACKS.pop();
-    if (V279_RESELECT_MEMO != 0) OPEX_AIR_ROLLBACK_REVISION++;
-    OpexDiagLog("AIR_ROLLBACK_DONE pair=" + pairKey + " immediate=1");
+    if (V279_LARGE_MAP) OPEX_AIR_ROLLBACK_REVISION++;
+    if (OpexProbeText()) OpexDiagLog("AIR_ROLLBACK_DONE pair=" + pairKey + " immediate=1");
   }
   else AILog.Warning("AIR_ROLLBACK_PENDING pair=" + pairKey
       + " vehicles=" + ticket.vehicles.len() + " airports=" + ticket.airports.len());
@@ -32,105 +32,12 @@ function OpexAirBuildJoinedStops(airportTile, stationId, airport, town, paxCargo
   local summary = { count = 0, monthlyPax = 0 };
   if (!OpexLevelAllows("air_joined_road_stops")) return summary;
   if (!AIStation.IsValidStation(stationId)) return summary;
-  local mapX = AIMap.GetMapSizeX();
-  local mapY = AIMap.GetMapSizeY();
-  local spread = AIGameSettings.GetValue("station.station_spread");
-  if (spread < 4) spread = 12;
-
-  local w = airport.width;
-  local h = airport.height;
-  local ax = AIMap.GetTileX(airportTile);
-  local ay = AIMap.GetTileY(airportTile);
-  local center = airportTile + AIMap.GetTileIndex(w / 2, h / 2);
-
-  /* Boite permise par station_spread autour de l'emprise de l'aeroport */
-  local minX = ax + w - spread;
-  if (minX < 1) minX = 1;
-  local maxX = ax + spread - 1;
-  if (maxX >= mapX - 1) maxX = mapX - 2;
-
-  local minY = ay + h - spread;
-  if (minY < 1) minY = 1;
-  local maxY = ay + spread - 1;
-  if (maxY >= mapY - 1) maxY = mapY - 2;
-
-  local coverage = AIStation.GetCoverageRadius(AIStation.STATION_BUS_STOP);
-  local airportCoverage = AIStation.GetCoverageRadius(AIStation.STATION_AIRPORT);
-  local dirs = [
-    AIMap.GetTileIndex(1, 0), AIMap.GetTileIndex(0, 1),
-    AIMap.GetTileIndex(-1, 0), AIMap.GetTileIndex(0, -1)
-  ];
-
-  local candidates = [];
-  {
-    candidates = OpexAirJoinedCandidatesSelect(minX, maxX, minY, maxY, town, paxCargo, coverage,
-                                               airportCoverage, ax, ay, w, h, center);
-  }
-
-  if (candidates.len() == 0) return summary;
-
-  candidates.sort(function(a, b) {
-    if (a.value > b.value) return -1;
-    if (a.value < b.value) return 1;
-    if (a.dist < b.dist) return -1;
-    if (a.dist > b.dist) return 1;
-    return 0;
-  });
-
-  local builtStops = [];
-  local maxStops = AIR_JOINED_STOP_LIMIT;
-  if (maxStops < 0) maxStops = 0;
-  if (maxStops > 2) maxStops = 2;
-
-  foreach (cand in candidates) {
-    if (builtStops.len() >= maxStops) break;
-
-    local tooClose = false;
-    foreach (prev in builtStops) {
-      /* Deux rayons de collecte qui se recouvrent ne sont pas additionnables. */
-      if (AIMap.DistanceManhattan(cand.tile, prev) <= 2 * coverage) {
-        tooClose = true;
-        break;
-      }
-    }
-    if (tooClose) continue;
-
-    local front = null;
-    foreach (dir in dirs) {
-      local tryFront = cand.tile + dir;
-      if (!AIMap.IsValidTile(tryFront) || !AIRoad.IsRoadTile(tryFront)) continue;
-      if (!AIRoad.AreRoadTilesConnected(cand.tile, tryFront)) continue;
-      local testOk = false;
-      {
-        local test = AITestMode();
-        testOk = AIRoad.BuildDriveThroughRoadStation(
-            cand.tile, tryFront, AIRoad.ROADVEHTYPE_BUS, stationId);
-        test = null;
-      }
-      if (testOk) {
-        front = tryFront;
-        break;
-      }
-    }
-    if (front == null) continue;
-
-    local ok = AIRoad.BuildDriveThroughRoadStation(cand.tile, front, AIRoad.ROADVEHTYPE_BUS, stationId);
-    if (!ok && AIError.GetLastError() == AIError.ERR_LOCAL_AUTHORITY_REFUSES) {
-      OpexBoostTownRating(town.id, 800, 40);
-      ok = AIRoad.BuildDriveThroughRoadStation(cand.tile, front, AIRoad.ROADVEHTYPE_BUS, stationId);
-    }
-
-    if (ok) {
-      OpexAir0310InvalidateSiteValidity();
-      builtStops.append(cand.tile);
-      summary.count++;
-      summary.monthlyPax += cand.value;
-      if (DECISION_LOG) {
-        OpexDecide("AIR_JOINED_STOP", "station=" + stationId + " town=" + town.id + " tile=" + cand.tile + " val=" + cand.value);
-      }
-    }
-  }
-
+  /* Selection gloutonne par production ajoutee, partagee avec
+   * la prediction OpexAirB9PredictJoinedStops ; pas de plafond AIR_JOINED_STOP_LIMIT.
+   * monthlyPax y est la somme des tuiles productrices ajoutees (marginales). */
+  local pick = OpexAirJoinedAllSelect(airportTile, airport, town, paxCargo, stationId, true);
+  summary.count = pick.tiles.len();
+  summary.monthlyPax = pick.marginalTotal;
   return summary;
 }
 
@@ -169,6 +76,18 @@ function OpexBuildAirRoute(catalog, budget, plan)
     result.reason = "NOSLOT";
     OpexDecide("VEHICLE_SLOT", "mode=air planned=" + plannedAir + " reason=NOSLOT");
     return result;
+  }
+
+  /* Garde finale, avant toute depense : pas de second aeroport Opex dans une ville qui en a
+   * deja un, quel que soit le chemin du plan (niveau 3 seulement, difficulty.nut). Echec
+   * durable : la paire est abandonnee comme les autres impossibilites. */
+  if (!OpexLevelAllows("second_airport_same_town")) {
+    local takenTown = OpexAirPlanOwnTownTaken(plan);
+    if (takenTown >= 0) {
+      result.reason = "SAMETOWN";
+      if (DECISION_LOG) OpexDecide("AIR_SAME_TOWN", "town=" + takenTown + " reason=SAMETOWN");
+      return result;
+    }
   }
 
   local spBuild = null;
@@ -231,6 +150,7 @@ function OpexBuildAirRoute(catalog, budget, plan)
       }
     }
     if (okA && AIAirport.IsAirportTile(plan.siteA.anchor)) airportA = plan.siteA.anchor;
+    if (airportA != null) OpexAirServedInvalidate();
     if (brk != null) OpexAirCostBreakdownMark(costs, brk, "airportA");
     if (spBuild != null) OpexSpanEnd(spBuild);
   }
@@ -290,6 +210,7 @@ function OpexBuildAirRoute(catalog, budget, plan)
       }
     }
     if (okB && AIAirport.IsAirportTile(plan.siteB.anchor)) airportB = plan.siteB.anchor;
+    if (airportB != null) OpexAirServedInvalidate();
     /* Diagnostic du maillon reel : distinguer echec de LevelTiles/verification
      * physique et refus de BuildAirport APRES nivellement reussi. Aucun effet
      * hors sonde ni sur l'issue du chantier. */

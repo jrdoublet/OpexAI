@@ -44,9 +44,9 @@ function OpexV271TraceJoinedDestination(start, lead, target)
         if (!AIMap.IsValidTile(next)) {
           V271_LAST_TRACE_ISSUE = "structure_exit_invalid"; return null;
         }
-        /* AIRail.IsRailTile exclut les tuiles de gare et les tetes
-         * d'ouvrages. Autoriser la sortie directement sur NOTRE quai B,
-         * et sur une autre tete de structure sur le meme axe. */
+        /* AIRail.IsRailTile inclut les cases ferroviaires de gare non bloquees.
+         * Les tests explicites acceptent aussi le quai cible et les tetes
+         * de pont/tunnel ; l'axe est verifie par la suite du parcours. */
         if (!AIRail.IsRailTile(next) && !(next == target && AIRail.IsRailStationTile(next))
             && !AIBridge.IsBridgeTile(next) && !AITunnel.IsTunnelTile(next)) {
           V271_LAST_TRACE_ISSUE = "structure_exit_rail";

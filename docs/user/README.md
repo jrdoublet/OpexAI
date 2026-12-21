@@ -5,7 +5,8 @@ This guide applies to OpexAI 1.0.0.
 ## Requirements
 
 - **OpenTTD 15 or later.** OpexAI uses AI API version 15, so OpenTTD 14 and
-  older cannot list or load it. It was developed and tested with OpenTTD 15.3.
+  older cannot list or load it. It was developed and tested with OpenTTD 15.3
+  and also runs unchanged on OpenTTD 16.0.
 - No AI libraries need to be installed: OpexAI does not import any library
   from Online Content.
 
@@ -50,7 +51,7 @@ before the company starts.
 | `use_trains` | on / off | on | Build railways and trains. |
 | `use_road_vehicles` | on / off | on | Build bus and truck services. |
 | `use_aircraft` | on / off | on | Build airports and aircraft. |
-| `use_ships` | on / off | on | Build docks and ships. |
+| `use_ships` | on / off | on | Build docks and ships (experimental, see [Known limitations](#known-limitations)). |
 | `show_signs` | on / off | off | Place debug signs on the map. Useful only for investigating the AI's behaviour. |
 | `log_level` | Off (0), Summary (1), Decisions (2) | Off | Amount of information written to the *AI Debug* window. |
 
@@ -64,27 +65,31 @@ Notes:
 
 ## Difficulty
 
-The difficulty setting controls how OpexAI behaves towards other companies. **It
-is not an economic handicap:** the lower levels do not slow down construction or
-cap the number of lines; they only rule out some ways of competing with other
-companies.
+The difficulty setting controls how OpexAI behaves towards other companies. The
+lower levels do not slow down construction or cap the number of lines; they rule
+out some ways of competing with other companies. **These restrictions still make
+Easy and Medium clearly weaker opponents.** In our tests (50 ten-year games per
+comparison, starting in 1930, against one other AI), yearly profit was about 48%
+lower on Easy and 41% lower on Medium than on Hard. Other start years have not
+been measured.
 
-- **Hard (default):** full play, without anticompetitive actions.
+- **Hard (default):** full play, without anticompetitive actions. OpexAI never
+  builds a second airport in a town where it already has one.
 - **Medium:** as Hard, with additional courtesy rules. OpexAI does not take
   the last airport place of a town where a single other company already has an
   airport (except in the largest towns), does not compete for a primary
-  industry already served by another company, and does not place debug signs,
-  even when `show_signs` is on.
+  industry already served by another company, does not build drive-through
+  road stops or bus stops joined to its airports, and does not place debug
+  signs, even when `show_signs` is on. It also runs town advertising campaigns
+  when their expected gain exceeds their cost.
 - **Easy:** as Medium, and OpexAI also never builds an airport in a town where
   another company already has one, and avoids stations whose catchment area
   overlaps that of another company's station.
-- **Custom:** removes the restrictions above and allows anticompetitive
-  actions such as buying exclusive transport rights. In version 1.0.0 the
-  purchase of exclusive transport rights is disabled, so Custom does not buy
-  them.
-
-A difficulty level that also weakens the AI economically may be added in a
-later version.
+- **Custom:** removes the restrictions above, may build a second airport in a
+  town it already serves, and allows anticompetitive actions such as buying
+  exclusive transport rights. OpexAI only buys them
+  while its company value, once the price is paid, stays above that of every
+  other company.
 
 ## Savegames and multiplayer
 
@@ -98,11 +103,13 @@ later version.
 ## Known limitations
 
 - OpexAI has been tested only in the **temperate** climate, on maps from
-  256x256 to 1024x1024 tiles, starting in 1970, with the default OpenGFX
+  256x256 to 1024x1024 tiles, starting in 1930 and 1970, with the default OpenGFX
   vehicles and without NewGRFs. Other climates, much smaller or larger maps,
   other start years and vehicle NewGRFs have not been tested and may give poor
   results or unexpected behaviour.
-- Easy and Medium are courtesy levels, not weaker opponents (see
+- Ships are experimental. The code for docks and ships is included, but
+  OpexAI did not build any ships in our test games.
+- Easy and Medium have only been measured in games starting in 1930 (see
   [Difficulty](#difficulty)).
 - Settings cannot be changed during a running game (see [Settings](#settings)).
 

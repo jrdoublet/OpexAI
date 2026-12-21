@@ -7,6 +7,71 @@ function OpexC41PersistedLineForVehicle(lines, vehicle)
 {
   return OpexFindLineForVehicle(lines, vehicle);
 }
+
+/* rail_lost_guard bit 1 : un train signale perdu (AIEventVehicleLost) bloque tout achat de
+ * train sur sa ligne. L'API NoAI 15 n'expose pas l'etat perdu d'un vehicule (seul l'evenement
+ * le signale, docs/noai_api_15.3.tsv) : le temoin de fin est la destination de l'ordre
+ * courant relevee a l'evenement. Tant que le train n'a pas atteint cette destination, elle
+ * reste celle de l'ordre courant ; si l'ordre courant vise ailleurs, le train n'est plus perdu.
+ * La position seule ne suffit pas : OpexAI insere ou saute vers des ordres de depot sans que
+ * le train ait roule (task_rail wagons, task_v257), ce qui decale
+ * la position. Un ordre de depot courant n'est donc jamais un temoin de levee ; la position
+ * relevee ne sert qu'au journal. L'age releve distingue un identifiant de vehicule reutilise
+ * apres une vente (un vehicule ne rajeunit pas). Cles en chaine comme les autres tables
+ * sauvegardees ; la table voyage avec la ligne dans la sauvegarde.
+ * Le moteur ne renvoie l'evenement qu'apres un chemin retrouve puis reperdu (drapeau
+ * VF_PATHFINDER_LOST pose une fois, leve au chemin retrouve). Un nouveau releve vers la meme
+ * destination, meme vehicule, garde l'entree du premier ; vers une autre destination, c'est un
+ * nouvel episode et le releve remplace l'ancien (sinon la levee serait lue a tort). */
+function OpexRailLostNote(line, vehicle)
+{
+  if (!("lostTrains" in line) || line.lostTrains == null) line.rawset("lostTrains", {});
+  local order = AIOrder.ResolveOrderPosition(vehicle, AIOrder.ORDER_CURRENT);
+  local dest = AIOrder.GetOrderDestination(vehicle, AIOrder.ORDER_CURRENT);
+  local age = AIVehicle.GetAge(vehicle);
+  local key = "" + vehicle;
+  local action = "note";
+  if ((key in line.lostTrains) && line.lostTrains[key][2] == dest && age >= line.lostTrains[key][1]) action = "renote";
+  else line.lostTrains.rawset(key, [order, age, dest]);
+  ::RAIL_LOST_SCAN = true;
+  if (DECISION_LOG) OpexDecide("RAIL_LOST_GUARD", "line=" + (("lineId" in line) ? line.lineId : -1)
+      + " action=" + action + " vehicle=" + vehicle + " order=" + order + " dest=" + dest
+      + " lost=" + line.lostTrains.len());
+}
+
+/* Purge des entrees levees ; rend le nombre de trains encore perdus. */
+function OpexRailLostPurge(line, site)
+{
+  if (line == null || !("lostTrains" in line) || line.lostTrains == null) return 0;
+  local lost = line.lostTrains;
+  if (lost.len() == 0) return 0;
+  local lineId = ("lineId" in line) ? line.lineId : -1;
+  local cleared = [];
+  foreach (key, seen in lost) {
+    local vehicle = key.tointeger();
+    local why = null;
+    if (!AIVehicle.IsValidVehicle(vehicle) || AIVehicle.GetAge(vehicle) < seen[1]) why = "gone";
+    else if (!AIOrder.IsGotoDepotOrder(vehicle, AIOrder.ORDER_CURRENT)
+        && AIOrder.GetOrderDestination(vehicle, AIOrder.ORDER_CURRENT) != seen[2]) why = "order";
+    if (why != null) cleared.append([key, why]);
+  }
+  foreach (entry in cleared) {
+    delete lost[entry[0]];
+    if (DECISION_LOG) OpexDecide("RAIL_LOST_GUARD", "line=" + lineId + " action=clear vehicle=" + entry[0]
+        + " reason=" + entry[1] + " site=" + site + " lost=" + lost.len());
+  }
+  return lost.len();
+}
+
+function OpexRailLineLostBlocked(line, site)
+{
+  if (OpexRailLostPurge(line, site) == 0) return false;
+  local lost = line.lostTrains;
+  local lineId = ("lineId" in line) ? line.lineId : -1;
+  if (DECISION_LOG) OpexDecide("RAIL_LOST_GUARD", "line=" + lineId + " action=veto site=" + site
+      + " lost=" + lost.len());
+  return true;
+}
 /* Code d'arret compact pour OR. Le panneau contient deja beaucoup de mesures ; un seul caractere
  * garde le nom sous le plafond silencieux de 31 caracteres. */
 function OpexAttemptReasonCode(reason)
@@ -30,6 +95,20 @@ function OpexAttemptReasonCode(reason)
   if (reason == "NOTRAIN") return "V";
   if (reason == "REPLAN_GEOM") return "J";
   if (reason == "DEFER") return "W";
+  /* Raisons sans lettre jusqu'au 02/12 (porte integ9 : 1 000 tentatives V233L en X).
+   * Mesure seule : un caractere chacune, le panneau OR garde sa longueur. Z reste hors
+   * code (lettre du chemin de budget, et code invalide des lecteurs de sweeps/). */
+  if (reason == "SITE_PENDING") return "I";
+  if (reason == "SITE_LIMIT") return "Q";
+  if (reason == "NOPLAN2") return "N";
+  if (reason == "STALE") return "O";
+  if (reason == "DOUBLEFAIL") return "Y";
+  if (reason == "DISTANCE") return "d";
+  if (reason == "P1FLEET") return "f";
+  if (reason == "P1VALUE") return "v";
+  if (reason == "NOSLOT") return "s";
+  if (reason == "PRIMARY_BROKEN") return "b";
+  if (reason == "STARTFAIL") return "t";
   return "X";
 }
 /* P4 : la memoire d'abandon ne doit retenir que les impossibilites durables.
@@ -280,7 +359,9 @@ function OpexAI::_markPairAbandoned(key)
   local count = (key in this._abandonCounts) ? (this._abandonCounts[key] + 1) : 1;
   this._abandonCounts[key] <- count;
   this._abandonedPairs[key] <- { date = now, count = count };
-  if (V279_RESELECT_MEMO != 0) OPEX_ABANDON_REVISION++;
+  if (V279_LARGE_MAP) OPEX_ABANDON_REVISION++;
+  /* v233l_reemit : un couple V233L abandonne quitte la table (meme cle). */
+  OpexV233LReemitDrop(key, "abandoned");
   /* G4S1 : signaler qu'un abandon a eu lieu dans cette passe. _tryBuildProjects lit ce
    * drapeau pour declencher la reelection incrementale C36.1 apres un echec, sans
    * dependre de passDiscards qui est garde par DECISION_LOG (defaut 0). */
@@ -307,10 +388,215 @@ function OpexAI::_pruneAbandonedPairs(now)
   foreach (k in toDelete) {
     delete this._abandonedPairs[k];
   }
-  if (toDelete.len() > 0 && V279_RESELECT_MEMO != 0) OPEX_ABANDON_REVISION++;
+  if (toDelete.len() > 0 && V279_LARGE_MAP) OPEX_ABANDON_REVISION++;
   if (toDelete.len() > 0 && DECISION_LOG) {
     OpexDecide("ABANDON_PRUNE", "count=" + toDelete.len() + " remaining=" + this._abandonedPairs.len());
   }
+}
+/* rail_fail_memory (defaut 1 depuis le 02/12) : memoire geometrique des echecs rail. Elle vit dans
+ * _abandonedPairs sous des cles prefixees "railmem|", que les filtres amont ne consultent
+ * jamais (ils cherchent la cle de couple exacte) : la sauvegarde courte et complete, le
+ * rechargement et la purge (meme date, meme compteur, donc meme delai que le couple) sont
+ * ceux de la memoire de couple existante. Fonctions libres : Squirrel ne capture pas les
+ * locales, et _markPairAbandoned reste intact. */
+
+/* Cle "meme trajet, tout cargo" : la cle de couple sans son champ cargo. La cle est
+ * deduite d'OpexAbandonedPairKey (y compris sa redefinition ROAD1Y) pour ne pas dupliquer la
+ * regle des extremites ; une cle qui n'a pas la forme kind|cargo| (subvention) n'a pas de
+ * geometrie lisible et rend null. */
+function OpexRailMemGeoKey(candidate, pairKey)
+{
+  local prefix = candidate.kind + "|" + candidate.cargo + "|";
+  if (pairKey.find(prefix) != 0) return null;
+  return "railmem|geo|" + candidate.kind + "|" + pairKey.slice(prefix.len());
+}
+
+/* Les sites rail ordinaires viennent d'OpexRailPlatformPlans. Les chemins qui ont leur
+ * propre recherche de site (V233L par OD et par tranches, quai joint) ne disent
+ * rien d'un site isole : la memoire de site les ignore. */
+function OpexRailMemSiteApplies(candidate)
+{
+  if (OpexV233LIs(candidate) || ("joinPlatform" in candidate)) return false;
+  return true;
+}
+
+/* Cle d'une extremite pour SITEA (producing) ou SITEB. OpexStationPlans ne lit pas l'autre
+ * extremite : l'echec d'un site ne depend que de cette extremite,
+ * de son cargo et de la longueur de quai. Une industrie produit tous ses cargos sur les
+ * memes tuiles : le site source d'une industrie ne depend pas du cargo ; toute autre
+ * extremite (acceptation, ville) garde le cargo. */
+function OpexRailMemSiteKey(candidate, producing)
+{
+  local tile = producing ? candidate.src : candidate.dst;
+  local id = null;
+  if (candidate.kind == "freight") {
+    local ind = AIIndustry.GetIndustryID(tile);
+    if (AIIndustry.IsValidIndustry(ind)) {
+      id = "i" + ind;
+    } else {
+      local field = producing ? "srcTown" : "dstTown";
+      id = ((field in candidate) && candidate[field] >= 0) ? ("t" + candidate[field]) : ("x" + tile);
+    }
+  } else {
+    id = "t" + AITile.GetClosestTown(tile);
+  }
+  local cargoPart = (producing && id.slice(0, 1) == "i") ? "" : (candidate.cargo + "|");
+  return "railmem|" + (producing ? "src" : "dst") + "|" + candidate.kind + "|" + cargoPart + id;
+}
+
+/* Signature compacte d'une liste de plans de quai par leurs tuiles lead (point de depart
+ * de l'A*) : nombre, somme, min et max, independants de l'ordre. Une chaine de longueur
+ * bornee (quatre entiers) tient sous la limite de 255 caracteres des chaines sauvegardees,
+ * contrairement a la liste de MAX_STATION_PLANS tuiles. */
+function OpexRailMemPlansSig(plans)
+{
+  if (plans == null) return "-";
+  local n = 0;
+  local sum = 0;
+  local lo = -1;
+  local hi = -1;
+  foreach (p in plans) {
+    if (!("lead" in p)) continue;
+    n++;
+    sum += p.lead;
+    if (lo < 0 || p.lead < lo) lo = p.lead;
+    if (p.lead > hi) hi = p.lead;
+  }
+  return n + ":" + sum + ":" + lo + ":" + hi;
+}
+
+function OpexRailMemSignature(plan)
+{
+  if (plan == null || !("plansA" in plan) || plan.plansA == null) return null;
+  return OpexRailMemPlansSig(plan.plansA) + "|" + OpexRailMemPlansSig(("plansB" in plan) ? plan.plansB : null);
+}
+
+/* Appele par _recordRailAttempt apres le marquage historique du couple (rail_fail_memory).
+ * Les entrees reprennent la date et le compteur du couple qui vient d'etre marque : meme
+ * refroidissement, sans nouveau delai. La signature n'a pas de date : elle doit survivre a la
+ * purge du couple pour etre comparee a son retour ; elle est remplacee a chaque echec et
+ * effacee quand les plans ont change, donc bornee par le nombre de couples en echec. */
+function OpexRailMemRecord(owner, candidate, reason, railPlan)
+{
+  local pk = OpexAbandonedPairKey(candidate);
+  local now = AIDate.GetCurrentDate();
+  local pair = (pk in owner._abandonedPairs) ? owner._abandonedPairs[pk] : null;
+  local count = (pair != null && typeof pair == "table" && ("count" in pair)) ? pair.count : 1;
+  /* ABND et NOPA : la recherche de voie a echoue entre ces plans de quai, quel que soit
+   * le cargo transporte. */
+  /* decision_log : une ligne RAIL_FAIL_MEMORY_RECORD par cle memorisee, champs des refus
+   * RAIL_FAIL_MEMORY (cause, key, pair, src, dst) plus le motif d'echec. */
+  local where = DECISION_LOG ? (" pair=" + pk + " src=" + candidate.src + " dst=" + candidate.dst
+      + " reason=" + reason) : "";
+  if (reason == "ABND" || reason == "NOPA") {
+    local geo = OpexRailMemGeoKey(candidate, pk);
+    if (geo != null) {
+      owner._abandonedPairs[geo] <- { date = now, count = count };
+      if (DECISION_LOG) OpexDecide("RAIL_FAIL_MEMORY_RECORD", "cause=cargo key=" + geo + where
+          + " count=" + count);
+    }
+  }
+  if (reason == "ABND" || reason == "NOPA" || reason == "NOPLAN2") {
+    local sig = OpexRailMemSignature(railPlan);
+    if (sig != null) {
+      owner._abandonedPairs["railmem|sig|" + pk] <- { sig = sig, reason = reason };
+      if (DECISION_LOG) OpexDecide("RAIL_FAIL_MEMORY_RECORD", "cause=" + (reason == "NOPLAN2" ? "noplan" : "same_plans")
+          + " key=railmem|sig|" + pk + where + " sig=" + sig);
+    }
+  }
+  if ((reason == "SITEA" || reason == "SITEB" || reason == "SITEAB") && OpexRailMemSiteApplies(candidate)) {
+    /* OpexRailPlatformPlans descend du quai voulu jusqu'au plancher : un site de quai plus
+     * long contient un site plus court, donc seul un plancher plus bas peut reussir. */
+    local entry = { date = now, count = count, floor = OpexRailMinimumPlatformLength() };
+    if (reason != "SITEB") {
+      local srcKey = OpexRailMemSiteKey(candidate, true);
+      owner._abandonedPairs[srcKey] <- entry;
+      if (DECISION_LOG) OpexDecide("RAIL_FAIL_MEMORY_RECORD", "cause=source key=" + srcKey + where
+          + " count=" + count + " floor=" + entry.floor);
+    }
+    if (reason != "SITEA") {
+      local dstKey = OpexRailMemSiteKey(candidate, false);
+      owner._abandonedPairs[dstKey] <- clone entry;
+      if (DECISION_LOG) OpexDecide("RAIL_FAIL_MEMORY_RECORD", "cause=dest key=" + dstKey + where
+          + " count=" + count + " floor=" + entry.floor);
+    }
+  }
+}
+
+/* rail_fail_memory bit 2 (defaut 0) : un DOUBLEFAIL V233L (seconde voie, quai, depot ou boucle
+ * en echec apres une pose payee puis demolie) n'est pas dans la liste de marquage de
+ * _recordRailAttempt : le couple reste en tete du portefeuille et la meme ligne est reposee
+ * puis demolie a chaque passe. Mesure des smokes tguard6s3 et deckguard12b du 02/12/2026 :
+ * sur 10 couples V233L en echec paye, 1 seule reprise reussie, avec des plans de quai changes ;
+ * le couple 10986->13346 a echoue 12 fois sur 12 avec des plans identiques. Regle reprise des
+ * ABND/NOPA : refroidissement du couple identique aux autres echecs payes (_markPairAbandoned,
+ * ABANDON_COOLDOWN_DAYS * count), puis aucune reprise sur les memes plans de quai (signature
+ * "railmem|sig|", verifiee par _startRailSearch). Le champ "at" (date du marquage) n'est pas
+ * "date" : la purge du couple ne l'efface pas ; il sert seulement au journal double_cooldown. */
+function OpexRailMemRecordDouble(owner, candidate, result, railPlan)
+{
+  if (result.reason != "DOUBLEFAIL" || !OpexV233LIs(candidate)) return;
+  local paid = ("actualCost" in result) ? result.actualCost : 0;
+  if (paid <= 0) return;
+  local pk = OpexAbandonedPairKey(candidate);
+  owner._markPairAbandoned(pk);
+  local pair = owner._abandonedPairs[pk];
+  local sig = OpexRailMemSignature(railPlan);
+  if (sig != null) owner._abandonedPairs["railmem|sig|" + pk] <- { sig = sig, reason = "DOUBLEFAIL", at = pair.date };
+  if (DECISION_LOG) OpexDecide("RAIL_FAIL_MEMORY_RECORD", "cause=double key=railmem|sig|" + pk
+      + " pair=" + pk + " src=" + candidate.src + " dst=" + candidate.dst + " reason=DOUBLEFAIL"
+      + " double=" + (("doubleReason" in result) ? result.doubleReason : "NONE")
+      + " step=" + (("doubleStep" in result) ? result.doubleStep : "-")
+      + " paid=" + paid + " count=" + pair.count + " sig=" + (sig != null ? sig : "-"));
+}
+
+/* Journal seul (DECISION_LOG et bit 2) : le couple ecarte par abandoned_pair est en
+ * refroidissement depuis un DOUBLEFAIL V233L paye (meme date que la signature memorisee). */
+function OpexRailMemDoubleCooldownLog(owner, candidate, pairKey)
+{
+  if (!OpexV233LIs(candidate)) return;
+  local sigKey = "railmem|sig|" + pairKey;
+  if (!(sigKey in owner._abandonedPairs)) return;
+  local stored = owner._abandonedPairs[sigKey];
+  local pair = owner._abandonedPairs[pairKey];
+  if (typeof stored != "table" || !("at" in stored) || typeof pair != "table" || !("date" in pair)) return;
+  if (stored.at != pair.date) return;
+  OpexDecide("RAIL_FAIL_MEMORY", "cause=double_cooldown key=" + pairKey + " pair=" + pairKey
+      + " src=" + candidate.src + " dst=" + candidate.dst + " since=" + pair.date
+      + " count=" + (("count" in pair) ? pair.count : 1));
+}
+
+/* Controle avant recherche (pas de railPlan pret). Rend null ou { cause, key, entry }. */
+function OpexRailMemPreCheck(owner, candidate, pairKey)
+{
+  local geo = OpexRailMemGeoKey(candidate, pairKey);
+  if (geo != null && (geo in owner._abandonedPairs)) return { cause = "cargo", key = geo, entry = owner._abandonedPairs[geo] };
+  if (!OpexRailMemSiteApplies(candidate)) return null;
+  local floor = OpexRailMinimumPlatformLength();
+  foreach (side in [true, false]) {
+    local key = OpexRailMemSiteKey(candidate, side);
+    if (!(key in owner._abandonedPairs)) continue;
+    local entry = owner._abandonedPairs[key];
+    if (typeof entry == "table" && ("floor" in entry) && floor < entry.floor) continue;
+    return { cause = (side ? "source" : "dest"), key = key, entry = entry };
+  }
+  return null;
+}
+
+/* Le couple refuse par la memoire herite du refroidissement restant de l'entree qui l'a
+ * refuse (meme date, meme compteur) : il sort du vivier amont comme un couple abandonne,
+ * sans prolonger le delai ni toucher _abandonCounts. Memes signaux que _markPairAbandoned. */
+function OpexRailMemInheritPair(owner, pairKey, entry)
+{
+  local count = (typeof entry == "table" && ("count" in entry)) ? entry.count : 1;
+  local date = (typeof entry == "table" && ("date" in entry)) ? entry.date : AIDate.GetCurrentDate();
+  owner._abandonedPairs[pairKey] <- { date = date, count = count };
+  /* Comme _markPairAbandoned : le couple sort aussi de la table des couples V233L
+   * reproposes, sinon le generateur le reevalue a chaque passe jusqu'a la purge. */
+  OpexV233LReemitDrop(pairKey, "abandoned");
+  if (V279_LARGE_MAP) OPEX_ABANDON_REVISION++;
+  owner._hadAbandonsThisPass = true;
+  if (!PFIX_PO01C_ABANDON_ACK) owner._c76BumpLayer("lines", false);
 }
 /* RAIL-TOOCLOSE (adopte le 18/11/2026) : une de nos gares rail d'un autre cargo, posee pour une
  * autre industrie d'origine, ne capte pas le trafic du candidat. Les captures CoS du 17/11 montrent
@@ -332,22 +618,21 @@ function OpexAI::_tooClose(candidate)
   /* V178 : la ligne rattachee partage volontairement la gare de la ligne existante. */
   local joinLineId = ("joinLineId" in candidate) ? candidate.joinLineId : -1;
   local joinStationId = ("joinStationId" in candidate) ? candidate.joinStationId : -1;
-  /* INVEST-STALL : A est volontairement la meme industrie que la mere, mais
-   * le nouveau quai aura un AUTRE StationID. Ne jamais ignorer toute la ligne
-   * mere, encore moins son bout B ou une autre ligne : seule la paire (A,A)
-   * certifiee par lineId/stationId a droit a cette exception d'identite. */
-  local stallSource = INVEST_STALL && ("investStallNewSource" in candidate)
-      && candidate.investStallNewSource == 1
-      && ("investStallParentLineId" in candidate)
-      && ("investStallParentStationId" in candidate);
-  local stallParent = stallSource ? candidate.investStallParentLineId : -1;
-  local stallStation = stallSource ? candidate.investStallParentStationId : -1;
   local isSharedDest = ("shared_dest" in candidate) && candidate.shared_dest == 1;
   /* V264 : l'extremite B est la gare deja posee a l'industrie. V194 gardait la paire
    * sans jointure et _tooClose la rejetait too_close_no_join (MIN_SEPARATION, main.nut).
    * On n'exempte B que si le candidat porte deja le quai a joindre. A reste controlee. */
   local shareEndB = isSharedDest
       || (("convergent_dest" in candidate) && candidate.convergent_dest == 1);
+  /* v233l_dest_shared : la gare B d'une ligne V233L n'est pas posee sur candidate.dst
+   * (centre de la ville) mais sur un site choisi par l'entonnoir V233L, qui verifie
+   * lui-meme la constructibilite ; la distance du centre aux gares existantes ne dit
+   * rien du site reel. On exempte donc B dans les deux boucles. A reste controlee. */
+  local v233DestB = OpexV233LDestSharedCandidate(candidate);
+  /* Source par cargo : un candidat marque ignore, pour son entree A seulement,
+   * l'extremite liberee de sa source (bout B, ou bout A d'un autre cargo). */
+  local originCargo = ("originCargoKeep" in candidate);
+  local originCargoSkips = 0;
   local entries = [["A", candidate.src], ["B", candidate.dst]];
 
   local originA = -1;
@@ -358,12 +643,11 @@ function OpexAI::_tooClose(candidate)
     foreach (lineEnd in ["A", "B"]) {
       local originTile = lineEnd == "A" ? line.originA : line.originB;
       foreach (entry in entries) {
-        if (stallParent >= 0 && ("lineId" in line) && line.lineId == stallParent
-            && lineEnd == "A" && entry[0] == "A"
-            && OpexLineStationId(line, "A") == stallStation) continue;
-        if (V233_LONG_GOOD > 0 && OpexV233LSourceNeighbour(candidate, line, entry[0])) continue;
+        if (OpexV233LSourceNeighbour(candidate, line, entry[0])) continue;
         if (isSharedDest && entry[0] == "B") continue;
         if (shareEndB && entry[0] == "B") continue;
+        if (v233DestB && entry[0] == "B") continue;
+        if (originCargo && OpexOriginCargoExempt(candidate, line, lineEnd, entry[0])) { originCargoSkips++; continue; }
         local d = AIMap.DistanceManhattan(entry[1], originTile);
         if (d >= ORIGIN_SEPARATION) continue;
         if (entry[0] == "A") originA = OpexRememberClosest(d, ORIGIN_SEPARATION, originA);
@@ -372,6 +656,9 @@ function OpexAI::_tooClose(candidate)
     }
   }
   if (originA >= 0 && originB >= 0) {
+    if (originCargo && DECISION_LOG) OpexDecide("ORIGIN_CARGO_TOOCLOSE", "src=" + candidate.src
+        + " dst=" + candidate.dst + " cargo=" + candidate.cargo + " skips=" + originCargoSkips
+        + " result=hard");
     return { hard = (originA < originB ? originA : originB), blocking = -1 };
   }
   local blocking = originA >= 0 ? originA : originB;
@@ -385,18 +672,20 @@ function OpexAI::_tooClose(candidate)
       if (isSharedDest && stationId == joinStationId) continue;
       local stationTile = lineEnd == "A" ? line.stationA : line.stationB;
       foreach (entry in entries) {
-        if (stallParent >= 0 && ("lineId" in line) && line.lineId == stallParent
-            && lineEnd == "A" && entry[0] == "A"
-            && stationId == stallStation) continue;
-        if (V233_LONG_GOOD > 0 && OpexV233LSourceNeighbour(candidate, line, entry[0])) continue;
+        if (OpexV233LSourceNeighbour(candidate, line, entry[0])) continue;
         if (isSharedDest && entry[0] == "B") continue;
         if (shareEndB && entry[0] == "B") continue;
+        if (v233DestB && entry[0] == "B") continue;
+        if (originCargo && OpexOriginCargoExempt(candidate, line, lineEnd, entry[0])) { originCargoSkips++; continue; }
         if (OpexTooCloseOtherTraffic(candidate, line, lineEnd, entry[1])) continue;
         local d = AIMap.DistanceManhattan(entry[1], stationTile);
         blocking = OpexRememberClosest(d, MIN_SEPARATION, blocking);
       }
     }
   }
+  if (originCargo && DECISION_LOG) OpexDecide("ORIGIN_CARGO_TOOCLOSE", "src=" + candidate.src
+      + " dst=" + candidate.dst + " cargo=" + candidate.cargo + " skips=" + originCargoSkips
+      + " result=" + (blocking >= 0 ? "blocking" : "ok"));
   return { hard = -1, blocking = blocking };
 }
 
@@ -413,9 +702,12 @@ function OpexAI::_tryAttachSharedDest(candidate)
 
   /* L'extremite source doit rester neuve : aucune origine a moins de ORIGIN_SEPARATION
    * ni gare rail a moins de MIN_SEPARATION. */
+  /* Source par cargo : l'extremite liberee de la source d'un candidat marque ne compte pas. */
+  local originCargo = ("originCargoKeep" in candidate);
   foreach (line in this._lines) {
     if (("mode" in line) && line.mode != "rail") continue;
     foreach (lineEnd in ["A", "B"]) {
+      if (originCargo && OpexOriginCargoExempt(candidate, line, lineEnd, "A")) continue;
       local originTile = lineEnd == "A" ? line.originA : line.originB;
       if (AIMap.DistanceManhattan(candidate.src, originTile) < ORIGIN_SEPARATION) return false;
       local stationId = OpexLineStationId(line, lineEnd);
@@ -474,6 +766,9 @@ function OpexAI::_tryAttachSharedDest(candidate)
   candidate.joinEnd <- "B";
   candidate.originServed <- true;
   candidate.shared_dest <- 1;
+  if (originCargo && DECISION_LOG) OpexDecide("ORIGIN_CARGO_ATTACH", "src=" + candidate.src
+      + " dst=" + candidate.dst + " cargo=" + candidate.cargo + " station=" + bestMatch.stationId
+      + " why=" + candidate.originCargoKeep);
   return true;
 }
 function OpexAI::_findLineById(lineId)
@@ -482,4 +777,50 @@ function OpexAI::_findLineById(lineId)
     if (("lineId" in line) && line.lineId == lineId) return line;
   }
   return null;
+}
+
+/* P0-7 : le filtre routier historique cherche B dans les ordres. Partir
+ * toujours de A, meme pour chiffrer B sur un arret joint a un aeroport. */
+function OpexEndBVehicleInService(line, vehicle)
+{
+  local state = AIVehicle.GetState(vehicle);
+  if (state == AIVehicle.VS_STOPPED || state == AIVehicle.VS_CRASHED ||
+      AIVehicle.IsStoppedInDepot(vehicle)) return false;
+  if (("scrapVehicles" in line) && line.scrapVehicles != null) {
+    foreach (v in line.scrapVehicles) if (v == vehicle) return false;
+  }
+  if (AIOrder.IsGotoDepotOrder(vehicle, AIOrder.ORDER_CURRENT)) {
+    local flags = AIOrder.GetOrderFlags(vehicle, AIOrder.ORDER_CURRENT);
+    if (flags != AIOrder.OF_INVALID && (flags & AIOrder.OF_STOP_IN_DEPOT) != 0) return false;
+  }
+  return true;
+}
+
+function OpexEndBLineVehicleIds(line, stationId)
+{
+  local active = [];
+  if (("scrapping" in line) && line.scrapping) return active;
+  if (("predCarried" in line) && line.predCarried != null && line.predCarried <= 0) return active;
+  local type = OpexLineVehicleType(line);
+  if (type == AIVehicle.VT_ROAD) {
+    stationId = ::OpexLineStationId(line, "A");
+    local other = ::OpexLineStationId(line, "B");
+    if (stationId < 0 || other < 0 || other == stationId) return active;
+  }
+  local ids = ::OpexLineVehicleIds(line, stationId);
+  if (ids != null) {
+    foreach (v in ids) {
+      if (AIVehicle.IsValidVehicle(v) && AIVehicle.GetVehicleType(v) == type &&
+          OpexEndBVehicleInService(line, v)) active.append(v);
+    }
+  }
+  return active;
+}
+
+/* Indexation par ligne, sans modifier les extremites ni les cargos de la base. */
+function OpexEndBActiveStationId(line, end)
+{
+  local station = ::OpexLineStationId(line, end);
+  if (station < 0 || OpexEndBLineVehicleIds(line, station).len() == 0) return -1;
+  return station;
 }

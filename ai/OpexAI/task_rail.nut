@@ -140,6 +140,9 @@ function OpexC41RepairJunction(center, exclude)
 function OpexAI::_tryBuildRailProject(year, project, rank, builtCount, passDiscards, anchor, yy)
 {
   if (project == null) return { outcome = "no_candidate", discards = passDiscards };
+  /* Bit 4 : tant que le job EB14 rail vit, seule une cle republiee part. */
+  if (OpexEB14DeferUnpublishedRail(this, project))
+    return { outcome = "deferred", discards = passDiscards };
   local i = rank;
       local candidate = project.payload;
       /* Trace prepare pendant l'annee AIR : il n'est pas dans best. S'il y
@@ -153,6 +156,8 @@ function OpexAI::_tryBuildRailProject(year, project, rank, builtCount, passDisca
             && AIDate.GetYear(AIDate.GetCurrentDate()) == (this._generationStageMonth - 1) / 12) {
           stillFirstYear = true;
         }
+        /* MODE-PRIORITAIRE : rail prioritaire, le trace prepare se construit des maintenant. */
+        if (OpexModePrioRailFirst()) stillFirstYear = false;
         if (stillFirstYear) {
           if (DECISION_LOG || C63_INVEST_PROBE || MONTHLY_FUNNEL)
             passDiscards.append({ rank = i, mode = "rail", src = candidate.src, dst = candidate.dst,
@@ -163,7 +168,17 @@ function OpexAI::_tryBuildRailProject(year, project, rank, builtCount, passDisca
       }
       if (this._railSearch != null && !c121PrepPlan
           && (!("railPlan" in candidate) || candidate.railPlan == null)) {
-        if (DECISION_LOG && ("originServed" in candidate) && candidate.originServed) {
+        /* OpexMakeCandidate recoit originServed = (longGood != null) : tout candidat
+         * V233L porte originServed vrai sans reutiliser de gare. Son refus pour creneau
+         * occupe a son propre evenement ; journal seul, aucun effet sur la decision. */
+        if (DECISION_LOG && OpexV233LIs(candidate)) {
+          OpexV233LLog("SEARCH_BUSY", "src=" + candidate.src + " dst=" + candidate.dst
+                       + " rank=" + i
+                       + " old_kind=" + (("kind" in this._railSearch) ? this._railSearch.kind : "-")
+                       + " old_phase=" + (("phase" in this._railSearch) ? this._railSearch.phase : "-")
+                       + " old_v233l=" + (("candidate" in this._railSearch)
+                           && OpexV233LIs(this._railSearch.candidate) ? 1 : 0));
+        } else if (DECISION_LOG && ("originServed" in candidate) && candidate.originServed) {
           OpexDecide("RAIL_REUSE_BLOCKED_SEARCH", "src=" + candidate.src + " dst=" + candidate.dst
                      + " rank=" + i
                      + " old_kind=" + (("kind" in this._railSearch) ? this._railSearch.kind : "-")
@@ -210,17 +225,6 @@ function OpexAI::_tryBuildRailProject(year, project, rank, builtCount, passDisca
                                     reason = "rail_prep_" + reval.reason, extra = "" });
             return { outcome = "rejected", discards = passDiscards };
           }
-          if (("p1Long" in candidate) && candidate.p1Long) {
-            /* P1 a deja consomme son unique A* C80. Une revalidation physique
-             * ratee retire le stock et laisse les choix ordinaires concourir ;
-             * ne pas demarrer un second A* de reprise pour cette paire. */
-            this._c121RailPrepDropStock(candidate, reval.reason, prepOps, prepTicks);
-            if (DECISION_LOG || C63_INVEST_PROBE || MONTHLY_FUNNEL)
-              passDiscards.append({ rank = i, mode = "rail", src = candidate.src,
-                                    dst = candidate.dst, reason = "p1_revalidate_" + reval.reason,
-                                    extra = "" });
-            return { outcome = "rejected", discards = passDiscards };
-          }
           this._c121RailPrepDropStock(candidate, reval.reason, prepOps, prepTicks);
           c121PrepPlan = false;
           if (this._railSearch != null) {
@@ -233,6 +237,9 @@ function OpexAI::_tryBuildRailProject(year, project, rank, builtCount, passDisca
       }
       local abandonedKey = OpexAbandonedPairKey(candidate);
       if ((abandonedKey in this._abandonedPairs)) {
+        /* rail_fail_memory bit 2 : journal seul, le couple est ecarte par son refroidissement
+         * issu d'un DOUBLEFAIL V233L paye (meme date que la signature memorisee). */
+        if (DECISION_LOG) OpexRailMemDoubleCooldownLog(this, candidate, abandonedKey);
         if (AIR_FLOTTE1_SHADOW) OpexAirF1RailPath(project, i, "rejected", "abandoned_pair");
         if (RAIL_FAILURE_AUDIT) OpexRailFailureAudit("early", candidate, "abandoned_pair", 0, 0, 0, i);
         if (DECISION_LOG || C63_INVEST_PROBE || MONTHLY_FUNNEL) passDiscards.append({ rank = i, mode = "rail", src = candidate.src, dst = candidate.dst, reason = "abandoned_pair", extra = "" });
@@ -257,6 +264,21 @@ function OpexAI::_tryBuildRailProject(year, project, rank, builtCount, passDisca
       if (!("joinPlatform" in candidate)) {
         this._tryAttachSharedDest(candidate);
       }
+      /* rail_fail_memory (defaut 1 depuis le 02/12) : refus avant toute recherche quand le meme trajet a
+       * echoue sous un autre cargo, ou quand le site source / destination a manque. Place
+       * apres _tryAttachSharedDest : un quai joint a sa propre recherche de site. */
+      if (!(("railPlan" in candidate) && candidate.railPlan != null)) {
+        local memReject = OpexRailMemPreCheck(this, candidate, abandonedKey);
+        if (memReject != null) {
+          if (DECISION_LOG) OpexDecide("RAIL_FAIL_MEMORY", "cause=" + memReject.cause + " key=" + memReject.key
+              + " pair=" + abandonedKey + " src=" + candidate.src + " dst=" + candidate.dst);
+          OpexRailMemInheritPair(this, abandonedKey, memReject.entry);
+          if (AIR_FLOTTE1_SHADOW) OpexAirF1RailPath(project, i, "rejected", "rail_fail_memory");
+          if (RAIL_FAILURE_AUDIT) OpexRailFailureAudit("early", candidate, "rail_fail_memory", 0, 0, 0, i);
+          if (DECISION_LOG || C63_INVEST_PROBE || MONTHLY_FUNNEL) passDiscards.append({ rank = i, mode = "rail", src = candidate.src, dst = candidate.dst, reason = "rail_fail_memory", extra = "cause=" + memReject.cause });
+          return { outcome = "rejected", discards = passDiscards };
+        }
+      }
 
       local close = this._tooClose(candidate);
       if (close.hard >= 0) {
@@ -276,11 +298,9 @@ function OpexAI::_tryBuildRailProject(year, project, rank, builtCount, passDisca
         return { outcome = "rejected", discards = passDiscards };
       }
 
-      local need = candidate.capital;
-      if ((ESTIM_UNIFIE & 2) != 0)
-        need = OpexEstimFinanceCapital("rail", candidate.capital, candidate.distance,
-            ("capitalIsActual" in candidate) && candidate.capitalIsActual,
-            ("immobilise" in candidate) ? candidate.immobilise : 0);
+      local need = OpexEstimFinanceCapital("rail", candidate.capital, candidate.distance,
+          ("capitalIsActual" in candidate) && candidate.capitalIsActual,
+          ("immobilise" in candidate) ? candidate.immobilise : 0);
       local money = AICompany.GetBankBalance(AICompany.COMPANY_SELF);
       local lowCash = (money < need);
       /* G3S2 : pour le chemin reprenable sans railPlan, la recherche A* ne coute aucune
@@ -297,6 +317,10 @@ function OpexAI::_tryBuildRailProject(year, project, rank, builtCount, passDisca
         return { outcome = "rejected", discards = passDiscards };
       }
 
+      /* v233l_reemit : la tentative commence ici (A* ou trace deja pret), quelle qu'en
+       * soit l'issue ; le couple quitte la table des couples reproposes. */
+      if (OpexV233LIs(candidate))
+        OpexV233LReemitDrop(OpexAbandonedPairKey(candidate), "attempt");
       OpexSign(anchor, "IP|" + yy + "|T|" + project.budgetScore + "|" + project.opcodeScore);
 
       local alternativeRatio = MIN_RATIO;
@@ -315,33 +339,15 @@ function OpexAI::_tryBuildRailProject(year, project, rank, builtCount, passDisca
         }
         local start = this._startRailSearch(candidate, alternativeRatio, hardCap, posPacked);
         if (start.pending) return { outcome = "pending", discards = passDiscards };
+        if (("memoryReject" in start)) {
+          /* rail_fail_memory : plans identiques a ceux de l'echec memorise, aucune recherche
+           * lancee ; le couple a deja ete remarque par _startRailSearch. */
+          if (DECISION_LOG || C63_INVEST_PROBE || MONTHLY_FUNNEL) passDiscards.append({ rank = i, mode = "rail", src = candidate.src, dst = candidate.dst, reason = "rail_fail_memory", extra = "cause=" + start.memoryReject });
+          return { outcome = "rejected", discards = passDiscards };
+        }
         /* Le candidat n'a pas encore cette cle dans le chemin qui termine sa
          * recherche dans le meme tour : creation de slot Squirrel avec `<-`. */
         candidate.railPlan <- start.plan;
-      } else if (DECISION_LOG && P2_RAIL_CARGO_OPPORTUNITY_RANK == 2) {
-        /* Les plans C121 prets sautent le journal PROJECT_CHOSEN historique :
-         * P2 doit prouver le choix AVANT l'appel de construction. */
-        local p2Trace = OpexP2RailTraceKey(candidate);
-        if (p2Trace != "") {
-          foreach (d in passDiscards) {
-            OpexDecide("PROJECT_DISCARD", "rank=" + d.rank + " mode=" + d.mode + " src=" + d.src + " dst=" + d.dst + " reason=" + d.reason + (d.extra != "" ? " " + d.extra : ""));
-          }
-          passDiscards = [];
-          OpexDecide("PROJECT_CHOSEN", "rank=" + i + " mode=rail kind=" + candidate.kind
-              + " cargo=" + AICargo.GetCargoLabel(candidate.cargo)
-              + " src=" + candidate.src + " dst=" + candidate.dst
-              + " cost=" + candidate.capital + " profit=" + candidate.profitAnnual + p2Trace);
-        }
-      }
-      /* C121 depose un railPlan hors choix historique et court-circuite le
-       * journal PROJECT_CHOSEN ci-dessus. P1 conserve la meme identite qu'une
-       * tentative classique pour joindre choix, tentative et construction. */
-      if (DECISION_LOG && c121PrepPlan && ("p1Long" in candidate) && candidate.p1Long) {
-        OpexDecide("PROJECT_CHOSEN", "rank=" + i + " mode=rail kind=freight cargo="
-            + AICargo.GetCargoLabel(candidate.cargo) + " src=" + candidate.src
-            + " dst=" + candidate.dst + " dist=" + candidate.distance
-            + " cost=" + candidate.capital + " profit=" + candidate.profitAnnual
-            + " roi=" + candidate.roi + " p1_long=1");
       }
       local railPlanRef = ("railPlan" in candidate) ? candidate.railPlan : null;
       local result = OpexBuildLine(this._catalog, this._budget, candidate, alternativeRatio, hardCap);
@@ -377,27 +383,31 @@ function OpexAI::_tryBuildRailProject(year, project, rank, builtCount, passDisca
  * la demande pax surestimee du catalogue. */
 function OpexAI::_expandRailLines(year)
 {
-  /* Une intention INVEST-STALL bloque les autres selecteurs, meme apres
-   * desactivation au Load, jusqu'au commit ou au rollback du moteur v2. */
+  /* rail_lost_guard bit 1 : temoin de levee echantillonne a chaque passe, avant tout retour
+   * anticipe, et pas seulement aux tentatives d'achat (parfois espacees de mois). Sans train
+   * perdu ouvert, RAIL_LOST_SCAN est faux et la passe ne parcourt pas les lignes. */
+  if (RAIL_LOST_SCAN) {
+    local lostOpen = 0;
+    foreach (lostLine in this._lines)
+      if (("lostTrains" in lostLine) && lostLine.lostTrains != null && lostLine.lostTrains.len() > 0)
+        lostOpen += OpexRailLostPurge(lostLine, "sample");
+    ::RAIL_LOST_SCAN = lostOpen > 0;
+  }
+  /* Une extension de quai des anciennes sauvegardes bloque les autres
+   * selecteurs jusqu'au commit ou au rollback du moteur v2. */
   if (this._railLongV2Pending != null && ("investStall" in this._railLongV2Pending)
       && this._railLongV2Pending.investStall) return;
   /* G6S1 : le bloc RAIL_REFLEET (second train, double voie) vit ici.
    * L'expansion de wagons (rail_expand) a ete figee a 0 et retiree. */
   if (this._railExpansion != null) return;
-  if (RAIL_LOOP && OpexRailLoopSelect(this, year)) return;
-  if (RAIL_SIDINGS_SHADOW) OpexRailSidingsStudy(this, year);
-  /* One opt-in freight arbiter compares wagon/train/SIDINGS/full doubling.
-   * Tick only progresses transactions; all new choices enter here. */
-  if (RAIL_SIDINGS_SHADOW && OpexRSExpand(this,year)) return;
-  if (RAIL_SIDINGS_SHADOW)
-    foreach (id,j in RS_JOURNAL)
-      if(j.phase!="RUN" && j.phase!="HOLD") return;
-  if (V233_LONG_GOOD > 0 && OpexV233LSelectGrowth(this, year)) return;
-  /* INVEST-STALL v2 : examen des vraies origines sous-transportees avant
-   * l'extension classique. Pas d'appel ni de lecture de flotte en OFF. */
-  if (INVEST_STALL && OpexInvestStallFleetSelect(this, year)) return;
+  if (OpexCoachSelect(this)) return;
+  if (OpexRailLoopSelect(this, year)) return;
+  if (OpexV233LSelectGrowth(this, year)) return;
+  /* RAIL-DENSIFY voyageurs (ancien rail_densify_pax=2) : seconde rame par evitement V284,
+   * avant le doublement historique. Une transaction V284 en cours bloque la suite ci-dessous. */
+  if (OpexRailDensifyPaxSelect(this, year)) return;
   /* Port du declencheur V270 c71b707 : avant la garde A*, sans prendre son creneau. */
-  if (V284_RAIL_GROWTH > 0 && OpexV284Select(this, year)) return;
+  if (OpexV284Select(this, year)) return;
   /* Une recherche A* en cours (ligne neuve ou upgrade) : ne pas en empiler une seconde. */
   if (this._railSearch != null) return;
   this._budget.begin();
@@ -405,10 +415,13 @@ function OpexAI::_expandRailLines(year)
   OpexSign(AIMap.GetTileIndex(1, 1), "EU|" + (year % 100) + "|0|0|0|0|" + decisionOps);
   {
     foreach (line in this._lines) {
-        if (RAIL_LOOP && ("railLoop" in line) && line.railLoop > 0) continue;
-        if (OpexRSProtected(line)) continue;
-        if (RAIL_SIDINGS_SHADOW && OpexRSExpandOwns(line)) continue;
-        if (V284_RAIL_GROWTH > 0 && this._v284State != null && (("kind" in line) && line.kind == "freight")) continue;
+        if (OpexV284Busy(this) && ("lineId" in line)
+            && this._v284State.pending.lineId == line.lineId) continue;
+        if (("railLoop" in line) && line.railLoop > 0) continue;
+        if (this._v284State != null && ("kind" in line) && line.kind == "freight") continue;
+        /* RAIL-DENSIFY voyageurs : une ligne a evitement n'est jamais doublee par-dessus. */
+        if (this._v284State != null && ("lineId" in line)
+            && (line.lineId in this._v284State.loops)) continue;
         if ((("mode" in line) && line.mode != "rail") || !("wagons" in line) || !("loco" in line) || !("kind" in line)) continue;
         /* V181 retire (defaut 0) : plafond historique de 2 trains. */
         if (line.trains >= 2 || line.vehicles.len() >= 2) continue;
@@ -416,6 +429,8 @@ function OpexAI::_expandRailLines(year)
         local hasProfit = ("lastProfit" in line) && line.lastProfit > 0;
         if (!hasProfit) continue;
         if (!(line.cargo in this._catalog.wagonByCargo)) continue;
+        /* rail_lost_guard bit 1 : ni 2e train (Cas 1) ni doublement avec 2e train (Cas 2). */
+        if (OpexRailLineLostBlocked(line, "expand_rail")) continue;
 
         local wagon = this._catalog.wagonByCargo[line.cargo];
         local waitingA = ("lastWaitingA" in line) ? line.lastWaitingA : 0;
@@ -423,6 +438,8 @@ function OpexAI::_expandRailLines(year)
         local waiting = line.kind == "freight" ? waitingA : waitingA + waitingB;
 
         if (line.trains < 2 && line.vehicles.len() < 2) {
+          /* Coefficients historiques 2/4 par wagon, pas par rame ; aucune
+           * derivation citee en revue du 07/12, etape 27 P3-1. */
           local backlogThreshold = line.kind == "freight" ? (2 * wagon.capacity) : (4 * wagon.capacity);
           if (waiting < backlogThreshold) continue;
 
@@ -460,13 +477,15 @@ function OpexAI::_expandRailLines(year)
           else if ((!("doubleTrack" in line) || line.doubleTrack == 0) &&
                    ("platformA" in line) && ("platformB" in line) &&
                    line.platformA != null && line.platformB != null) {
-            /* V100 : echec recent. Inerte tant que le reglage vaut 0 : le && court-circuite
-             * avant toute lecture de _abandonedPairs, qui peut etre nul. */
             if (this._abandonedPairs != null && ("lineId" in line) && (OpexRailUpgradeRejectKey(line.lineId) in this._abandonedPairs)) continue;
             local depotCost = AIRail.GetBuildCost(AIRail.GetCurrentRailType(), AIRail.BT_DEPOT);
             local trackCost = line.distance * this._catalog.costTrackPerTile + 2 * line.platformLength * this._catalog.costStation + depotCost;
             local trainCost = line.loco.price + line.wagons * wagon.price + OpexV163WagonsPrice(this._catalog, line);
             local need = trackCost + trainCost;
+            /* rail_upgrade_quote : le dernier besoin exact refuse pour la caisse remplace le forfait
+             * tant qu'il est plus haut ; pas de nouvel A* avant que la caisse le couvre. */
+            if (("lineId" in line) && (line.lineId in RAIL_UPGRADE_QUOTE_NEED)
+                && RAIL_UPGRADE_QUOTE_NEED[line.lineId] > need) need = RAIL_UPGRADE_QUOTE_NEED[line.lineId];
             local money = AICompany.GetBankBalance(AICompany.COMPANY_SELF);
             if (money >= need) {
               {
@@ -563,7 +582,16 @@ function OpexAI::_continueRailExpansion()
           AIOrder.RemoveOrder(state.vehicle, position);
         }
       }
-      if (!dispatched) dispatched = AIVehicle.SendVehicleToDepot(state.vehicle);
+      if (!dispatched) {
+        /* rail_double_link bit 1 : ligne convertie, envoi garde ; refus sans commande ni
+         * tentative comptee, retente au passage suivant jusqu'a l'echeance waitDays (W). */
+        local sent = OpexRailDoubleLinkSend(line, state.vehicle, "expand", true);
+        if (sent == "deferred") {
+          state.ops += this._budget.end("expand_rail_dispatch");
+          return true;
+        }
+        dispatched = sent == "sent";
+      }
       state.dispatchAttempts++;
       state.ops += this._budget.end("expand_rail_dispatch");
       if (!dispatched) {
@@ -587,8 +615,9 @@ function OpexAI::_continueRailExpansion()
           AIOrder.IsValidVehicleOrder(state.vehicle, state.temporaryOrderPosition)) {
         AIOrder.RemoveOrder(state.vehicle, state.temporaryOrderPosition);
       } else {
-        /* Deuxieme appel = annulation documentee de l'ordre depot automatique. */
-        AIVehicle.SendVehicleToDepot(state.vehicle);
+        /* Deuxieme appel = annulation documentee de l'ordre depot automatique ; ligne
+         * convertie : seulement un arret au depot (OpexRailDoubleLinkCancel). */
+        OpexRailDoubleLinkCancel(line, state.vehicle, "expand_timeout");
       }
       state.ops += this._budget.end("expand_rail_build");
       line.expandStreak <- 0;
@@ -703,7 +732,35 @@ function OpexAI::_startRailSearch(candidate, alternativeRatio, hardCap, posPacke
 {
   local plan = OpexPrepareRailRoute(this._catalog, this._budget, candidate, alternativeRatio, hardCap);
   if (plan.plansA == null) return { pending = false, plan = plan };
-  local clearanceTiles = V131_TOWN_CLEARANCE ? OpexV131BuildTownClearance(candidate, plan.plansA, plan.plansB) : null;
+  /* rail_fail_memory (defaut 1 depuis le 02/12) : un couple qui revient apres un echec memorise (ABND, NOPA,
+   * NOPLAN2) n'est relance que si ses plans de quai ont change. Les plans sont deja payes
+   * (phaseOps.plans) ; le controle n'ajoute qu'un parcours des leads, bien moins qu'une
+   * recherche abandonnee. Plans identiques : _markPairAbandoned prolonge le refroidissement.
+   * Bit 2 : la meme signature, posee par un DOUBLEFAIL V233L paye (reason DOUBLEFAIL), refuse
+   * de la meme facon une pose double sur les memes plans (cause double_same_plans). */
+  {
+    local memPairKey = OpexAbandonedPairKey(candidate);
+    local sigKey = "railmem|sig|" + memPairKey;
+    if (sigKey in this._abandonedPairs) {
+      local stored = this._abandonedPairs[sigKey];
+      local sig = OpexRailMemSignature(plan);
+      if (typeof stored == "table" && ("sig" in stored) && stored.sig == sig) {
+        local storedReason = ("reason" in stored) ? stored.reason : "ABND";
+        local cause = storedReason == "NOPLAN2" ? "noplan" : (storedReason == "DOUBLEFAIL" ? "double_same_plans" : "same_plans");
+        if (DECISION_LOG) OpexDecide("RAIL_FAIL_MEMORY", "cause=" + cause + " key=" + sigKey
+            + " pair=" + memPairKey + " src=" + candidate.src + " dst=" + candidate.dst
+            + " sig=" + sig + " plans_ops=" + plan.phaseOps.plans);
+        this._markPairAbandoned(memPairKey);
+        /* Nouveau refroidissement du couple : la signature DOUBLEFAIL en reprend la date. */
+        if (("at" in stored)) stored.at = this._abandonedPairs[memPairKey].date;
+        OpexRailMemRecord(this, candidate, storedReason, plan);
+        plan.reason = "SAMEPLANS";
+        return { pending = false, plan = plan, memoryReject = cause };
+      }
+      delete this._abandonedPairs[sigKey];
+    }
+  }
+  local clearanceTiles = null;
   if (OpexV233LIs(candidate)) {
     clearanceTiles = OpexV233LReserveDouble(candidate, plan.plansA, plan.plansB, clearanceTiles);
   }
@@ -713,9 +770,6 @@ function OpexAI::_startRailSearch(candidate, alternativeRatio, hardCap, posPacke
     local revSlice = OpexV294fReverseProbe(plan.plansA, plan.plansB, clearanceTiles, searchWeight, candidate, V294_RAIL_REVERSE_PROBE);
     if (revSlice != null) {
       local planResult = OpexCompleteRailRouteAfterSearch(this._catalog, candidate, plan, revSlice);
-      if (DECISION_LOG && V131_TOWN_CLEARANCE && clearanceTiles != null) {
-        OpexV131LogClearance(candidate, planResult, clearanceTiles);
-      }
       return { pending = false, plan = planResult };
     }
   }
@@ -725,7 +779,7 @@ function OpexAI::_startRailSearch(candidate, alternativeRatio, hardCap, posPacke
   if (segmented == null) {
     if (DECISION_LOG) {
       OpexDecide("RAIL_SEARCH", "type=resumable outcome=NOPA iters=0 budget=" + plan.iterationBudget
-);
+          + OpexRailSearchBestFields(null));
     }
     plan.reason = "NOPA";
     return { pending = false, plan = plan };
@@ -747,8 +801,6 @@ function OpexAI::_startRailSearch(candidate, alternativeRatio, hardCap, posPacke
     weight = searchWeight,
     spent = 0,
     iterationBudget = plan.iterationBudget,
-    /* Borne horaire large : le budget d'iterations est la vraie limite (piege 1). */
-    safetyDeadline = curTick + RAIL_SEARCH_SAFETY_TICKS,
     plan = plan,
     candidate = candidate,
     clearanceTiles = clearanceTiles,
@@ -796,13 +848,8 @@ function OpexAI::_continueRailSearch()
   if (state.phase != "search") return;
 
   this._budget.begin();
-  local deadlineTick = state.safetyDeadline;
-  {
-    /* C20 : echeance locale par micro-etape. 50 iters prennent ~17 ticks ; BUILD_TICK_MARGIN (3000)
-     * laisse une large marge de securite contre un blocage dans la tranche sans jamais
-     * imputer le temps des autres taches de la file (docs/cible.md S2.1). */
-    deadlineTick = AIController.GetTick() + RAIL_SEARCH_SLICE / 3 + BUILD_TICK_MARGIN;
-  }
+  /* C20 : RAIL_SEARCH_SLICE borne seul la tranche (OPEX_TICK_NEVER). */
+  local deadlineTick = OPEX_TICK_NEVER;
   local slice;
   local spentBefore = state.spent;
   if (("segmented" in state) && state.segmented != null) {
@@ -885,9 +932,20 @@ function OpexAI::_continueRailSearch()
 
   if (DECISION_LOG) {
 
+    /* RAIL-JOURNAL : best, best_tile et distances aux sorties pour NOPA comme ABND. */
+    local bestFields = "";
+    if (slice.stop == "NOPA" || slice.stop == "ABND")
+      bestFields = OpexRailSearchBestFields(("segmented" in state) ? state.segmented : null);
     OpexDecide("RAIL_SEARCH", "type=resumable outcome=" + slice.stop + " iters=" + state.spent + " budget=" + state.iterationBudget
-);
+        + bestFields);
     if (V307_ABND_AUTOPSY && slice.stop == "ABND" && state.kind == "primary") OpexV307Autopsy(state);
+    if (slice.stop == "ABND" && ("segmented" in state) && state.segmented != null) {
+      /* Recherche d'upgrade : pas de candidat dans l'etat, src/dst = -1. */
+      local abndCand = ("candidate" in state) ? state.candidate : null;
+      local abndSrc = (abndCand != null) ? abndCand.src : -1;
+      local abndDst = (abndCand != null) ? abndCand.dst : -1;
+      OpexRailAbndProbeLog(abndSrc, abndDst, state.segmented);
+    }
     if (slice.stop == "OK") {
       local v214Tiles = OpexResolveSearchTiles(slice);
       if (v214Tiles.len() >= 2) {
@@ -932,9 +990,6 @@ function OpexAI::_continueRailSearch()
     state.candidate.railPlan <- plan;
     state.pathfinder = null;
     state.phase = "build";
-    if (DECISION_LOG && V131_TOWN_CLEARANCE && ("clearanceTiles" in state) && state.clearanceTiles != null) {
-      OpexV131LogClearance(state.candidate, plan, state.clearanceTiles);
-    }
     return;
   }
   if (state.kind == "upgrade") {
@@ -969,11 +1024,9 @@ function OpexAI::_consumeRailSearch(year)
   local planFailed = ("railPlan" in candidate) && candidate.railPlan != null
                      && !candidate.railPlan.ok;
   if (!planFailed) {
-    local need = candidate.capital;
-    if ((ESTIM_UNIFIE & 2) != 0)
-      need = OpexEstimFinanceCapital("rail", candidate.capital, candidate.distance,
-          ("capitalIsActual" in candidate) && candidate.capitalIsActual,
-          ("immobilise" in candidate) ? candidate.immobilise : 0);
+    local need = OpexEstimFinanceCapital("rail", candidate.capital, candidate.distance,
+        ("capitalIsActual" in candidate) && candidate.capitalIsActual,
+        ("immobilise" in candidate) ? candidate.immobilise : 0);
     local money = AICompany.GetBankBalance(AICompany.COMPANY_SELF);
     if (money < need) {
       if (C50_CHRONOLOGY_PROBE) this._logC50CashRefusal("rail", -1, candidate.capital, candidate.profitAnnual, candidate.roi, candidate.src, candidate.dst, need, money);
@@ -984,7 +1037,7 @@ function OpexAI::_consumeRailSearch(year)
        * la carte n'a pas change (main G3S2), donc rien a revalider en plus du chemin existant. */
       {
         this._railSearch = null;
-        OpexC41RailCashReleaseLog("reason=precheck src=" + candidate.src + " dst=" + candidate.dst
+        if (C41_RAIL_DOMINATION_PROBE) OpexC41RailCashReleaseLog("reason=precheck src=" + candidate.src + " dst=" + candidate.dst
                                   + " need=" + need + " money=" + money);
       }
       return { outcome = "cash", reason = "insufficient_cash", error = 0 };
@@ -999,7 +1052,7 @@ function OpexAI::_consumeRailSearch(year)
     if (C50_CHRONOLOGY_PROBE) this._logC50CashRefusal("rail", -1, candidate.capital, candidate.profitAnnual, candidate.roi, candidate.src, candidate.dst, candidate.capital, AICompany.GetBankBalance(AICompany.COMPANY_SELF));
     {
       this._railSearch = null;
-      OpexC41RailCashReleaseLog("reason=build_cash src=" + candidate.src + " dst=" + candidate.dst
+      if (C41_RAIL_DOMINATION_PROBE) OpexC41RailCashReleaseLog("reason=build_cash src=" + candidate.src + " dst=" + candidate.dst
                                 + " capital=" + candidate.capital);
     }
     local cashError = ("error" in result) ? result.error : 0;
@@ -1015,15 +1068,6 @@ function OpexAI::_consumeRailSearch(year)
 /* Panneaux + enregistrement d'une tentative rail, reussie ou non. Facteur commun au chemin
  * bloquant et au chemin reprenable, pour que le denominateur (result.iterations) et les
  * panneaux OR/OB restent identiques. */
-/* Trace P2 d'un seul classement courant. Aucun projet/cooldown n'est persiste :
- * le compteur est remis a zero par OpexLoadSettings lors du Load. */
-function OpexP2RailTraceKey(candidate)
-{
-  if (P2_RAIL_CARGO_OPPORTUNITY_RANK != 2 || candidate == null
-      || !("p2OpportunityKey" in candidate) || !("p2OpportunityStamp" in candidate)
-      || candidate.p2OpportunityStamp != P2_OPPORTUNITY_STAMP) return "";
-  return " p2_key=" + candidate.p2OpportunityKey + " p2_stamp=" + P2_OPPORTUNITY_STAMP;
-}
 
 function OpexAI::_recordRailAttempt(candidate, result, posPacked, year, railPlan = null)
 {
@@ -1073,7 +1117,6 @@ function OpexAI::_recordRailAttempt(candidate, result, posPacked, year, railPlan
 
   if (V216_PROBE && result.ok) OpexV216OnRailBuild(candidate);
   if (DECISION_LOG) {
-    local p2Trace = OpexP2RailTraceKey(candidate);
     local phasesStr = "-1/-1/-1/-1/-1";
     if (("phaseOps" in result) && result.phaseOps != null) {
       local p = result.phaseOps;
@@ -1104,9 +1147,10 @@ function OpexAI::_recordRailAttempt(candidate, result, posPacked, year, railPlan
                + " weight=" + (("searchWeight" in candidate) ? candidate.searchWeight : (V91_ASTAR_WEIGHT_PCT))
                + " adapt=" + (("v294cAdapt" in candidate) ? candidate.v294cAdapt : "-")
                + " len=" + (("routeLen" in candidate) ? candidate.routeLen : -1)
-               + " phases=" + phasesStr + p2Trace);
+               + " phases=" + phasesStr);
     if (result.ok) {
       local cargoStr = AICargo.GetCargoLabel(candidate.cargo);
+      OpexRailBillLog(this._nextLineId, result);
       OpexDecide("RAIL_BUILD", "line=" + this._nextLineId + " src=" + candidate.src + " dst=" + candidate.dst
                  + " cargo=" + cargoStr + " dist=" + candidate.distance
                  + " reuse=" + ((("originServed" in candidate) && candidate.originServed) ? 1 : 0)
@@ -1116,7 +1160,7 @@ function OpexAI::_recordRailAttempt(candidate, result, posPacked, year, railPlan
                  + " cost=" + result.actualCost + " trains=" + result.trains + " wagons=" + result.wagons
                  + ((("wagons2" in candidate) && candidate.wagons2 > 0)
                     ? " cargo2=" + AICargo.GetCargoLabel(candidate.cargo2) + " wagons2=" + candidate.wagons2
-                      + " pred_revenue2=" + candidate.revenue2 : "") + p2Trace);
+                      + " pred_revenue2=" + candidate.revenue2 : ""));
     } else {
       OpexDecide("RAIL_BUILD_FAIL", "line=" + this._nextLineId + " reason=" + result.reason + " error=" + result.error + " iters=" + result.iterations + " budget=" + iterationBudget);
       if (DECISION_LOG && (result.reason == "SITEA" || result.reason == "SITEB" || result.reason == "SITEAB")) {
@@ -1155,6 +1199,17 @@ function OpexAI::_recordRailAttempt(candidate, result, posPacked, year, railPlan
 
   if (result.ok) {
     local idx = this._nextLineId;
+    if (RAIL_DEPOT_PLACE > 0 && ("depotLogs" in result) && result.depotLogs != null) {
+      foreach (dRec in result.depotLogs) {
+        OpexRailDepotLog(idx, dRec.tile, dRec.station, dRec.index, dRec.distPlatform, dRec.clearance,
+            ("links" in dRec) ? dRec.links : 2, ("reason" in dRec) ? dRec.reason : null,
+            ("spacing" in dRec) ? dRec.spacing : null, ("track" in dRec) ? dRec.track : null);
+      }
+    }
+    if ((RAIL_DEPOT_PLACE & 8) != 0 && ("depotMidSkip" in result) && result.depotMidSkip != null) {
+      OpexRailDepotMidSkipLog(idx, result.depotMidSkip.reason, result.depotMidSkip.len,
+          result.depotMidSkip.D, ("track" in result.depotMidSkip) ? result.depotMidSkip.track : null);
+    }
     if (V207_RAIL_PAX_JOINED_STOPS > 0 && candidate.kind == "pax") {
       local srcTown = ("srcTown" in candidate && candidate.srcTown >= 0)
           ? candidate.srcTown : AITile.GetClosestTown(result.platformA.anchor);
@@ -1278,8 +1333,19 @@ function OpexAI::_recordRailAttempt(candidate, result, posPacked, year, railPlan
       opcodeRatio = ("opcodeRatio" in candidate) ? candidate.opcodeRatio : -1,
       lineId = idx,
     });
-    OpexRailRepairNoteConstruction();
-    if (V279_RESELECT_MEMO != 0) OPEX_LINES_REVISION++;
+    if (("originCargoKeep" in candidate) && DECISION_LOG)
+      OpexDecide("ORIGIN_CARGO_BUILT", "line=" + idx + " src=" + candidate.src + " dst=" + candidate.dst
+          + " cargo=" + candidate.cargo + " distance=" + candidate.distance + " trains=" + result.trains
+          + " why=" + candidate.originCargoKeep + " short=" + (("originCargoShort" in candidate) ? 1 : 0)
+          + " stationA=" + ((("joinPlatform" in candidate) && candidate.joinPlatform != null
+              && !(("joinEnd" in candidate) && candidate.joinEnd == "B")) ? "joined" : "new")
+          + " joinB=" + ((("joinEnd" in candidate) && candidate.joinEnd == "B") ? 1 : 0));
+    /* v233l_loop_service bit 2 : ordre d'entretien des la mise en service de la boucle. */
+    OpexV233LLoopServiceOrder(this._lines.top());
+    /* RAIL-LINE-HEALTH : empreinte de la source (tuile et type de l'industrie). */
+    if (candidate.kind == "freight") OpexLineHealthStampSource(this._lines.top(), true);
+    if (("eb6Repaired" in result)) this._lines.top().eb6Repaired <- true;
+    if (V279_LARGE_MAP) OPEX_LINES_REVISION++;
     /* V163 : la rame porte un second cargo ; les seconds trains et le doublement le reprennent. */
     if (("wagons2" in candidate) && candidate.wagons2 > 0) {
       local built = this._lines[this._lines.len() - 1];
@@ -1287,6 +1353,15 @@ function OpexAI::_recordRailAttempt(candidate, result, posPacked, year, railPlan
       built.wagons2 <- candidate.wagons2;
       built.monthly2 <- candidate.monthly2;
       built.predRevenue2 <- candidate.revenue2;
+    }
+    if ((RAIL_DEPOT_PLACE & 2) != 0) {
+      local builtDepotLine = this._lines[this._lines.len() - 1];
+      if (("depotB" in result) && result.depotB != null) builtDepotLine.depotB <- result.depotB;
+      if (("depotB2" in result) && result.depotB2 != null) builtDepotLine.depotB2 <- result.depotB2;
+    }
+    if ((RAIL_DEPOT_PLACE & 8) != 0 && ("midDepots" in result) && result.midDepots != null && result.midDepots.len() > 0) {
+      local builtMidLine = this._lines[this._lines.len() - 1];
+      builtMidLine.midDepots <- result.midDepots;
     }
     this._nextLineId++;
     if (OpexV233LIs(candidate)) {
@@ -1308,13 +1383,17 @@ function OpexAI::_recordRailAttempt(candidate, result, posPacked, year, railPlan
     OpexSign(anchor, "DC|" + this._nextLineId + "|" + result.capital + "|" + result.actualCost + "|"
                            + candidate.trains + "|0|0");
   }
-  if ((result.reason == "ABND" || result.reason == "SITEA" || result.reason == "SITEB" ||
-                         result.reason == "SITEAB" || result.reason == "NOPA" || result.reason == "STNFAIL"
-                         || result.reason == "NOTRAIN" || result.reason == "ORDFAIL"
-                         || result.reason == "TRKFAIL"
-                         || (RAIL_STALE_ABANDON && result.reason == "STALE"))) {
+  if (result.reason == "ABND" || result.reason == "SITEA" || result.reason == "SITEB" ||
+      result.reason == "SITEAB" || result.reason == "NOPA" || result.reason == "STNFAIL"
+      || result.reason == "NOTRAIN" || result.reason == "ORDFAIL"
+      || result.reason == "TRKFAIL") {
     this._markPairAbandoned(OpexAbandonedPairKey(candidate));
   }
+  /* rail_fail_memory (defaut 1 depuis le 02/12) : NOPLAN2 ne marque pas le couple (V233L avance son site
+   * source et relance expres) ; sa signature de plans suffit a refuser une relance identique. */
+  OpexRailMemRecord(this, candidate, result.reason, railPlan);
+  /* rail_fail_memory bit 2 : DOUBLEFAIL V233L paye puis demoli, absent de la liste ci-dessus. */
+  OpexRailMemRecordDouble(this, candidate, result, railPlan);
   return false;
 }
 function OpexAI::_startRailUpgradeSearch(line, prep)
@@ -1326,7 +1405,7 @@ function OpexAI::_startRailUpgradeSearch(line, prep)
   local segmented = OpexCreateSegmentedSearch(prep.dualA, prep.dualB, prep.iterationBudget, prep.ignored, searchWeight, null, null, lineEngine);
   if (segmented == null) {
     if (DECISION_LOG) OpexDecide("RAIL_SEARCH", "type=resumable outcome=NOPA iters=0 budget=" + prep.iterationBudget
-);
+          + OpexRailSearchBestFields(null));
     OpexSign(AIMap.GetTileIndex(1, 1), "RU|" + (AIDate.GetYear(AIDate.GetCurrentDate()) % 100)
              + "|" + line.lineId + "|NOPATH");
     return;
@@ -1340,7 +1419,6 @@ function OpexAI::_startRailUpgradeSearch(line, prep)
     weight = searchWeight,
     spent = 0,
     iterationBudget = prep.iterationBudget,
-    safetyDeadline = AIController.GetTick() + RAIL_SEARCH_SAFETY_TICKS,
     line = line,
     prep = prep,
   };
@@ -1356,21 +1434,17 @@ function OpexAI::_consumeRailUpgrade()
 {
   local state = this._railSearch;
   local year = AIDate.GetYear(AIDate.GetCurrentDate());
-  local upgrade = null;
-  if (RAIL_SIDINGS_SHADOW && OpexRSExpandOwns(state.line)) {
-    local previousType=AIRail.GetCurrentRailType();
-    AIRail.SetCurrentRailType(AIRail.GetRailType(state.line.depot));
-    local ready=OpexRSDoubleReady(this,state);
-    AIRail.SetCurrentRailType(previousType);
-    /* Refus final SIDINGS : echec ordinaire (memoire V100 et liberation du slot ci-dessous). */
-    if(!ready) {
-      OpexRSExpandLog(state.line,"DOUBLE","FINAL_PLAN_OR_MARGIN_REFUSED");
-      upgrade = { ok = false, reason = "RSREFUSED" };
-    }
+  /* rail_lost_guard bit 1 : un train perdu a pu apparaitre pendant l'A* (la garde
+   * expand_rail ne voit que le lancement). Le doublement achete sa rame
+   * dans OpexExecuteUpgradeAfterSearch, qui demolit la voie 2 si la rame manque :
+   * le veto tombe donc avant toute pose, comme le refus CASH (rien de pose, rien
+   * de demoli, slot libere, ni memoire V100 ni memoire geometrique). */
+  if (OpexRailLineLostBlocked(state.line, "upgrade")) {
+    this._railSearch = null;
+    return;
   }
-  if (upgrade == null)
-    upgrade = OpexExecuteUpgradeAfterSearch(this._catalog, this._budget, state.line,
-                                            state.search, state.prep);
+  local upgrade = OpexExecuteUpgradeAfterSearch(this._catalog, this._budget, state.line,
+                                                state.search, state.prep);
   /* Appliquer au doublement la meme politique de liberation cash que pour
    * une recherche primaire, sinon l'unique slot _railSearch gele tout le rail. */
   if (upgrade.reason == "CASH") {
@@ -1382,7 +1456,7 @@ function OpexAI::_consumeRailUpgrade()
       }
     }
     {
-      OpexC41RailCashReleaseLog("reason=upgrade_cash line=" + state.line.lineId);
+      if (C41_RAIL_DOMINATION_PROBE) OpexC41RailCashReleaseLog("reason=upgrade_cash line=" + state.line.lineId);
       this._railSearch = null;
     }
     return;
@@ -1403,6 +1477,24 @@ function OpexAI::_consumeRailUpgrade()
     line.vehicles.append(upgrade.train);
     line.trains = line.vehicles.len();
     line.vehCount <- line.vehicles.len();
+    if ((RAIL_DEPOT_PLACE & 2) != 0 && ("depotB2" in upgrade) && upgrade.depotB2 != null) {
+      line.rawset("depotB2", upgrade.depotB2);
+    }
+    if ((RAIL_DEPOT_PLACE & 8) != 0 && ("midDepots" in upgrade) && upgrade.midDepots != null && upgrade.midDepots.len() > 0) {
+      if (!("midDepots" in line) || line.midDepots == null) line.rawset("midDepots", []);
+      foreach (mt in upgrade.midDepots) line.midDepots.append(mt);
+    }
+    if (RAIL_DEPOT_PLACE > 0 && ("depotLogs" in upgrade) && upgrade.depotLogs != null) {
+      foreach (dRec in upgrade.depotLogs) {
+        OpexRailDepotLog(line.lineId, dRec.tile, dRec.station, dRec.index, dRec.distPlatform, dRec.clearance,
+            ("links" in dRec) ? dRec.links : 2, ("reason" in dRec) ? dRec.reason : null,
+            ("spacing" in dRec) ? dRec.spacing : null, ("track" in dRec) ? dRec.track : null);
+      }
+    }
+    if ((RAIL_DEPOT_PLACE & 8) != 0 && ("depotMidSkip" in upgrade) && upgrade.depotMidSkip != null) {
+      OpexRailDepotMidSkipLog(line.lineId, upgrade.depotMidSkip.reason, upgrade.depotMidSkip.len,
+          upgrade.depotMidSkip.D, ("track" in upgrade.depotMidSkip) ? upgrade.depotMidSkip.track : null);
+    }
     if (V259_BRIDGE_RENEW > 0 && state.search != null) {
       if (!("bridges" in line) || line.bridges == null) line.bridges <- [];
       local rType = AIRail.GetCurrentRailType();
@@ -1471,7 +1563,7 @@ function OpexAI::_startRailStockSearch(candidate, isRepair = false, repairReason
     return false;
   }
 
-  local clearanceTiles = V131_TOWN_CLEARANCE ? OpexV131BuildTownClearance(candidate, plan.plansA, plan.plansB) : null;
+  local clearanceTiles = null;
   if (OpexV233LIs(candidate)) {
     clearanceTiles = OpexV233LReserveDouble(candidate, plan.plansA, plan.plansB, clearanceTiles);
   }
@@ -1501,7 +1593,6 @@ function OpexAI::_startRailStockSearch(candidate, isRepair = false, repairReason
     weight = searchWeight,
     spent = 0,
     iterationBudget = plan.iterationBudget,
-    safetyDeadline = curTick + RAIL_SEARCH_SAFETY_TICKS,
     plan = plan,
     candidate = candidate,
     clearanceTiles = clearanceTiles,
@@ -1602,33 +1693,6 @@ function OpexAI::_handleRailStockSearchCompleted()
     local readyFundScore = OpexProjectScore(readyProfit, readyFinanceCapital);
     readyProject.fundScore <- readyFundScore;
 
-    /* P1 : comparer le revenu net du trajet physique au meilleur projet AIR
-     * ou rail court qu'on pourrait acheter avec la caisse et la reserve
-     * ACTUELLES. Marge indicative ; le selecteur commun reste seul decideur. */
-    if (("p1Long" in candidate) && candidate.p1Long && DECISION_LOG) {
-      local available = OpexAvailableCapital();
-      local altProfit = 0.0;
-      local altMode = "none";
-      /* Snapshot en lecture ; ne declenche pas de selection supplementaire. */
-      local currentProjects = this._projects;
-      if (currentProjects != null && ("best" in currentProjects)
-          && currentProjects.best != null) {
-        foreach (alt in currentProjects.best) {
-          if (alt == null || !("mode" in alt)
-              || (alt.mode != "rail" && alt.mode != "air")) continue;
-          if (OpexProjectFinanceCapital(alt) > available) continue;
-          local p = OpexCalibratedProfit(alt);
-          if (p > altProfit) { altProfit = p; altMode = alt.mode; }
-        }
-      }
-      OpexDecide("P1_LONG_MARGIN", "cargo=" + candidate.cargo
-          + " src=" + candidate.src + " dst=" + candidate.dst
-          + " dist=" + candidate.distance
-          + " profit=" + readyProfit + " capital=" + readyFinanceCapital
-          + " affordable=" + (readyFinanceCapital <= available ? 1 : 0)
-          + " alternative=" + altMode + " alt_profit=" + altProfit
-          + " net_margin=" + (readyProfit - altProfit));
-    }
 
     this._railReadyStock[pairKey] <- {
       plan = plan,
@@ -1680,11 +1744,9 @@ function OpexAI::_revalidateRailStockPlan(candidate, plan)
 {
   if (candidate == null || plan == null) return { ok = false, reason = "null_plan" };
 
-  local need = candidate.capital;
-  if ((ESTIM_UNIFIE & 2) != 0)
-    need = OpexEstimFinanceCapital("rail", candidate.capital, candidate.distance,
-        ("capitalIsActual" in candidate) && candidate.capitalIsActual,
-        ("immobilise" in candidate) ? candidate.immobilise : 0);
+  local need = OpexEstimFinanceCapital("rail", candidate.capital, candidate.distance,
+      ("capitalIsActual" in candidate) && candidate.capitalIsActual,
+      ("immobilise" in candidate) ? candidate.immobilise : 0);
   local money = AICompany.GetBankBalance(AICompany.COMPANY_SELF);
   if (money < need) return { ok = false, reason = "cash" };
 

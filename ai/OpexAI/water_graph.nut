@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 jrdoublet
 /* C67.5: water component graph over S=5 blocks and a bounded connectivity oracle
- * (docs/c67_cartographie_contrat.md section 16). Not loaded by OpexAI in C67.5.
+ * (docs/c67_cartographie_contrat.md section 16). Loaded by main.nut; the current
+ * consumer is the C67.6 water-exposure probe, not an economic decision path.
  * Requires terrain_map.nut (OpexTerrainIds) and budget.nut.
  *
  * Predicate identical to OpexWaterFindConnection: a navigable tile is IsWaterTile; an edge

@@ -1,19 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 jrdoublet
-/* air_site_funnel=1 : meme spirale que le defaut (anneaux, choix C96,
- * budgets, cache historique, generateur PO01C). Seul le predicat d'emprise
- * tuile par tuile est rebranche sur une AITileList. Le booleen reste celui
- * de OpexAirFootprintCheapOk : rectangle constructible, aucune tuile invalide,
- * eau, cote ou riviere, et max(GetMaxHeight) - min(GetMinHeight) < 2.
- * L'ancre est dans le rectangle, donc l'initialisation min/max sur l'ancre
- * ne change pas le booleen.
- * AIR_SITE_SEARCH_OPS cumule chaque OpexAirFindSite, scan finalise ou non.
- * La ligne AIR_SITE_SEARCH est ecrite apres la mesure : elle n'entre pas
- * dans le cumul. Pas de Save : telemetrie de partie. */
-OpexAirFindSiteSpiral <- OpexAirFindSite;
-
+/* AIR_SITE_SEARCH_OPS cumule chaque recherche de site, meme interrompue.
+ * La ligne AIR_SITE_SEARCH est ecrite apres la mesure et reste conditionnee
+ * a OpexProbeText. Telemetrie de partie, sans Save. */
 function OpexAirSiteSearchNote(reason)
 {
+  if (!OpexProbeText()) return;
   local date = AIDate.GetCurrentDate();
   local month = AIDate.GetYear(date) * 12 + AIDate.GetMonth(date);
   OpexDiagLog("AIR_SITE_SEARCH ops=" + AIR_SITE_SEARCH_OPS
@@ -24,13 +16,9 @@ function OpexAirSiteSearchNote(reason)
 
 function OpexAirFindSite(town, airport, probes, requiredSlotTownId = -1)
 {
-  if (AIR_SITE_FUNNEL == 0 && !DECISION_LOG) {
-    ::OpexAirFindSite <- OpexAirFindSiteSpiral;
-    return OpexAirFindSiteSpiral(town, airport, probes, requiredSlotTownId);
-  }
   local mark = OpexOpsMeasureBegin();
   AIR_SITE_OPS_MARK = mark;
-  local site = OpexAirFindSiteSpiral(town, airport, probes, requiredSlotTownId);
+  local site = OpexAirSearchSite(town, airport, probes, requiredSlotTownId);
   local spent = OpexOpsMeasureEnd(mark);
   if (spent > 0) AIR_SITE_SEARCH_OPS += spent;
   AIR_SITE_SEARCH_CALLS++;
@@ -69,10 +57,4 @@ function OpexAirFootprintCheapOkNative(anchor, airport)
   local maxH = tiles.GetValue(tiles.Begin());
   if (maxH - minH >= 2) return false;
   return true;
-}
-
-function OpexAirFunnelInstall()
-{
-  if (AIR_SITE_FUNNEL <= 0) return;
-  ::OpexAirFootprintCheapOk <- OpexAirFootprintCheapOkNative;
 }

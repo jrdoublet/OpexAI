@@ -1,10 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 jrdoublet
 /* V233L : sorties GOOD longues, independantes des anciennes greffes V233.
- * Toutes les entrees sont court-circuitees par V233_LONG_GOOD. Fenetres de
+ * Toujours actif (ancien v233_long_good, fige a 1 le 20/12). Fenetres de
  * six mois CLOS observes sur sept mois au plus ; aucun mois absent impute.
  * Ni stock transforme en debit, ni croissance promise.
  * Budget cooperatif : une unite native/economique peut depasser le plafond. */
+/* Fenetres 6/3 mois et quotas 64 usines, 8 villes, 8 lignes par observation :
+ * bornes historiques, sans derivation mesuree citee en revue du 07/12,
+ * etape 31 P3-3. Les quotas de cache/lots ci-dessous sont egalement fixes. */
 const V233L_WINDOW = 6;
 const V233L_MAX_AGE = 3;
 const V233L_MAX_FACTORIES = 64;
@@ -14,6 +17,12 @@ const V233L_TOWNS = 8;
  * gardes : toute preuve physique est recalculee avant admission/construction. */
 V233L_SITE_CACHE <- {};
 V233L_JOIN_CURSOR <- {};
+/* v233l_foreign_platform bit 1 : geometrie (ancre:longueur:axe:sortie:cote) deja
+ * refusee a la sonde parce qu'un quai prolonge une piece a nous. Valeur = { end,
+ * dx, dy, direction } du quai fautif. Pas de duree : la memoire vaut tant que
+ * OpexV233LForeignBack le constate encore sur la meme case, et tombe des que la
+ * piece a nous n'y est plus (retrait, rachat). Non sauvegardee. */
+V233L_FOREIGN_MEMO <- {};
 const V233L_SITE_CACHE_MAX = 128;
 const V233L_SITE_TOTAL_OPS = 240000;
 const V233L_JOIN_TOTAL_OPS = 80000;
@@ -22,13 +31,217 @@ const V233L_FUNNEL_ANCHORS = 256;
 
 function OpexV233LIs(candidate)
 {
-  return V233_LONG_GOOD > 0 && candidate != null
+  return candidate != null
       && ("v233LongGood" in candidate) && candidate.v233LongGood;
+}
+
+/* v233l_dest_shared : candidat V233L dont la ville de destination peut deja etre
+ * desservie par le rail. La gare B n'est pas posee sur candidate.dst (centre de la
+ * ville) mais sur le site retenu par l'entonnoir V233L. Accepte le candidat ou le
+ * projet qui l'enveloppe (payload). */
+function OpexV233LDestSharedCandidate(p)
+{
+  if (p == null) return false;
+  if (OpexV233LIs(p)) return true;
+  return ("payload" in p) && OpexV233LIs(p.payload);
 }
 
 function OpexV233LLog(event, fields)
 {
   if (DECISION_LOG) OpexDecide("V233L_" + event, fields);
+}
+
+/* v233l_loop_depot : sur une boucle V233L, la voie 1 est a sens unique A->B
+ * et la voie 2 B->A. Le depot de voie 1 ne rejoint A qu'a contresens ; le
+ * depot de voie 2 garde toujours son lien cote A, donc dans le sens de la
+ * voie. Rend le depot ou faire naitre un train dont le premier ordre est A :
+ * depot de voie 1 hors boucle, depot de voie 2 sur une boucle,
+ * -1 si la boucle n'a pas de depot de voie 2 valide (aucun achat). */
+function OpexV233LLoopDepot(line)
+{
+  if (line == null) return -1;
+  local depot1 = ("depot" in line) && line.depot != null ? line.depot : -1;
+  local loop = ("v181Loop" in line) && line.v181Loop
+      && ("doubleTrack" in line) && line.doubleTrack == 1;
+  if (!loop) return depot1;
+  if (("depot2" in line) && line.depot2 != null && AIRail.IsRailDepotTile(line.depot2)) return line.depot2;
+  return -1;
+}
+
+/* v233l_loop_depot, renouvellement V257 (porte B integ7_gateB_rail_50x10_p2_20261202,
+ * 10 trains perdus sur 20) : la rame neuve nee au depot de voie 2 part vers la gare
+ * en aval de cette voie (B->A, donc A), pas sur l'ordre courant de l'ancienne rame
+ * (souvent B). L'ordre est rendu par OpexRailLoopDownstreamOrder (builder_rail.nut). */
+
+/* v233l_loop_service : boucle V181 a double voie (voie 1 A->B, voie 2 B->A, signaux
+ * PBS a sens unique). Memes criteres que OpexV233LLoopDepot. */
+function OpexV233LIsLoop(line)
+{
+  return line != null && ("v181Loop" in line) && line.v181Loop
+      && ("doubleTrack" in line) && line.doubleTrack == 1;
+}
+
+/* Depot de la boucle elle-meme : depot de voie 1 ou de voie 2. Un train y entre dans
+ * le sens de sa voie et en ressort dans ce sens, vers la gare que rend
+ * OpexRailLoopDownstreamOrder. Tout autre depot (pose plus tard pres d'une gorge de gare)
+ * peut ne sortir que sur la voie de sens oppose. */
+function OpexV233LIsLoopDepot(line, depot)
+{
+  if (line == null || depot == null || depot < 0) return false;
+  return (("depot" in line) && line.depot != null && depot == line.depot)
+      || (("depot2" in line) && line.depot2 != null && depot == line.depot2);
+}
+
+/* v233l_loop_service bit 2 (porte B integ7_gateB_rail_50x10_p2_20261202, classe B,
+ * 7 trains perdus) : sans ordre de depot, OpenTTD envoie un train a l'entretien
+ * automatique au depot le plus proche (Vehicle::NeedsAutomaticServicing, desactive
+ * des que la liste contient un ordre de depot). Un train charge vers B trouve ainsi,
+ * par l'aiguillage de gorge, un depot pose sur la voie 2 (126 graine 999533, 103
+ * graine 512) dont la seule sortie praticable part vers A : il est perdu. Chaque
+ * groupe d'ordres de la boucle recoit en fin de liste un ordre d'entretien si besoin
+ * au depot de voie 2 : [A, B, D2]. A et B gardent leurs indices ; les ordres sont
+ * cherches par gare ailleurs. Depuis le bit 4 (fige le 20/12 avec le masque 7), le depot
+ * vise doit avoir son double raccord : voir OpexV233LLoopServiceReach, qui fait la pose.
+ * Rend le nombre d'ordres ajoutes. */
+function OpexV233LLoopServiceOrder(line)
+{
+  if (!OpexV233LIsLoop(line)) return 0;
+  if (!("vehicles" in line) || line.vehicles == null) return 0;
+  return OpexV233LLoopServiceReach(line);
+}
+
+/* v233l_loop_service bit 4 (partie 34 de buildprompt_gateB_rail_50x10_p2_20261202,
+ * graine 123456 : depot de voie 2 (1,181) a un seul raccord, 49 releves de trains
+ * perdus en route vers lui ; l'achat de 887 puis de 1135 n'a pas ete bloque).
+ *
+ * Sens des voies, lu dans le code :
+ * - tiles1 et tiles2 vont toutes deux de A vers B (OpexTraceTrackTiles(stationA, ...,
+ *   stationB) et (stationA2, ..., stationB2) dans OpexConvertDoubleTrackToLoop) ;
+ * - OpexConvertDoubleTrackToLoop pose les PBS_ONEWAY de la voie 1 avec front = tiles1[k - 1]
+ *   (le train arrive du cote A : voie 1 de A vers B) et ceux de la voie 2 avec
+ *   front = tiles2[k + 1] (le train arrive du cote B : voie 2 de B vers A) ;
+ * - OpexRailDepotTryAtAnchor raccorde toujours le depot a prev = tiles[index - 1], donc
+ *   du cote A, et ne raccorde next (cote B) qu'en mode bidirectionnel ou en ligne droite
+ *   sans virage a 90 degres. La conversion en sens unique vient apres la pose du depot.
+ * Consequences : un depot de voie 2 a un seul raccord (cote A = aval) est en sortie
+ * seule : on en sort vers A dans le flux, on n'y entre qu'a contresens. Un depot de
+ * voie 1 a un seul raccord (cote A = amont) est en entree seule : on y entre dans le
+ * flux, on n'en ressort que vers A, contre les signaux a sens unique.
+ * Un train y entre dans le sens de sa voie ET en ressort dans ce sens si et seulement
+ * si le depot est raccorde aux deux voisines de sa tuile de front sur la voie
+ * traversante (amont pour entrer, aval pour sortir), quel que soit le sens de la voie :
+ * le test ne depend donc ni de tiles1/tiles2 ni d'un etat memorise a la construction,
+ * et couvre les lignes deja construites comme les parties rechargees. */
+
+/* Raccords d'un depot ferroviaire a sa voie traversante, lus sur la carte :
+ * -1 si la tuile n'est pas un depot ferroviaire, 0 sans raccord, 1 avec un seul cote
+ * (ou plusieurs cotes qui ne forment pas une meme voie traversante), 2 quand deux
+ * voisines de la tuile de front sont raccordees au depot et reliees entre elles par
+ * cette tuile. Cout : au plus 4 + 6 appels AIRail.AreTilesConnected, sans cache (la
+ * geometrie peut changer ; rien a sauvegarder ni a recalculer au chargement). */
+function OpexV233LLoopDepotLinks(depot)
+{
+  if (depot == null || !AIMap.IsValidTile(depot) || !AIRail.IsRailDepotTile(depot)) return -1;
+  local front = AIRail.GetRailDepotFrontTile(depot);
+  if (!AIMap.IsValidTile(front)) return 0;
+  local linked = [];
+  foreach (d in [AIMap.GetTileIndex(1, 0), AIMap.GetTileIndex(0, 1)]) {
+    foreach (n in [front + d, front - d]) {
+      if (n == depot || !AIMap.IsValidTile(n) || AIMap.DistanceManhattan(front, n) != 1) continue;
+      if (AIRail.AreTilesConnected(n, front, depot)) linked.append(n);
+    }
+  }
+  for (local i = 0; i < linked.len(); i++) {
+    for (local j = i + 1; j < linked.len(); j++) {
+      if (AIRail.AreTilesConnected(linked[i], front, linked[j])) return 2;
+    }
+  }
+  return linked.len() > 0 ? 1 : 0;
+}
+
+/* Un train de la boucle peut entrer dans ce depot dans le sens de sa voie et en
+ * ressortir dans ce sens : un raccord amont et un raccord aval (voir plus haut). */
+function OpexV233LLoopDepotTwoWay(depot)
+{
+  return OpexV233LLoopDepotLinks(depot) == 2;
+}
+
+/* v233l_loop_service bit 4 (avec le bit 2) : l'ordre d'entretien si besoin ne vise
+ * qu'un depot de la boucle qui passe OpexV233LLoopDepotTwoWay : depot de voie 2, sinon
+ * depot de voie 1, sinon aucun ordre de depot. Un ordre d'entretien de la boucle deja
+ * present (dernier ordre, OF_SERVICE_IF_NEEDED sans OF_GOTO_NEAREST_DEPOT, vers
+ * line.depot ou line.depot2) qui vise un depot ne passant pas le test est remplace
+ * (retrait de l'ancien puis ajout du nouvel ordre) ou retire. Seul le dernier ordre est
+ * retire : aucun autre indice ne bouge ; les ordres temporaires (OF_STOP_IN_DEPOT),
+ * d'evitement (OF_GOTO_NEAREST_DEPOT) et tout autre depot ne sont pas touches. Les
+ * ordres partages sont relus vehicule par vehicule : une liste n'est modifiee qu'une
+ * fois. Rend le nombre d'ordres ajoutes ou remplaces. */
+function OpexV233LLoopServiceReach(line)
+{
+  local depot2 = ("depot2" in line) ? line.depot2 : null;
+  local depot1 = ("depot" in line) ? line.depot : null;
+  local links2 = OpexV233LLoopDepotLinks(depot2);
+  local links1 = OpexV233LLoopDepotLinks(depot1);
+  local target = null;
+  local reason = "no_reachable_depot";
+  if (links2 == 2) { target = depot2; reason = "track2"; }
+  else if (links1 == 2) { target = depot1; reason = "fallback_track1"; }
+  local diag = " depot2=" + (depot2 == null ? -1 : depot2) + " links2=" + links2
+      + " depot1=" + (depot1 == null ? -1 : depot1) + " links1=" + links1
+      + (links2 == 1 ? " track2=exit_only" : "");
+  local done = 0;
+  local logged = false;
+  foreach (vehicle in line.vehicles) {
+    if (!AIVehicle.IsValidVehicle(vehicle)) continue;
+    local count = AIOrder.GetOrderCount(vehicle);
+    local pos = -1;
+    for (local i = 0; i < count; i++) {
+      if (AIOrder.IsGotoDepotOrder(vehicle, i)) { pos = i; break; }
+    }
+    if (pos >= 0) {
+      local flags = AIOrder.GetOrderFlags(vehicle, pos);
+      local dest = AIOrder.GetOrderDestination(vehicle, pos);
+      if (pos != count - 1 || (flags & AIOrder.OF_SERVICE_IF_NEEDED) == 0
+          || (flags & AIOrder.OF_GOTO_NEAREST_DEPOT) != 0 || !OpexV233LIsLoopDepot(line, dest)) continue;
+      if (dest == target || (dest == depot2 && links2 == 2) || (dest == depot1 && links1 == 2)) continue;
+      /* Retrait d'abord : si l'ajout echoue, le passage suivant l'ajoute (liste sans
+       * ordre de depot) ; l'inverse laisserait deux ordres de depot, dont l'ancien
+       * n'est plus le dernier et ne serait plus repris. */
+      local removed = AIOrder.RemoveOrder(vehicle, pos);
+      local appended = removed && target != null
+          && AIOrder.AppendOrder(vehicle, target, AIOrder.OF_SERVICE_IF_NEEDED);
+      if (appended) done++;
+      if (DECISION_LOG)
+        OpexV233LLog("LOOP_SERVICE", "line=" + line.lineId + " phase=service_order vehicle=" + vehicle
+            + " depot=" + (target == null ? -1 : target) + " old=" + dest + " orders=" + count
+            + " ok=" + (appended ? 1 : 0) + " removed=" + (removed ? 1 : 0)
+            + " reason=" + (appended ? "replaced" : reason) + diag);
+      continue;
+    }
+    if (target == null) {
+      if (DECISION_LOG && !logged)
+        OpexV233LLog("LOOP_SERVICE", "line=" + line.lineId + " phase=service_order vehicle=" + vehicle
+            + " depot=-1 orders=" + count + " ok=0 reason=" + reason + diag);
+      logged = true;
+      continue;
+    }
+    local ok = AIOrder.AppendOrder(vehicle, target, AIOrder.OF_SERVICE_IF_NEEDED);
+    if (ok) done++;
+    if (DECISION_LOG)
+      OpexV233LLog("LOOP_SERVICE", "line=" + line.lineId + " phase=service_order vehicle=" + vehicle
+          + " depot=" + target + " orders=" + count + " ok=" + (ok ? 1 : 0)
+          + " reason=" + (ok ? reason : "append_failed") + diag);
+  }
+  return done;
+}
+
+function OpexV233LLoopDepotLog(candidate, train, depot, track, reason)
+{
+  if (!DECISION_LOG) return;
+  local src = (candidate != null && ("src" in candidate)) ? candidate.src : -1;
+  local dst = (candidate != null && ("dst" in candidate)) ? candidate.dst : -1;
+  OpexV233LLog("LOOP_DEPOT", "src=" + src + " dst=" + dst + " train=" + train
+      + " depot=" + depot + " track=" + track + " reason=" + reason);
 }
 
 function OpexV233LNewState()
@@ -223,21 +436,25 @@ function OpexV233LSource(source, cargo, lines)
       + " input_live=" + (inputLive ? 1 : 0) + " export_exists=" + (exportExists ? 1 : 0)
       + " residual=" + monthly);
   return { ready = reasons.len() == 0, row = row, monthly = monthly, sampleMonth = row.month,
-    ops = OpexOpsMeasureEnd(mark), townStart = row.townCursor, visits = 0 };
+    ops = OpexOpsMeasureEnd(mark), townStart = row.townCursor, visits = 0,
+    reasons = reasons, reason = "" };
 }
 
-function OpexV233LAdmit(context, source, town)
+/* retained (v233l_reemit) : un couple retenu n'est pas une visite du curseur de
+ * villes ; seul le curseur avance townCursor. Au defaut, retained est faux. */
+function OpexV233LAdmit(context, source, town, retained = false)
 {
   local mark = OpexOpsMeasureBegin();
-  context.visits++;
-  if (!context.ready) { context.ops += OpexOpsMeasureEnd(mark); return false; }
+  if (!retained) context.visits++;
+  if (!context.ready) { context.reason = "not_ready"; context.ops += OpexOpsMeasureEnd(mark); return false; }
   local distance = AIMap.DistanceManhattan(source.tile, town.tile);
   /* PO01C peut suspendre entre Source et Admit : dater l'offre figee, pas
    * une observation plus neuve arrivee entre-temps dans context.row. */
   local reason = !OpexV233LFresh(context.sampleMonth, OpexV233LMonth()) ? "stale" :
-      (distance < 150 || distance > 300 ? "distance" : "OK");
+      (distance < V233L_DISTANCE_MIN || distance > V233L_DISTANCE_MAX ? "distance" : "OK");
   if (reason != "OK" && DECISION_LOG) OpexV233LLog("REJECT",
       "industry=" + source.id + " town=" + town.id + " reason=" + reason + " distance=" + distance);
+  context.reason = reason;
   context.ops += OpexOpsMeasureEnd(mark);
   return reason == "OK";
 }
@@ -248,6 +465,156 @@ function OpexV233LSourceEnd(context, source)
   if (DECISION_LOG) OpexV233LLog("OPS", "phase=candidates industry=" + source.id
       + " towns=" + context.visits + " ops=" + context.ops
       + " budget=" + V233L_SLICE_OPS);
+}
+
+/* v233l_reemit : couples V233L admis (CANDIDATE emis), reproposes a chaque passe du
+ * generateur tant qu'ils n'ont ete ni tentes ni abandonnes et qu'ils restent
+ * admissibles. Le curseur de villes n'emet un couple qu'une fois ; si le vivier est
+ * remplace pendant que le creneau rail est pris (search_in_progress) ou pendant un
+ * differe EB14, le couple disparaissait sans avoir ete tente.
+ * Cle = cle d'abandon OpexAbandonedPairKey d'un candidat V233L
+ * ("freight|cargo|industrie|tVille") : _markPairAbandoned et la tentative de
+ * _tryBuildRailProject retirent le couple avec la cle qu'ils calculent deja.
+ * Valeur : { src, town, cargo, last } ; last = rang de la derniere evaluation, pour
+ * reevaluer d'abord le couple le moins recemment vu (aucun couple affame).
+ * Rien n'est fige : chaque reemission repasse par Admit, le service de la ville,
+ * OpexMakeCandidate (production et economie du moment) et le preflight de site.
+ * Non sauvegardee, volontairement : apres rechargement la table est vide, le
+ * generateur ne visite plus que les villes du curseur, exactement comme
+ * v233l_reemit=0, jusqu'a la prochaine admission. */
+V233L_REEMIT_PAIRS <- {};
+V233L_REEMIT_SEQ <- 0;
+
+function OpexV233LReemitKey(cargo, sourceId, townId)
+{
+  return "freight|" + cargo + "|" + sourceId + "|t" + townId;
+}
+
+/* Sortie de table, quelle qu'en soit la cause ; sans effet si la cle est absente. */
+function OpexV233LReemitDrop(key, cause)
+{
+  if (!(key in V233L_REEMIT_PAIRS)) return;
+  local entry = V233L_REEMIT_PAIRS[key];
+  delete V233L_REEMIT_PAIRS[key];
+  if (DECISION_LOG) OpexV233LLog("REEMIT_OUT", "industry=" + entry.src + " town=" + entry.town
+      + " cause=" + cause + " retained=" + V233L_REEMIT_PAIRS.len());
+}
+
+/* Usine fermee : ses couples sortent (l'identifiant peut etre reattribue). */
+function OpexV233LReemitDropIndustry(industry, cause)
+{
+  local keys = [];
+  foreach (key, entry in V233L_REEMIT_PAIRS) if (entry.src == industry) keys.append(key);
+  foreach (key in keys) OpexV233LReemitDrop(key, cause);
+}
+
+/* Ordre de reevaluation : le couple le moins recemment evalue d'abord (fonction nommee,
+ * le module n'a pas de closure). */
+function OpexV233LReemitOrder(a, b)
+{
+  return a.last < b.last ? -1 : (a.last > b.last ? 1 : 0);
+}
+
+/* Debut de passe pour une source : couples retenus de cette source, les moins
+ * recemment evalues d'abord, et part de la tranche V233L_SLICE_OPS qui leur
+ * revient. Chaque couple retenu et chaque ville du curseur coutent une evaluation
+ * de paire par le meme chemin (Admit, service, economie, preflight) ; la part des
+ * retenus est donc proportionnelle a leur nombre n parmi les n + V233L_TOWNS
+ * evaluations demandees a la passe. Le cout de cette preparation compte dans
+ * context.ops, donc dans la meme tranche. */
+function OpexV233LReemitBegin(context, source, cargo, townSinks)
+{
+  local mark = OpexOpsMeasureBegin();
+  local entries = [];
+  foreach (key, entry in V233L_REEMIT_PAIRS)
+    if (entry.src == source.id && entry.cargo == cargo) entries.append({ key = key, last = entry.last, town = entry.town });
+  local towns = [];
+  local ids = {};
+  if (entries.len() > 0) {
+    entries.sort(OpexV233LReemitOrder);
+    local byId = {};
+    foreach (town in townSinks) byId.rawset(town.id, town);
+    foreach (entry in entries) {
+      /* La ville n'accepte plus GOOD : le curseur ne la proposerait pas non plus. */
+      if (!(entry.town in byId)) { OpexV233LReemitDrop(entry.key, "not_acceptor"); continue; }
+      towns.append({ key = entry.key, town = byId[entry.town] });
+      ids.rawset(entry.town, true);
+    }
+  }
+  local n = towns.len();
+  context.ops += OpexOpsMeasureEnd(mark);
+  return { towns = towns, ids = ids,
+    share = n > 0 ? V233L_SLICE_OPS * n / (n + V233L_TOWNS) : 0 };
+}
+
+/* Couple retenu suivant, ou null quand la part des retenus est consommee. Le premier
+ * couple de la passe passe toujours, comme la premiere ville du curseur : la rotation
+ * par `last` garantit que chaque couple retenu finit par etre reevalue. */
+function OpexV233LReemitNext(reemit, context, index)
+{
+  if (index >= reemit.towns.len()) return null;
+  if (index > 0 && context.ops >= reemit.share) return null;
+  local retained = reemit.towns[index];
+  V233L_REEMIT_SEQ++;
+  if (retained.key in V233L_REEMIT_PAIRS) V233L_REEMIT_PAIRS[retained.key].last = V233L_REEMIT_SEQ;
+  return retained;
+}
+
+/* Classement des causes de rejet d'un couple retenu, en un seul endroit.
+ * Passageres : la production d'une usine de biens arrive par a-coups (c'est ce que
+ * mesurent OpexV233LDurable et OpexV233LFresh) ; fenetre, fraicheur, residu,
+ * intrant du mois et economie du moment basculent d'un mois a l'autre, et un
+ * inventaire de lignes interrompu (budget) ne prouve rien. Le couple reste et la
+ * rotation par `last` le reevalue aux passes suivantes.
+ * Toute autre cause est durable (source_changed, export_exists, distance,
+ * destination_served, abandoned, not_acceptor, rejet de preflight non pending...) :
+ * le couple sort. Une cause inconnue est durable, pour ne jamais retenir a tort. */
+function OpexV233LReemitTransient(cause)
+{
+  return cause == "budget" || cause == "window" || cause == "stale" || cause == "input_not_live"
+      || cause == "no_residual" || cause == "economics";
+}
+
+/* Rejet d'un couple retenu par le chemin d'admission. Cause passagere : le couple
+ * reste (REEMIT_KEEP). Pour not_ready, le couple sort si au moins une raison de la
+ * source est durable ; la cause journalisee liste alors ces raisons durables. Une
+ * liste de raisons vide est une cause inconnue, donc durable (not_ready:unknown). */
+function OpexV233LReemitReject(context, retained, cause)
+{
+  local keep = OpexV233LReemitTransient(cause);
+  if (cause == "not_ready") {
+    local durable = "";
+    local all = "";
+    foreach (reason in context.reasons) {
+      all += (all == "" ? "" : ",") + reason;
+      if (!OpexV233LReemitTransient(reason)) durable += (durable == "" ? "" : ",") + reason;
+    }
+    /* Liste vide : aucune raison connue, donc cause inconnue, donc durable. */
+    if (all == "") durable = "unknown";
+    keep = durable == "";
+    cause = "not_ready:" + (keep ? all : durable);
+  }
+  if (!keep) { OpexV233LReemitDrop(retained.key, cause); return; }
+  if (DECISION_LOG && (retained.key in V233L_REEMIT_PAIRS))
+    OpexV233LLog("REEMIT_KEEP", "industry=" + V233L_REEMIT_PAIRS[retained.key].src
+        + " town=" + V233L_REEMIT_PAIRS[retained.key].town + " cause=" + cause
+        + " retained=" + V233L_REEMIT_PAIRS.len());
+}
+
+/* Candidat V233L emis : un couple retenu est journalise comme reemis, un couple
+ * nouveau entre dans la table. */
+function OpexV233LReemitEmit(source, town, cargo, retained, candidate)
+{
+  if (retained != null) {
+    if (DECISION_LOG) OpexV233LLog("REEMIT", "industry=" + source.id + " town=" + town.id
+        + " distance=" + candidate.distance + " monthly=" + candidate.monthly
+        + " profit=" + candidate.profitAnnual + " capital=" + candidate.capital
+        + " retained=" + V233L_REEMIT_PAIRS.len());
+    return;
+  }
+  local key = OpexV233LReemitKey(cargo, source.id, town.id);
+  if (!(key in V233L_REEMIT_PAIRS))
+    V233L_REEMIT_PAIRS.rawset(key, { src = source.id, town = town.id, cargo = cargo, last = V233L_REEMIT_SEQ });
 }
 
 /* Source propre d'abord si elle capte effectivement l'usine. Une jointure
@@ -284,12 +651,11 @@ function OpexV233LPlatformPlans(catalog, candidate, phase = "build")
   local compatible = plansA.len() == 0;
   foreach (p in plansA) foreach (q in joined.plans) {
     local distance = AIMap.DistanceManhattan(OpexV233LTariffTile(p), OpexV233LTariffTile(q));
-    if (distance >= 150 && distance <= 300) compatible = true;
+    if (distance >= V233L_DISTANCE_MIN && distance <= V233L_DISTANCE_MAX) compatible = true;
   }
   local scanB = joined;
   if (joined.plans.len() == 0 || !compatible) {
-    if (V233_SITE_FUNNEL > 0) scanB = OpexV233LFunnelSearch(candidate, length, catalog.railCoverage);
-    else scanB = OpexV233LSiteSearch(candidate.dst, length, candidate.cargo, catalog.railCoverage, false, null, candidate);
+    scanB = OpexV233LFunnelSearch(candidate, length, catalog.railCoverage);
   }
   if (!compatible && joined.plans.len() > 0 && DECISION_LOG)
     OpexV233LLog("SITE_B_JOIN", "src=" + candidate.src + " dst=" + candidate.dst
@@ -303,7 +669,7 @@ function OpexV233LPlatformPlans(catalog, candidate, phase = "build")
     foreach (q in plansB) {
       local origin = ("stationId" in p) ? AIStation.GetLocation(p.stationId) : p.anchor;
       local distance = AIMap.DistanceManhattan(origin, OpexV233LTariffTile(q));
-      if (distance < 150 || distance > 300) continue;
+      if (distance < V233L_DISTANCE_MIN || distance > V233L_DISTANCE_MAX) continue;
       validB.append(q);
     }
     /* Un seul A, tous ses B compatibles : le produit cartesien offert a A*
@@ -642,8 +1008,9 @@ function OpexV233LPlanDoubleTrack(catalog, candidate, planA, planB, tiles, itera
   return dual;
 }
 
-/* Budget de recherche de voie 2 independant du reliquat de voie 1. Bornes
- * experimentales, pas une qualification economique ; deadline commune inchangee. */
+/* Budget de voie 2 independant du reliquat de voie 1. 64 iterations par case,
+ * bornees a 8000..24000 : formule experimentale historique, sans mesure de
+ * calibration citee en revue 31 P3-2 ; deadline commune inchangee. */
 function OpexV233LDoubleBudget(routeLength)
 {
   return min(24000, max(8000, routeLength * 64));
@@ -888,6 +1255,8 @@ function OpexV233LSlideBridge(candidate, trace, index, forbidden)
   udx = udx > 0 ? 1 : (udx < 0 ? -1 : 0);
   udy = udy > 0 ? 1 : (udy < 0 ? -1 : 0);
   if (cur - prev != (next - cur) / dist || after - next != (next - cur) / dist) return null;
+  /* Decalages enumeres historiquement ; aucune derivation mesuree citee
+   * en revue du 07/12, etape 31 P3-3. */
   local nudges = [
     [1, 1], [-1, -1], [2, 2], [-2, -2], [3, 3], [-3, -3], [4, 4], [-4, -4],
     [1, 0], [2, 0], [3, 0], [-1, 0], [-2, 0],
@@ -989,6 +1358,7 @@ function OpexV233LBridgeAbove(tile)
     local head = null;
     local ux = axis[0];
     local uy = axis[1];
+    /* Borne diagnostique historique de 32, pas max_bridge_length (revue 31 P3-3). */
     for (local step = 1; step <= 32; step++) {
       local t = OpexV190MakeTile(tile, ux * step, uy * step);
       if (t == null) break;
@@ -1063,7 +1433,8 @@ function OpexV233LAsideBridge(candidate, trace, index, forbidden)
       + " slope=" + AITile.GetSlope(next) + " owner=" + AITile.GetOwner(next));
   local perps = [[-udy, udx], [udy, -udx]];
   /* Indice de perpendiculaire, amplitude laterale, glissement de la tete
-   * lointaine. La tete proche reste en face de cur : un seul coude suffit. */
+   * lointaine. La tete proche reste en face de cur : un seul coude suffit.
+   * Liste historique sans calibration citee (revue 31 P3-3). */
   local specs = [
     [0, 1, 0], [1, 1, 0],
     [0, 2, 0], [1, 2, 0],
@@ -1084,6 +1455,7 @@ function OpexV233LAsideBridge(candidate, trace, index, forbidden)
     local lateral = spec[1];
     local endSlide = spec[2];
     local gap = dist + endSlide;
+    /* 20 recopie la borne historique V294_RAIL_BRIDGE_LEN, sans lecture ici. */
     if (gap < 2 || gap + 1 > 20) continue;
     local newStart = OpexV190MakeTile(cur, px * lateral, py * lateral);
     local newEnd = OpexV190MakeTile(next, px * lateral + udx * endSlide, py * lateral + udy * endSlide);
@@ -1303,14 +1675,18 @@ function OpexV233LPoseFailLog(candidate, step, anchor, err)
 
 /* 1 = paire posee, 0 = pas adjacente, -1 = la commande a echoue.
  * v233Pair n'est ecrit qu'apres succes, pour le rollback. */
-function OpexV233LPoseAdjacent(candidate, primary, parallel, stepName)
+function OpexV233LPoseAdjacent(candidate, primary, parallel, stepName, stnErrors = null)
 {
   local first = OpexV233LStationPair(primary, parallel);
   if (first < 0) return 0;
   local station = ("stationId" in primary) ? primary.stationId : AIStation.STATION_NEW;
+  /* rail_demolish_guard : un quai a nous deja sur le parallele rend le plan perime (la pose
+   * d'un bloc le traverserait) ; -1, chemin d'echec de la commande. 0 refus au defaut. */
+  if (OpexRailDemolishAbort("v233l_pose_adjacent", OpexRailDemolishNotePlatform(parallel))) return -1;
   local ok = AIRail.BuildRailStation(first, primary.direction, 2, primary.length, station);
   if (!ok) {
     local err = AIError.GetLastError();
+    if (stnErrors != null) stnErrors[stepName] <- err;
     OpexV233LPoseFailLog(candidate, stepName, first, err);
     return -1;
   }
@@ -1331,8 +1707,11 @@ function OpexV233LPoseOne(candidate, platform, stationId, stepName)
         + " phase=build step=" + stepName + " reason=ALREADY anchor=" + platform.anchor);
     return true;
   }
+  RAIL_DEMOLISH_REFUSED = 0;
   for (local i = 0; i < platform.length; i++)
-    AITile.DemolishTile(platform.anchor + platform.step * i);
+    OpexRailDemolish(platform.anchor + platform.step * i, "v233l_pose_one");
+  /* Refus de la garde : plan perime, pas de pose par-dessus le quai d'une autre ligne. */
+  if (OpexRailDemolishAbort("v233l_pose_one", RAIL_DEMOLISH_REFUSED)) return false;
   local ok = AIRail.BuildRailStation(platform.anchor, platform.direction, 1, platform.length, stationId);
   if (!ok) {
     local err = AIError.GetLastError();
@@ -1347,7 +1726,7 @@ function OpexV233LRollbackPair(plan)
   local extra = plan.v233Pair;
   for (local i = 0; i < extra.length; i++) {
     local t = extra.anchor + extra.step * i;
-    if (AIRail.IsRailStationTile(t)) AIRail.RemoveRailStationTileRectangle(t, t, false);
+    if (AIRail.IsRailStationTile(t)) OpexRailRollbackStationTile(t, "v233l_rb_pair");
     else AITile.DemolishTile(t);
   }
 }
@@ -1516,6 +1895,9 @@ function OpexV233LWithoutEnclosed(plans, candidate)
   return kept;
 }
 
+/* Heuristiques de reparation : jusqu'a 7 examens (repairs=0..6), rayons
+ * 4/8/16, marge 20 et budget span^2*48 borne a 1000..8000. Aucune mesure
+ * de dimensionnement citee en revue du 07/12, etape 31 P3-3. */
 function OpexV233LRepairParallel(candidate, trace, forbidden, planA, planB, budget, deadline)
 {
   local result = { trace = null, iterations = 0, enclosedLead = null };
@@ -1672,8 +2054,9 @@ function OpexV233LRepairParallel(candidate, trace, forbidden, planA, planB, budg
   return result;
 }
 
-/* Erreur de pose locale : 260 (aire occupee), 264 (pente), ou un occupant
- * qui n'est ni vide ni hors carte. L'argent ne se contourne pas. */
+/* Le code classe comme locale toute erreur positive sauf le manque d'argent,
+ * ainsi qu'un occupant qui n'est ni vide ni hors carte. Aire occupee et pente
+ * sont reconnues explicitement ; les erreurs passageres positives passent aussi. */
 function OpexV233LPoseLocal(error, tile)
 {
   if (error == AIError.ERR_NOT_ENOUGH_CASH) return false;
@@ -1710,8 +2093,8 @@ function OpexV233LRailRefused(prev, cur, next)
 
 /* Dernier index de la zone bloquee. Un saut natif compte ses deux tetes.
  * Un sol libre dont le triplet suivant est quand meme refuse (260 sur le
- * voisin, ou tablier classe a tort) reste dans la zone. Plafond 24 : une
- * portee de pont tient dans la fenetre, le but atterrit apres. */
+ * voisin, ou tablier classe a tort) reste dans la zone. Plafond historique
+ * de 24 examens, sans derivation mesuree citee en revue 31 P3-3. */
 function OpexV233LPoseSpan(tiles, index)
 {
   local last = index;
@@ -1738,7 +2121,8 @@ function OpexV233LPoseSpan(tiles, index)
 }
 
 /* Interface adjacente avant l'echec, au moins 4 tuiles en arriere quand
- * c'est possible, jamais au milieu d'un ouvrage. -1 si aucune. */
+ * c'est possible, jamais au milieu d'un ouvrage. -1 si aucune. Le recul
+ * maximal de 16 est historique, sans calibration citee en revue 31 P3-3. */
 function OpexV233LPoseAnchor(tiles, index)
 {
   local left = -1;
@@ -1773,13 +2157,11 @@ function OpexV233LPoseFar(tiles, zone)
 function OpexV233LDropBuilt(tiles, fromIdx, toIdx)
 {
   if (fromIdx < 1) fromIdx = 1;
-  for (local k = toIdx; k >= fromIdx; k--) {
-    local t = tiles[k];
-    if (!AIMap.IsValidTile(t)) continue;
-    if (!AICompany.IsMine(AITile.GetOwner(t))) continue;
-    if (AIRail.IsRailStationTile(t) || AIRail.IsRailDepotTile(t)) continue;
-    if (AIRail.IsRailTile(t) || AIBridge.IsBridgeTile(t) || AITunnel.IsTunnelTile(t))
-      AITile.DemolishTile(t);
+  /* rail_track_guard bit 1 : seul ce que la pose en cours a pose dans la fenetre est retire. */
+  local last = toIdx < tiles.len() - 2 ? toIdx : tiles.len() - 2;
+  if (last >= fromIdx) {
+    OpexRailTrackGuardUndo(tiles.slice(fromIdx - 1, last + 2), "v233l_drop", null,
+        OpexRailTrackGuardRec(tiles));
   }
 }
 
@@ -1856,7 +2238,8 @@ function OpexV233LPoseBlocked(ctx)
 }
 
 /* Une fenetre, le budget local span^2*48, la meme greffe que SPLICED.
- * Rien n'est pose. null si le detour ne se raccorde pas. */
+ * Rien n'est pose. null si le detour ne se raccorde pas. La cloture de
+ * 20 cases est une marge historique (revue du 07/12, etape 32 P3-7). */
 function OpexV233LPoseSearch(candidate, tiles, structures, blocked, left, right, index, zone, cap, deadline)
 {
   if (left < 0 || right <= left + 1 || right >= tiles.len()) return null;
@@ -1914,7 +2297,9 @@ function OpexV233LPoseSearch(candidate, tiles, structures, blocked, left, right,
 
 /* Echec de pose a l'index i. Jusqu'a 3 greffes par ligne. giveUp : revenir
  * au rollback actuel. tiles : reprendre la pose a restart. null : pas un
- * obstacle local, le constructeur continue comme avant. */
+ * obstacle local, le constructeur continue comme avant. Trois greffes,
+ * span^2*48 borne a 1000..8000 et cap/3 ticks IA sont des heuristiques
+ * historiques, sans conversion mesuree iterations/ticks (revue 32 P3-7). */
 function OpexV233LRepairPose(ctx, tiles, structures, index, failedTile, error)
 {
   if (ctx == null || tiles == null || !OpexV233LPoseLocal(error, failedTile)) return null;
@@ -1936,7 +2321,7 @@ function OpexV233LRepairPose(ctx, tiles, structures, index, failedTile, error)
     OpexV233LPoseLog(candidate, "NOPA", index, kind, error, tiles, left, right, zone, 0, -1);
     return { giveUp = true };
   }
-  local deadline = AIController.GetTick() + cap / 3 + BUILD_TICK_MARGIN;
+  local deadline = OPEX_TICK_NEVER;
   /* Liberer le lead et le moignon deja pose, pas l'ancre ni l'obstacle. */
   OpexV233LDropBuilt(tiles, left + 1, index - 1);
   local blocked = OpexV233LPoseBlocked(ctx);
@@ -2007,7 +2392,7 @@ function OpexV233LParallelGeometry(candidate, tiles)
 
 function OpexV233LPreflight(catalog, candidate)
 {
-  local sites = OpexV233LPlatformPlans(catalog, candidate, "admission");
+  local sites = OpexEB6Sites(catalog, candidate, "admission");
   return { ready = sites.reason == "OK", pending = sites.pending, reason = sites.reason };
 }
 
@@ -2030,6 +2415,79 @@ function OpexV233LFlat(tile)
   return AIMap.IsValidTile(tile) && AITile.IsBuildable(tile) && AITile.GetSlope(tile) == AITile.SLOPE_FLAT;
 }
 
+/* v233l_reserve_fix : sortie de l'A* rail (rail_path.nut, _Probe) ouverte si la tuile
+ * est constructible ou route ; classe 0 sinon. Bord de carte (-1) : fermee. */
+function OpexV233LExitOpen(tile)
+{
+  return tile >= 0 && (AITile.IsBuildable(tile) || AIRoad.IsRoadTile(tile));
+}
+
+/* v233l_reserve_fix : depuis un lead, l'A* n'avance que tout droit ou sur un lateral
+ * (ni retour ni virage a 90 degres). Le lateral vers l'amorce soeur est reserve par
+ * V190 (voie 2) ou porte la voie 1 : chaque amorce doit sortir par le pas droit
+ * (fx, fy) ou par son lateral exterieur (ox, oy), sinon la file se vide (NOPA). */
+function OpexV233LLeadHasExit(lead, fx, fy, ox, oy)
+{
+  return OpexV233LExitOpen(OpexV233LOffset(lead, fx, fy))
+      || OpexV233LExitOpen(OpexV233LOffset(lead, ox, oy));
+}
+
+/* v233l_foreign_platform : nature de ce qui, a nous, touche l'arriere d'un quai
+ * neuf dans son axe (null si rien). end = case extreme du quai cote arriere,
+ * (dx, dy) = pas unitaire de end vers la case arriere. Une gare de meme axe,
+ * une voie dont une piece touche le bord commun, un depot ouvert sur end ou une
+ * tete de pont/tunnel rail ouverte vers end rendraient le quai neuf contigu a
+ * une autre ligne : un quai terminus deviendrait traversant ou quai de boucle. */
+function OpexV233LForeignBack(end, dx, dy, direction)
+{
+  local back = OpexV233LOffset(end, dx, dy);
+  if (back < 0) return null;
+  if (AITile.GetOwner(back) != AICompany.ResolveCompanyID(AICompany.COMPANY_SELF)) return null;
+  if (AIRail.IsRailStationTile(back))
+    return AIRail.GetRailStationDirection(back) == direction ? "station" : null;
+  if (AIRail.IsRailDepotTile(back))
+    return AIRail.GetRailDepotFrontTile(back) == end ? "depot" : null;
+  if (!AITile.HasTransportType(back, AITile.TRANSPORT_RAIL)) return null;
+  local other = -1;
+  if (AIBridge.IsBridgeTile(back)) other = AIBridge.GetOtherBridgeEnd(back);
+  else if (AITunnel.IsTunnelTile(back)) other = AITunnel.GetOtherTunnelEnd(back);
+  if (other >= 0) {
+    /* Ouverture tournee vers end : l'autre tete est au-dela de back, dans le sens du pas. */
+    local ox = AIMap.GetTileX(other) - AIMap.GetTileX(back);
+    local oy = AIMap.GetTileY(other) - AIMap.GetTileY(back);
+    return ox * dx + oy * dy > 0 ? "tunnelbridge" : null;
+  }
+  if (!AIRail.IsRailTile(back)) return null;
+  /* Pieces de back qui touchent le bord commun avec end. dx/dy = -1 : bord SW/SE
+   * de back ; +1 : bord NE/NW. */
+  local mask;
+  if (dx < 0) mask = AIRail.RAILTRACK_NE_SW | AIRail.RAILTRACK_SW_SE | AIRail.RAILTRACK_NW_SW;
+  else if (dx > 0) mask = AIRail.RAILTRACK_NE_SW | AIRail.RAILTRACK_NW_NE | AIRail.RAILTRACK_NE_SE;
+  else if (dy < 0) mask = AIRail.RAILTRACK_NW_SE | AIRail.RAILTRACK_SW_SE | AIRail.RAILTRACK_NE_SE;
+  else mask = AIRail.RAILTRACK_NW_SE | AIRail.RAILTRACK_NW_NE | AIRail.RAILTRACK_NW_SW;
+  return (AIRail.GetRailTracks(back) & mask) != 0 ? "rail" : null;
+}
+
+/* v233l_foreign_platform bit 2 : meme regle pour un quai simple d'une case de
+ * large (OpexJoinPlatformPlans, OpexV264TrySpreadAnchor, OpexEB6Single).
+ * anchor = premiere case, direction = axe du quai (NE_SW = axe X, script_rail.cpp),
+ * leadFar = l'amorce est apres la derniere case (station_exit = derniere case).
+ * Seul le bout oppose a l'amorce est regarde : l'amorce elle-meme est exigee
+ * constructible (AITile.IsBuildable) par chacun des appelants, donc jamais a nous.
+ * Rend null ou { kind, back }. */
+function OpexForeignPlatformBack(anchor, length, direction, leadFar)
+{
+  local ux = direction == AIRail.RAILTRACK_NE_SW ? 1 : 0;
+  local uy = 1 - ux;
+  local endIndex = leadFar ? 0 : length - 1;
+  local s = leadFar ? -1 : 1;
+  local end = OpexV233LOffset(anchor, ux * endIndex, uy * endIndex);
+  if (end < 0) return null;
+  local kind = OpexV233LForeignBack(end, ux * s, uy * s, direction);
+  if (kind == null) return null;
+  return { kind = kind, back = OpexV233LOffset(end, ux * s, uy * s) };
+}
+
 /* Une geometrie atomique. Aucun terrassement/demolition dans cette sonde.
  * Deux quais adjacents, sortie en tete au choix : un quai traversant libre
  * aux deux bouts fournit deux plans, sans exiger une sortie urbaine inutilisee. */
@@ -2038,6 +2496,27 @@ function OpexV233LSiteProbe(anchor, length, axis, sign, side, cargo, coverage, p
   local ux = axis == 0 ? 1 : 0, uy = axis == 0 ? 0 : 1;
   local step = axis == 0 ? 1 : AIMap.GetMapSizeX();
   local direction = axis == 0 ? AIRail.RAILTRACK_NE_SW : AIRail.RAILTRACK_NW_SE;
+  /* v233l_foreign_platform bit 1 : geometrie deja refusee pour un quai etranger.
+   * Si la meme piece a nous touche encore l'arriere du meme quai, la sonde
+   * complete refuserait aussi (tous ses tests sont des refus) : on saute les
+   * lectures de terrain. Sinon la memoire tombe et la sonde rejoue. La memoire
+   * n'est remplie que sous le bit 1 : au defaut elle reste vide. */
+  if (V233L_FOREIGN_MEMO.len() > 0) {
+    local memoKey = anchor + ":" + length + ":" + axis + ":" + sign + ":" + side;
+    if (memoKey in V233L_FOREIGN_MEMO) {
+      local m = V233L_FOREIGN_MEMO[memoKey];
+      local kind = OpexV233LForeignBack(m.end, m.dx, m.dy, m.direction);
+      if (kind != null) {
+        if ("foreignMemo" in stats) stats.foreignMemo++;
+        else stats.foreignMemo <- 1;
+        if (DECISION_LOG) OpexV233LLog("FOREIGN_MEMO", "anchor=" + anchor + " length=" + length
+          + " axis=" + axis + " sign=" + sign + " side=" + side
+          + " back=" + OpexV233LOffset(m.end, m.dx, m.dy) + " kind=" + kind);
+        return null;
+      }
+      delete V233L_FOREIGN_MEMO[memoKey];
+    }
+  }
   local anchor2 = OpexV233LOffset(anchor, uy * side, ux * side);
   if (anchor2 < 0) { stats.parallel++; return null; }
   local first = anchor < anchor2 ? anchor : anchor2;
@@ -2050,9 +2529,35 @@ function OpexV233LSiteProbe(anchor, length, axis, sign, side, cargo, coverage, p
   local lead2 = OpexV233LOffset(anchor2, ux * leadIndex, uy * leadIndex);
   if (!OpexV233LFlat(lead)) { stats.terrain++; return null; }
   if (!OpexV233LFlat(lead2)) { stats.parallel++; return null; }
+  /* v233l_reserve_fix : amorce en poche (seule sortie = l'amorce soeur). L'amorce
+   * soeur est decalee de (uy, ux) * side ; le pas droit vaut (ux, uy) * sign. */
+  if (!OpexV233LLeadHasExit(lead, ux * sign, uy * sign, -uy * side, -ux * side)
+      || !OpexV233LLeadHasExit(lead2, ux * sign, uy * sign, uy * side, ux * side)) {
+    if ("pocket" in stats) stats.pocket++;
+    else stats.pocket <- 1;
+    return null;
+  }
   for (local i = 0; i < length; i++) {
     if (!OpexV233LFlat(OpexV233LOffset(anchor, ux * i, uy * i))) { stats.terrain++; return null; }
     if (!OpexV233LFlat(OpexV233LOffset(anchor2, ux * i, uy * i))) { stats.parallel++; return null; }
+  }
+  /* v233l_foreign_platform : l'arriere de chaque quai (index -1 ou length, oppose
+   * a l'amorce) ne doit prolonger rien qui soit a nous dans l'axe. */
+  {
+    local backIndex = sign > 0 ? 0 : length - 1;
+    local quays = [anchor, anchor2];
+    for (local q = 0; q < quays.len(); q++) {
+      local end = OpexV233LOffset(quays[q], ux * backIndex, uy * backIndex);
+      local kind = OpexV233LForeignBack(end, -ux * sign, -uy * sign, direction);
+      if (kind == null) continue;
+      if ("foreign" in stats) stats.foreign++;
+      else stats.foreign <- 1;
+      V233L_FOREIGN_MEMO[anchor + ":" + length + ":" + axis + ":" + sign + ":" + side] <-
+          { end = end, dx = -ux * sign, dy = -uy * sign, direction = direction };
+      if (DECISION_LOG) OpexV233LLog("FOREIGN_PLATFORM", "anchor=" + anchor + " platform=" + (q + 1)
+        + " back=" + OpexV233LOffset(end, -ux * sign, -uy * sign) + " kind=" + kind);
+      return null;
+    }
   }
   stats.nClear++;
   local value = OpexV233LCargoValue(anchor, step, length, cargo, coverage, producing);
@@ -2110,7 +2615,9 @@ function OpexV233LSiteSearch(center, length, cargo, coverage, producing, host = 
   if (key in V233L_SITE_CACHE) {
     local old = V233L_SITE_CACHE[key];
     /* Jamais de TTL sur une recherche en attente ni sur un indice positif.
-     * Un plafond total reste censure, avec delai de 180 jours avant nouvel essai. */
+     * Un plafond total reste censure, avec delai de 180 jours avant nouvel essai.
+     * TTL 30/180 jours : choix historiques, sans calibration de peremption
+     * citee en revue du 07/12, etape 32 P3-7. */
     if (now < old.used || (old.done && old.hints.len() == 0
         && now - old.date > (old.limited ? 180 : 30))) delete V233L_SITE_CACHE[key];
     else action = old.done ? "cached" : "continue";
@@ -2212,8 +2719,37 @@ function OpexV233LSiteSearch(center, length, cargo, coverage, producing, host = 
     ops = ops, length = length, cacheKey = key };
 }
 
+/* The source scan is private to this OD. Retire only the tested exit and
+ * parallel side. Its saved cursor already points past the published hints. */
+function OpexV233LAdvanceSourceSite(candidate, site, coverage)
+{
+  local axis = site.step == 1 ? 0 : 1;
+  local sign = site.lead > site.station_exit ? 1 : -1;
+  local side = site.parallel.anchor > site.anchor ? 1 : -1;
+  local railType = AIRail.GetCurrentRailType();
+  foreach (scan in V233L_SITE_CACHE) {
+    if (!("producing" in scan) || !scan.producing || scan.src != candidate.src
+        || scan.dst != candidate.dst || scan.cargo != candidate.cargo
+        || scan.length != site.length || scan.coverage != coverage || scan.railType != railType) continue;
+    foreach (i, hint in scan.hints) {
+      if (hint.anchor != site.anchor || hint.axis != axis || hint.sign != sign || hint.side != side) continue;
+      scan.hints.remove(i);
+      if (scan.hints.len() == 0) {
+        scan.limited = scan.total >= V233L_SITE_TOTAL_OPS;
+        scan.done = scan.limited || scan.ring > STATION_SEARCH_RADIUS;
+        scan.date = AIDate.GetCurrentDate();
+      }
+      if (DECISION_LOG) OpexV233LLog("RETRY_SITE", "src=" + candidate.src + " dst=" + candidate.dst
+          + " anchor=" + site.anchor + " lead=" + site.lead + " parallel=" + site.parallel.anchor
+          + " remaining=" + scan.hints.len() + " ring=" + scan.ring);
+      return;
+    }
+  }
+}
+
 /* Rayon du carre urbain : 12 jusqu'a 3000 hab., puis +2 par millier au-dela,
- * plafond 18. */
+ * plafond 18. Heuristique historique de population, non derivee des zones
+ * du jeu ni d'une mesure citee (revue du 07/12, etape 32 P3-7). */
 function OpexV233LFunnelRadius(population)
 {
   if (population <= 3000) return 12;
@@ -2342,6 +2878,7 @@ function OpexV233LFunnelEnsure(town, axis, length, cargo, coverage)
   local key = "funnel:" + town + ":" + axis + ":" + length + ":" + cargo + ":" + coverage;
   if (key in V233L_SITE_CACHE) {
     local old = V233L_SITE_CACHE[key];
+    /* Memes TTL historiques 30/180 jours que les sites hors entonnoir. */
     if (old.done && now - old.date > (old.limited ? 180 : 30)) delete V233L_SITE_CACHE[key];
     else { old.used = now; return old; }
   }
@@ -2524,7 +3061,7 @@ function OpexV233LFunnelSearch(candidate, length, coverage)
   local lastRing = 0;
   local cargo = candidate.cargo;
   local source = candidate.src;
-  if (V233_SITE_FUNNEL > 0 && V233_FUNNEL_CENTER_TEST > 0) {
+  if (V233_FUNNEL_CENTER_TEST > 0) {
     local cached0 = OpexV233LFunnelEnsure(town, 0, length, cargo, coverage);
     local cached1 = OpexV233LFunnelEnsure(town, 1, length, cargo, coverage);
     if ((cached0 != null && ("centerReject" in cached0) && cached0.centerReject)
@@ -2661,7 +3198,7 @@ function OpexV233LFunnelBackground(entry)
 
 function OpexV233LFunnelDrop(town, anchor)
 {
-  if (V233_SITE_FUNNEL <= 0 || town < 0 || anchor < 0) return;
+  if (town < 0 || anchor < 0) return;
   foreach (key, entry in V233L_SITE_CACHE) {
     if (!("funnel" in entry) || !entry.funnel || entry.town != town) continue;
     OpexV233LFunnelRemove(entry, anchor);
@@ -2677,6 +3214,7 @@ function OpexV233LLoadFunnel(scan)
     if (!(field in scan) || typeof scan[field] != "bool") return false;
   if (!("centerReject" in scan)) scan.centerReject <- false;
   else if (typeof scan.centerReject != "bool") return false;
+  /* 18 reproduit la borne du rayon heuristique d'OpexV233LFunnelRadius. */
   if (scan.town < 0 || (scan.axis != 0 && scan.axis != 1) || scan.radius < 0 || scan.radius > 18
       || scan.length < 1 || scan.length > 64 || scan.cargo < 0 || scan.coverage < 0
       || scan.coverage > 64 || scan.cursor < 0 || scan.cursor > 4096 || scan.total < 0
@@ -2710,14 +3248,8 @@ function OpexV233LContinueSites()
     if (selected == null || scan.worked < selected.worked) { selected = scan; selectedKey = key; }
   }
   if (selected == null) return;
-  /* Entree d'entonnoir : ne jamais la relancer comme une spirale.
-   * Reglage a 0 : la clore, sinon elle resterait la plus ancienne. */
+  /* Une entree d'entonnoir ne reprend jamais comme une spirale. */
   if (("funnel" in selected) && selected.funnel) {
-    if (V233_SITE_FUNNEL <= 0) {
-      selected.done = true;
-      selected.date = AIDate.GetCurrentDate();
-      return;
-    }
     OpexV233LFunnelBackground(selected);
     return;
   }
@@ -2892,7 +3424,10 @@ function OpexV233LSiteLog(candidate, scan, side, phase)
       + " clear=" + s.nClear + " cargo=" + s.nCargo + " cmd=" + s.nCmd
       + " terrain=" + s.terrain + " acceptance=" + s.acceptance + " parallel=" + s.parallel
       + " authority=" + s.authority + " native=" + s.native + " catchment=" + s.catchment
-      + " spread=" + s.spread + " error=" + s.error);
+      + " spread=" + s.spread + " error=" + s.error
+      + (("pocket" in s) ? " pocket=" + s.pocket : "")
+      + (("foreign" in s) ? " foreign=" + s.foreign : "")
+      + (("foreignMemo" in s) ? " foreign_memo=" + s.foreignMemo : ""));
   foreach (p in scan.plans) OpexV233LLog("SITE_PLAN", "src=" + candidate.src + " dst=" + candidate.dst
       + " side=" + side + " phase=" + phase + " anchor=" + p.anchor + " parallel=" + p.parallel.anchor
       + " direction=" + p.direction + " length=" + p.length + " exit=" + p.station_exit + " lead=" + p.lead
@@ -2916,87 +3451,39 @@ function OpexV233LTick(owner)
   OpexV233LContinueGrowth(owner);
 }
 
-/* Contre-factuel sur la MEME carte, juste apres le rejet de la voie 2 :
- * le plan primaire doit deja avoir ete produit par A* et le devis utilise
- * les vraies commandes AITestMode, sans construire ni depenser en mode 1.
- * Un devis ne prouve pas la pose : le constructeur revalide et peut rollback.
- * Seul le mode 2 autorise le repli, avec un modele physique d'UNE rame. */
-function OpexV233LMonoAllowed(candidate, plan)
+/* Condition du controle avant pose qui lache : nommee sous DECISION_LOG
+ * (V233L_RECHECK cause=...), les STALE a cout nul restant sinon sans cause. */
+function OpexV233LRecheckFail(candidate, plan, cause)
 {
-  return V233L_CONSTRUCT == 2 && OpexRailRepairIdleActive()
-      && OpexV233LIs(candidate) && plan != null
-      && ("v233MonoVerified" in plan) && plan.v233MonoVerified
-      && plan.doubleTrack == 0 && candidate.trains == 1;
-}
-
-function OpexV233LMonoCounterfactual(catalog, candidate, plan, routeDistance)
-{
-  if (V233L_CONSTRUCT <= 0 || !OpexV233LIs(candidate) || plan == null
-      || plan.tiles == null || plan.tiles.len() < 3 || plan.doubleTrack != 0)
-    return false;
-  /* Mode 1 is passive measurement; mode 2 is a real fallback and is only
-   * considered after six months without a successful new line. */
-  if (V233L_CONSTRUCT == 2 && !OpexRailRepairIdleActive()) return false;
-  local model = OpexLineEconomics(catalog, candidate.cargo, candidate.distance,
-      candidate.monthly, candidate.kind, plan.length, routeDistance,
-      null, null, null, null, OpexV163CandidateSecondary(candidate), true, true);
-  local reason = "OK";
-  local quoted = -1;
-  local mono = null;
-  local failure = {};
-  if (model == null || model.trains != 1 || model.profitAnnual <= 0) {
-    reason = "ECON";
-  } else {
-    mono = clone candidate;
-    OpexApplyRailEconomics(mono, model);
-    quoted = OpexQuoteRailCapital(catalog, mono, plan, failure);
-    if (quoted == null || quoted <= 0) {
-      reason = ("reason" in failure) ? failure.reason : "QUOTE";
-      quoted = -1;
-    } else {
-      OpexApplyRailActualCapital(mono, quoted);
-      if (mono.profitAnnual <= 0) reason = "NEGATIVE_AFTER_QUOTE";
-      else if (mono.capital > AICompany.GetBankBalance(AICompany.COMPANY_SELF)
-          || mono.capital > OpexAvailableCapital()) reason = "CASH";
-      else if (!OpexVehicleSlotAvailable(AIVehicle.VT_RAIL, 1)) reason = "NOSLOT";
-    }
-  }
   if (DECISION_LOG) {
-    OpexV233LLog("CONSTRUCT", "src=" + candidate.src + " dst=" + candidate.dst
-        + " mode=" + V233L_CONSTRUCT + " alternative=single"
-        + " primary=found double=failed quote=" + quoted
-        + " monthly_capacity=" + (mono != null ? mono.monthlyCapacity : -1)
-        + " carried=" + (mono != null ? mono.carried : -1)
-        + " profit=" + (mono != null ? mono.profitAnnual : -1)
-        + " cash=" + AICompany.GetBankBalance(AICompany.COMPANY_SELF)
-        + " reason=" + reason + " native_error=" + (("error" in failure) ? failure.error : -1));
+    OpexV233LLog("RECHECK", "src=" + candidate.src + " dst=" + candidate.dst
+        + " cause=" + cause + " double=" + plan.doubleTrack);
   }
-  if (reason != "OK" || V233L_CONSTRUCT != 2) return false;
-  OpexApplyRailEconomics(candidate, model);
-  OpexApplyRailActualCapital(candidate, quoted);
-  plan.capital = candidate.capital;
-  plan.v233MonoVerified <- true;
-  return true;
+  return false;
 }
 
 function OpexV233LRecheck(candidate, plan)
 {
   local industry = AIIndustry.GetIndustryID(candidate.src);
-  if (V233L_STATE == null || !(industry in V233L_STATE.rows)
-      || (plan.doubleTrack != 1 && !OpexV233LMonoAllowed(candidate, plan))
-      || plan.planA == null || plan.planB == null) return false;
+  if (V233L_STATE == null) return OpexV233LRecheckFail(candidate, plan, "state");
+  if (!(industry in V233L_STATE.rows)) return OpexV233LRecheckFail(candidate, plan, "row");
+  if (plan.doubleTrack != 1)
+    return OpexV233LRecheckFail(candidate, plan, "single");
+  if (plan.planA == null || plan.planB == null) return OpexV233LRecheckFail(candidate, plan, "platform");
   local row = V233L_STATE.rows[industry];
-  if (!OpexV233LFresh(row.month, OpexV233LMonth())
-      || !OpexV233LDurable(row) || OpexV233LMean(row.residual) < candidate.monthly) return false;
+  if (!OpexV233LFresh(row.month, OpexV233LMonth())) return OpexV233LRecheckFail(candidate, plan, "fresh");
+  if (!OpexV233LDurable(row)) return OpexV233LRecheckFail(candidate, plan, "durable");
+  if (OpexV233LMean(row.residual) < candidate.monthly) return OpexV233LRecheckFail(candidate, plan, "residual");
   local coverage = AIStation.GetCoverageRadius(AIStation.STATION_TRAIN);
-  if (!OpexV233LTouches(plan.planA, industry, true, coverage)) return false;
+  if (!OpexV233LTouches(plan.planA, industry, true, coverage)) return OpexV233LRecheckFail(candidate, plan, "touch");
   if ("v233Airport" in plan.planB) {
-    if (!OpexV233LJoinRouteClear(candidate, plan)) return false;
+    if (!OpexV233LJoinRouteClear(candidate, plan)) return OpexV233LRecheckFail(candidate, plan, "join");
   } else if (OpexV233LCargoValue(plan.planB.anchor, plan.planB.step, plan.planB.length,
-      candidate.cargo, coverage, false) < 8) return false;
+      candidate.cargo, coverage, false) < 8) return OpexV233LRecheckFail(candidate, plan, "accept");
   local sourceTile = ("stationId" in plan.planA) ? AIStation.GetLocation(plan.planA.stationId) : plan.planA.anchor;
   local distance = AIMap.DistanceManhattan(sourceTile, OpexV233LTariffTile(plan.planB));
-  return distance >= 150 && distance <= 300;
+  if (distance >= V233L_DISTANCE_MIN && distance <= V233L_DISTANCE_MAX) return true;
+  return OpexV233LRecheckFail(candidate, plan, "distance");
 }
 
 function OpexV233LInputTarget(line)
@@ -3027,6 +3514,8 @@ function OpexV233LObserveBacklog(line, month)
   if (station < 0) return;
   local growth = V233L_STATE.growth;
   if (!(line.lineId in growth)) {
+    /* Plafond historique de lignes suivies, egalement valide au Load ;
+     * aucune derivation citee en revue du 07/12, etape 32 P3-7. */
     if (growth.len() >= 128) return;
     growth.rawset(line.lineId, { month = -1, waiting = [], nextMonth = -1 });
   }
@@ -3047,7 +3536,9 @@ function OpexV233LBacklog(line, waiting, required)
 }
 
 /* Capacite mensuelle et tarif issus de la physique C41 et de l'API du jeu.
- * Le stock confirme l'exposition, il n'est jamais annualise. */
+ * Le stock confirme l'exposition, il n'est jamais annualise. Les 30 jours
+ * par mois sont une approximation ; le repli d'amortissement a 20 ans est
+ * historique, sans age moteur lu dans ce repli (revue 32 P3-7). */
 function OpexV233LFleetMargin(line, vehicle, added, newLoco, newWagons, extraCost = 0)
 {
   local industry = AIIndustry.GetIndustryID(line.originA);
@@ -3093,21 +3584,6 @@ function OpexV233LFleetMargin(line, vehicle, added, newLoco, newWagons, extraCos
   return { profit = profit, cost = cost, monthly = delta };
 }
 
-function OpexV233LInputMargin(line, selected, equipment, number, loopPlan)
-{
-  local loco = OpexV257Engine(equipment.engine, line.cargo, false);
-  local infrastructure = loopPlan == null ? 0 : loopPlan.pieces.len() * AIRail.GetBuildCost(
-      AIRail.GetRailType(line.depot), AIRail.BT_TRACK);
-  local margin = OpexV233LFleetMargin(line, selected.vehicle, selected.add, loco, number, infrastructure);
-  if (margin == null) {
-    if (DECISION_LOG) OpexV233LLog("REJECT", "line=" + line.lineId + " reason=input_margin");
-    return false;
-  }
-  V233L_STATE.growth[line.lineId].nextMonth = OpexV233LMonth() + 3;
-  if (DECISION_LOG) OpexV233LLog("INPUT_PICK", "line=" + line.lineId + " monthly=" + margin.monthly + " profit=" + margin.profit);
-  return true;
-}
-
 function OpexV233LSelectGrowth(owner, year)
 {
   if (!SAVE_FULL_STATE || V233L_STATE == null || owner._lines == null || owner._v257Pending != null
@@ -3118,6 +3594,8 @@ function OpexV233LSelectGrowth(owner, year)
     if (OpexOpsMeasureEnd(mark) >= V233L_SLICE_OPS) break;
     local exportGood = OpexV233LIs(line);
     local input = !exportGood && OpexV233LInputTarget(line);
+    /* 14 trains : plafond historique fixe, pas une capacite de cantons
+     * ni vehicle.max_trains (revue du 07/12, etape 32 P3-7). */
     if ((!exportGood && !input) || line.vehicles.len() < 2 || line.vehicles.len() >= 14
         || !("v181Loop" in line) || !line.v181Loop || line.doubleTrack != 1
         || (("scrapping" in line) && line.scrapping) || OpexV163Wagons2(line) > 0) continue;
@@ -3154,9 +3632,14 @@ function OpexV233LSelectGrowth(owner, year)
   }
   if (DECISION_LOG) OpexV233LLog("OPS", "phase=growth ops=" + OpexOpsMeasureEnd(mark) + " budget=" + V233L_SLICE_OPS);
   if (best == null) return OpexV284Select(owner, year, true);
-  if (!OpexRailVehicleSlotAvailable() || !AIRail.IsRailDepotTile(best.line.depot)) return false;
+  local growDepot = OpexV233LLoopDepot(best.line);
+  if (DECISION_LOG)
+    OpexV233LLog("LOOP_DEPOT", "line=" + best.line.lineId + " phase=growth depot=" + growDepot
+        + " track=" + (growDepot == best.line.depot ? "track1" : (growDepot < 0 ? "none" : "track2"))
+        + " reason=" + (growDepot < 0 ? "no_track2_depot" : "first_order_A_with_flow"));
+  if (!OpexRailVehicleSlotAvailable() || !AIRail.IsRailDepotTile(growDepot)) return false;
   V233L_STATE.pending = { lineId = best.line.lineId, vehicle = best.vehicle,
-    newVehicle = -1, depot = best.line.depot, phase = "prepare", before = null };
+    newVehicle = -1, depot = growDepot, phase = "prepare", before = null };
   V233L_STATE.growth[best.line.lineId].nextMonth = OpexV233LMonth() + 3;
   if (DECISION_LOG) OpexV233LLog("GROW_PICK", "line=" + best.line.lineId + " monthly=" + best.margin.monthly
       + " profit=" + best.margin.profit + " cost=" + best.margin.cost);
@@ -3194,11 +3677,15 @@ function OpexV233LGrowthStep(owner)
       || (("scrapping" in line) && line.scrapping)) { pending.phase = "rollback"; return; }
   if (pending.phase == "prepare") {
     if (!OpexRailVehicleSlotAvailable() || !AIRail.IsRailDepotTile(pending.depot)) { V233L_STATE.pending = null; return; }
+    /* rail_lost_guard bit 1 : pas de rame sur une ligne dont un train est perdu. */
+    if (OpexRailLineLostBlocked(line, "v233l_grow")) { V233L_STATE.pending = null; return; }
     local loco = OpexV257Engine(AIVehicle.GetEngineType(pending.vehicle), line.cargo, false);
     local wagons = AIVehicle.GetNumWagons(pending.vehicle) - 1;
     local margin = OpexV233LFleetMargin(line, pending.vehicle, true, loco, wagons);
     if (margin == null || !AIEngine.IsBuildable(loco.id)) { V233L_STATE.pending = null; return; }
     local vehicles = AIVehicleList();
+    /* 2048 : garde-fou historique de parcours de flotte ; aucune borne
+     * par le reglage courant du jeu (revue du 07/12, etape 32 P3-7). */
     if (vehicles.Count() > 2048) { V233L_STATE.pending = null; return; }
     pending.before = [];
     for (local v = vehicles.Begin(); !vehicles.IsEnd(); v = vehicles.Next())
@@ -3216,8 +3703,7 @@ function OpexV233LGrowthStep(owner)
     if (!OpexWaterContains(line.vehicles, pending.newVehicle)) line.vehicles.append(pending.newVehicle);
     line.trains = line.vehicles.len();
     line.vehCount <- line.trains;
-    owner._saveProjection = null;
-    owner._saveProjectionMonth = -1;
+    OpexSaveProjectionInvalidate(owner, line);
     if (DECISION_LOG) OpexV233LLog(OpexV233LIs(line) ? "GOOD_GROW" : "INPUT_GROW",
         "line=" + line.lineId + " trains=" + line.trains + " vehicle=" + pending.newVehicle);
     V233L_STATE.pending = null;
@@ -3274,8 +3760,10 @@ function OpexV233LLoad(data)
 {
   V233L_SITE_CACHE.clear();
   V233L_JOIN_CURSOR.clear();
+  V233L_FOREIGN_MEMO.clear();
   local state = OpexV233LNewState();
   if (data == null || typeof data != "table") return state;
+  /* 128 conserve ici le contrat du plafond de suivi d'ObserveBacklog. */
   if (!("month" in data) || typeof data.month != "integer"
       || !("cursor" in data) || typeof data.cursor != "integer" || data.cursor < 0
       || !("rows" in data) || typeof data.rows != "table" || data.rows.len() > V233L_MAX_FACTORIES
@@ -3391,7 +3879,8 @@ function OpexV233LScanSwitch(tilesFrom, tilesTo, atEnd, outbound, limit, usedFro
 }
 
 /* Index de signal sur le trace reel. Le raccord brut peut etre hors trace :
- * le signal reste sur la voie, juste avant le bout concerne. */
+ * le signal reste sur la voie, juste avant le bout concerne. Fenetre de 12
+ * historique, sans derivation geometrique citee en revue 32 P3-7. */
 function OpexV233LClampIndex(tiles, atEnd, tile)
 {
   if (tiles == null || tiles.len() < 4) return -1;
@@ -3415,7 +3904,8 @@ function OpexV233LClampIndex(tiles, atEnd, tile)
 }
 
 /* Distance du lead au bout du trace. Le but atteint par la voie 2 est le
- * lead le plus proche, pas forcement la sortie choisie par la voie 1. */
+ * lead le plus proche, pas forcement la sortie choisie par la voie 1.
+ * Meme fenetre historique de 12 que ClampIndex. */
 function OpexV233LEndRank(tiles, atEnd, lead)
 {
   if (tiles == null || lead == null || !AIMap.IsValidTile(lead)) return 100000;
@@ -3542,7 +4032,8 @@ function OpexV233LRecoverEnd(line, tiles1, tiles2, atEnd)
 }
 
 /* Apres la fenetre de 6. D'abord 24 tuiles sur les traces, puis le lead
- * parallele du bout effectivement atteint, y compris l'autre extremite. */
+ * parallele du bout effectivement atteint, y compris l'autre extremite.
+ * 24 est une extension historique, sans calibration citee en revue 32 P3-7. */
 function OpexV233LRecoverSwitches(line, tiles1, tiles2, outA, inA, outB, inB)
 {
   if (outA == null) outA = OpexV233LScanSwitch(tiles2, tiles1, false, true, 24, -1, -1);

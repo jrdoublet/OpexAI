@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 jrdoublet
-/* V252 : modernisation de la flotte aerienne quand on est riche. Aucun montant fixe.
- * Riche = aucun emprunt, aucune passe projets arretee faute de caisse depuis le mois
- * precedent (V252_CASH_STOP), et apres l'achat la caisse couvre encore
- * le projet le plus cher du portefeuille. Au plus un remplacement par passage.
- * Aucun nombre a 4 chiffres ou plus dans ce fichier. */
+/* V252 : modernisation de la flotte aerienne, sans emprunt ni passe projets arretee
+ * faute de caisse depuis le mois precedent (V252_CASH_STOP).
+ * Choisir le meilleur score marginal positif et couvrir le prix de l'achat.
+ * Au plus un remplacement par passage. */
 
 /* ESTIM-1 : cout et marge de la substitution d'UN avion a flotte constante.
  * Les deux appareils passent par le meme modele physique de route ; la
@@ -82,7 +81,7 @@ function OpexAI::_dispatchV252AirEngineRefresh(task, year)
   local candidates = [];
   local rank = 0;
   local bestProject = null;
-  local kDec = (ESTIM_UNIFIE & 4) != 0 ? OpexC69ComputeKDec().K_dec : -1;
+  local kDec = OpexC69ComputeKDec().K_dec;
 
   foreach (line in this._lines) {
     if (line == null) continue;
@@ -131,17 +130,14 @@ function OpexAI::_dispatchV252AirEngineRefresh(task, year)
     if (targetEngine == null) continue;
     if (cand.engine == targetEngine) continue;
 
-    local project = null;
-    if ((ESTIM_UNIFIE & 4) != 0) {
-      local airportTile = ("originA" in cand.line) && AIAirport.IsAirportTile(cand.line.originA)
-          ? cand.line.originA : cand.line.stationA;
-      local hangar = AIAirport.GetHangarOfAirport(airportTile);
-      if (!AIMap.IsValidTile(hangar) || !AIAirport.IsHangarTile(hangar)) continue;
-      project = OpexEstimV252Project(cand.line, cand.veh, targetEngine, this._catalog, hangar, kDec);
-      if (project == null || project.deltaP <= 0 || project.score <= 0) continue;
-      if (bestProject != null && project.score <= bestProject.score) continue;
-      bestProject = project;
-    }
+    local airportTile = ("originA" in cand.line) && AIAirport.IsAirportTile(cand.line.originA)
+        ? cand.line.originA : cand.line.stationA;
+    local hangar = AIAirport.GetHangarOfAirport(airportTile);
+    if (!AIMap.IsValidTile(hangar) || !AIAirport.IsHangarTile(hangar)) continue;
+    local project = OpexEstimV252Project(cand.line, cand.veh, targetEngine, this._catalog, hangar, kDec);
+    if (project == null || project.deltaP <= 0 || project.score <= 0) continue;
+    if (bestProject != null && project.score <= bestProject.score) continue;
+    bestProject = project;
     nOutdated = 1;
     bestLine = cand.line;
     bestVeh = cand.veh;
@@ -149,7 +145,6 @@ function OpexAI::_dispatchV252AirEngineRefresh(task, year)
     bestProfit = cand.profit;
     bestNewEngine = targetEngine;
     curEngine = cand.engine;
-    if ((ESTIM_UNIFIE & 4) == 0) break;
   }
 
   if (bestVeh < 0 || bestLine == null) {
@@ -158,12 +153,10 @@ function OpexAI::_dispatchV252AirEngineRefresh(task, year)
   }
 
   local price = AIEngine.GetPrice(bestNewEngine);
-  if ((ESTIM_UNIFIE & 4) != 0) OpexEstimVLog("V252", bestLine.lineId, bestProject);
+  OpexEstimVLog("V252", bestLine.lineId, bestProject);
   local cash = AICompany.GetBankBalance(AICompany.COMPANY_SELF);
-  local threshold = OpexV249MaxListedCapital(this._projects);
-  if ((ESTIM_UNIFIE & 2) != 0)
-    threshold = 0;
-  if (price <= 0 || cash - price < threshold) {
+  local threshold = 0;
+  if (price <= 0 || cash < price) {
     if (DECISION_LOG) OpexDecide("V252_SKIP", "reason=cost cash=" + cash + " cost=" + price + " threshold=" + threshold + " line=" + bestLine.lineId);
     return true;
   }
@@ -177,8 +170,8 @@ function OpexAI::_dispatchV252AirEngineRefresh(task, year)
   }
 
   local cargo = ("cargo" in bestLine) ? bestLine.cargo : this._catalog.paxCargo;
-  /* AIR-FLOTTE-1 : pas de ROI marginal du remplacement dans V252. Le profit
-   * de l'ancien appareil est historique, jamais une prediction de delta. */
+  /* AIR-FLOTTE-1 : cette trace recoit le profit historique de l'ancien appareil.
+   * Il est distinct du delta marginal evalue dans bestProject. */
   local airF1Event = AIR_FLOTTE1_SHADOW
       ? OpexAirF1Before(this, "renewal", bestLine.lineId, price,
                         null, -1, curEngine, bestNewEngine, null, threshold, bestProfit) : null;
@@ -190,7 +183,11 @@ function OpexAI::_dispatchV252AirEngineRefresh(task, year)
     return true;
   }
 
-  if (!AIOrder.ShareOrders(newPlane, bestVeh) && !AIOrder.CopyOrders(newPlane, bestVeh)) {
+  local needsOrdinary = (AIR_PICKUP_ARMED.len() > 0 && (bestLine in AIR_PICKUP_ARMED))
+      || AIR_PICKUP_RELEASE.len() > 0;
+  local ordersOk = needsOrdinary ? OpexAirPickupOrdinaryOrders(newPlane, bestLine)
+      : (AIOrder.ShareOrders(newPlane, bestVeh) || AIOrder.CopyOrders(newPlane, bestVeh));
+  if (!ordersOk) {
     if (AIVehicle.IsStoppedInDepot(newPlane)) AIVehicle.SellVehicle(newPlane);
     if (airF1Event != null) OpexAirF1After(airF1Event, "order_failed");
     if (DECISION_LOG) OpexDecide("V252_SKIP", "reason=order_failed line=" + bestLine.lineId);

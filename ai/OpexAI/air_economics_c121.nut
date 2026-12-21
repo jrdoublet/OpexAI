@@ -37,7 +37,10 @@ function OpexC121EndpointAirportType(plan, which)
 
 /* C121 : socle physique d'un leg. Ce helper est partage avec la sonde C117
  * afin que le residu appris compare exactement la meme cinematique que celle
- * utilisee au scoring. Aucun terme appris ne depend du moteur. */
+ * utilisee au scoring. Aucun terme appris ne depend du moteur.
+ * Les 8 tuiles de repli, le facteur d'emprise 2/3 et les 300 ticks de manoeuvre sont
+ * des approximations historiques ; la revue du 07/12 (rapport 16, P3-8) ne donne pas
+ * de derivation complete de ces valeurs depuis les mouvements de chaque aeroport. */
 function OpexC121PhysicalOneWayDaysFromSpeed(distance, speed, typeA, typeB,
                                              groundTiles = -1.0, ticksPerDay = 0.0)
 {
@@ -98,6 +101,19 @@ function OpexC121HubDelayDays(stationId)
   return state != null && ("days" in state) && state.days > 0.0 ? state.days : 0.0;
 }
 
+/* Estimation prudente de soute MAIL avant la premiere observation en jeu,
+ * pour eviter le biais asymetrique entre un ancien modele deja observe et un
+ * nouveau modele non observe (sinon 0 MAIL au demarrage a froid). */
+function OpexC121ColdStartMailCapacity(paxCapacity)
+{
+  if (paxCapacity < 8) return 0;
+  local est = (paxCapacity / 8).tointeger();
+  return est > 0 ? est : 0;
+}
+
+/* Valeur d'echec de AIStation.GetCargoRating (NoAI 15). */
+const C121_UNKNOWN_STATION_RATING = -1;
+
 /* Invariants de projet C121 : calcules une seule fois avant le scan moteur.
  * Aucun champ ci-dessous ne depend du moteur ni du nombre d'avions. */
 function OpexC121PrepareEngineStatic(catalog, plan)
@@ -133,10 +149,12 @@ function OpexC121PrepareEngineStatic(catalog, plan)
   local serviceB = ("c121ServiceB" in plan) ? plan.c121ServiceB : emptyService;
   local runwayRateA = runwayServiceDaysA > 0.0 ? 1.0 / runwayServiceDaysA : 0.0;
   local runwayRateB = runwayServiceDaysB > 0.0 ? 1.0 / runwayServiceDaysB : 0.0;
-  local currentPaxRatingA = ("currentPaxRatingA" in demand) ? demand.currentPaxRatingA : 0;
-  local currentPaxRatingB = ("currentPaxRatingB" in demand) ? demand.currentPaxRatingB : 0;
-  local currentMailRatingA = ("currentMailRatingA" in demand) ? demand.currentMailRatingA : 0;
-  local currentMailRatingB = ("currentMailRatingB" in demand) ? demand.currentMailRatingB : 0;
+  /* Cle absente = note inconnue NoAI. Debit nul aussi au defaut (rating <= 0).
+   * Une mesure de 0 % a, elle, un milieu d'intervalle non nul en octets. */
+  local currentPaxRatingA = ("currentPaxRatingA" in demand) ? demand.currentPaxRatingA : C121_UNKNOWN_STATION_RATING;
+  local currentPaxRatingB = ("currentPaxRatingB" in demand) ? demand.currentPaxRatingB : C121_UNKNOWN_STATION_RATING;
+  local currentMailRatingA = ("currentMailRatingA" in demand) ? demand.currentMailRatingA : C121_UNKNOWN_STATION_RATING;
+  local currentMailRatingB = ("currentMailRatingB" in demand) ? demand.currentMailRatingB : C121_UNKNOWN_STATION_RATING;
   local paxCompetitionA = ("paxCompetitionA" in demand) ? demand.paxCompetitionA : null;
   local paxCompetitionB = ("paxCompetitionB" in demand) ? demand.paxCompetitionB : null;
   local mailCompetitionA = ("mailCompetitionA" in demand) ? demand.mailCompetitionA : null;
@@ -271,19 +289,76 @@ function OpexC121AirTripModel(plan, plane)
  * NoAI n'expose pas l'acceleration AIR. Pour rester mecanique et conservateur,
  * tous les segments occupes sont avances a SPEED_LIMIT_TAXI=50. Dans le vieux
  * mouvement vehicule, UpdateAircraftSpeed est appele deux fois/tick et
- * GetOldAdvanceSpeed applique speed*3/4 (division entiere) sur les axes. */
+ * GetOldAdvanceSpeed applique speed*3/4 (division entiere) sur les axes.
+ *
+ * REVUE-AIR-P1 (P1-4) : la phrase precedente decrit l'ancien calcul, inverse.
+ * Le moteur rend `(direction & 1) ? speed : speed * 3 / 4` (vehicle_base.h:385)
+ * et les directions impaires sont les axiales (map.cpp:150-157, _tileoffs_by_dir) :
+ * pas axiaux a pleine vitesse, pas diagonaux a 3/4. Bit 1 d'air_review_fix :
+ * sens du moteur et pas recomptes sur airport_movement.h
+ * (OpexC121LargeRunwaySteps) ; a 0, calcul historique inchange. */
+/* Coordonnees pixel des positions du City Airport (AT_LARGE) parcourues sous le
+ * bloc RunwayInOut, copiees de _airport_moving_data_city (OpenTTD 15.3,
+ * src/table/airport_movement.h:124-127 pour 08->11, :129-131 et :133 pour
+ * 13->15 puis 17). Le chemin vient de _airport_fta_city (:516-527) : le bloc est
+ * pris avant 8->9 et rendu a l'arrivee en 11 (bloc Nothing) ; repris avant 13->14 et
+ * rendu a l'arrivee en 17 (bloc InWay) (AirportClearBlock, aircraft_cmd.cpp:1797-1808). */
+OPEX_C121_LARGE_RUNWAY_SEGMENTS <- [
+  [[58, 71], [72, 85]],   // 08 Towards takeoff -> 09 Taxi to runway
+  [[72, 85], [89, 85]],   // 09 -> 10 Taxi to start of runway
+  [[89, 85], [3, 85]],    // 10 -> 11 Accelerate to end of runway
+  [[177, 87], [89, 87]],  // 13 Fly to landing position -> 14 Going down for land
+  [[89, 87], [20, 87]],   // 14 -> 15 Just landed, brake
+  [[20, 87], [36, 71]],   // 15 -> 17 Taxi from runway to crossing
+];
+OPEX_C121_LARGE_RUNWAY_STEPS <- null;
+
+/* Pas pixel axiaux et diagonaux du parcours occupe : AircraftController avance
+ * d'un pixel par pas dans la direction de GetDirectionTowards (vehicle.cpp:1789-1808),
+ * diagonale tant que dx et dy sont tous deux non nuls, axiale ensuite.
+ * Rend { axial = 260, diagonal = 30 } en 15.3 ; calcule une seule fois. */
+function OpexC121LargeRunwaySteps()
+{
+  if (OPEX_C121_LARGE_RUNWAY_STEPS != null) return OPEX_C121_LARGE_RUNWAY_STEPS;
+  local axial = 0;
+  local diagonal = 0;
+  foreach (segment in OPEX_C121_LARGE_RUNWAY_SEGMENTS) {
+    local dx = abs(segment[1][0] - segment[0][0]);
+    local dy = abs(segment[1][1] - segment[0][1]);
+    local both = dx < dy ? dx : dy;
+    diagonal += both;
+    axial += dx + dy - 2 * both;
+  }
+  OPEX_C121_LARGE_RUNWAY_STEPS = { axial = axial, diagonal = diagonal };
+  return OPEX_C121_LARGE_RUNWAY_STEPS;
+}
+
+/* Constantes du moteur 15.3 reprises a l'identique (sans changement numerique) :
+ * SPEED_LIMIT_TAXI (aircraft_cmd.cpp:631) ; deux appels d'AircraftEventHandler,
+ * donc d'UpdateAircraftSpeed, par tick (aircraft_cmd.cpp:2148-2151) ; 256 unites
+ * de progression par pas (vehicle_base.h:381, `spd >> 8` aircraft_cmd.cpp:699) ;
+ * facteur 3/4 de GetOldAdvanceSpeed (vehicle_base.h:385). */
+OPEX_AIR_SPEED_LIMIT_TAXI <- 50;
+OPEX_AIR_MOVES_PER_TICK <- 2.0;
+OPEX_AIR_PROGRESS_PER_STEP <- 256.0;
+
 function OpexC121AirportRunwayServiceDays(airportType)
 {
   if (airportType != AIAirport.AT_LARGE) return 0.0;
   local ticksPerDay = OpexTicksPerDay(null).tofloat();
   if (ticksPerDay <= 0.0) return 0.0;
-  local taxiSpeed = 50;
-  local axialProgress = ((taxiSpeed * 3) / 4).tofloat();
-  local diagonalProgress = taxiSpeed.tofloat();
-  local axialPixelsPerDay = 2.0 * axialProgress * ticksPerDay / 256.0;
-  local diagonalPixelsPerDay = 2.0 * diagonalProgress * ticksPerDay / 256.0;
+  local taxiSpeed = OPEX_AIR_SPEED_LIMIT_TAXI;
+  local slowedProgress = ((taxiSpeed * 3) / 4).tofloat();
+  local fullProgress = taxiSpeed.tofloat();
+  local engineSense = (AIR_REVIEW_FIX & 1) != 0;
+  local axialProgress = engineSense ? fullProgress : slowedProgress;
+  local diagonalProgress = engineSense ? slowedProgress : fullProgress;
+  local axialPixelsPerDay = OPEX_AIR_MOVES_PER_TICK * axialProgress * ticksPerDay / OPEX_AIR_PROGRESS_PER_STEP;
+  local diagonalPixelsPerDay = OPEX_AIR_MOVES_PER_TICK * diagonalProgress * ticksPerDay / OPEX_AIR_PROGRESS_PER_STEP;
   if (axialPixelsPerDay <= 0.0 || diagonalPixelsPerDay <= 0.0) return 0.0;
-  return 260.0 / axialPixelsPerDay + 30.0 / diagonalPixelsPerDay;
+  if (!engineSense) return 260.0 / axialPixelsPerDay + 30.0 / diagonalPixelsPerDay;
+  local steps = OpexC121LargeRunwaySteps();
+  return steps.axial / axialPixelsPerDay + steps.diagonal / diagonalPixelsPerDay;
 }
 
 /* C121 : service AIR deja present a une gare, exprime en visites/jour et
@@ -385,7 +460,7 @@ function OpexC121ExistingMonthlyBefore(rawMonthly, currentRating, competition,
   local runwayScale = 1.0;
   if (runwayRate > 0.0 && servicePickupRate > runwayRate) runwayScale = runwayRate / servicePickupRate;
   local allocated = OpexC121StationAllocatedMonthly(rawMonthly, currentRating, competition);
-  local capacityMonthly = serviceCargoRate * runwayScale * OpexEstimMonthDays(30.4);
+  local capacityMonthly = serviceCargoRate * runwayScale * OpexEstimDaysPerMonth();
   return allocated < capacityMonthly ? allocated : capacityMonthly;
 }
 
@@ -445,7 +520,14 @@ function OpexC121StatueRatingPoints(town)
   return AITown.HasStatue(town.id) ? 26 : 0;
 }
 
-/* Le rating vise ici l'etat de service d'un vehicule neuf (+33 points d'age).
+/* OpenTTD 15.3, station_cmd.cpp:4068-4071. Au defaut, meme appel et meme
+ * addition litterale pour l'avion neuf. Sous estim_age, le terme commun aux
+ * deux bouts inclut aussi l'ecart de prime par rapport au neuf. La fonction
+ * de vitesse seule reste disponible pour la flotte en exploitation. */
+const C121_NEW_AGE_POINTS = 33;
+OpexC121VehicleOffset <- OpexC121SpeedRatingPoints;
+
+/* La base de note inclut la prime d'age du vehicule.
  * Pour le stock, si une visite peut vider le cargo produit depuis la visite
  * precedente, waitingUpper est une borne mecanique du stock. Sinon le backlog
  * est structurellement croissant et prend la penalite maximale. La recherche
@@ -457,9 +539,10 @@ function OpexC121RatingTarget(plane, town, capturableMonthly, headwayDays, capac
 {
   local base = baseWithoutPickup;
   if (base == null) {
-    base = OpexC121SpeedRatingPoints(plane) + 33 + OpexC121StatueRatingPoints(town);
+    base = OpexC121VehicleOffset(plane) + C121_NEW_AGE_POINTS + OpexC121StatueRatingPoints(town);
   }
   base += OpexC121PickupRatingPoints(headwayDays);
+  local daysPerMonth = OpexEstimDaysPerMonth();
   local rating = 175;
   local previous = null;
   local cycled = false;
@@ -472,7 +555,7 @@ function OpexC121RatingTarget(plane, town, capturableMonthly, headwayDays, capac
   for (local iter = 0; iter < 8; iter++) {
     local offered = capturableMonthly > 0
         ? capturableMonthly * rating.tofloat() / 255.0 : 0.0;
-    local waitingUpper = offered * headwayDays / OpexEstimMonthDays(30.4);
+    local waitingUpper = offered * headwayDays / daysPerMonth;
     /* OpenTTD 15.3 note le stock via ge->max_waiting_cargo = waiting_avg.
      * Meme en distribution manuelle, num_dests + 1 vaut au moins 2 :
      * waiting_avg <= waiting / 2. Garder waitingUpper pour savoir si une
@@ -490,7 +573,7 @@ function OpexC121RatingTarget(plane, town, capturableMonthly, headwayDays, capac
       /* Si les paliers oscillent autour de la saturation, la note moyenne est
        * imposee par la conservation du flux : production offerte = capacite. */
       if (capturableMonthly > 0 && headwayDays > 0 && capacityPerVisit > 0) {
-        rating = (capacityPerVisit * OpexEstimMonthDays(30.4) * 255.0
+        rating = (capacityPerVisit * daysPerMonth * 255.0
             / (capturableMonthly * headwayDays)).tointeger();
         if (rating < 0) rating = 0;
         if (rating > 255) rating = 255;
@@ -502,10 +585,10 @@ function OpexC121RatingTarget(plane, town, capturableMonthly, headwayDays, capac
     previous = rating;
     rating = target;
   }
+  if (pointsOnly) return rating;
   local offered = capturableMonthly > 0
       ? capturableMonthly * rating.tofloat() / 255.0 : 0.0;
-  local waitingUpper = offered * headwayDays / OpexEstimMonthDays(30.4);
-  if (pointsOnly) return rating;
+  local waitingUpper = offered * headwayDays / daysPerMonth;
   return {
     points = rating, offered = offered, waitingUpper = waitingUpper,
     ratingWaiting = waitingUpper / 2.0, cycled = cycled
@@ -520,14 +603,15 @@ function OpexC121RatingTarget(plane, town, capturableMonthly, headwayDays, capac
 function OpexC121AirFleetScanCap(plan, roundTripDays, paxCapacity, mailCapacity)
 {
   if (plan == null || !("c121Demand" in plan) || roundTripDays <= 0 || paxCapacity <= 0) return 1;
+  local daysPerMonth = OpexEstimDaysPerMonth();
   local demand = plan.c121Demand;
-  local paxPerPlaneDirection = paxCapacity * OpexEstimMonthDays(30.4) / roundTripDays;
+  local paxPerPlaneDirection = paxCapacity * daysPerMonth / roundTripDays;
   local maxPax = demand.paxA > demand.paxB ? demand.paxA : demand.paxB;
   local cap = OpexCeilDiv(maxPax, paxPerPlaneDirection);
   local frequencyPlanes = OpexCeilDiv(roundTripDays, 7.5);
   if (frequencyPlanes > cap) cap = frequencyPlanes;
   if (mailCapacity > 0) {
-    local mailPerPlaneDirection = mailCapacity * OpexEstimMonthDays(30.4) / roundTripDays;
+    local mailPerPlaneDirection = mailCapacity * daysPerMonth / roundTripDays;
     local maxMail = demand.mailA > demand.mailB ? demand.mailA : demand.mailB;
     local mailPlanes = OpexCeilDiv(maxMail, mailPerPlaneDirection);
     if (mailPlanes > cap) cap = mailPlanes;
@@ -588,10 +672,10 @@ function OpexC121AirEconomics(catalog, plan, plane, paxCapacity, mailCapacity, f
   local emptyService = { pickupRate = 0.0, paxRate = 0.0, mailRate = 0.0, lines = 0, vehicles = 0 };
   local serviceA = ("c121ServiceA" in plan) ? plan.c121ServiceA : emptyService;
   local serviceB = ("c121ServiceB" in plan) ? plan.c121ServiceB : emptyService;
-  local speedRating = OpexC121SpeedRatingPoints(plane);
-  local ratingBaseA = speedRating + 33
+  local vehicleOffset = OpexC121VehicleOffset(plane);
+  local ratingBaseA = vehicleOffset + C121_NEW_AGE_POINTS
       + (engineStatic != null ? engineStatic.statueRatingA : OpexC121StatueRatingPoints(plan.siteA.town));
-  local ratingBaseB = speedRating + 33
+  local ratingBaseB = vehicleOffset + C121_NEW_AGE_POINTS
       + (engineStatic != null ? engineStatic.statueRatingB : OpexC121StatueRatingPoints(plan.siteB.town));
   local runwayServiceDaysA = engineStatic != null ? engineStatic.runwayServiceDaysA
       : OpexC121AirportRunwayServiceDays(trip.airportTypeA);
@@ -633,6 +717,7 @@ function OpexC121AirEconomics(catalog, plan, plane, paxCapacity, mailCapacity, f
         ? upperProfitOne.tofloat() * 1000.0 / upperCapitalOne.tofloat() : 0.0;
     if (upperScoreOne < decisionScoreFloor) return null;
   }
+  local daysPerMonth = OpexEstimDaysPerMonth();
   local fleetEvaluated = 0;
   for (local planes = firstPlanes; planes <= maxAllowed; planes++) {
     fleetEvaluated++;
@@ -715,7 +800,7 @@ function OpexC121AirEconomics(catalog, plan, plane, paxCapacity, mailCapacity, f
      * les deux pistes, pas la cadence demandee par N avions. Sinon le cap FTA
      * reduit le rating/partage mais laisse encore transporter du cargo sur des
      * rotations qui ne peuvent pas avoir lieu. */
-    local departuresPerDirectionMonth = OpexEstimMonthDays(30.4) * candidatePickupRate;
+    local departuresPerDirectionMonth = daysPerMonth * candidatePickupRate;
     local paxDirectionCapacity = paxCapacity.tofloat() * departuresPerDirectionMonth;
     local mailDirectionCapacity = useMail ? mailCapacity.tofloat() * departuresPerDirectionMonth : 0.0;
     local carriedPaxA = (offeredPaxA < paxDirectionCapacity ? offeredPaxA : paxDirectionCapacity).tointeger();
@@ -731,8 +816,8 @@ function OpexC121AirEconomics(catalog, plan, plane, paxCapacity, mailCapacity, f
      * valoriser la perte au revenu moyen par unite DES lignes du hub. */
     local existingPaxAfterA = stationPaxA * (1.0 - routeSharePaxA);
     local existingPaxAfterB = stationPaxB * (1.0 - routeSharePaxB);
-    local existingPaxCapacityA = existingPaxRateA * OpexEstimMonthDays(30.4);
-    local existingPaxCapacityB = existingPaxRateB * OpexEstimMonthDays(30.4);
+    local existingPaxCapacityA = existingPaxRateA * daysPerMonth;
+    local existingPaxCapacityB = existingPaxRateB * daysPerMonth;
     if (existingPaxAfterA > existingPaxCapacityA) existingPaxAfterA = existingPaxCapacityA;
     if (existingPaxAfterB > existingPaxCapacityB) existingPaxAfterB = existingPaxCapacityB;
     local lostPaxA = existingPaxBeforeA > existingPaxAfterA ? existingPaxBeforeA - existingPaxAfterA : 0.0;
@@ -742,8 +827,8 @@ function OpexC121AirEconomics(catalog, plan, plane, paxCapacity, mailCapacity, f
     if (useMail) {
       existingMailAfterA = stationMailA * (1.0 - routeShareMailA);
       existingMailAfterB = stationMailB * (1.0 - routeShareMailB);
-      local existingMailCapacityA = existingMailRateA * OpexEstimMonthDays(30.4);
-      local existingMailCapacityB = existingMailRateB * OpexEstimMonthDays(30.4);
+      local existingMailCapacityA = existingMailRateA * daysPerMonth;
+      local existingMailCapacityB = existingMailRateB * daysPerMonth;
       if (existingMailAfterA > existingMailCapacityA) existingMailAfterA = existingMailCapacityA;
       if (existingMailAfterB > existingMailCapacityB) existingMailAfterB = existingMailCapacityB;
     }
@@ -1022,6 +1107,8 @@ function OpexC121EngineEconomics(catalog, plan, plane, fixedPlanes = 0, decision
       mailCapacity = caps.mail;
       mailKnown = true;
     }
+  } else {
+    mailCapacity = OpexC121ColdStartMailCapacity(paxCapacity);
   }
   local economics = OpexC121AirEconomics(
       catalog, plan, plane, paxCapacity, mailCapacity, fixedPlanes, decisionOnly, decisionScoreFloor, openingOut, engineContext);
@@ -1062,6 +1149,8 @@ function OpexC121OneOrTwoInvariants(catalog, plan, plane)
       mailCapacity = caps.mail;
       observedMail = true;
     }
+  } else {
+    mailCapacity = OpexC121ColdStartMailCapacity(paxCapacity);
   }
   if (catalog == null || plan == null || !("c121Demand" in plan)) return null;
   if (paxCapacity <= 0 || mailCapacity < 0 || catalog.paxCargo < 0) return null;
@@ -1104,10 +1193,10 @@ function OpexC121OneOrTwoInvariants(catalog, plan, plane)
     if (!("c121ServiceA" in plan)) serviceA = emptyService;
     if (!("c121ServiceB" in plan)) serviceB = emptyService;
   }
-  local speedRating = OpexC121SpeedRatingPoints(plane);
-  local ratingBaseA = speedRating + 33
+  local vehicleOffset = OpexC121VehicleOffset(plane);
+  local ratingBaseA = vehicleOffset + C121_NEW_AGE_POINTS
       + (engineStatic != null ? engineStatic.statueRatingA : OpexC121StatueRatingPoints(plan.siteA.town));
-  local ratingBaseB = speedRating + 33
+  local ratingBaseB = vehicleOffset + C121_NEW_AGE_POINTS
       + (engineStatic != null ? engineStatic.statueRatingB : OpexC121StatueRatingPoints(plan.siteB.town));
   local runwayServiceDaysA = engineStatic != null ? engineStatic.runwayServiceDaysA
       : OpexC121AirportRunwayServiceDays(trip.airportTypeA);
@@ -1280,7 +1369,8 @@ function OpexC121OneOrTwoDepth(inv, planes)
   local offeredPaxB = stationPaxB * routeSharePaxB;
   local offeredMailA = stationMailA * routeShareMailA;
   local offeredMailB = stationMailB * routeShareMailB;
-  local departuresPerDirectionMonth = OpexEstimMonthDays(30.4) * candidatePickupRate;
+  local daysPerMonth = OpexEstimDaysPerMonth();
+  local departuresPerDirectionMonth = daysPerMonth * candidatePickupRate;
   local paxDirectionCapacity = paxCapacity.tofloat() * departuresPerDirectionMonth;
   local mailDirectionCapacity = useMail ? mailCapacity.tofloat() * departuresPerDirectionMonth : 0.0;
   local carriedPaxA = (offeredPaxA < paxDirectionCapacity ? offeredPaxA : paxDirectionCapacity).tointeger();
@@ -1291,8 +1381,8 @@ function OpexC121OneOrTwoDepth(inv, planes)
   local carriedMail = carriedMailA + carriedMailB;
   local existingPaxAfterA = stationPaxA * (1.0 - routeSharePaxA);
   local existingPaxAfterB = stationPaxB * (1.0 - routeSharePaxB);
-  local existingPaxCapacityA = existingPaxRateA * OpexEstimMonthDays(30.4);
-  local existingPaxCapacityB = existingPaxRateB * OpexEstimMonthDays(30.4);
+  local existingPaxCapacityA = existingPaxRateA * daysPerMonth;
+  local existingPaxCapacityB = existingPaxRateB * daysPerMonth;
   if (existingPaxAfterA > existingPaxCapacityA) existingPaxAfterA = existingPaxCapacityA;
   if (existingPaxAfterB > existingPaxCapacityB) existingPaxAfterB = existingPaxCapacityB;
   local lostPaxA = existingPaxBeforeA > existingPaxAfterA ? existingPaxBeforeA - existingPaxAfterA : 0.0;
@@ -1302,8 +1392,8 @@ function OpexC121OneOrTwoDepth(inv, planes)
   if (useMail) {
     existingMailAfterA = stationMailA * (1.0 - routeShareMailA);
     existingMailAfterB = stationMailB * (1.0 - routeShareMailB);
-    local existingMailCapacityA = existingMailRateA * OpexEstimMonthDays(30.4);
-    local existingMailCapacityB = existingMailRateB * OpexEstimMonthDays(30.4);
+    local existingMailCapacityA = existingMailRateA * daysPerMonth;
+    local existingMailCapacityB = existingMailRateB * daysPerMonth;
     if (existingMailAfterA > existingMailCapacityA) existingMailAfterA = existingMailCapacityA;
     if (existingMailAfterB > existingMailCapacityB) existingMailAfterB = existingMailCapacityB;
   }
@@ -1482,6 +1572,8 @@ function OpexC121EngineContextMatches(ctx, catalog, plan, plane, paxCapacity = n
     if (caps != null && caps.pax > 0 && caps.mail >= 0) {
       pax = caps.pax; mail = caps.mail; known = true;
     }
+  } else {
+    mail = OpexC121ColdStartMailCapacity(pax);
   }
   return ctx.mailKnown == known && ctx.paxCapacity == pax && ctx.mailCapacity == mail
       && (paxCapacity == null || paxCapacity == pax)
@@ -1492,8 +1584,8 @@ function OpexC121EngineContextMatches(ctx, catalog, plan, plane, paxCapacity = n
  * rating, partage de route et saturation de piste, mais respecte la capacite
  * physique d'UN avion a sa cadence de rotation exacte. Elle reste donc
  * optimiste sans pretendre qu'un petit avion peut transporter 100 % d'une
- * grosse ville. Utilisee seulement pour ordonner/pruner le scan moteur sans
- * changer l'argmax exact. */
+ * grosse ville. Sert a ordonner les moteurs. La calibration du revenu peut
+ * depasser cette borne, donc le scan evalue tous les candidats viables. */
 function OpexC121InitialEngineUpperScore(catalog, plan, plane, engineContext = null)
 {
   if (catalog == null || plan == null || plane == null || !("c121Demand" in plan)
@@ -1520,12 +1612,15 @@ function OpexC121InitialEngineUpperScore(catalog, plan, plane, engineContext = n
       mailCapacity = caps.mail;
       useMail = mailCapacity > 0 && ("mailCargo" in catalog) && catalog.mailCargo >= 0;
     }
+  } else {
+    mailCapacity = OpexC121ColdStartMailCapacity(paxCapacity);
+    useMail = mailCapacity > 0 && ("mailCargo" in catalog) && catalog.mailCargo >= 0;
   }
   if (paxCapacity <= 0) return null;
   local mailIncome = engineContext != null ? engineContext.mailIncome
       : (useMail ? AICargo.GetCargoIncome(catalog.mailCargo, st.paymentDistance, incomeDays) : 0);
   if (useMail && mailIncome < 0) return null;
-  local departuresPerDirectionMonth = OpexEstimMonthDays(30.4) / trip.roundTripDays;
+  local departuresPerDirectionMonth = OpexEstimDaysPerMonth() / trip.roundTripDays;
   local paxDirectionCapacity = paxCapacity.tofloat() * departuresPerDirectionMonth;
   local paxUpperA = st.paxRawA.tofloat() < paxDirectionCapacity ? st.paxRawA.tofloat() : paxDirectionCapacity;
   local paxUpperB = st.paxRawB.tofloat() < paxDirectionCapacity ? st.paxRawB.tofloat() : paxDirectionCapacity;
@@ -1547,8 +1642,9 @@ function OpexC121InitialEngineUpperScore(catalog, plan, plane, engineContext = n
   return capital > 0 ? profitUpper.tofloat() * 1000.0 / capital.tofloat() : 0.0;
 }
 
+/* La serie de victoires du meme moteur sert uniquement au journal C121_GE.
+ * Elle ne dispense jamais du balayage exhaustif. */
 const C121_GAME_ENGINE_STREAK = 8;
-const C121_GAME_ENGINE_CHECK_EVERY = 32;
 
 function OpexC121GameEngineDate()
 {
@@ -1560,88 +1656,19 @@ function OpexC121GameEngineDate()
       + (day < 10 ? "0" + day : "" + day);
 }
 
-function OpexC121GameEngineLog(event, airportType, engineId, prevId, streak, reason = null)
-{
-  /* C121_GE event=<establish|check_ok|check_miss|reset|fallback> type=<t>
-   * eng=<id> prev=<id> streak=<n> date=<AAAA-MM-JJ> ; reset porte
-   * reason=engine_rev|learn_rev. */
-
-  local line = "C121_GE event=" + event
-      + " type=" + airportType
-      + " eng=" + engineId
-      + " prev=" + prevId
-      + " streak=" + streak
-      + " date=" + OpexC121GameEngineDate();
-  if (reason != null) line += " reason=" + reason;
-  OpexDiagLog(line);
-}
-
-function OpexC121GameEngineState(airportType)
+function OpexC121GameEngineAfterScan(airportType, best)
 {
   if (!(airportType in C121_GAME_ENGINE_STATE)) {
     C121_GAME_ENGINE_STATE.rawset(airportType, {
-      engine = -1,
-      streak = 0,
-      established = false,
-      sinceCheck = 0,
-      engineRev = airportType in C121_CATALOG_AIRPORT_REV
-          ? C121_CATALOG_AIRPORT_REV[airportType] : 0,
-      learnRev = airportType in C121_CATALOG_AIRPORT_LEARN_REV
-          ? C121_CATALOG_AIRPORT_LEARN_REV[airportType] : 0
+      engine = -1, streak = 0, established = false
     });
   }
-  return C121_GAME_ENGINE_STATE[airportType];
-}
-
-function OpexC121GameEngineSyncRevs(state, airportType)
-{
-  local engineRev = airportType in C121_CATALOG_AIRPORT_REV
-      ? C121_CATALOG_AIRPORT_REV[airportType] : 0;
-  local learnRev = airportType in C121_CATALOG_AIRPORT_LEARN_REV
-      ? C121_CATALOG_AIRPORT_LEARN_REV[airportType] : 0;
-  if (state.engineRev == engineRev && state.learnRev == learnRev) return false;
-  local reason = state.engineRev != engineRev ? "engine_rev" : "learn_rev";
-  local prev = state.engine;
-  state.engine = -1;
-  state.streak = 0;
-  state.established = false;
-  state.sinceCheck = 0;
-  state.engineRev = engineRev;
-  state.learnRev = learnRev;
-  OpexC121GameEngineLog("reset", airportType, -1, prev, 0, reason);
-  return true;
-}
-
-function OpexC121GameEngineFindPlane(catalog, airportType, engineId)
-{
-  if (catalog == null || catalog.airPlaneChoicesByAirport == null
-      || !(airportType in catalog.airPlaneChoicesByAirport)) return null;
-  foreach (plane in catalog.airPlaneChoicesByAirport[airportType]) {
-    if (plane != null && ("id" in plane) && plane.id == engineId) return plane;
-  }
-  return null;
-}
-
-function OpexC121GameEngineAfterScan(airportType, best, geMode)
-{
   if (best == null) return;
-  local state = OpexC121GameEngineState(airportType);
+  local state = C121_GAME_ENGINE_STATE[airportType];
   local winnerId = best.plane.id;
   local prev = state.engine;
-  if (geMode == 2) {
-    if (winnerId != state.engine) {
-      state.established = false;
-      state.engine = winnerId;
-      state.streak = 1;
-      OpexC121GameEngineLog("check_miss", airportType, winnerId, prev, 1);
-    } else {
-      state.streak = state.streak + 1;
-      OpexC121GameEngineLog("check_ok", airportType, winnerId, prev, state.streak);
-    }
-    return;
-  }
-  if (state.engine == winnerId) {
-    state.streak = state.streak + 1;
+  if (prev == winnerId) {
+    state.streak++;
   } else {
     state.engine = winnerId;
     state.streak = 1;
@@ -1649,66 +1676,15 @@ function OpexC121GameEngineAfterScan(airportType, best, geMode)
   }
   if (!state.established && state.streak >= C121_GAME_ENGINE_STREAK) {
     state.established = true;
-    state.sinceCheck = 0;
-    OpexC121GameEngineLog("establish", airportType, winnerId, prev, state.streak);
+    if (OpexProbeText())
+      OpexDiagLog("C121_GE event=establish type=" + airportType
+          + " eng=" + winnerId + " prev=" + prev + " streak=" + state.streak
+          + " date=" + OpexC121GameEngineDate());
   }
 }
 
-/* AIR 03/10 3a : le raccourci V96 ne comparait jamais la borne superieure ;
- * seul son null declenchait le repli. Gardes identiques a
- * OpexC121InitialEngineUpperScore (capacites, tarifs, couts, duree, MAIL,
- * frontiere de mois via EngineContextMatches), sans le score jete.
- * Le raccourci conserve les gardes de viabilite sans calculer de score inutilise. */
-function OpexC121EngineShortcutViable(catalog, plan, plane, engineContext = null)
-{
-  if (catalog == null || plan == null || plane == null || !("c121Demand" in plan)
-      || !("c121EngineStatic" in plan) || plan.c121EngineStatic == null
-      || plane.price <= 0 || plane.runningCost < 0) return false;
-  local st = plan.c121EngineStatic;
-  if (engineContext != null && !OpexC121EngineContextMatches(engineContext, catalog, plan, plane)) {
-    engineContext = null;
-  }
-  local paxCapacity = plane.capacity;
-  local mailCapacity = 0;
-  local trip = engineContext != null ? engineContext.trip : OpexC121AirTripModel(plan, plane);
-  if (trip == null || trip.roundTripDays <= 0.0) return false;
-  local incomeDays = engineContext != null ? engineContext.incomeDays
-      : (OpexC121PhysicalPaymentDays(trip));
-  local paxIncome = engineContext != null ? engineContext.paxIncome
-      : AICargo.GetCargoIncome(catalog.paxCargo, st.paymentDistance, incomeDays);
-  if (paxIncome < 0) return false;
-  local useMail = false;
-  if (plane.id in C121_AIR_ENGINE_CAPACITY_OBS) {
-    local caps = C121_AIR_ENGINE_CAPACITY_OBS[plane.id];
-    if (caps != null && caps.pax > 0 && caps.mail >= 0) {
-      paxCapacity = caps.pax;
-      mailCapacity = caps.mail;
-      useMail = mailCapacity > 0 && ("mailCargo" in catalog) && catalog.mailCargo >= 0;
-    }
-  }
-  if (paxCapacity <= 0) return false;
-  local mailIncome = engineContext != null ? engineContext.mailIncome
-      : (useMail ? AICargo.GetCargoIncome(catalog.mailCargo, st.paymentDistance, incomeDays) : 0);
-  if (useMail && mailIncome < 0) return false;
-  return true;
-}
-
-function OpexC121GameEngineTryShortcut(catalog, plan, engineId)
-{
-  local airportType = plan.airport.type;
-  local plane = OpexC121GameEngineFindPlane(catalog, airportType, engineId);
-  if (plane == null) return null;
-  if (!AIEngine.IsValidEngine(plane.id) || !AIEngine.IsBuildable(plane.id)) return null;
-  if (!OpexC118EngineFitsPlan(plan, plane)) return null;
-  if (!OpexAirPlaneInRange(plane, plan.distance)) return null;
-  local context = null;
-  if (!OpexC121EngineShortcutViable(catalog, plan, plane, context)) return null;
-  return { plane = plane, context = context };
-}
-
-/* Scan moteur C121. Utilise seulement pour un repli du raccourci " avion de
- * la partie " : le chemin par defaut reste le scan inligne de
- * OpexC121ChooseRoutePlane. */
+/* Le classement initial a un avion fixe l'ordre des evaluations, jamais
+ * leur nombre. Departage sur le score, le profit puis l'identifiant. */
 function OpexC121ScanRoutePlaneEngines(catalog, plan)
 {
   local perf = C121_AIR_PLAN_PERF;
@@ -1726,14 +1702,9 @@ function OpexC121ScanRoutePlaneEngines(catalog, plan)
     if (!AIEngine.IsValidEngine(plane.id) || !AIEngine.IsBuildable(plane.id)) continue;
     if (!OpexC118EngineFitsPlan(plan, plane)) continue;
     if (!OpexAirPlaneInRange(plane, plan.distance)) continue;
-    local context = null;
-    local upperScore = context == null ? OpexC121InitialEngineUpperScore(catalog, plan, plane)
-        : OpexC121InitialEngineUpperScore(catalog, plan, plane, context);
+    local upperScore = OpexC121InitialEngineUpperScore(catalog, plan, plane);
     if (upperScore == null) continue;
-    if (context != null) {
-      context.upperScore = upperScore;
-      candidates.append(context);
-    } else candidates.append({ plane = plane, upperScore = upperScore });
+    candidates.append({ plane = plane, upperScore = upperScore });
   }
   candidates.sort(function(a, b) {
     if (a.upperScore > b.upperScore) return -1;
@@ -1743,18 +1714,12 @@ function OpexC121ScanRoutePlaneEngines(catalog, plan)
     return 0;
   });
   if (scanMark != null) OpexSpanAgg("air.c121.scan", scanMark);
-  local engTabSeen = 0;
   foreach (candidate in candidates) {
-    if (best != null && candidate.upperScore < best.economics.decisionScore) break;
     local plane = candidate.plane;
     local engineMark = PROBE_SPAN_TRACE ? OpexOpsMeasureBegin() : null;
     local tick0 = AIController.GetTick();
     local ops0 = AIController.GetOpsTillSuspend();
-    local context = ("trip" in candidate) ? candidate : null;
-    local openingPlanes = 1;
-    local evaluatedEconomics = context == null
-        ? OpexC121EngineEconomics(catalog, plan, plane, openingPlanes, true, null)
-        : OpexC121EngineEconomics(catalog, plan, plane, openingPlanes, true, null, null, context);
+    local evaluatedEconomics = OpexC121EngineEconomics(catalog, plan, plane, 1, true, null);
     local tick1 = AIController.GetTick();
     local ops = OpexAirCalcDeltaOps(tick0, ops0);
     if (ops >= 0) evalOpsTotal += ops;
@@ -1771,7 +1736,7 @@ function OpexC121ScanRoutePlaneEngines(catalog, plan)
         ? evaluatedEconomics.decisionEconomics : evaluatedEconomics;
     evaluated++;
     if (("engineMailKnown" in economics) && economics.engineMailKnown) known++;
-    local item = { plane = plane, economics = economics, context = context };
+    local item = { plane = plane, economics = economics };
     if (best == null
         || economics.decisionScore > best.economics.decisionScore
         || (economics.decisionScore == best.economics.decisionScore
@@ -1796,8 +1761,7 @@ function OpexC121ScanRoutePlaneEngines(catalog, plan)
   return best;
 }
 
-/* Choix causal C121. Les invariants de route sont prepares une seule fois par
- * projet, puis chaque moteur relit seulement cet etat et le cache de soute. */
+/* Les invariants de route sont prepares une seule fois par projet. */
 function OpexC121ChooseRoutePlane(catalog, plan, lines = null)
 {
   if (catalog == null || plan == null
@@ -1828,156 +1792,17 @@ function OpexC121ChooseRoutePlane(catalog, plan, lines = null)
     perf.staticTicks += plan.c121EngineStaticTicks;
   }
 
-  local geMode = 0;
-  local geEst = -1;
-  local best = null;
-  local geState = null;
-  {
-    local airportType = plan.airport.type;
-    geState = OpexC121GameEngineState(airportType);
-    OpexC121GameEngineSyncRevs(geState, airportType);
-    if (geState.established) {
-      geEst = geState.engine;
-      geState.sinceCheck = geState.sinceCheck + 1;
-      if (geState.sinceCheck >= C121_GAME_ENGINE_CHECK_EVERY) {
-        geState.sinceCheck = 0;
-        geMode = 2;
-      } else {
-        local geScanTick0 = AIController.GetTick();
-        local geScanOps0 = AIController.GetOpsTillSuspend();
-        local geScanMark = PROBE_SPAN_TRACE ? OpexOpsMeasureBegin() : null;
-        local shortcut = OpexC121GameEngineTryShortcut(catalog, plan, geState.engine);
-        if (geScanMark != null) OpexSpanAgg("air.c121.scan", geScanMark);
-        if (shortcut != null) {
-          /* ge=1 : aucune ligne ENG ; E seul, sans decisionOnly. */
-          geMode = 1;
-          best = { plane = shortcut.plane, economics = null, context = shortcut.context };
-          local geScanTick1 = AIController.GetTick();
-          plan.c121EngineScanTicks <- geScanTick1 - geScanTick0;
-          plan.c121EngineScanOps <- OpexAirCalcDeltaOps(geScanTick0, geScanOps0);
-          plan.c121EngineEvalCount <- 0;
-          plan.c121EngineKnownCount <- 0;
-          plan.c121EngineEvalOpsTotal <- 0;
-          plan.c121EngineEvalOpsSameTick <- 0;
-          plan.c121EngineEvalSameTickCount <- 0;
-          if (perf != null) {
-            if (plan.c121EngineScanOps >= 0) perf.scanOps += plan.c121EngineScanOps;
-            perf.scanTicks += plan.c121EngineScanTicks;
-          }
-        } else {
-          geMode = 3;
-          OpexC121GameEngineLog("fallback", airportType, geState.engine, geState.engine, geState.streak);
-        }
-      }
-    }
-  }
-
-  /* Un seul test du reglage par choix. A 0, les deux if sont sautes :
-   * le scan complet reste le corps historique, le raccourci ne pose pas
-   * AIR_ENGINE_DEPTH_SCAN. */
-
-  if (geMode != 1) {
-  local scanTick0 = AIController.GetTick();
-  local scanOps0 = AIController.GetOpsTillSuspend();
-  local scanMark = PROBE_SPAN_TRACE ? OpexOpsMeasureBegin() : null;
-  local evaluated = 0;
-  local known = 0;
-  local evalOpsTotal = 0;
-  local evalOps = 0;
-  local evalSameTick = 0;
-  local candidates = [];
-  foreach (plane in catalog.airPlaneChoicesByAirport[plan.airport.type]) {
-    if (!AIEngine.IsValidEngine(plane.id) || !AIEngine.IsBuildable(plane.id)) continue;
-    if (!OpexC118EngineFitsPlan(plan, plane)) continue;
-    if (!OpexAirPlaneInRange(plane, plan.distance)) continue;
-    local context = null;
-    local upperScore = context == null ? OpexC121InitialEngineUpperScore(catalog, plan, plane)
-        : OpexC121InitialEngineUpperScore(catalog, plan, plane, context);
-    if (upperScore == null) continue;
-    if (context != null) {
-      context.upperScore = upperScore;
-      candidates.append(context);
-    } else candidates.append({ plane = plane, upperScore = upperScore });
-  }
-  candidates.sort(function(a, b) {
-    if (a.upperScore > b.upperScore) return -1;
-    if (a.upperScore < b.upperScore) return 1;
-    if (a.plane.id < b.plane.id) return -1;
-    if (a.plane.id > b.plane.id) return 1;
-    return 0;
-  });
-  if (scanMark != null) OpexSpanAgg("air.c121.scan", scanMark);
-  local engTabSeen = 0;
-  foreach (candidate in candidates) {
-    if (best != null && candidate.upperScore < best.economics.decisionScore) break;
-    local plane = candidate.plane;
-    local engineMark = PROBE_SPAN_TRACE ? OpexOpsMeasureBegin() : null;
-    local tick0 = AIController.GetTick();
-    local ops0 = AIController.GetOpsTillSuspend();
-    local context = ("trip" in candidate) ? candidate : null;
-    local openingPlanes = 1;
-    local evaluatedEconomics = context == null
-        ? OpexC121EngineEconomics(catalog, plan, plane, openingPlanes, true, null)
-        : OpexC121EngineEconomics(catalog, plan, plane, openingPlanes, true, null, null, context);
-    local tick1 = AIController.GetTick();
-    local ops = OpexAirCalcDeltaOps(tick0, ops0);
-    if (ops >= 0) evalOpsTotal += ops;
-    if (tick1 == tick0 && ops >= 0) {
-      evalOps += ops;
-      evalSameTick++;
-    }
-    if (engineMark != null) OpexSpanAgg("air.c121.engine", engineMark);
-    if (evaluatedEconomics == null || !("decisionScore" in evaluatedEconomics)) {
-      continue;
-    }
-    local economics = (("decisionEconomics" in evaluatedEconomics)
-        && evaluatedEconomics.decisionEconomics != null)
-        ? evaluatedEconomics.decisionEconomics : evaluatedEconomics;
-    evaluated++;
-    if (("engineMailKnown" in economics) && economics.engineMailKnown) known++;
-    local item = { plane = plane, economics = economics, context = context };
-    if (best == null
-        || economics.decisionScore > best.economics.decisionScore
-        || (economics.decisionScore == best.economics.decisionScore
-            && economics.decisionProfitAnnual > best.economics.decisionProfitAnnual)
-        || (economics.decisionScore == best.economics.decisionScore
-            && economics.decisionProfitAnnual == best.economics.decisionProfitAnnual
-            && plane.id < best.plane.id)) best = item;
-  }
-  local scanTick1 = AIController.GetTick();
-  plan.c121EngineScanTicks <- scanTick1 - scanTick0;
-  plan.c121EngineScanOps <- OpexAirCalcDeltaOps(scanTick0, scanOps0);
-  plan.c121EngineEvalCount <- evaluated;
-  plan.c121EngineKnownCount <- known;
-  plan.c121EngineEvalOpsTotal <- evalOpsTotal;
-  plan.c121EngineEvalOpsSameTick <- evalOps;
-  plan.c121EngineEvalSameTickCount <- evalSameTick;
-  if (perf != null) {
-    if (plan.c121EngineScanOps >= 0) perf.scanOps += plan.c121EngineScanOps;
-    perf.scanTicks += plan.c121EngineScanTicks;
-    perf.engineEvals += evaluated;
-  }
-  {
-    OpexC121GameEngineAfterScan(plan.airport.type, best, geMode);
-    geState = OpexC121GameEngineState(plan.airport.type);
-    geEst = geState.established ? geState.engine : -1;
-  }
-  }
+  local best = OpexC121ScanRoutePlaneEngines(catalog, plan);
+  OpexC121GameEngineAfterScan(plan.airport.type, best);
   if (best == null) {
     if (perf != null) perf.noWinner++;
     return null;
   }
-  /* Le scan decisionOnly choisit le moteur sur le chantier N=1. Pour ne pas
-   * sous-evaluer les lignes dont la valeur vient de leur montee en charge, on
-   * calcule ensuite UNE seule croisiere max-profit pour le moteur gagnant. Elle
-   * sert uniquement au classement economique ; le chantier reste N=1 et la
-   * cible exacte sera recalculee apres construction avec PASS/MAIL observes. */
+  /* Pour le moteur elu, comparer une et deux machines a l'ouverture. */
   local fullTick0 = AIController.GetTick();
   local fullOps0 = AIController.GetOpsTillSuspend();
   local winnerMark = PROBE_SPAN_TRACE ? OpexOpsMeasureBegin() : null;
-  local winnerEconomics = best.context == null
-      ? OpexC121WinnerEconomics(catalog, plan, best.plane)
-      : OpexC121WinnerEconomics(catalog, plan, best.plane, best.context);
+  local winnerEconomics = OpexC121WinnerEconomics(catalog, plan, best.plane);
   local initialEconomics = winnerEconomics.initial;
   local fullBest = winnerEconomics.full;
   local fullTick1 = AIController.GetTick();
@@ -1988,44 +1813,8 @@ function OpexC121ChooseRoutePlane(catalog, plan, lines = null)
     perf.winnerTicks += plan.c121WinnerFullTicks;
   }
   if (initialEconomics == null) {
-    if (geMode == 1) {
-      OpexC121GameEngineLog("fallback", plan.airport.type, best.plane.id, best.plane.id,
-          OpexC121GameEngineState(plan.airport.type).streak);
-      geMode = 3;
-      best = OpexC121ScanRoutePlaneEngines(catalog, plan);
-      {
-        OpexC121GameEngineAfterScan(plan.airport.type, best, geMode);
-        geState = OpexC121GameEngineState(plan.airport.type);
-        geEst = geState.established ? geState.engine : -1;
-      }
-      if (best == null) {
-        if (perf != null) perf.noWinner++;
-        if (winnerMark != null) OpexSpanAgg("air.c121.winner", winnerMark);
-        return null;
-      }
-      local retryTick0 = AIController.GetTick();
-      local retryOps0 = AIController.GetOpsTillSuspend();
-      winnerEconomics = best.context == null
-          ? OpexC121WinnerEconomics(catalog, plan, best.plane)
-          : OpexC121WinnerEconomics(catalog, plan, best.plane, best.context);
-      initialEconomics = winnerEconomics.initial;
-      fullBest = winnerEconomics.full;
-      local retryTick1 = AIController.GetTick();
-      plan.c121WinnerFullTicks <- plan.c121WinnerFullTicks + (retryTick1 - retryTick0);
-      local retryOps = OpexAirCalcDeltaOps(retryTick0, retryOps0);
-      if (retryOps >= 0) {
-        if (plan.c121WinnerFullOps >= 0) plan.c121WinnerFullOps += retryOps;
-        else plan.c121WinnerFullOps <- retryOps;
-      }
-      if (perf != null) {
-        if (retryOps >= 0) perf.winnerOps += retryOps;
-        perf.winnerTicks += retryTick1 - retryTick0;
-      }
-    }
-    if (initialEconomics == null) {
-      if (winnerMark != null) OpexSpanAgg("air.c121.winner", winnerMark);
-      return null;
-    }
+    if (winnerMark != null) OpexSpanAgg("air.c121.winner", winnerMark);
+    return null;
   }
   if (fullBest == null) fullBest = initialEconomics;
   local decisionEconomics = fullBest;

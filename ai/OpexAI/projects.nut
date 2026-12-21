@@ -1,34 +1,33 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 jrdoublet
-/* Etape 1 : portefeuille de projets multimodaux.
+/* Portefeuille de projets multimodaux : assemblage, financement et selection.
  *
- * Le catalogue ne decide rien. Pour chaque couple origine/destination, cette etape compare tous
- * les modes faisables sur un ROI homogene (profit annuel / capital) et ne garde que le meilleur.
- * Le portefeuille passe ensuite par deux contraintes, dans cet ordre :
- *   1. capital : maximiser le revenu annuel par livre immobilisee et remplir le budget disponible ;
- *   2. calcul : ordonner les projets finances par revenu annuel / opcodes attendus.
+ * OpexProjectSelectAffordable ecarte les projets dont le capital financable depasse la caisse.
+ * Au defaut, fundScore = 1000 * profit calibre / max(K_dec, capital de classement) ; ce dernier
+ * tient compte du devis de decision AIR et du profil de cout RAIL ESTIM. Le financement compare
+ * a la caisse le devis de la flotte reellement commandee (projects_finance.nut).
+ * La classe defensive C77 precede le score ; l'air peut recevoir la prime early-slot, puis la
+ * recette annuelle departage les egalites. expectedOpcodes/opcodeScore restent diagnostiques.
  *
- * Les chantiers sont indivisibles ; un renfort AIR peut etre reduit avant classement.
- * Apres chaque construction reussie, main.nut regenere le portefeuille, car le cash et les
- * origines disponibles ont change. Il n'existe donc plus de priorite rail/route/air/eau pour
- * l'ouverture de nouvelles lignes dans l'ordonnanceur.
+ * Les chantiers sont indivisibles ; un renfort AIR peut etre reduit avant classement. Apres un
+ * succes, le vivier est revalide et reclasse contre la caisse vivante ; ses familles sont
+ * regenerees par leurs producteurs. Les gardes de premiere annee et MODE-PRIORITAIRE peuvent
+ * restreindre les modes admis avant cette selection (projects_selection.nut, mode_prio.nut).
  */
 
-/* Cascade pax par distance decroissante. Le fret accompagne la premiere passe. */
-const OPEX_STAGE_AIR_ONLY = 0;
-const OPEX_STAGE_AIR_RAIL = 1;
-const OPEX_STAGE_RAIL_ONLY = 2;
-const OPEX_STAGE_ROUTE_ONLY = 3;
+/* Les etapes historiques 0 a 3 d'une vieille sauvegarde restent des nombres sans nom.
+ * COMPLETE decrit le portefeuille courant et ses traces, sans selection d'etape. */
 const OPEX_STAGE_COMPLETE = 4;
-/* C43/E3 (docs/taches.md) : sature a 77,4%/70,1% des appels de selection (VIVIER, 5x6, 2026-09-08)
- * -- mord fort. Rendu reglable pour le banc factoriel 32 contre 64, jamais retouche depuis 2026-09-02
- * avant cette mesure. */
+/* C43/E3 : limite interne du portefeuille finance, actuellement 64. L'essai historique
+ * 32 contre 64 exposait cette valeur (6ae5683f) ; aucun reglage project_top_k ne subsiste. Les mesures
+ * VIVIER du 08/09 expliquent cet historique, pas la performance du code courant. */
 PROJECT_TOP_K <- 64;
 
-/* Mesures communes. Le pathfinder rail consomme environ 2 700 opcodes par iteration. Pour les
- * autres modes, la partie plan est mesuree pendant la generation ; les constantes ci-dessous
- * couvrent les commandes transactionnelles qui restent apres le plan. */
-/* Calibre sur la mediane reelle mesuree (3 105 opcodes par iteration d'A* rail, cf. docs/taches.md S3 octies & C3). */
+/* Estimations historiques pour expectedOpcodes/opcodeScore, pas pour fundScore. La partie
+ * plan des modes non rail est mesuree pendant la generation ; les forfaits ci-dessous
+ * representent le travail transactionnel restant. Leur calibration n'est pas une mesure
+ * du code courant. Le coefficient rail reprend la mediane de 3 105 opcodes par iteration
+ * (archive des taches, S3 octies/C3) ; il n'est pas le cout de chaque iteration actuelle. */
 const PROJECT_RAIL_OPS_PER_ITERATION = 3105;
 const PROJECT_RAIL_TRANSACTION_OPS = 200000;
 const PROJECT_ROAD_TRANSACTION_OPS = 287000;
@@ -72,28 +71,12 @@ function OpexEmptyRailCandidates()
   };
 }
 
-/* Les etapes du bootstrap conservent les familles deja generees, mais une
- * construction peut avoir rendu une paire desservie entre deux etapes. Passer
- * les objets bruts par la meme validation que le cache incremental avant de les
- * reinjecter empeche le projet qui vient d'etre construit de revenir en tete. */
+/* V276 conserve les familles deja generees entre deux tranches. Leur validation
+ * evite de reinjecter une paire desservie par une construction intermediaire. */
 function OpexStagedCandidateStillValid(candidate, lines, abandonedPairs = null)
 {
   if (candidate == null) return false;
   local project = OpexProjectFromCandidate(candidate);
-  return project != null && OpexIncrementalCandidateStillValid(project, lines, abandonedPairs);
-}
-
-function OpexStagedAirPlanStillValid(catalog, plan, lines, abandonedPairs = null)
-{
-  if (plan == null) return false;
-  local project = OpexProjectFromAir(catalog, plan, 0);
-  return project != null && OpexIncrementalCandidateStillValid(project, lines, abandonedPairs);
-}
-
-function OpexStagedWaterPlanStillValid(catalog, plan, lines, abandonedPairs = null)
-{
-  if (plan == null) return false;
-  local project = OpexProjectFromWater(catalog, plan, 0);
   return project != null && OpexIncrementalCandidateStillValid(project, lines, abandonedPairs);
 }
 
@@ -118,19 +101,16 @@ function OpexMergeRailCandidateSet(base, extra)
 }
 
 function OpexBuildProjects(catalog, budget, lines, fleetPlan = null, abandonedPairs = null,
-                           generationStage = null, priorProjects = null, freightCargo = null,
-                           freightCargoOrder = null, activeSubsidies = null, airOverride = null,
+                           freightCargo = null, freightCargoOrder = null,
+                           activeSubsidies = null, airOverride = null,
                            railReadyStock = null)
 {
   if (V276_CAND_SLICES > 0) OpexV276Request(catalog);
-  local cost = CATALOG_COST_ACTIVE;
-  local costMark = cost != null ? OpexOpsMeasureBegin() : null;
-  if (generationStage == null) generationStage = OPEX_STAGE_COMPLETE;
-  local doFreight = (generationStage == OPEX_STAGE_AIR_ONLY || generationStage == OPEX_STAGE_COMPLETE);
-  local doPaxRail = (generationStage == OPEX_STAGE_AIR_RAIL || generationStage == OPEX_STAGE_RAIL_ONLY || generationStage == OPEX_STAGE_COMPLETE);
-  local doRoad = (generationStage == OPEX_STAGE_ROUTE_ONLY || generationStage == OPEX_STAGE_COMPLETE);
-  local doAir = (generationStage == OPEX_STAGE_AIR_ONLY || generationStage == OPEX_STAGE_AIR_RAIL || generationStage == OPEX_STAGE_COMPLETE);
-  local doWater = (generationStage == OPEX_STAGE_ROUTE_ONLY || generationStage == OPEX_STAGE_COMPLETE);
+  local doFreight = true;
+  local doPaxRail = true;
+  local doRoad = true;
+  local doAir = true;
+  local doWater = true;
   if (MODE_AIR && C121_CATALOG_FIRST_YEAR_ACTIVE) {
     doFreight = false;
     doPaxRail = false;
@@ -147,12 +127,10 @@ function OpexBuildProjects(catalog, budget, lines, fleetPlan = null, abandonedPa
   if (!MODE_ROAD) doRoad = false;
   if (!MODE_AIR) doAir = false;
   if (!MODE_WATER) doWater = false;
-  local paxBand = generationStage == OPEX_STAGE_AIR_RAIL ? PAX_BAND_AIR_RAIL
-      : (generationStage == OPEX_STAGE_RAIL_ONLY ? PAX_BAND_RAIL_ONLY : PAX_BAND_ALL);
-  local airBand = generationStage == OPEX_STAGE_AIR_ONLY ? PAX_BAND_AIR_ONLY
-      : (generationStage == OPEX_STAGE_AIR_RAIL ? PAX_BAND_AIR_RAIL : PAX_BAND_ALL);
+  local paxBand = PAX_BAND_ALL;
+  local airBand = PAX_BAND_ALL;
   if (DECISION_LOG) {
-    OpexDecide("BOOTSTRAP_STAGE", "stage=" + generationStage
+    OpexDecide("BOOTSTRAP_STAGE", "stage=" + OPEX_STAGE_COMPLETE
                + " freight=" + (doFreight ? 1 : 0) + " pax_rail=" + (doPaxRail ? 1 : 0)
                + " road=" + (doRoad ? 1 : 0) + " air=" + (doAir ? 1 : 0)
                + " freight_cargo=" + (freightCargo != null ? freightCargo : -1)
@@ -211,38 +189,12 @@ function OpexBuildProjects(catalog, budget, lines, fleetPlan = null, abandonedPa
         railPaxProfile, railPaxCandidateProfile, railPaxCruiseCache, railFreightCruiseCache,
         doPaxRail, doFreight, paxBand, freightCargo, null, -1);
     if (spRail != null) OpexSpanEnd(spRail);
-    if (V276_CAND_SLICES <= 0 && priorProjects != null && ("rail" in priorProjects)
-        && priorProjects.rail != null && ("candidates" in priorProjects.rail)) {
-      local merged = [];
-      foreach (c in priorProjects.rail.candidates) {
-        /* Une passe pax de repli a pu avoir lieu a l'etape 0. L'etape pax
-         * normale vient de la regenerer avec l'etat courant : ne conserver
-         * ici que le fret herite pour ne pas dupliquer chaque paire pax. */
-        local replaced = generationStage == OPEX_STAGE_AIR_RAIL && c.kind == "pax";
-        if (!replaced && OpexStagedCandidateStillValid(c, lines, abandonedPairs)) {
-          merged.append(c);
-        }
-      }
-      foreach (c in rail.candidates) merged.append(c);
-      rail.candidates = merged;
-      rail.best = OpexTopK(merged, TOP_K);
-      rail.all = merged.len();
-    }
-  } else if (priorProjects != null && ("rail" in priorProjects) && priorProjects.rail != null) {
-    rail = priorProjects.rail;
-    local liveRail = [];
-    foreach (c in rail.candidates) {
-      if (OpexStagedCandidateStillValid(c, lines, abandonedPairs)) liveRail.append(c);
-    }
-    rail.candidates = liveRail;
-    rail.best = OpexTopK(liveRail, TOP_K);
-    rail.all = liveRail.len();
   } else {
     rail = OpexEmptyRailCandidates();
   }
   /* Un cargo actif peut encore ne produire aucun candidat admissible (aucun
-   * puits, distance, economie ou site). Comme pour le repli pax air->air+rail,
-   * essayer immediatement les cargos suivants par prix, sans regenerer le pax
+   * puits, distance, economie ou site). Essayer les cargos suivants par prix,
+   * sans regenerer le pax
    * ni l'air deja calcules. Le premier lot fret non vide devient le lot reel
    * de ce portefeuille. */
   if (doFreight && freightCargo != null && freightCargoOrder != null
@@ -290,11 +242,6 @@ function OpexBuildProjects(catalog, budget, lines, fleetPlan = null, abandonedPa
     railProfile.topKCandidates = rail.best.len();
   }
   if (C56_TASK_TRACE) OpexC56TaskLog("STAGE_EXIT", "c56_stage_rail", "-");
-  if (cost != null) {
-    cost.railOps += OpexOpsMeasureEnd(costMark);
-    cost.railCandidates = rail.candidates.len();
-    costMark = OpexOpsMeasureBegin();
-  }
   if (C56_TASK_TRACE) OpexC56TaskLog("STAGE_ENTER", "c56_stage_road", "-");
   /* C41.16/C41.17 : mesure seulement les etapes de generation route pendant la passe historique. */
   local roadProfile = (C41_ROAD_CANDIDATE_PROFILE || C41_ROAD_FREIGHT_PROFILE || C41_ROAD_FREIGHT_TOWN_PROFILE)
@@ -307,24 +254,10 @@ function OpexBuildProjects(catalog, budget, lines, fleetPlan = null, abandonedPa
     local spRoad = PROBE_SPAN_TRACE ? OpexSpanBegin("build.road") : null;
     road = OpexBuildRoadCandidates(catalog, budget, lines, abandonedPairs, roadProfile, freightCargo);
     if (spRoad != null) OpexSpanEnd(spRoad);
-  } else if (priorProjects != null && ("road" in priorProjects) && priorProjects.road != null) {
-    road = priorProjects.road;
-    local liveRoad = [];
-    foreach (c in road.candidates) {
-      if (OpexStagedCandidateStillValid(c, lines, abandonedPairs)) liveRoad.append(c);
-    }
-    road.candidates = liveRoad;
-    road.best = OpexTopK(liveRoad, ROAD_TOP_K);
-    road.all = liveRoad.len();
   } else {
     road = OpexProjectEmptyRoad();
   }
   if (C56_TASK_TRACE) OpexC56TaskLog("STAGE_EXIT", "c56_stage_road", "-");
-  if (cost != null) {
-    cost.roadOps += OpexOpsMeasureEnd(costMark);
-    cost.roadCandidates = road.candidates.len();
-    costMark = OpexOpsMeasureBegin();
-  }
 
   local spCapital = PROBE_SPAN_TRACE ? OpexSpanBegin("build.capital") : null;
   local capitalBudget = OpexAvailableCapital();
@@ -351,54 +284,8 @@ function OpexBuildProjects(catalog, budget, lines, fleetPlan = null, abandonedPa
 
       airOps = budget.end("project_air");
     }
-    if (generationStage == OPEX_STAGE_AIR_RAIL && priorProjects != null
-        && ("airPlans" in priorProjects) && priorProjects.airPlans != null) {
-      foreach (plan in priorProjects.airPlans) {
-        if (OpexStagedAirPlanStillValid(catalog, plan, lines, abandonedPairs)) airPlans.append(plan);
-      }
-      if (airPlans.len() > 0) airPlan = airPlans[0];
-    }
-  } else if (!doAir && priorProjects != null) {
-    airPlan = ("airPlan" in priorProjects) ? priorProjects.airPlan : null;
-    if (("airPlans" in priorProjects) && priorProjects.airPlans != null) {
-      foreach (plan in priorProjects.airPlans) {
-        if (OpexStagedAirPlanStillValid(catalog, plan, lines, abandonedPairs)) airPlans.append(plan);
-      }
-    }
-    airPlan = airPlans.len() > 0 ? airPlans[0] : null;
-    airOps = ("airPlanningOpcodes" in priorProjects) ? priorProjects.airPlanningOpcodes : 0;
-  }
-
-  /* L'air reste le pax prioritaire de l'etape initiale. Une liste vide signifie
-   * qu'aucun plan pax aerien n'a franchi ses filtres ; dans ce seul cas, ouvrir
-   * le rail pax maintenant plutot que laisser un premier vivier 100 % fret. */
-  if (generationStage == OPEX_STAGE_AIR_ONLY && airPlans.len() == 0) {
-    if ((airOverride == null || !("complete" in airOverride) || !airOverride.complete)
-        && ((catalog.airCombos != null && catalog.airCombos.len() > 0) || catalog.airport != null)) {
-      budget.begin();
-      airPlan = OpexAirPlans(catalog, lines, 0, airPlans, abandonedPairs, PAX_BAND_AIR_RAIL);
-      airOps += budget.end("project_air_overlap_fallback");
-    }
-    local spPaxFb = PROBE_SPAN_TRACE ? OpexSpanBegin("build.rail") : null;
-    local paxFallback = OpexBuildCandidates(catalog, budget, lines, abandonedPairs,
-        railCandidateProfile, railPaxProfile, railPaxCandidateProfile,
-        railPaxCruiseCache, railFreightCruiseCache, true, false, PAX_BAND_AIR_RAIL);
-    if (spPaxFb != null) OpexSpanEnd(spPaxFb);
-    rail = OpexMergeRailCandidateSet(rail, paxFallback);
-    if (railProfile != null) {
-      railProfile.generationCandidates = rail.candidates.len();
-      railProfile.topKCandidates = rail.best.len();
-    }
-    if (DECISION_LOG) {
-      OpexDecide("BOOTSTRAP_PAX_FALLBACK", "air=0 rail_pax=" + paxFallback.candidates.len());
-    }
   }
   if (C56_TASK_TRACE) OpexC56TaskLog("STAGE_EXIT", "c56_stage_air", "-");
-  if (cost != null) {
-    cost.airOps += OpexOpsMeasureEnd(costMark);
-    cost.airPlans = airPlans.len();
-    costMark = OpexOpsMeasureBegin();
-  }
 
   local waterPlan = null;
   local waterPlans = [];
@@ -410,22 +297,8 @@ function OpexBuildProjects(catalog, budget, lines, fleetPlan = null, abandonedPa
     waterPlan = OpexWaterPlans(catalog, lines, waterPlans, null, null);
     if (spWater != null) OpexSpanEnd(spWater);
     waterOps = budget.end("project_water");
-  } else if (!doWater && priorProjects != null) {
-    waterPlan = ("waterPlan" in priorProjects) ? priorProjects.waterPlan : null;
-    if (("waterPlans" in priorProjects) && priorProjects.waterPlans != null) {
-      foreach (plan in priorProjects.waterPlans) {
-        if (OpexStagedWaterPlanStillValid(catalog, plan, lines, abandonedPairs)) waterPlans.append(plan);
-      }
-    }
-    waterPlan = waterPlans.len() > 0 ? waterPlans[0] : null;
-    waterOps = ("waterPlanningOpcodes" in priorProjects) ? priorProjects.waterPlanningOpcodes : 0;
   }
   if (C56_TASK_TRACE) OpexC56TaskLog("STAGE_EXIT", "c56_stage_water", "-");
-  if (cost != null) {
-    cost.waterOps += OpexOpsMeasureEnd(costMark);
-    cost.waterPlans = waterPlans.len();
-    costMark = OpexOpsMeasureBegin();
-  }
 
   local stats = {
     modeCandidates = 0, modeAlternatives = 0, modeReplaced = 0,
@@ -505,10 +378,6 @@ function OpexBuildProjects(catalog, budget, lines, fleetPlan = null, abandonedPa
   if (spAssembly != null) OpexSpanEnd(spAssembly);
 
   local funded = null;
-  if (cost != null) {
-    cost.assemblyOps += OpexOpsMeasureEnd(costMark);
-    cost.modeAlternatives = stats.modeCandidates;
-  }
   local opsMark = OpexOpsMeasureBegin();
   /* Toutes les alternatives de tous les couples, aplaties : c'est le test de capital qui
    * tranchera, pas une election modale prealable au ratio. */
@@ -521,13 +390,18 @@ function OpexBuildProjects(catalog, budget, lines, fleetPlan = null, abandonedPa
     alternatives = OpexRailPrepMergeAlternatives(alternatives, railReadyStock);
   }
   alternatives = OpexFilterAirAlternativesStillValid(alternatives, abandonedPairs, lines);
+  /* MODE-PRIORITAIRE : rendements lus sur les projets encore valides, avant les filtres de
+   * mode. Si l'air l'emporte pendant la passe du vivier rail, le filtre air seul ci-dessous
+   * ecarte le rail fusionne ci-dessus. */
+  OpexModePrioObserve(alternatives, capitalBudget, doPaxRail || doFreight);
   /* EB-3 publie le RAIL durant le bootstrap, mais la premiere annee AIR
    * conserve strictement la priorite de financement du mode AIR. */
-  if (EB3_RAIL_FIRST_YEAR_PREFETCH && MODE_AIR && C121_CATALOG_FIRST_YEAR_ACTIVE) {
+  if (MODE_AIR && C121_CATALOG_FIRST_YEAR_ACTIVE) {
     local airOnly = [];
     foreach (project in alternatives) if (project.mode == "air") airOnly.append(project);
     alternatives = airOnly;
   }
+  if (OpexModePrioHoldsAir()) alternatives = OpexModePrioWithoutAir(alternatives);
   funded = OpexProjectSelectAffordable(alternatives, capitalBudget, PROJECT_TOP_K, true, abandonedPairs);
   if (RAIL_FAILURE_AUDIT) OpexRailPortfolioAudit("full", alternatives, funded, capitalBudget);
   stats.budgetConsidered = alternatives.len();
@@ -536,11 +410,6 @@ function OpexBuildProjects(catalog, budget, lines, fleetPlan = null, abandonedPa
   stats.knapsackNodes = 0;
   stats.knapsackExact = false;
   stats.selectionOpcodes <- OpexOpsMeasureEnd(opsMark);
-  if (cost != null) {
-    cost.selectionOps += stats.selectionOpcodes;
-    cost.considered = alternatives.len();
-    cost.selected = funded.len();
-  }
   OpexB6LogSelectionCausality("build", alternatives, funded, capitalBudget, capitalBudgetDate);
   if (V216_PROBE) OpexV216LogSelection("build", alternatives, funded, capitalBudget);
 
@@ -585,7 +454,7 @@ function OpexBuildProjects(catalog, budget, lines, fleetPlan = null, abandonedPa
     rail = rail, road = road, airPlan = airPlan, waterPlan = waterPlan,
     airPlans = airPlans, waterPlans = waterPlans,
     airPlanningOpcodes = airOps, waterPlanningOpcodes = waterOps,
-    generationStage = generationStage,
+    generationStage = OPEX_STAGE_COMPLETE,
     freightCargo = freightCargo,
   };
   if ((MODE_AIR && MODE_RAIL) && railReadyStock != null) ret.railReadyStock <- railReadyStock;

@@ -1,9 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 jrdoublet
-/* RAIL-LONG v2 : extension de deux quais fret existants, sans toucher aux
- * voies, ordres ou vehicules. L'integration du selecteur, du tick et du
- * Save/Load est realisee dans main/orchestrator/persist par l'orchestrateur.
- * Les seuls objets physiques ajoutes sont des tuiles de gare vierges. */
+/* RAIL-LONG v2 et INVEST-STALL : reconnaitre les extensions des anciennes
+ * sauvegardes. Terminer l'adoption des quais poses ou retirer les ajouts. */
 
 const RAIL_LONG_V2_VEHICLE_SCAN_LIMIT = 256;
 const RAIL_LONG_V2_RETRY_LIMIT = 24;
@@ -14,20 +12,19 @@ function OpexRailLongV2Log(event, lineId, reason)
       + " line=" + lineId + " reason=" + reason);
 }
 
-/* Une gare ne peut etre rallongee que sur le bout oppose a la sortie de
- * voie. La contiguite Manhattan protege contre le wrap des index de carte. */
-function OpexRailLongV2ExtendPlan(plan, stationId, target)
+/* Valider le quai d'origine, y compris si l'extension est deja en place. */
+function OpexRailLongV2OriginalPlatformValid(plan, stationId)
 {
   if (plan == null || typeof plan != "table"
       || !("anchor" in plan) || !("step" in plan)
       || !("length" in plan) || !("direction" in plan)
       || !("station_exit" in plan) || !("lead" in plan)
-      || plan.length < 1 || plan.length > target
-      || !AIStation.IsValidStation(stationId)) return null;
+      || plan.length < 1
+      || !AIStation.IsValidStation(stationId)) return false;
   local last = plan.anchor + plan.step * (plan.length - 1);
-  if (plan.station_exit != plan.anchor && plan.station_exit != last) return null;
+  if (plan.station_exit != plan.anchor && plan.station_exit != last) return false;
   if (!AIMap.IsValidTile(plan.station_exit) || !AIMap.IsValidTile(plan.lead)
-      || AIMap.DistanceManhattan(plan.station_exit, plan.lead) != 1) return null;
+      || AIMap.DistanceManhattan(plan.station_exit, plan.lead) != 1) return false;
   local previous = null;
   for (local i = 0; i < plan.length; i++) {
     local tile = plan.anchor + plan.step * i;
@@ -35,35 +32,8 @@ function OpexRailLongV2ExtendPlan(plan, stationId, target)
         || (previous != null && AIMap.DistanceManhattan(previous, tile) != 1)
         || !AIRail.IsRailStationTile(tile)
         || AIStation.GetStationID(tile) != stationId
-        || !AICompany.IsMine(AITile.GetOwner(tile))) return null;
+        || !AICompany.IsMine(AITile.GetOwner(tile))) return false;
     previous = tile;
-  }
-  local extra = target - plan.length;
-  local frontAtAnchor = plan.station_exit == plan.anchor;
-  local nextPlan = clone plan;
-  local tiles = [];
-  previous = frontAtAnchor ? last : plan.anchor;
-  for (local i = 1; i <= extra; i++) {
-    local tile = previous + (frontAtAnchor ? plan.step : -plan.step);
-    if (!AIMap.IsValidTile(tile)
-        || AIMap.DistanceManhattan(previous, tile) != 1
-        || !AITile.IsBuildable(tile)
-        || AITile.GetSlope(tile) != AITile.SLOPE_FLAT) return null;
-    tiles.append(tile);
-    previous = tile;
-  }
-  if (!frontAtAnchor && extra > 0) nextPlan.anchor = previous;
-  nextPlan.length = target;
-  return { original = clone plan, target = nextPlan, tiles = tiles,
-           stationId = stationId };
-}
-
-function OpexRailLongV2StationFree(tiles)
-{
-  foreach (tile in tiles) {
-    if (!AIMap.IsValidTile(tile) || AIRail.IsRailStationTile(tile)
-        || !AITile.IsBuildable(tile) || AITile.GetSlope(tile) != AITile.SLOPE_FLAT)
-      return false;
   }
   return true;
 }
@@ -77,13 +47,6 @@ function OpexRailLongV2StationBuilt(tiles, stationId)
         || !AICompany.IsMine(AITile.GetOwner(tile))) return false;
   }
   return true;
-}
-
-function OpexRailLongV2NewAnchor(part)
-{
-  if (part.tiles.len() == 0) return part.target.anchor;
-  return part.target.anchor == part.original.anchor
-      ? part.tiles[0] : part.tiles[part.tiles.len() - 1];
 }
 
 /* Ne lire qu'une quantite bornee de vehicules. Si l'inventaire est plus
@@ -165,57 +128,6 @@ function OpexRailLongV2LineSafe(owner, line)
   return true;
 }
 
-function OpexRailLongV2TransactionsFree(owner)
-{
-  return owner._railSearch == null && owner._railExpansion == null
-      && owner._v257Pending == null
-      && !OpexV284Busy(owner);
-}
-
-function OpexRailLongV2Quote(left, right, depot)
-{
-  if (!AIRail.IsRailDepotTile(depot)) return -1;
-  local priorType = AIRail.GetCurrentRailType();
-  AIRail.SetCurrentRailType(AIRail.GetRailType(depot));
-  local cost = -1;
-  {
-    local accounting = AIAccounting();
-    local testMode = AITestMode();
-    local ok = true;
-    if (left.tiles.len() > 0)
-      ok = AIRail.BuildRailStation(OpexRailLongV2NewAnchor(left),
-          left.target.direction, 1, left.tiles.len(), left.stationId);
-    if (right.tiles.len() > 0)
-      ok = AIRail.BuildRailStation(OpexRailLongV2NewAnchor(right),
-          right.target.direction, 1, right.tiles.len(), right.stationId) && ok;
-    if (ok) cost = accounting.GetCosts();
-  }
-  AIRail.SetCurrentRailType(priorType);
-  return cost;
-}
-
-/* Initialisation INVEST-STALL du meme contrat transactionnel. La provenance
- * est dans l'intention AVANT sa publication : une sauvegarde ne peut la
- * confondre avec RAIL-LONG v2. */
-function OpexRailLongV2Begin(owner, line, planA, planB, target, quote, provenance = null)
-{
-  local now = AIDate.GetCurrentDate();
-  local state = {
-    lineId = line.lineId, vehicle = line.vehicles[0], depot = line.depot,
-    stationAId = planA.stationId, stationBId = planB.stationId,
-    oldA = planA.original, oldB = planB.original,
-    targetA = planA.target, targetB = planB.target,
-    tilesA = planA.tiles, tilesB = planB.tiles,
-    beforeA = [], beforeB = [], intentA = false, intentB = false,
-    targetLength = target, quotedCost = quote,
-    phase = "ready", startDate = now, deadline = now + 365,
-    rollbackAttempts = 0, lastRollbackDay = -1, reason = ""
-  };
-  if (provenance != null) foreach (key, value in provenance) state.rawset(key, value);
-  owner._railLongV2Pending = state;
-  owner._saveProjection = null;
-}
-
 function OpexRailLongV2TransactionLog(state, event, reason)
 {
   if (("investStall" in state) && state.investStall) {
@@ -229,37 +141,8 @@ function OpexRailLongV2TransactionLog(state, event, reason)
 
 function OpexRailLongV2OriginalValid(state)
 {
-  return OpexRailLongV2ExtendPlan(state.oldA, state.stationAId,
-             state.oldA.length) != null
-      && OpexRailLongV2ExtendPlan(state.oldB, state.stationBId,
-             state.oldB.length) != null;
-}
-
-function OpexRailLongV2BuildPart(state, endName)
-{
-  local tiles = endName == "A" ? state.tilesA : state.tilesB;
-  local stationId = endName == "A" ? state.stationAId : state.stationBId;
-  local plan = endName == "A" ? state.targetA : state.targetB;
-  if (OpexRailLongV2StationBuilt(tiles, stationId)) return true;
-  if (!OpexRailLongV2StationFree(tiles) || !OpexRailLongV2NoVehicleNear(tiles))
-    return false;
-  local previousType = AIRail.GetCurrentRailType();
-  AIRail.SetCurrentRailType(AIRail.GetRailType(state.depot));
-  /* La liste est construite depuis l'extremite historique ; BuildRailStation
-   * doit recevoir l'ancre basse des tuiles, sans demolir le quai existant. */
-  local original = endName == "A" ? state.oldA : state.oldB;
-  local anchor = OpexRailLongV2NewAnchor({
-    original = original, target = plan, tiles = tiles
-  });
-  local accounting = (("investStall" in state) && state.investStall) ? AIAccounting() : null;
-  local done = tiles.len() == 0
-      || AIRail.BuildRailStation(anchor, plan.direction, 1, tiles.len(), stationId);
-  if (accounting != null) {
-    state.rawset(endName == "A" ? "costA" : "costB", accounting.GetCosts());
-    OpexRailLongV2TransactionLog(state, "build", "end=" + endName + " ok=" + done);
-  }
-  AIRail.SetCurrentRailType(previousType);
-  return done && OpexRailLongV2StationBuilt(tiles, stationId);
+  return OpexRailLongV2OriginalPlatformValid(state.oldA, state.stationAId)
+      && OpexRailLongV2OriginalPlatformValid(state.oldB, state.stationBId);
 }
 
 /* Retrait conservateur : seul un ajout dont l'intention a ete sauvee et
@@ -349,13 +232,7 @@ function OpexRailLongV2Step(owner)
   /* Reprise idempotente : apres une sauvegarde pendant le commit, les
    * metadonnees peuvent etre partiellement ou totalement adoptees. */
   if (OpexRailLongV2CommitReady(owner, line, state)) state.phase = "commit";
-  if (state.phase != "rollback" && state.phase != "commit" &&
-      ((!investStall || !INVEST_STALL)
-       || line == null || !OpexRailLongV2LineSafe(owner, line)
-       || line.vehicles[0] != state.vehicle
-       || line.depot != state.depot
-       || !AIRail.IsRailDepotTile(state.depot)
-       || AIDate.GetCurrentDate() >= state.deadline)) {
+  if (state.phase != "rollback" && state.phase != "commit") {
     OpexRailLongV2Cancel(state, "context_changed");
   }
   if (state.phase == "rollback") {
@@ -382,64 +259,22 @@ function OpexRailLongV2Step(owner)
   if (!OpexRailLongV2OriginalValid(state)) {
     OpexRailLongV2Cancel(state, "original_changed"); return true;
   }
-  if (state.phase != "commit" && !OpexRailLongV2TransactionsFree(owner)) {
-    OpexRailLongV2Cancel(state, "another_transaction"); return true;
+  if (!OpexRailLongV2CommitReady(owner, line, state)) {
+    OpexRailLongV2Cancel(state, "commit_recheck"); return true;
   }
-  if (investStall && state.phase != "commit"
-      && !OpexInvestStallPlatformRecheck(owner, line, state)) {
-    OpexRailLongV2Cancel(state, "invest_stall_recheck"); return true;
+  /* Ne pas modifier les tables imbriquees du cache Save existant. */
+  line.platformA = clone state.targetA;
+  line.platformB = clone state.targetB;
+  line.platformLength = state.targetLength;
+  if (!investStall) {
+    line.rawset("railLongV2", true);
+    line.rawset("railLongV2BuildDate", AIDate.GetCurrentDate());
   }
-  if (state.phase == "ready") {
-    if (!OpexRailLongV2StationFree(state.tilesA)
-        || !OpexRailLongV2StationFree(state.tilesB)) {
-      OpexRailLongV2Cancel(state, "site_changed"); return true;
-    }
-    state.beforeA = [];
-    foreach (tile in state.tilesA) state.beforeA.append(AIRail.IsRailStationTile(tile));
-    state.intentA = true;
-    state.phase = "intent_a";
-    return true;
-  }
-  if (state.phase == "intent_a") {
-    if (!OpexRailLongV2BuildPart(state, "A")) {
-      OpexRailLongV2Cancel(state, "build_a"); return true;
-    }
-    state.beforeB = [];
-    foreach (tile in state.tilesB) state.beforeB.append(AIRail.IsRailStationTile(tile));
-    foreach (entry in state.beforeB) if (entry) {
-      OpexRailLongV2Cancel(state, "site_b_changed"); return true;
-    }
-    state.intentB = true;
-    state.phase = "intent_b";
-    return true;
-  }
-  if (state.phase == "intent_b") {
-    if (!OpexRailLongV2BuildPart(state, "B")) {
-      OpexRailLongV2Cancel(state, "build_b"); return true;
-    }
-    state.phase = "commit";
-    return true;
-  }
-  if (state.phase == "commit") {
-    if (!OpexRailLongV2CommitReady(owner, line, state)) {
-      OpexRailLongV2Cancel(state, "commit_recheck"); return true;
-    }
-    /* Ne pas modifier les tables imbriquees du cache Save existant. */
-    line.platformA = clone state.targetA;
-    line.platformB = clone state.targetB;
-    line.platformLength = state.targetLength;
-    if (!investStall) {
-      line.rawset("railLongV2", true);
-      line.rawset("railLongV2BuildDate", AIDate.GetCurrentDate());
-    }
-    owner._saveProjection = null;
-    owner._v257Cache = null;
-    OpexRailLongV2TransactionLog(state, "done", "len=" + state.targetLength
-        + " cost=" + state.quotedCost);
-    owner._railLongV2Pending = null;
-    return true;
-  }
-  OpexRailLongV2Cancel(state, "bad_phase");
+  OpexSaveProjectionInvalidate(owner, line);
+  owner._v257Cache = null;
+  OpexRailLongV2TransactionLog(state, "done", "len=" + state.targetLength
+      + " cost=" + state.quotedCost);
+  owner._railLongV2Pending = null;
   return true;
 }
 
@@ -519,11 +354,11 @@ function OpexRailLongV2Reconcile(owner)
       }
     }
   }
-  if ((!investStall || !INVEST_STALL) && state.phase != "rollback") {
+  if (state.phase != "rollback") {
     if (OpexRailLongV2StationBuilt(state.tilesA, state.stationAId)
         && OpexRailLongV2StationBuilt(state.tilesB, state.stationBId))
       state.phase = "commit";
     else state.phase = "rollback";
   }
-  owner._saveProjection = null;
+  OpexSaveProjectionInvalidate(owner);
 }

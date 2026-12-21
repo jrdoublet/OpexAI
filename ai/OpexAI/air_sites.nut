@@ -1,34 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 jrdoublet
 /* Module AIR extrait de builder_air.nut (R11) : emprises et recherche de sites (C36/C96/V94). */
-/* C36.3 : l'emprise est-elle constructible SANS AITestMode ni LevelTiles ?
- * IsBuildableRectangle accepte Clear + Trees (BuildAirport les rase) et le cote, et refuse
- * maisons, industries, rail, mer, riviere. Le cote passe IsBuildable : on l'exclut a part,
- * avec mer/canal/riviere, sur CHAQUE tuile -- pas seulement les deux coins. C4 (span >= 2)
- * reste. Un hit ici n'est pas encore un site : OpexAirFindSite confirme en une sonde. */
-function OpexAirFootprintCheapOk(anchor, airport)
-{
-  local w = airport.width;
-  local h = airport.height;
-  if (!AITile.IsBuildableRectangle(anchor, w, h)) return false;
-  local minH = AITile.GetMinHeight(anchor);
-  local maxH = AITile.GetMaxHeight(anchor);
-  local offX = w - 1;
-  local offY = h - 1;
-  for (local tx = 0; tx <= offX; tx++) {
-    for (local ty = 0; ty <= offY; ty++) {
-      local t = anchor + AIMap.GetTileIndex(tx, ty);
-      if (!AIMap.IsValidTile(t)) return false;
-      if (AITile.IsWaterTile(t) || AITile.IsCoastTile(t) || AITile.IsRiverTile(t)) return false;
-      local tMin = AITile.GetMinHeight(t);
-      local tMax = AITile.GetMaxHeight(t);
-      if (tMin < minH) minH = tMin;
-      if (tMax > maxH) maxH = tMax;
-      if (maxH - minH >= 2) return false;
-    }
-  }
-  return true;
-}
 
 function OpexAirFootprintEnd(anchor, airport)
 {
@@ -109,23 +81,6 @@ function OpexAirBLevelTerrainSnapshot(anchor, airport)
            x = ax, y = ay, target = AITile.GetCornerHeight(anchor, AITile.CORNER_N) };
 }
 
-/* G7S2 : Sonde AITestMode de nivelabilite, sans modifier la carte ni depenser de tresorerie.
- * Retourne true si LevelTiles REUSSIRAIT (terrain deja plat, ou nivelable, ou autorisation
- * achetable). Utilise par OpexAirFindSite pendant la generation, avant election. */
-function OpexAirCanLevelFootprint(anchor, airport, townId = -1)
-{
-  local end = OpexAirFootprintEnd(anchor, airport);
-  if (!AIMap.IsValidTile(end)) return false;
-  if (OpexAirFootprintIsFlat(anchor, airport)) return true;
-  local probe = AITestMode();
-  if (AITile.LevelTiles(anchor, end)) return true;
-  local err = AIError.GetLastError();
-  if (err == AITile.ERR_AREA_ALREADY_FLAT) return true;
-  /* L'autorite locale refuse mais un boost arbre le resoudrait au moment de construire. */
-  if (err == AIError.ERR_LOCAL_AUTHORITY_REFUSES && townId >= 0) return true;
-  return false;
-}
-
 /* Nivellement REEL (pas AITestMode) de l'emprise exacte, puis verification min=max.
  * LevelTiles en test ne change pas la carte ; BuildAirport ne terrasse pas. */
 function OpexAirLevelFootprint(anchor, airport, townId = -1, shadow = null)
@@ -176,12 +131,38 @@ function OpexAirLevelFootprint(anchor, airport, townId = -1, shadow = null)
   return { ok = true, error = 0, errorText = "" };
 }
 
-/* C78.2 : ERR_STATION_TOO_MANY_STATIONS_IN_TOWN est une propriete de la ville,
- * pas de l'ancre testee. Une seule reponse du moteur suffit donc a exclure cette
- * ville pour tout le scan courant, y compris pour les autres types d'aeroport. */
-function OpexAirRememberTownStationLimit(probes, town, error)
+/* Only eligible anchors can defer a permanent cache miss. An unrelated
+ * terrain failure does not invalidate a site waiting for a free slot. */
+function OpexAirAnchorSlotLimited(probes, town, anchor)
+{
+  if (probes == null || !("stationLimitedTowns" in probes)
+      || probes.stationLimitedTowns.len() == 0) return false;
+  local slotTownId = OpexAirSlotTownId(anchor);
+  if (slotTownId < 0) slotTownId = town.id;
+  local limited = slotTownId in probes.stationLimitedTowns;
+  if (limited && ("slotProbes" in probes)) probes.slotProbes++;
+  if (limited && ("retrySlotTowns" in probes)) probes.retrySlotTowns.rawset(slotTownId, true);
+  return limited;
+}
+
+function OpexAirRememberTownStationLimit(probes, town, error, anchor = null)
 {
   if (error != AIStation.ERR_STATION_TOO_MANY_STATIONS_IN_TOWN) return false;
+  if (anchor != null) {
+    local slotTownId = OpexAirSlotTownId(anchor);
+    if (slotTownId < 0) slotTownId = town.id;
+    if (probes != null && ("slotProbes" in probes)) probes.slotProbes++;
+    if (probes != null && ("retrySlotTowns" in probes)) probes.retrySlotTowns.rawset(slotTownId, true);
+    if (probes != null && ("stationLimitedTowns" in probes)) {
+      probes.stationLimitedTowns.rawset(slotTownId, true);
+    }
+    OpexAirC78NoteNoSite(probes, "no_site_slot");
+    return false;
+  }
+  if (probes != null && ("retrySlotTowns" in probes)) {
+    local slotTownId = OpexAirSlotTownId(anchor);
+    probes.retrySlotTowns.rawset(slotTownId >= 0 ? slotTownId : town.id, true);
+  }
   if (probes != null && ("stationLimitedTowns" in probes)) {
     probes.stationLimitedTowns.rawset(town.id, true);
   }
@@ -248,10 +229,9 @@ function OpexAirFindSiteRing(town, airport, requiredSlotTownId, townX, townY, r,
   return tiles;
 }
 
-/* Anneaux r = 4..AIR_SITE_RADIUS, un par un. Le return historique sort tout de suite :
- * les anneaux suivants ne sont pas construits. useSiteCache faux : le mode check
- * ne reecrit pas AIR_SITE_CACHE. */
-function OpexAirFindSiteListed(town, airport, probes, requiredSlotTownId, key, useSiteCache)
+/* Sans cargo passagers, retenir le premier site constructible par anneaux.
+ * Le mode check (useSiteCache faux) ne reecrit pas AIR_SITE_CACHE. */
+function OpexAirFindSiteListed(town, airport, probes, requiredSlotTownId, key, useSiteCache, saw771 = false)
 {
   local townsLeft = probes.townsLeft > 0 ? probes.townsLeft : 1;
   local allowance = (probes.left + townsLeft - 1) / townsLeft;
@@ -268,9 +248,11 @@ function OpexAirFindSiteListed(town, airport, probes, requiredSlotTownId, key, u
   local townY = AIMap.GetTileY(town.tile);
 
   for (local r = 4; r <= AIR_SITE_RADIUS; r++) {
+    if (used >= allowance || probes.left <= 0) break;
     local ring = OpexAirFindSiteRing(town, airport, requiredSlotTownId, townX, townY, r, offX, offY, mapX, mapY);
     if (ring == null) continue;
     foreach (anchor, anchorX in ring) {
+      if (used >= allowance || probes.left <= 0) break;
       if (OpexAirDistanceToRect(town.tile, anchor, w, h) > 25) continue;
       local c4 = anchor + AIMap.GetTileIndex(offX, offY);
       if (AITile.IsWaterTile(c4) || AITile.IsCoastTile(c4)) continue;
@@ -282,14 +264,21 @@ function OpexAirFindSiteListed(town, airport, probes, requiredSlotTownId, key, u
         }
       }
 
+      if (OpexAirAnchorSlotLimited(probes, town, anchor)) {
+        used++;
+        probes.left--;
+        saw771 = true;
+        continue;
+      }
+
       if (used >= allowance) {
         OpexAirC78NoteNoSite(probes, "no_site_budget");
-        if (useSiteCache) AIR_SITE_CACHE[key] <- null;
-        return { site = null, used = used, execLevels = execLevels, allowance = allowance };
+        if (useSiteCache && !saw771) AIR_SITE_CACHE[key] <- null;
+        return { site = null, saw771 = saw771, used = used, execLevels = execLevels, allowance = allowance };
       }
       if (probes.left <= 0) {
         OpexAirC78NoteNoSite(probes, "no_site_budget");
-        return { site = null, used = used, execLevels = execLevels, allowance = allowance };
+        return { site = null, saw771 = saw771, used = used, execLevels = execLevels, allowance = allowance };
       }
 
       local ok = false;
@@ -300,9 +289,11 @@ function OpexAirFindSiteListed(town, airport, probes, requiredSlotTownId, key, u
         }
         if (!ok) {
           local err = AIError.GetLastError();
-          if (OpexAirRememberTownStationLimit(probes, town, err)) {
-            if (useSiteCache) AIR_SITE_CACHE[key] <- null;
-            return { site = null, used = used, execLevels = execLevels, allowance = allowance };
+          if (OpexAirRememberTownStationLimit(probes, town, err, anchor)) {
+            saw771 = true;
+            return { site = null, saw771 = saw771, used = used, execLevels = execLevels, allowance = allowance };
+          } else if (err == AIStation.ERR_STATION_TOO_MANY_STATIONS_IN_TOWN) {
+            saw771 = true;
           } else if (err == AIError.ERR_LOCAL_AUTHORITY_REFUSES &&
               OpexAirFootprintIsFlat(anchor, airport)) {
             ok = true;
@@ -328,10 +319,10 @@ function OpexAirFindSiteListed(town, airport, probes, requiredSlotTownId, key, u
       }
     }
   }
-  if (useSiteCache && (used >= allowance || probes.left > 0)) {
+  if (useSiteCache && (used >= allowance || probes.left > 0) && !saw771) {
     AIR_SITE_CACHE[key] <- null;
   }
-  return { site = null, used = used, execLevels = execLevels, allowance = allowance };
+  return { site = null, saw771 = saw771, used = used, execLevels = execLevels, allowance = allowance };
 }
 
 /* C96 : score relatif de placement uniquement. GetCargoProduction est utilise
@@ -357,175 +348,55 @@ function OpexAirSiteHasCatchment(anchor, airport, paxCargo)
 function OpexAirC96LogChoice(town, airport, firstAnchor, firstScore, best, bestScore,
                             valid, firstValidRing, bestRing, used)
 {
-  if (best == null) return;
+  /* Distances et population ne nourrissent que C96_SITE. probes=0 (masque nul)
+   * sort avant l'API ; le texte reste emis des qu'un bit de probes est actif. */
+  if (best == null || !OpexProbeText()) return;
   local firstDist = OpexAirDistanceToRect(town.tile, firstAnchor, airport.width, airport.height);
   local bestDist = OpexAirDistanceToRect(town.tile, best.anchor, airport.width, airport.height);
-  if (AIR_SITE_FUNNEL > 0 || DECISION_LOG) {
-    local ops = -1;
-    if (AIR_SITE_OPS_MARK != null) ops = OpexOpsMeasureEnd(AIR_SITE_OPS_MARK);
-    OpexDiagLog("C96_SITE town=" + town.id
-        + " pop=" + AITown.GetPopulation(town.id)
-        + " type=" + airport.type
-        + " first=" + firstAnchor + " first_score=" + firstScore
-        + " best=" + best.anchor + " best_score=" + bestScore
-        + " gain=" + (bestScore - firstScore)
-        + " first_dist=" + firstDist + " best_dist=" + bestDist
-        + " valid=" + valid + " first_ring=" + firstValidRing
-        + " best_ring=" + bestRing + " probes=" + used + " ops=" + ops);
-  } else {
-    OpexDiagLog("C96_SITE town=" + town.id
-        + " pop=" + AITown.GetPopulation(town.id)
-        + " type=" + airport.type
-        + " first=" + firstAnchor + " first_score=" + firstScore
-        + " best=" + best.anchor + " best_score=" + bestScore
-        + " gain=" + (bestScore - firstScore)
-        + " first_dist=" + firstDist + " best_dist=" + bestDist
-        + " valid=" + valid + " first_ring=" + firstValidRing
-        + " best_ring=" + bestRing + " probes=" + used);
-  }
+  local ops = -1;
+  if (AIR_SITE_OPS_MARK != null) ops = OpexOpsMeasureEnd(AIR_SITE_OPS_MARK);
+  OpexDiagLog("C96_SITE town=" + town.id
+      + " pop=" + AITown.GetPopulation(town.id)
+      + " type=" + airport.type
+      + " first=" + firstAnchor + " first_score=" + firstScore
+      + " best=" + best.anchor + " best_score=" + bestScore
+      + " gain=" + (bestScore - firstScore)
+      + " first_dist=" + firstDist + " best_dist=" + bestDist
+      + " valid=" + valid + " first_ring=" + firstValidRing
+      + " best_ring=" + bestRing + " probes=" + used + " ops=" + ops);
 }
 
-/* C96 : meme vivier physique que V94, mais ne retourne pas le premier succes.
- * A partir du premier anneau constructible, conserver au plus MAX_VALID sites
- * valides et regarder au plus EXTRA_RINGS anneaux supplementaires. Le meilleur
- * compte de tuiles productrices PASS gagne ; a score egal, le premier site de
- * l'ordre V94 reste choisi. Demande, avion, economie et classement restent
- * strictement en aval et inchanges. */
-function OpexAirFindSiteCatchmentListed(town, airport, probes, requiredSlotTownId, key, useSiteCache)
+/* OpenTTD 15.3 ScriptTown::GetAllowedNoise counts free airport slots when
+ * station noise is disabled. Wake the search if any blocking town opens. */
+function OpexAirSlotsStillBlocked(towns)
 {
-  local paxCargo = OpexAirDemandPaxCargo();
-  if (paxCargo < 0) {
-    return OpexAirFindSiteListed(town, airport, probes, requiredSlotTownId, key, useSiteCache);
+  if (!OpexAirC83SlotSignalEnabled()) return false;
+  foreach (slotTownId, _ in towns) {
+    if (AITown.GetAllowedNoise(slotTownId) != 0) return false;
   }
-
-  local townsLeft = probes.townsLeft > 0 ? probes.townsLeft : 1;
-  local allowance = (probes.left + townsLeft - 1) / townsLeft;
-  probes.townsLeft--;
-  local used = 0;
-  local execLevels = 0;
-  local w = airport.width;
-  local h = airport.height;
-  local offX = w - 1;
-  local offY = h - 1;
-  local mapX = AIMap.GetMapSizeX();
-  local mapY = AIMap.GetMapSizeY();
-  local townX = AIMap.GetTileX(town.tile);
-  local townY = AIMap.GetTileY(town.tile);
-  local best = null;
-  local bestScore = -1;
-  local firstAnchor = -1;
-  local firstScore = -1;
-  local valid = 0;
-  local firstValidRing = -1;
-  local bestRing = -1;
-
-  for (local r = 4; r <= AIR_SITE_RADIUS; r++) {
-    if (firstValidRing >= 0 && r > firstValidRing + C96_AIR_SITE_EXTRA_RINGS) break;
-    local ring = OpexAirFindSiteRing(town, airport, requiredSlotTownId, townX, townY, r, offX, offY, mapX, mapY);
-    if (ring == null) continue;
-    foreach (anchor, anchorX in ring) {
-      if (OpexAirDistanceToRect(town.tile, anchor, w, h) > 25) continue;
-      local c4 = anchor + AIMap.GetTileIndex(offX, offY);
-      if (AITile.IsWaterTile(c4) || AITile.IsCoastTile(c4)) continue;
-
-      {
-        if (!OpexAirFootprintCheapOk(anchor, airport)) {
-          if ("cheapSkip" in probes) probes.cheapSkip++;
-          continue;
-        }
-      }
-
-      if (used >= allowance || probes.left <= 0) {
-        if (best != null) {
-          OpexAirC96LogChoice(town, airport, firstAnchor, firstScore, best, bestScore,
-              valid, firstValidRing, bestRing, used);
-          if (useSiteCache) AIR_SITE_CACHE[key] <- best.anchor;
-          return { site = best, used = used, execLevels = execLevels, allowance = allowance };
-        }
-        OpexAirC78NoteNoSite(probes, "no_site_budget");
-        if (useSiteCache && used >= allowance) AIR_SITE_CACHE[key] <- null;
-        return { site = null, used = used, execLevels = execLevels, allowance = allowance };
-      }
-
-      local ok = false;
-      {
-        {
-          local probe = AITestMode();
-          ok = AIAirport.BuildAirport(anchor, airport.type, AIStation.STATION_NEW);
-        }
-        if (!ok) {
-          local err = AIError.GetLastError();
-          if (OpexAirRememberTownStationLimit(probes, town, err)) {
-            if (useSiteCache) AIR_SITE_CACHE[key] <- null;
-            return { site = null, used = used, execLevels = execLevels, allowance = allowance };
-          } else if (err == AIError.ERR_LOCAL_AUTHORITY_REFUSES &&
-              OpexAirFootprintIsFlat(anchor, airport)) {
-            ok = true;
-          } else if ((err == AIError.ERR_LOCAL_AUTHORITY_REFUSES ||
-                      err == AIError.ERR_FLAT_LAND_REQUIRED) &&
-                     execLevels < 3) {
-            execLevels++;
-            if (OpexAirCanLevelFootprint(anchor, airport, town.id)) ok = true;
-          }
-        }
-      }
-
-      used++;
-      probes.left--;
-      if ("tested" in probes) probes.tested++;
-      if (!ok) continue;
-
-      if (!OpexAirSiteHasCatchment(anchor, airport, paxCargo)) {
-        if ("deadCatchment" in probes) probes.deadCatchment++;
-        continue;
-      }
-      if (firstValidRing < 0) firstValidRing = r;
-      local score = OpexAirC96SiteCatchmentScore(anchor, airport, paxCargo);
-      valid++;
-      if (firstAnchor < 0) {
-        firstAnchor = anchor;
-        firstScore = score;
-      }
-      if (best == null || score > bestScore) {
-        best = { town = town, anchor = anchor };
-        bestScore = score;
-        bestRing = r;
-      }
-      if (valid >= C96_AIR_SITE_MAX_VALID) {
-        OpexAirC96LogChoice(town, airport, firstAnchor, firstScore, best, bestScore,
-            valid, firstValidRing, bestRing, used);
-        if (useSiteCache) AIR_SITE_CACHE[key] <- best.anchor;
-        return { site = best, used = used, execLevels = execLevels, allowance = allowance };
-      }
-    }
-  }
-
-  if (best != null) {
-    OpexAirC96LogChoice(town, airport, firstAnchor, firstScore, best, bestScore,
-        valid, firstValidRing, bestRing, used);
-    if (useSiteCache) AIR_SITE_CACHE[key] <- best.anchor;
-    return { site = best, used = used, execLevels = execLevels, allowance = allowance };
-  }
-  if (useSiteCache && (used >= allowance || probes.left > 0)) AIR_SITE_CACHE[key] <- null;
-  return { site = null, used = used, execLevels = execLevels, allowance = allowance };
+  return true;
 }
 
-/* Trouve la premiere ancre constructible, par couronnes autour de la ville. L'ancre est bien le
- * coin haut-gauche attendu par BuildAirport. La couverture est testee contre le rectangle entier,
- * pas seulement contre son coin. */
-function OpexAirFindSite(town, airport, probes, requiredSlotTownId = -1)
+/* Revalider le cache avant la recherche classee. Le creneau vise impose
+ * une contrainte supplementaire sur la ville de l'ancre (coin haut-gauche). */
+function OpexAirSearchSite(town, airport, probes, requiredSlotTownId = -1)
 {
   if (OPEX_LEVEL_LIMITS && !OpexTownAirportAllowedByLevel(town)) return null;
   if (C60_TOWN_RATING_PROBE) {
     OpexC60ObserveTownRating("air", "find_site", town.id);
   }
-  if (probes != null && ("stationLimitedTowns" in probes)
-      && (town.id in probes.stationLimitedTowns)) return null;
   local key = town.id + "_" + airport.type;
   /* C83 cible : le cache historique est indexe par ville commerciale/type.
    * Une course au slot exige en plus ClosestTown(anchor)==ville cible ; ne pas
    * reutiliser ni ecrire ce cache dans ce chemin rare. */
   local useSiteCache = AIR_SITE_CACHE_ENABLED && requiredSlotTownId < 0;
+  local retryKey = key + "_" + requiredSlotTownId;
+  if (retryKey in AIR_771_WAIT_TOWNS) {
+    if (OpexAirSlotsStillBlocked(AIR_771_WAIT_TOWNS[retryKey])) return null;
+    delete AIR_771_WAIT_TOWNS[retryKey];
+  }
+  probes.rawset("retrySlotTowns", {});
+  local saw771 = false;
   if (useSiteCache && (key in AIR_SITE_CACHE)) {
     local cachedAnchor = AIR_SITE_CACHE[key];
     if (cachedAnchor == null) {
@@ -542,131 +413,54 @@ function OpexAirFindSite(town, airport, probes, requiredSlotTownId = -1)
       if (!AITile.IsWaterTile(cachedAnchor) && !AITile.IsCoastTile(cachedAnchor) && !AITile.IsWaterTile(c4)
           && !AITile.IsCoastTile(c4) && AIAirport.GetNearestTown(cachedAnchor, airport.type) == town.id && (OpexAirFootprintCheapOk(cachedAnchor, airport))
           && (OpexAirSiteHasCatchment(cachedAnchor, airport, OpexAirDemandPaxCargo()))) {
-        local ok = false;
-        {
+        if (OpexAirAnchorSlotLimited(probes, town, cachedAnchor)) {
+          saw771 = true;
+        } else {
+          local ok = false;
           {
-            local probe = AITestMode();
-            ok = AIAirport.BuildAirport(cachedAnchor, airport.type, AIStation.STATION_NEW);
-          }
-          if (!ok) {
-            local err = AIError.GetLastError();
-            if (OpexAirRememberTownStationLimit(probes, town, err)) {
-              AIR_SITE_CACHE[key] <- null;
-              return null;
-            } else if (err == AIError.ERR_LOCAL_AUTHORITY_REFUSES &&
-                OpexAirFootprintIsFlat(cachedAnchor, airport)) {
-              ok = true;
-            } else if ((err == AIError.ERR_LOCAL_AUTHORITY_REFUSES ||
-                        err == AIError.ERR_FLAT_LAND_REQUIRED) &&
-                       OpexAirCanLevelFootprint(cachedAnchor, airport, town.id)) {
-              /* G7S2 : test-mode seulement ; le terrassement reel est fait par le constructeur. */
-              ok = true;
+            {
+              local probe = AITestMode();
+              ok = AIAirport.BuildAirport(cachedAnchor, airport.type, AIStation.STATION_NEW);
             }
-          }
-        }
-        if ("tested" in probes) probes.tested++;
-        if (ok) return { town = town, anchor = cachedAnchor };
-      }
-    }
-    delete AIR_SITE_CACHE[key];
-  }
-
-  /* C96 reste prioritaire. Le chemin historique V94 est conserve (V237) ; au
-   * defaut il etait deja court-circuite par C96. Son comparateur est retire (V239). */
-  {
-    return OpexAirFindSiteCatchmentListed(town, airport, probes, requiredSlotTownId, key, useSiteCache).site;
-  }
-
-  /* Le budget global reste borne, mais il est partage entre les villes encore
-   * a sonder. Elargir le vivier ne peut donc pas multiplier sans borne les
-   * AITestMode : davantage de villes donne moins de sondes par ville. */
-  local townsLeft = probes.townsLeft > 0 ? probes.townsLeft : 1;
-  local allowance = (probes.left + townsLeft - 1) / townsLeft;
-  probes.townsLeft--;
-  local used = 0;
-  local execLevels = 0;
-  local w = airport.width;
-  local h = airport.height;
-  local offX = w - 1;
-  local offY = h - 1;
-  local mapX = AIMap.GetMapSizeX();
-  local mapY = AIMap.GetMapSizeY();
-
-  for (local r = 4; r <= AIR_SITE_RADIUS; r++) {
-    for (local dx = -r; dx <= r; dx++) {
-      for (local dy = -r; dy <= r; dy++) {
-        if (abs(dx) != r && abs(dy) != r) continue;
-        local anchor = town.tile + AIMap.GetTileIndex(dx, dy);
-        if (!AIMap.IsValidTile(anchor)) continue;
-        local ax = AIMap.GetTileX(anchor);
-        local ay = AIMap.GetTileY(anchor);
-        if (ax + offX >= mapX || ay + offY >= mapY) continue;
-        if (OpexAirDistanceToRect(town.tile, anchor, w, h) > 25) continue;
-        if (AITile.IsWaterTile(anchor) || AITile.IsCoastTile(anchor)) continue;
-        local c4 = anchor + AIMap.GetTileIndex(offX, offY);
-        if (AITile.IsWaterTile(c4) || AITile.IsCoastTile(c4)) continue;
-        if (requiredSlotTownId >= 0 && AITile.GetClosestTown(anchor) != requiredSlotTownId) continue;
-        if (AIAirport.GetNearestTown(anchor, airport.type) != town.id) continue;
-
-        {
-          /* Eau/riviere/cote sur toute l'emprise, C4, et IsBuildableRectangle : sans AITestMode.
-           * La sonde ci-dessous ne tourne plus que sur un hit cheap. */
-          if (!OpexAirFootprintCheapOk(anchor, airport)) {
-            if ("cheapSkip" in probes) probes.cheapSkip++;
-            continue;
-          }
-        }
-
-        if (used >= allowance) {
-          OpexAirC78NoteNoSite(probes, "no_site_budget");
-          if (useSiteCache) AIR_SITE_CACHE[key] <- null;
-          return null;
-        }
-        if (probes.left <= 0) {
-          OpexAirC78NoteNoSite(probes, "no_site_budget");
-          return null;
-        }
-
-        local ok = false;
-        {
-          {
-            local probe = AITestMode();
-            ok = AIAirport.BuildAirport(anchor, airport.type, AIStation.STATION_NEW);
-          }
-          if (!ok) {
-            local err = AIError.GetLastError();
-            if (OpexAirRememberTownStationLimit(probes, town, err)) {
-              if (useSiteCache) AIR_SITE_CACHE[key] <- null;
-              return null;
-            } else if (err == AIError.ERR_LOCAL_AUTHORITY_REFUSES &&
-                OpexAirFootprintIsFlat(anchor, airport)) {
-              ok = true;
-            } else if ((err == AIError.ERR_LOCAL_AUTHORITY_REFUSES ||
-                        err == AIError.ERR_FLAT_LAND_REQUIRED) &&
-                       execLevels < 3) {
-              execLevels++;
-              /* G7S2 : test-mode seulement ; le terrassement reel est fait par le constructeur. */
-              if (OpexAirCanLevelFootprint(anchor, airport, town.id)) {
+            if (!ok) {
+              local err = AIError.GetLastError();
+              saw771 = err == AIStation.ERR_STATION_TOO_MANY_STATIONS_IN_TOWN;
+              if (OpexAirRememberTownStationLimit(probes, town, err, cachedAnchor)) {
+                if (probes.left > 0) AIR_771_WAIT_TOWNS[retryKey] <- probes.retrySlotTowns;
+                return null;
+              } else if (err == AIError.ERR_LOCAL_AUTHORITY_REFUSES &&
+                  OpexAirFootprintIsFlat(cachedAnchor, airport)) {
+                ok = true;
+              } else if ((err == AIError.ERR_LOCAL_AUTHORITY_REFUSES ||
+                          err == AIError.ERR_FLAT_LAND_REQUIRED) &&
+                         OpexAirCanLevelFootprint(cachedAnchor, airport, town.id)) {
+                /* G7S2 : test-mode seulement ; le terrassement reel est fait par le constructeur. */
                 ok = true;
               }
             }
           }
-        }
-        used++;
-        probes.left--;
-        if ("tested" in probes) probes.tested++;
-        if (ok) {
-          if (useSiteCache) AIR_SITE_CACHE[key] <- anchor;
-          local found = { town = town, anchor = anchor };
-          return found;
+          if ("tested" in probes) probes.tested++;
+          if (ok) return { town = town, anchor = cachedAnchor };
         }
       }
     }
+    delete AIR_SITE_CACHE[key];
   }
-  if (useSiteCache && (used >= allowance || probes.left > 0)) {
-    AIR_SITE_CACHE[key] <- null;
+  if (probes.left <= 0) return null;
+
+  // Cache replay is free. Count only the slot refusals/skips in this search.
+  probes.rawset("slotProbes", 0);
+  local result = OpexAirRankedListed(town, airport, probes, requiredSlotTownId, key, useSiteCache, saw771);
+  if (result.site == null && result.saw771 && probes.retrySlotTowns.len() > 0) {
+    local budgetRemaining = probes.left > 0 && result.used < result.allowance;
+    // At the budget limit, a blocked neighbour alone cannot speak for this town.
+    if (budgetRemaining || (town.id in probes.retrySlotTowns
+        && result.used > 0 && probes.slotProbes == result.used)) {
+      AIR_771_WAIT_TOWNS[retryKey] <- probes.retrySlotTowns;
+    }
   }
-  return null;
+  delete probes.slotProbes;
+  return result.site;
 }
 
 /* C78.2 : revalidation legere d'un site deja trouve. Le scan complet peut
@@ -681,7 +475,12 @@ function OpexAirSiteStillBuildable(site, airport, plane, reuse, stationLimitedTo
         && OpexAirAirportAcceptsPlane(AIAirport.GetAirportType(site.anchor), plane.planeType);
   }
   if (!("town" in site) || site.town == null || !("id" in site.town)) return false;
-  if (stationLimitedTowns != null && (site.town.id in stationLimitedTowns)) return false;
+  if (stationLimitedTowns != null) {
+    if (stationLimitedTowns.len() > 0) {
+      local slotTownId = OpexAirSlotTownId(site.anchor);
+      if ((slotTownId >= 0 ? slotTownId : site.town.id) in stationLimitedTowns) return false;
+    }
+  }
   if (AIAirport.GetNearestTown(site.anchor, airport.type) != site.town.id) return false;
   if (!OpexAirFootprintCheapOk(site.anchor, airport)) return false;
 
@@ -695,7 +494,10 @@ function OpexAirSiteStillBuildable(site, airport, plane, reuse, stationLimitedTo
   if (ok) return true;
 
   if (error == AIStation.ERR_STATION_TOO_MANY_STATIONS_IN_TOWN) {
-    if (stationLimitedTowns != null) stationLimitedTowns.rawset(site.town.id, true);
+    if (stationLimitedTowns != null) {
+      local slotTownId = OpexAirSlotTownId(site.anchor);
+      stationLimitedTowns.rawset(slotTownId >= 0 ? slotTownId : site.town.id, true);
+    }
     return false;
   }
   if (error == AIError.ERR_LOCAL_AUTHORITY_REFUSES

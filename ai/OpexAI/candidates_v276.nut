@@ -10,6 +10,11 @@ V276_CATALOG_TASK <- null;
 V276_CARGO_YEAR <- -1;
 V276_CARGO_MONTH <- -1;
 V276_CARGO_ORDER <- null;
+/* Granularites historiques V276 : publications toutes les 50 evaluations, plafond
+ * 500, reserves 2000/1000 et tranche 6000 opcodes dans Tick. Aucune mesure de
+ * calibration citee dans la revue du 07/12, etape 09 P3-4 ; pas des bornes API.
+ * Le tri cargo sonde le tarif a 80 cases ; le score pax pop*pop*sqrt(distance)
+ * est une heuristique de preselection, pas une formule de revenu du moteur. */
 const V276_PUBLISH_EVERY = 50;
 const V276_EVAL_CAP = 500;
 
@@ -58,37 +63,14 @@ function OpexV276Request(catalog, kind = null, id = -1)
 {
   local task = V276_CATALOG_TASK;
   if (task == null) return;
-  /* Ne jamais remplacer un curseur en vol. En opt-in, un refill V269
-   * tardif demande une seconde passe, avec son contexte capture au tick
-   * demandeur ; les requetes ordinaires suivent la logique historique. */
-  if (("v276" in task) && task.v276 != null) {
-    if ((DIST_BORNES_V276_FREIGHT || DIST_BORNES_UNIFIED)
-        && V269_RAIL_LATE_RELAX > 0 && V269_RELAXED) {
-      if (!("v276Request" in task) || task.v276Request == null)
-        task.v276Request <- { catalog = catalog, kind = kind, id = id, v269LateFreight = true };
-      else {
-        if (task.v276Request.kind != kind || task.v276Request.id != id) {
-          task.v276Request.kind = null;
-          task.v276Request.id = -1;
-        }
-        task.v276Request.v269LateFreight = true;
-      }
-    }
-    return;
-  }
+  /* Ne jamais remplacer un curseur en vol. */
+  if (("v276" in task) && task.v276 != null) return;
   if (!("v276Request" in task) || task.v276Request == null)
-    task.v276Request <- { catalog = catalog, kind = kind, id = id,
-      v269LateFreight = DIST_BORNES_V276_FREIGHT
-          ? V269_RAIL_LATE_RELAX > 0 && V269_RELAXED
-          : (DIST_BORNES_UNIFIED && V269_RAIL_LATE_RELAX > 0 && V269_RELAXED) };
+    task.v276Request <- { catalog = catalog, kind = kind, id = id };
   else if (task.v276Request.kind != kind || task.v276Request.id != id) {
     task.v276Request.kind = null;
     task.v276Request.id = -1;
   }
-  /* Plusieurs demandes peuvent etre coalescees avant l'execution V276. */
-  if ((DIST_BORNES_V276_FREIGHT || DIST_BORNES_UNIFIED)
-      && V269_RAIL_LATE_RELAX > 0 && V269_RELAXED)
-    task.v276Request.v269LateFreight = true;
 }
 
 function OpexV276Published(catalog, kind = null, id = -1)
@@ -102,7 +84,6 @@ function OpexV276Published(catalog, kind = null, id = -1)
 function OpexV276AddUnits(units, catalog, pax)
 {
   if (pax) {
-    if (PAX_AIR_FIRST_RAIL_OFF) return;
     units.append({ mode = "rail", cargo = catalog.paxCargo, pax = true, band = PAX_BAND_AIR_RAIL });
     units.append({ mode = "rail", cargo = catalog.paxCargo, pax = true, band = PAX_BAND_RAIL_ONLY });
   } else {
@@ -122,9 +103,6 @@ function OpexV276Start(owner, task)
   catalog.acceptors = clone catalog.acceptors;
   catalog.townAcceptors = clone catalog.townAcceptors;
   catalog.bounds = clone OpexCatalogBounds(catalog);
-  /* La demande V217 et son execution reprenable ne sont pas le meme tick. */
-  if (DIST_BORNES_V276_FREIGHT || DIST_BORNES_UNIFIED)
-    catalog.bounds.distBornesV269Relaxed <- request.v269LateFreight;
   local units = [];
   if (MODE_RAIL) {
     OpexV276AddUnits(units, catalog, !MODE_AIR);
@@ -167,22 +145,13 @@ function OpexV276PrepareUnit(s, u)
   local bounds = s.catalog.bounds;
   local maxDistance = u.mode == "road"
       ? (("roadGenMax" in bounds) ? bounds.roadGenMax : bounds.roadMax) : bounds.railMax;
-  if (u.mode == "rail" && !u.pax && DIST_BORNES_V276_FREIGHT
-      && ("distBornesV269Relaxed" in bounds) && bounds.distBornesV269Relaxed
-      && V269_RAIL_MAX_DIST > maxDistance) maxDistance = V269_RAIL_MAX_DIST;
   if (u.pax && u.band == PAX_BAND_RAIL_ONLY) maxDistance = bounds.railAirOverlapMin - 1;
-  local unifiedWindow = null;
-  if (DIST_BORNES_UNIFIED) {
-    unifiedWindow = OpexDistBornesWindow(bounds, u.mode, u.pax, u.band);
-    maxDistance = unifiedWindow.maxDistance;
-  }
   local grid = OpexSpatialGrid();
   grid.Build(destinations, maxDistance);
   s.context = { towns = towns, sources = sources, sinks = sinks, townSinks = townSinks,
     destinations = destinations, n = destinations.len(), outer = u.pax ? towns.len() : sources.len(),
     grid = grid, neighbors = null,
     roadStats = { roadDistanceShort = 0, roadDistanceLong = 0 } };
-  if (DIST_BORNES_UNIFIED) s.context.distBornesWindow <- unifiedWindow;
   s.unitEvaluated = 0; s.lastPublished = -1;
   s.unitBest = []; s.pairs = AIList();
   s.phase = "prepare";
@@ -196,7 +165,6 @@ function OpexV276Evaluate(s, u, a, b, lines, abandonedPairs, budget)
   local catalog = clone s.catalog;
   local out = [];
   if (u.mode == "rail" && !MODE_RAIL) return out;
-  if (u.pax && PAX_AIR_FIRST_RAIL_OFF) return out;
   if (u.mode == "road" && (!MODE_ROAD || !ROAD_BUILD_ENABLED)) return out;
   if (u.pax) {
     catalog.towns = a < b ? [s.catalog.towns[a], s.catalog.towns[b]]
@@ -230,6 +198,47 @@ function OpexV276Evaluate(s, u, a, b, lines, abandonedPairs, budget)
                                  abandonedPairs, null, null, u.cargo);
   }
   return out;
+}
+
+/* Lot O 09. Vue de revalidation RAIL, limitee a une publication.
+ * Avec ORIGIN_SEPARATION == 1, distance < 1 signifie meme tuile.
+ * Le test de doublon porte sur TOUS les modes, celui d'origine sur le rail.
+ * Comme dans EB14, V275 ajoute ses villes AIR a la premiere paire voyageurs.
+ * Les deux validations restent de part et d'autre du tri. Les appels suivants
+ * (y compris apres suspension) relisent les lignes a la publication suivante. */
+function OpexV276RailValidation(candidate, lines, abandonedPairs = null)
+{
+  if (candidate == null) return false;
+  if (candidate.mode != "rail" || typeof candidate.src != "integer" || typeof candidate.dst != "integer"
+      || !AIMap.IsValidTile(candidate.src) || !AIMap.IsValidTile(candidate.dst))
+    return ::OpexStagedCandidateStillValid(candidate, lines, abandonedPairs);
+  local project = OpexProjectFromCandidate(candidate);
+  return project != null && OpexIncrementalCandidateStillValid(project, lines, abandonedPairs, this.index);
+}
+
+function OpexV276PublishIndexed(owner, task, s, u)
+{
+  if (u.mode != "rail" || ORIGIN_SEPARATION != 1)
+    return OpexV276PublishScan(owner, task, s, u);
+  local exact = {}, served = {};
+  foreach (line in owner._lines) {
+    if (!("originA" in line) || !("originB" in line))
+      return OpexV276PublishScan(owner, task, s, u);
+    local a = line.originA, b = line.originB;
+    if (typeof a != "integer" || typeof b != "integer" || !AIMap.IsValidTile(a) || !AIMap.IsValidTile(b))
+      return OpexV276PublishScan(owner, task, s, u);
+    if ("cargo" in line) {
+      exact.rawset(line.cargo + "|" + a + "|" + b, true);
+      exact.rawset(line.cargo + "|" + b + "|" + a, true);
+    }
+    if (!("mode" in line) || line.mode == "rail") {
+      served.rawset(a, true);
+      served.rawset(b, true);
+    }
+  }
+  local scope = { index = { exactLines = exact, servedRailOnly = served },
+                  OpexStagedCandidateStillValid = OpexV276RailValidation };
+  OpexV276PublishScan.call(scope, owner, task, s, u);
 }
 
 function OpexV276Publish(owner, task, s, u)
@@ -315,18 +324,7 @@ function OpexV276Enumerate(s, u, mark, opsBudget, startTick, deadlineTick)
     }
     local distance = AIMap.DistanceManhattan(src.tile, dst.tile);
     if (u.mode == "rail") {
-      if (DIST_BORNES_UNIFIED) {
-        if (!OpexDistBornesAllows(c.distBornesWindow, distance)) continue;
-      } else if (!u.pax && DIST_BORNES_V276_FREIGHT
-          && ("distBornesV269Relaxed" in s.catalog.bounds)
-          && s.catalog.bounds.distBornesV269Relaxed
-          && V269_RAIL_MAX_DIST > s.catalog.bounds.railMax) {
-        if (distance < s.catalog.bounds.railMin || distance > V269_RAIL_MAX_DIST) continue;
-      } else if (!u.pax && PAX_AIR_FIRST_RAIL_OFF) {
-        /* The shared historical helper is named RailPax but also screens
-         * freight here. Preserve the exact freight window under PAX veto. */
-        if (distance < s.catalog.bounds.railMin || distance > s.catalog.bounds.railMax) continue;
-      } else if (!OpexRailPaxPairInBand(s.catalog.bounds, distance, u.band)) continue;
+      if (!OpexRailPaxPairInBand(s.catalog.bounds, distance, u.band)) continue;
     }
     if (u.mode == "road" && !OpexRoadDistanceAllowed(s.catalog, distance, c.roadStats)) continue;
     local score = u.pax ? (src.pop.tofloat() * dst.pop * sqrt(distance.tofloat())).tointeger() : distance;
@@ -444,11 +442,11 @@ function OpexV276Acknowledge(owner, snapshot)
     owner._c76ModeConsumed.rawset(mode, consumed);
     owner._c76ModeConsumedRevision.rawset(mode, sumRev);
   }
-  if (PO02_INDEPENDENT_EXPIRY) {
-    local now = AIDate.GetCurrentDate();
-    if (MODE_RAIL) PO02_LAST_PUBLISH_DATE["rail"] = now;
-    if (MODE_ROAD) PO02_LAST_PUBLISH_DATE["road"] = now;
-    if (PO02_INDEPENDENT_EXPIRY >= 2 && MODE_ROAD) OpexPO02Published(["road"]);
+  local now = AIDate.GetCurrentDate();
+  if (MODE_RAIL) PO02_LAST_PUBLISH_DATE["rail"] = now;
+  if (MODE_ROAD) {
+    PO02_LAST_PUBLISH_DATE["road"] = now;
+    OpexPO02Published(["road"]);
   }
 }
 

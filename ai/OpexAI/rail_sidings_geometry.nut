@@ -47,109 +47,6 @@ function OpexRSRouteTiles(route)
   return length;
 }
 
-/* A bridge/tunnel may end immediately before the head of another span.
- * Neither portal is AIRail.IsRailTile. Admit ONLY the adjacent, forward-facing
- * portal of an owned, reciprocal, axial native span; never invent a rail edge.
- * Ordinary rail exits retain their old guard in the calling trace functions.
- * This topology read does not relax existing-route, PBS, No90 or exclusivity.
- */
-function OpexRSAdjacentSpanExit(head,exit)
-{
-  if(!AIMap.IsValidTile(head) || !AIMap.IsValidTile(exit)
-      || AIMap.DistanceManhattan(head,exit)!=1) return false;
-  local bridge=AIBridge.IsBridgeTile(exit), tunnel=AITunnel.IsTunnelTile(exit);
-  if(bridge==tunnel) return false;
-  local other=bridge?AIBridge.GetOtherBridgeEnd(exit):AITunnel.GetOtherTunnelEnd(exit);
-  if(!AIMap.IsValidTile(other)) return false;
-  local owner=AICompany.ResolveCompanyID(AICompany.COMPANY_SELF);
-  if(AITile.GetOwner(head)!=owner || AITile.GetOwner(exit)!=owner
-      || AITile.GetOwner(other)!=owner) return false;
-  /* A company-owned ROAD bridge may also have native reciprocal heads.
-   * Ownership and alignment alone cannot authorize a railway connection. */
-  if(!AITile.HasTransportType(head,AITile.TRANSPORT_RAIL)
-      || !AITile.HasTransportType(exit,AITile.TRANSPORT_RAIL)
-      || !AITile.HasTransportType(other,AITile.TRANSPORT_RAIL)) return false;
-  local span=AIMap.DistanceManhattan(exit,other);
-  if(span<=1 || other-exit!=(exit-head)*span) return false;
-  if(bridge) return AIBridge.IsBridgeTile(other)
-      && AIBridge.GetOtherBridgeEnd(other)==exit;
-  return AITunnel.IsTunnelTile(other)
-      && AITunnel.GetOtherTunnelEnd(other)==exit;
-}
-
-/* V284Trace intentionally refuses every fork, including a harmless spur to
- * a depot or a dead end. For AUTO150 only, follow both directions of any
- * junction and accept a route iff exactly ONE simple connected path reaches
- * this line's sink. Exhaust the bounded search even after the first success:
- * stopping at the first path would silently pick an arbitrary shared track.
- * On ambiguity, exhaustion, loops or an unsupported bridge, fail closed.
- * No rail or signal is changed by this topology-only read. */
-function OpexRSUniqueTrace(line)
-{
-  if(line==null || !("platformA" in line) || line.platformA==null) return null;
-  local lead=OpexC41RailApproachLead(line.platformA,line.stationA);
-  if(lead==null) return null;
-  local paths=[{tiles=[line.stationA,lead],prev=line.stationA,cur=lead}];
-  local offsets=[1,-1,AIMap.GetMapSizeX(),-AIMap.GetMapSizeX()];
-  local found=null;local steps=0;
-  while(paths.len()>0) {
-    /* Truncation cannot certify uniqueness: do not accept a partial DFS. */
-    if(steps>=4096 || paths.len()>256) return null;
-    local state=paths.pop();steps++;
-    local current=state.cur,previous=state.prev;
-    if(current==line.stationB) {
-      if(found!=null) return null;
-      found=state.tiles;
-      continue;
-    }
-    if(state.tiles.len()>=1200 || !AIMap.IsValidTile(current)
-        || AITile.GetOwner(current)!=AICompany.ResolveCompanyID(AICompany.COMPANY_SELF))
-      return null;
-    local choices=[];
-    if(AIBridge.IsBridgeTile(current) || AITunnel.IsTunnelTile(current)) {
-      local other=AIBridge.IsBridgeTile(current)?AIBridge.GetOtherBridgeEnd(current):
-          AITunnel.GetOtherTunnelEnd(current);
-      local span=AIMap.DistanceManhattan(current,other);
-      if(span<=1) return null;
-      local direction=(other-current)/span;
-      if(AIMap.DistanceManhattan(previous,current)==1) {
-        if(previous!=current-direction) return null;
-        choices.append(other);
-      } else {
-        if(previous!=other) return null;
-        local exit=current-direction;
-        if(!AIMap.IsValidTile(exit)
-            || (!AIRail.IsRailTile(exit) && !OpexRSAdjacentSpanExit(current,exit)))
-          return null;
-        choices.append(exit);
-      }
-    } else {
-      foreach(delta in offsets) {
-        local next=current+delta;
-        if(!AIMap.IsValidTile(next) || AIMap.DistanceManhattan(current,next)!=1
-            || next==previous || AIRail.IsRailDepotTile(next)
-            || (!AIRail.IsRailTile(next) && !AIBridge.IsBridgeTile(next)
-                && !AITunnel.IsTunnelTile(next))) continue;
-        if(AIRail.AreTilesConnected(previous,current,next)
-            && AIRail.AreTilesConnected(next,current,previous)) choices.append(next);
-      }
-    }
-    foreach(next in choices) {
-      local repeated=false;
-      foreach(t in state.tiles) if(t==next) {repeated=true;break;}
-      if(repeated) continue;
-      if(!AIMap.IsValidTile(next)
-          || AITile.GetOwner(next)!=AICompany.ResolveCompanyID(AICompany.COMPANY_SELF))
-        return null;
-      local candidate=state.tiles.slice(0);candidate.append(next);
-      paths.append({tiles=candidate,prev=current,cur=next});
-      if(paths.len()>256) return null;
-    }
-  }
-  if(found!=null && OpexRSExistingRouteIssue(found)=="OK") return found;
-  return null;
-}
-
 /* Station/depot footprints and rail *pieces* have different terrain rules.
  * In particular BuildRailTrack accepts several slopes that a platform cannot.
  * This is only a cheap rejection filter: the exact bit must also pass the
@@ -236,6 +133,10 @@ function OpexRSExistingRouteIssue(route)
   return "OK";
 }
 
+/* Plafond historique de 256 essais natifs par plan, commun aux variantes.
+ * Aucune derivation mesuree citee en revue du 07/12, etape 29 P3-3. */
+const RS_RAIL_TEST_LIMIT = 256;
+
 function OpexRSRailOps(path, first, last, budget = null)
 {
   if (!OpexRSNo90(path)) return null;
@@ -251,11 +152,22 @@ function OpexRSRailOps(path, first, last, budget = null)
       possible=budget.tested[key].ok;cost=budget.tested[key].cost;
     } else {
       if(budget!=null) {
-        if(budget.tests>=256) return null;
+        if(budget.tests>=RS_RAIL_TEST_LIMIT) return null;
         budget.tests++;
       }
       local account = AIAccounting(); local test = AITestMode();
-      possible = AIRail.BuildRailTrack(tile, bit); cost = account.GetCosts();
+      possible = AIRail.BuildRailTrack(tile, bit);
+      // Seuls les refus de terrain documentes par BuildRailTrack restent valides
+      // pendant ce plan. Une occupation, des travaux ou une erreur inconnue se retentent.
+      local cacheable = possible;
+      if (!possible) {
+        local error = AIError.GetLastError();
+        cacheable = error == AIError.ERR_LAND_SLOPED_WRONG || error == AIError.ERR_AREA_NOT_CLEAR
+            || error == AIRail.ERR_CROSSING_ON_ONEWAY_ROAD;
+      }
+      cost = account.GetCosts();
+      if (cacheable && budget != null && ("tested" in budget))
+        budget.tested.rawset(key, { ok = possible, cost = cost });
     }
     if (!possible) return null;
     ops.append({ kind = "rail", tile = tile, bit = bit, before = before,
@@ -813,7 +725,8 @@ function OpexRSLoopReject(rejects, reason)
   return null;
 }
 
-/* Existing mainline PBS sites are later removed/rebuilt by OpexRSPlan.
+/* Existing mainline PBS sites are planned for removal/rebuild by
+ * OpexRailDensifySidingPlan, the live caller of this geometry.
  * A signal already present (even of the requested type) cannot certify the
  * future rebuild: AITestMode never executes the planned RemoveSignal.
  * Accept only a connected single-bit site free of historical signals and a
@@ -1148,20 +1061,52 @@ function OpexRSLoopAt(route, first, length, side, rejects = null, serviceDepot =
    * planner proves depot reachability once and shares that read-only result. */
   local reuseDepot=(rejects!=null && "depotProof" in rejects)?rejects.depotProof:
       OpexRSDepotReachable(serviceDepot,route);
+  local wantSidingDepot=!reuseDepot || (RAIL_DEPOT_PLACE&4)!=0;
   local center=(2+path.len()-3)/2;
-  for(local shift=0;shift<path.len() && depot==null && !reuseDepot;shift++) {
+  for(local shift=0;shift<path.len() && depot==null && wantSidingDepot;shift++) {
     foreach(sign in [1,-1]) {
       local index=center+shift*sign;
       if(index<4 || index>path.len()-5) continue;
       local sideTile=path[index];
+      if((RAIL_DEPOT_PLACE&4)!=0 && sideTile==sidePBS) continue;
       local depotTile=sideTile+lateral;
       if(!OpexRSDepotSite(depotTile) || AIMap.DistanceManhattan(sideTile,depotTile)!=1) continue;
       /* A curved parallel branch may exist, but attach the depot only to a
        * truly straight branch segment; never add a new crossing at a bend. */
       if(sideTile-path[index-1]!=path[index+1]-sideTile) continue;
+      if((RAIL_DEPOT_PLACE&4)!=0 && (!OpexRSNo90([path[index-2],path[index-1],sideTile,depotTile])
+          || !OpexRSNo90([path[index+2],path[index+1],sideTile,depotTile]))) continue;
       local straight=OpexRSBit(path[index-1],sideTile,path[index+1]);
       local curve=OpexRSBit(path[index-1],sideTile,depotTile);
       if(straight==0 || curve==0 || (straight&curve)!=0) continue;
+      local entryPBS=null;
+      local spurIn=null;
+      if((RAIL_DEPOT_PLACE&4)!=0) {
+        /* Train on the siding runs last->first (B->A): an upstream PBS must sit at ek > index
+         * facing path[ek+1] so CheckIfTrainNeedsService runs before reaching sideTile. */
+        for(local ek=path.len()-4;ek>index;ek--) {
+          if(path[ek]==sidePBS) continue;
+          if(AIMap.DistanceManhattan(path[ek-1],path[ek])!=1
+              || AIMap.DistanceManhattan(path[ek],path[ek+1])!=1) continue;
+          if(path[ek]-path[ek-1]!=path[ek+1]-path[ek]) continue;
+          local ebit=OpexRSBit(path[ek-1],path[ek],path[ek+1]);
+          if(ebit==0 || (ebit&(ebit-1))!=0) continue;
+          entryPBS={kind="signal",tile=path[ek],front=path[ek+1],type=AIRail.SIGNALTYPE_PBS_ONEWAY};
+          break;
+        }
+        if(entryPBS==null && reuseDepot) continue;
+        local curveIn=OpexRSBit(path[index+1],sideTile,depotTile);
+        if(curveIn!=0 && ((straight|curve)&curveIn)==0) {
+          local spurInOK=false;local spurInCost=0;
+          { local cost=AIAccounting();local test=AITestMode();
+            spurInOK=AIRail.BuildRailTrack(sideTile,curveIn); spurInCost=cost.GetCosts(); }
+          if(spurInOK) {
+            spurIn={kind="rail",tile=sideTile,bit=curveIn,before=straight|curve,
+              after=straight|curve|curveIn,quote=spurInCost,prev=path[index+1],next=depotTile};
+          }
+        }
+        if(spurIn==null && reuseDepot) continue;
+      }
       local spurOK=false;local spurCost=0;
       { local cost=AIAccounting();local test=AITestMode();
         spurOK=AIRail.BuildRailTrack(sideTile,curve); spurCost=cost.GetCosts(); }
@@ -1171,6 +1116,8 @@ function OpexRSLoopAt(route, first, length, side, rejects = null, serviceDepot =
         depotOK=AIRail.BuildRailDepot(depotTile,sideTile); depotCost=cost.GetCosts(); }
       if(!depotOK) continue;
       depot={kind="depot",tile=depotTile,front=sideTile,quote=depotCost,
+        index=index,prev=path[index-1],next=path[index+1],
+        spurIn=spurIn,entryPBS=entryPBS,
         spur={kind="rail",tile=sideTile,bit=curve,before=straight,
               after=straight|curve,quote=spurCost,prev=path[index-1],next=depotTile}};
       break;
@@ -1196,15 +1143,27 @@ function OpexRSLoopAt(route, first, length, side, rejects = null, serviceDepot =
   local lastSwitch=ops.remove(ops.len()-1);
   if(depot!=null) {
     ops.append(depot.spur);
+    if((RAIL_DEPOT_PLACE&4)!=0 && depot.spurIn!=null) ops.append(depot.spurIn);
     ops.append({kind="depot",tile=depot.tile,front=depot.front,quote=depot.quote});
   }
   ops.append(lastSwitch);ops.append(firstSwitch);
+  local loopSignals=[
+    { kind = "signal", tile = route[last-1], front = route[last-2], type = AIRail.SIGNALTYPE_PBS_ONEWAY },
+    { kind = "signal", tile = sidePBS, front = sideFront, type = AIRail.SIGNALTYPE_PBS_ONEWAY }
+  ];
+  if((RAIL_DEPOT_PLACE&4)!=0 && depot!=null && depot.entryPBS!=null) loopSignals.append(depot.entryPBS);
+  local depotOut=null;
+  if(depot!=null) {
+    local rIdx=first+(depot.index-2);
+    if(rIdx<1) rIdx=1;
+    if(rIdx>=route.len()-1) rIdx=route.len()-2;
+    depotOut={tile=depot.tile,front=depot.front,
+      track=(depot.spurIn!=null?depot.spurIn.after:depot.spur.after),
+      prev=depot.prev,next=depot.next,routeIndex=rIdx};
+  }
   return { first = first, last = last, path = path, ops = ops, lateral = lateral, gap=gap, span=span,
-    depot = depot==null?null:{tile=depot.tile,front=depot.front,track=depot.spur.after},
-    signals = [
-      { kind = "signal", tile = route[last-1], front = route[last-2], type = AIRail.SIGNALTYPE_PBS_ONEWAY },
-      { kind = "signal", tile = sidePBS, front = sideFront, type = AIRail.SIGNALTYPE_PBS_ONEWAY }
-    ] };
+    depot = depotOut,
+    signals = loopSignals };
 }
 
 /* One rejected full-plan PREFLIGHT may be caused by interaction between the
@@ -1956,34 +1915,5 @@ function OpexRSNetworkDisjoint(other,used,reach)
   local front=AIRail.GetRailDepotFrontTile(other.depot);
   if(!AIMap.IsValidTile(front) || !AICompany.IsMine(AITile.GetOwner(front))
       || front in used) return false;
-  return true;
-}
-
-function OpexRSPhysical(plan)
-{
-  if (OpexRSExistingRouteIssue(plan.route)!="OK" || !OpexRSPathPhysical(plan.source.path)) return false;
-  if(!OpexRSStationShape(plan.source.stationOp) || !OpexRSOpDone(plan.source.stationOp)) return false;
-  if("originalBerth" in plan.source) foreach(tile in plan.source.originalBerth)
-    if(!AIRail.IsRailStationTile(tile)
-        || AIStation.GetStationID(tile)!=plan.source.stationOp.station
-        || AIRail.GetRailStationDirection(tile)!=plan.source.stationOp.direction) return false;
-  foreach (tile in plan.source.berth)
-    if (!AIRail.IsRailStationTile(tile)
-        || AIStation.GetStationID(tile) != plan.source.stationOp.station) return false;
-  foreach (loop in plan.loops) {
-    if (!OpexRSPathPhysical(loop.path)) return false;
-    /* Backward-compatible Load of an already-frozen v2 traffic journal whose
-     * loop predated auxiliary depots. New loops always carry this witness. */
-    if(("depot" in loop) && loop.depot!=null) {
-      local depot=loop.depot;
-      if(!AIRail.IsRailDepotTile(depot.tile)
-          || AIRail.GetRailDepotFrontTile(depot.tile)!=depot.front
-          || AITile.GetOwner(depot.tile)!=AICompany.ResolveCompanyID(AICompany.COMPANY_SELF)
-          || !OpexRSPlain(depot.front)
-          || AIRail.GetRailTracks(depot.front)!=depot.track) return false;
-    }
-  }
-  foreach (sig in plan.signals)
-    if (AIRail.GetSignalType(sig.tile,sig.front) != sig.type) return false;
   return true;
 }

@@ -1,83 +1,80 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 jrdoublet
-/* Physical BUS source -> airport-hub road link, only for PAX bit4.
- * L and bounded two-turn geometry of the existing ROAD planner, including
- * opt-in only, capped alternate midpoint corridors (variants 6..9).
- * No fake join: the destination BUS stop MUST belong to the airport's
+/* Physical BUS source -> hub road link helpers (city feeder).
+ * No fake join: the destination BUS stop MUST belong to the hub's
  * StationID; the link's real bits are rechecked AFTER construction.
  */
-const OPEX_AIRPORT_FEEDER_TRACE_MAX_EDGES = 48;
-PAX_AIR_FEEDER_CONNECTOR_DIAG <- {};
 
-function OpexAirportFeederFindRoadConnector(sourceStop, sourceFront,
-                                            hubStop, roadType)
+/* Test mode books simulated commands to AIAccounting. The depot probe has a
+ * separate cost, and existing connected edges issue no command. */
+function OpexFeederRoadQuote(trace)
 {
-  if (!("tested" in PAX_AIR_FEEDER_CONNECTOR_DIAG))
-    PAX_AIR_FEEDER_CONNECTOR_DIAG = { tested = 0, extraProbed = 0,
-        invalid = 0, unbuildable = 0, depotMissing = 0, found = 0 };
-  AIRoad.SetCurrentRoadType(roadType);
-  local hubFront = OpexAirportFeederRoadFront(hubStop);
-  if (hubFront == null || !AIMap.IsValidTile(sourceFront)
-      || !AIRoad.IsRoadTile(sourceFront)
-      || !AIRoad.IsRoadTile(hubFront)
-      || AIMap.DistanceManhattan(sourceFront, hubFront) > 32) return null;
-
-  /* 0..5 are the former geometries. 6..9 already exist in the reviewed ROAD
-   * generator but are tested ONLY here, under bit4, never for ordinary ROAD.
-   * Probe at most two extra corridors for the ENTIRE monthly siting pass. */
-  local ym = AIDate.GetYear(AIDate.GetCurrentDate()) * 12
-      + AIDate.GetMonth(AIDate.GetCurrentDate());
-  for (local variant = 0; variant < 10; variant++) {
-    if (variant >= 6) {
-      if (!PAX_AIR_FIRST_FEEDER_ONLY
-          || PAX_AIR_FEEDER_CONNECTOR_DIAG.extraProbed >= 2
-          || AIController.GetOpsTillSuspend() < 4000) break;
-      if (((ym % 2) == 0 && variant != 6 && variant != 8)
-          || ((ym % 2) != 0 && variant != 7 && variant != 9)) continue;
-      PAX_AIR_FEEDER_CONNECTOR_DIAG.extraProbed++;
-    }
-    local trace = OpexRoadTraceMulti(sourceFront, hubFront, variant);
-    PAX_AIR_FEEDER_CONNECTOR_DIAG.tested++;
-    if (trace == null || trace.len() < 3
-        || trace.len() > OPEX_AIRPORT_FEEDER_TRACE_MAX_EDGES
-        || OpexRoadTraceHitsStop(trace, sourceStop)
-        || OpexRoadTraceHitsStop(trace, hubStop)) {
-      PAX_AIR_FEEDER_CONNECTOR_DIAG.invalid++;
-      continue;
-    }
-    local blocked = false;
-    foreach (edge in trace) {
-      if (!AIMap.IsValidTile(edge.from) || !AIMap.IsValidTile(edge.to)
-          || AIRoad.IsRoadStationTile(edge.from)
-          || AIRoad.IsRoadStationTile(edge.to)
-          || AIRoad.IsRoadDepotTile(edge.from)
-          || AIRoad.IsRoadDepotTile(edge.to)) {
-        blocked = true;
-        break;
-      }
-    }
-    if (blocked || !OpexRoadTraceBuildable(trace)) {
-      PAX_AIR_FEEDER_CONNECTOR_DIAG.unbuildable++;
-      continue;
-    }
-    local depot = OpexRoadFindDepot(trace,
-        { tile = sourceStop, front = sourceFront },
-        { tile = hubStop, front = hubFront }, true);
-    if (depot == null || !AIMap.IsValidTile(depot.tile)
-        || !AIMap.IsValidTile(depot.front)
-        || !AITile.IsBuildable(depot.tile)) {
-      PAX_AIR_FEEDER_CONNECTOR_DIAG.depotMissing++;
-      continue;
-    }
-    PAX_AIR_FEEDER_CONNECTOR_DIAG.found++;
-    if (DECISION_LOG) OpexDecide("AIRPORT_FEEDER_CONNECTOR",
-        "variant=" + variant + " trace_edges=" + trace.len()
-        + " extra_probed=" + PAX_AIR_FEEDER_CONNECTOR_DIAG.extraProbed);
-    return { routeTrace = trace, depot = depot.tile,
-        depotFront = depot.front, newDepot = true, newRoad = true };
-  }
-  return null;
+  local costs = AIAccounting();
+  return OpexRoadTraceBuildable(trace) ? costs.GetCosts() : -1;
 }
+
+/* Diagnostic (DECISION_LOG) : erreur du premier troncon refuse en mode test. */
+function OpexFeederRoadTraceError(trace)
+{
+  foreach (edge in trace) {
+    if (AIRoad.AreRoadTilesConnected(edge.from, edge.to)) continue;
+    local ok = false;
+    { local test = AITestMode(); ok = AIRoad.BuildRoad(edge.from, edge.to); }
+    if (!ok) return AIError.GetLastErrorString();
+  }
+  return "NONE";
+}
+
+/* Test-mode road, optional quote of the missing edges and depot site for one
+ * candidate trace, whether it comes from a fixed geometry or from a search. */
+function OpexFeederRoadLinkFromTrace(sourceStop, sourceFront, hubStop, hubFront,
+                                     trace, diag, measureRoad)
+{
+  local blocked = false;
+  foreach (edge in trace) {
+    if (!AIMap.IsValidTile(edge.from) || !AIMap.IsValidTile(edge.to)
+        || AIRoad.IsRoadStationTile(edge.from)
+        || AIRoad.IsRoadStationTile(edge.to)
+        || AIRoad.IsRoadDepotTile(edge.from)
+        || AIRoad.IsRoadDepotTile(edge.to)
+        || (measureRoad && AIRoad.AreRoadTilesConnected(edge.from, edge.to)
+            != AIRoad.AreRoadTilesConnected(edge.to, edge.from))) {
+      blocked = true;
+      break;
+    }
+  }
+  local linkCost = -1;
+  if (!blocked) {
+    if (measureRoad) linkCost = OpexFeederRoadQuote(trace);
+    else if (OpexRoadTraceBuildable(trace)) linkCost = 0;
+  }
+  if (linkCost < 0) {
+    if (diag != null) {
+      /* Diagnostic des feeders ville seulement (table avec "errors") : cause du refus. */
+      if ("errors" in diag) {
+        local why = blocked ? "BLOCKED_STOP_DEPOT_ONEWAY" : OpexFeederRoadTraceError(trace);
+        if (!(why in diag.errors)) diag.errors[why] <- 0;
+        diag.errors[why]++;
+      }
+      diag.unbuildable++;
+    }
+    return null;
+  }
+  local depot = OpexRoadFindDepot(trace,
+      { tile = sourceStop, front = sourceFront },
+      { tile = hubStop, front = hubFront }, true);
+  if (depot == null || !AIMap.IsValidTile(depot.tile)
+      || !AIMap.IsValidTile(depot.front)
+      || !AITile.IsBuildable(depot.tile)) {
+    if (diag != null) diag.depotMissing++;
+    return null;
+  }
+  local link = { routeTrace = trace, depot = depot.tile,
+      depotFront = depot.front, newDepot = true, newRoad = true };
+  if (measureRoad) link.roadCost <- linkCost;
+  return link;
+}
+
 
 /* The reviewed ROAD transaction only records edges which were REALLY built.
  * This rollback never removes pre-existing road edges and never touches the

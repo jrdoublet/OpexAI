@@ -12,16 +12,82 @@ function OpexB6LogSelectionCausality(path, alternatives, funded, snapshotBudget,
   /* 06.5 : rejouer le selecteur courant sur des copies rend le contre-factuel live exact sans
    * modifier les objets projet conserves par le portefeuille (fundScore / early-slot compris). */
   local liveAlternatives = [];
+  local savedCatalogScores = [];
   foreach (p in alternatives) {
     if (p == null) continue;
     local copied = clone p;
     liveAlternatives.push(copied);
+    /* projects_selection.nut : lastScore est ecrit meme avec realSelection=false.
+     * Le catalogue est partage avec le classement des villes C121 ; conserver
+     * aussi l'absence du champ. Plusieurs variantes peuvent partager l'entree. */
+    if (p.mode == "air" && ("payload" in p) && p.payload != null
+        && ("c121CatalogKey" in p.payload) && p.payload.c121CatalogKey in C121_CATALOG_CACHE) {
+      local entry = C121_CATALOG_CACHE[p.payload.c121CatalogKey];
+      local hadScore = "lastScore" in entry;
+      savedCatalogScores.append({ entry = entry, hadScore = hadScore,
+        score = hadScore ? entry.lastScore : null });
+    }
   }
   local savedC69 = C69_BOTTLENECK_PROBE;
-  C69_BOTTLENECK_PROBE = false;
-  local liveFunded = OpexProjectSelectAffordable(
-      liveAlternatives, liveBudget, PORTFOLIO_MAX_BATCH, false);
-  C69_BOTTLENECK_PROBE = savedC69;
+  /* Autres ecritures comportementales du rejeu : stamp de bissection, purge
+   * C69_BUILD_DATES et cumul/cloture annuels C121. Les champs projet restent
+   * sur les clones ; FitFleetToBudget clone aussi le payload qu'il reduit.
+   * Isoler le cumul ET sa table towns avant l'appel pour garder leurs alias. */
+  local savedSelection = {
+    stamp = SELECT_BISECT_STAMP, buildDates = C69_BUILD_DATES,
+    pressureAccum = C121_AIR_PRESSURE_ACCUM, pressurePrev = C121_AIR_PRESSURE_PREV,
+    pressureYears = C121_AIR_PROJECT_REALIZATION_YEARS_OBSERVED,
+    pressureRegime = C121_AIR_PROJECT_REALIZATION_REGIME,
+  };
+  local replayPressure = null;
+  if (savedSelection.pressureAccum != null) {
+    replayPressure = clone savedSelection.pressureAccum;
+    replayPressure.towns = clone savedSelection.pressureAccum.towns;
+  }
+  /* Le rejeu observe le choix, pas une deuxieme selection journalisee. Les
+   * gardes de traces sont independantes ; C122 conserve son mode de classement,
+   * seul son emetteur est remplace jusqu'au retour (ou a l'exception). */
+  local savedTrace = {
+    decisionLog = DECISION_LOG, reject = PROBE_SELECT_REJECT,
+    railScore = ESTIM16_RAIL_SCORE_TRACES, spans = PROBE_SPAN_TRACE,
+    slotIntercept = C78_SLOT_INTERCEPT_PROBE, shadowLog = OpexC122TraceShadow,
+  };
+  local replayWithoutShadowTrace = function(...) {};
+  ::DECISION_LOG = false;
+  ::PROBE_SELECT_REJECT = false;
+  ::PROBE_SPAN_TRACE = false;
+  ::C78_SLOT_INTERCEPT_PROBE = false;
+  ::OpexC122TraceShadow = replayWithoutShadowTrace;
+  ::C121_AIR_PRESSURE_ACCUM = replayPressure;
+  ::C69_BOTTLENECK_PROBE = false;
+  local liveFunded = null;
+  local replayFailed = false;
+  local replayError = null;
+  try {
+    liveFunded = OpexProjectSelectAffordable(
+        liveAlternatives, liveBudget, PORTFOLIO_MAX_BATCH, false);
+  } catch (error) {
+    replayFailed = true;
+    replayError = error;
+  }
+  ::DECISION_LOG = savedTrace.decisionLog;
+  ::PROBE_SELECT_REJECT = savedTrace.reject;
+  ::ESTIM16_RAIL_SCORE_TRACES = savedTrace.railScore;
+  ::PROBE_SPAN_TRACE = savedTrace.spans;
+  ::C78_SLOT_INTERCEPT_PROBE = savedTrace.slotIntercept;
+  ::OpexC122TraceShadow = savedTrace.shadowLog;
+  ::C69_BOTTLENECK_PROBE = savedC69;
+  ::SELECT_BISECT_STAMP = savedSelection.stamp;
+  ::C69_BUILD_DATES = savedSelection.buildDates;
+  ::C121_AIR_PRESSURE_ACCUM = savedSelection.pressureAccum;
+  ::C121_AIR_PRESSURE_PREV = savedSelection.pressurePrev;
+  ::C121_AIR_PROJECT_REALIZATION_YEARS_OBSERVED = savedSelection.pressureYears;
+  ::C121_AIR_PROJECT_REALIZATION_REGIME = savedSelection.pressureRegime;
+  foreach (saved in savedCatalogScores) {
+    if (saved.hadScore) saved.entry.lastScore <- saved.score;
+    else if ("lastScore" in saved.entry) delete saved.entry.lastScore;
+  }
+  if (replayFailed) throw replayError;
   local flips = 0;
   local affordable = 0;
   local bestProfit = null;
@@ -265,10 +331,6 @@ function OpexB6RepriceFreightTop(catalog, lines, project)
   local srcIndustry = AIIndustry.GetIndustryID(cand.src);
   if (!AIIndustry.IsValidIndustry(srcIndustry)) return { status = "no_source_industry", monthly = 0 };
   local monthly = AIIndustry.GetLastMonthProduction(srcIndustry, cand.cargo);
-  if (project.mode == "rail") {
-    local srcService = OpexOriginService(lines, cand.src);
-    if (monthly <= 0 && srcService != null && ("dstTown" in cand) && cand.dstTown >= 0) monthly = 45;
-  }
   if (monthly <= 0) return { status = "not_generated_monthly", monthly = monthly };
   local economics = null;
   if (project.mode == "rail") {
@@ -283,7 +345,8 @@ function OpexB6RepriceFreightTop(catalog, lines, project)
   if (project.mode == "rail") {
     local iterations = OpexRailIterations(cand.distance);
     local opcodeRatio = (economics.profitAnnual * 1000) / iterations;
-    if (opcodeRatio < 200) return { status = "not_generated_ratio", monthly = monthly, freshProfit = economics.profitAnnual };
+    /* Plancher commun au generateur candidates.nut (minRatio). */
+    if (opcodeRatio < RAIL_FREIGHT_MIN_OPCODE_RATIO) return { status = "not_generated_ratio", monthly = monthly, freshProfit = economics.profitAnnual };
   }
   local freshRoi = economics.roi;
   local margin = project.mode == "road" ? ROAD_CAPITAL_MARGIN : 0;

@@ -3,7 +3,8 @@
 /* Extrait de projects.nut (R14) : Journal de classement du portefeuille (DECISION_LOG). Requis depuis projects.nut. */
 
 /* Le schema historique reste lisible : score/cost conservent leur sens legacy. M1 ajoute
- * rank_score/finance_capital pour publier aussi les quantites qui classent reellement. */
+ * rank_score/finance_capital ; le journal ne decompose pas tous les termes du classement
+ * (classe C77, profit calibre et denominateur), contrairement au selecteur. */
 function OpexLogPortfolioRank(projects)
 {
   if (!DECISION_LOG) return;
@@ -52,12 +53,13 @@ function OpexLogPortfolioRankWithTension(projects)
     local fields = "rank=" + i + " mode=" + p.mode + " dominant=" + result.dominant
                  + " gap=" + result.gapRelative;
     foreach (entry in result.vector) {
+      // Garder des valeurs key=value sans espaces pour les mesures absentes.
       fields += " " + entry.resource + "_tension=" + entry.tension
-              + " " + entry.resource + "_cost=" + entry.cost
-              + " " + entry.resource + "_available=" + entry.available
-              + " " + entry.resource + "_commitments=" + entry.commitments
-              + " " + entry.resource + "_flow=" + entry.flow
-              + " " + entry.resource + "_tau=" + entry.tau;
+              + " " + entry.resource + "_cost=" + (entry.cost != null ? entry.cost : "na")
+              + " " + entry.resource + "_available=" + (entry.available != null ? entry.available : "na")
+              + " " + entry.resource + "_commitments=" + (entry.commitments != null ? entry.commitments : "na")
+              + " " + entry.resource + "_flow=" + (entry.flow != null ? entry.flow : "na")
+              + " " + entry.resource + "_tau=" + (entry.tau != null ? entry.tau : "na");
     }
     lines.append(fields);
   }
@@ -90,7 +92,7 @@ function OpexLogPortfolioRankWithTension(projects)
   OpexDecide("TENSION_COST", "probe_ops=" + spent + " projects=" + lines.len()
              + " fleet_rail=" + ctx.fleet.rail + " fleet_road=" + ctx.fleet.road
              + " fleet_air=" + ctx.fleet.air + " fleet_water=" + ctx.fleet.water
-             + " origins_free=" + ctx.originsFree + " origins_served=" + ctx.originsServed
+             + " origins_free=" + (ctx.originsFree != null ? ctx.originsFree : "na") + " origins_served=" + ctx.originsServed
              + " pairs_total=" + ctx.pairsTotal + " separation_rejected=" + ctx.separationRejected
              + " pool_rail=" + ctx.pool.rail + " pool_road=" + ctx.pool.road
              + " pool_air=" + ctx.pool.air + " pool_water=" + ctx.pool.water);

@@ -27,6 +27,8 @@ AIR_MAX_DISTANCE <- 0;
 /* Cache de sites d'aeroport par ville et type d'aeroport (C33.1) */
 AIR_SITE_CACHE_ENABLED <- true;
 AIR_SITE_CACHE <- {};
+// An unsuccessful slot search can recover after another company removes an airport.
+AIR_771_WAIT_TOWNS <- {};
 /* Cache court pour les hubs existants : exact pendant une generation AIR,
  * invalide avant la generation suivante car une construction jointe peut
  * agrandir le catchment de station. */
@@ -50,6 +52,8 @@ require("air_trip.nut");
 require("air_sites.nut");
 
 require("air_site_funnel.nut");
+
+require("air_site_ranked.nut");
 
 require("air_economics_c121.nut");
 

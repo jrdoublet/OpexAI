@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 jrdoublet
-/* Sonde du vecteur de tension (A6).
+/* Sonde du vecteur de tension (A6) et gardes communes de ressources.
  *
- * Ce fichier ne prend AUCUNE decision. Il lit les ressources vivantes et rapporte, pour chaque
- * projet deja classe, cout / (disponible - engagements + flux * tau).
+ * La sonde rapporte, pour chaque projet deja classe, cout / (disponible - engagements + flux * tau).
+ * OpexModeAllowedByGame et OpexModeVehicleRoom participent aussi aux decisions hors sonde.
  *
  * Trois regles de conception, chacune tranchee par une mesure au dossier :
  *   - tau est ENDOGENE : l'horizon d'amortissement de l'action elle-meme, jamais un horizon
@@ -13,7 +13,8 @@
  *     construction passee au lieu des obligations a venir ;
  *   - le flux reste SIGNE : une ressource qui SE VIDE est la plus contraignante de toutes, et
  *     c'est tout l'interet du temps-avant-epuisement. Un denominateur nul ou negatif produit la
- *     sentinelle entiere TENSION_INFINITE.
+ *     sentinelle entiere TENSION_INFINITE, si le denominateur est mesure. Une grandeur sans
+ *     mesure porte measured=false et tension="na" ; elle ne peut pas etre dominante.
  *
  * Cout d'opcodes : tout ce qui ne depend pas du projet est calcule UNE fois par cycle dans
  * OpexTensionContext. La sonde mesure les opcodes ; elle ne doit pas les gaspiller par un
@@ -34,30 +35,31 @@ function OpexTensionEnable(budget)
   TENSION_BUDGET = budget;
   TENSION_SAMPLE_DATE = AIDate.GetCurrentDate();
   TENSION_SAMPLE_TICK = AIController.GetTick();
+  TENSION_TICKS_PER_DAY = 0.0;
   ::OpexLogPortfolioRank = OpexLogPortfolioRankWithTension;
 }
 
 /* Mesure le debit de la VM par mois de jeu sans supposer 74 ticks par jour. La longueur de
- * l'annee courante vient elle aussi de l'API de date. Tant qu'aucun jour n'a passe, le debit
- * reste nul et la tension opcode devient explicitement infinie. */
+ * l'annee courante vient elle aussi de l'API de date. Avant un jour ecoule, ou apres un retour
+ * en arriere de date/tick, le debit est non mesure (null), sans valeur de repli. */
 function OpexTensionOpcodeFlowPerMonth()
 {
   local date = AIDate.GetCurrentDate();
   local tick = AIController.GetTick();
-  if (TENSION_SAMPLE_DATE == null || date < TENSION_SAMPLE_DATE) {
+  if (TENSION_SAMPLE_DATE == null || date < TENSION_SAMPLE_DATE || tick < TENSION_SAMPLE_TICK) {
     TENSION_SAMPLE_DATE = date;
     TENSION_SAMPLE_TICK = tick;
-  } else if (date > TENSION_SAMPLE_DATE) {
-    local elapsedDays = date - TENSION_SAMPLE_DATE;
-    local elapsedTicks = tick - TENSION_SAMPLE_TICK;
-    TENSION_TICKS_PER_DAY = elapsedTicks.tofloat() / elapsedDays;
+    TENSION_TICKS_PER_DAY = 0.0;
+    return null;
   }
+  if (date == TENSION_SAMPLE_DATE) return null;
 
-  local tpd = TENSION_TICKS_PER_DAY;
-  if (tpd <= 0) tpd = 18.5;
+  local elapsedDays = date - TENSION_SAMPLE_DATE;
+  local elapsedTicks = tick - TENSION_SAMPLE_TICK;
+  TENSION_TICKS_PER_DAY = elapsedTicks.tofloat() / elapsedDays;
   local year = AIDate.GetYear(date);
   local yearDays = AIDate.GetDate(year + 1, 1, 1) - AIDate.GetDate(year, 1, 1);
-  return (OPS_PER_TICK.tofloat() * tpd * yearDays) / 12.0;
+  return (OPS_PER_TICK.tofloat() * TENSION_TICKS_PER_DAY * yearDays) / 12.0;
 }
 
 function OpexTensionModeKey(mode)
@@ -155,47 +157,45 @@ function OpexTensionContext(projects)
   local expenses = AICompany.GetQuarterlyExpenses(company, lastQuarter);
   local monthlyNet = (income.tofloat() + expenses) / 3.0;
 
-  local limits = { rail = 0, road = 0, air = 0, water = 0 };
-  foreach (mode, _unused in limits) {
-    local key = OpexTensionVehicleSetting(mode);
-    if (key != null && AIGameSettings.IsValid(key)) limits[mode] = AIGameSettings.GetValue(key);
-  }
-
-  /* FONCIER (revise le 2026-09-03). La premiere version divisait par la TAILLE DU VIVIER du mode,
-   * ce qui disait "il reste peu d'idees", pas "il reste peu de place" -- et cette mesure dominait
-   * 46 % des evaluations, donc le resultat de tete reposait sur le proxy le plus faible.
-   *
-   * Le vrai stock etait deja calcule a chaque cycle et jamais lu : le generateur de vivier compte
-   * les origines LIBRES, c'est-a-dire les villes et industries qu'aucune de nos gares ne dessert
-   * deja (OpexOriginServed / ORIGIN_SEPARATION, candidates.nut:671 et :741). C'est exactement le
-   * mur mesure dans docs/opexai_plafonnement.md : chaque gare batie interdit un disque autour
-   * d'elle, et l'IA epuise l'espace admissible bien avant la carte.
-   *
-   * Le stock est une propriete de la CARTE, pas d'un mode : une ville servie par le rail n'est
-   * plus une origine libre pour personne. Les trois autres grandeurs (pression de separation,
-   * paires produites, taille des viviers) sont journalisees a cote pour pouvoir comparer les
-   * mesures entre elles avant d'en figer une. */
-  local originsFree = 0;
+  /* Foncier : additionner les compteurs d'origines effectivement publies par les viviers
+   * actifs, sans remplacer une statistique absente par zero. Seul le rail classique les
+   * publie (candidates.nut:1987-1996) ; les plans air/eau et le vivier route n'en ont pas.
+   * OpexEmptyRailCandidates (projects.nut:62-74) contient des zeros de structure meme lorsque
+   * le rail est coupe, differe par C121 ou tranche par V276 : ce ne sont pas des mesures.
+   * V276 remplit candidates/best/all sans stats (candidates_v276.nut:81,224-227).
+   * Les compteurs sont des totaux de viviers, pas une union de sites entre modes. */
+  local limits = { rail = null, road = null, air = null, water = null };
+  local originsFree = null;
   local originsServed = 0;
   local pairsTotal = 0;
   local separationRejected = 0;
   local pool = { rail = 0, road = 0, air = 0, water = 0 };
+  foreach (mode, _unused in limits) {
+    local key = OpexTensionVehicleSetting(mode);
+    if (key != null && AIGameSettings.IsValid(key)) limits[mode] = AIGameSettings.GetValue(key);
+    if (projects == null || !(mode in projects) || projects[mode] == null) continue;
+    local vivier = projects[mode];
+    if ("candidates" in vivier) pool[mode] = vivier.candidates.len();
+    local active = (mode == "rail" && MODE_RAIL) || (mode == "road" && MODE_ROAD)
+                || (mode == "air" && MODE_AIR) || (mode == "water" && MODE_WATER);
+    if (!active || (mode != "air" && MODE_AIR && C121_CATALOG_FIRST_YEAR_ACTIVE)) continue;
+    if (mode == "rail" && V276_CAND_SLICES > 0) continue;
+    if (!("stats" in vivier) || vivier.stats == null) continue;
+    local st = vivier.stats;
+    if (("townsUnserved" in st) && st.townsUnserved != null) {
+      if (originsFree == null) originsFree = 0;
+      originsFree += st.townsUnserved;
+    }
+    if (("industriesUnserved" in st) && st.industriesUnserved != null) {
+      if (originsFree == null) originsFree = 0;
+      originsFree += st.industriesUnserved;
+    }
+    if (("townsServed" in st) && st.townsServed != null) originsServed += st.townsServed;
+    if (("industriesServed" in st) && st.industriesServed != null) originsServed += st.industriesServed;
+    if (("pairsTotal" in st) && st.pairsTotal != null) pairsTotal += st.pairsTotal;
+    if (("pairsOriginServed" in st) && st.pairsOriginServed != null) separationRejected += st.pairsOriginServed;
+  }
   if (projects != null) {
-    if (("rail" in projects) && projects.rail != null) {
-      if ("candidates" in projects.rail) pool.rail = projects.rail.candidates.len();
-      if (("stats" in projects.rail) && projects.rail.stats != null) {
-        local st = projects.rail.stats;
-        if ("townsUnserved" in st) originsFree += st.townsUnserved;
-        if ("industriesUnserved" in st) originsFree += st.industriesUnserved;
-        if ("townsServed" in st) originsServed += st.townsServed;
-        if ("industriesServed" in st) originsServed += st.industriesServed;
-        if ("pairsTotal" in st) pairsTotal = st.pairsTotal;
-        if ("pairsOriginServed" in st) separationRejected = st.pairsOriginServed;
-      }
-    }
-    if (("road" in projects) && projects.road != null && ("candidates" in projects.road)) {
-      pool.road = projects.road.candidates.len();
-    }
     if (("airPlans" in projects) && projects.airPlans != null) pool.air = projects.airPlans.len();
     if (("waterPlans" in projects) && projects.waterPlans != null) pool.water = projects.waterPlans.len();
   }
@@ -261,24 +261,31 @@ function OpexTensionProjectOriginCount(project)
 
 function OpexTensionEntry(resource, cost, available, commitments, flow, tau)
 {
-  local denominator = available.tofloat() - commitments.tofloat() + flow.tofloat() * tau;
-  local tension = denominator <= 0 ? TENSION_INFINITE : cost.tofloat() / denominator;
+  local measured = cost != null && available != null && commitments != null && flow != null && tau != null;
+  local tension = "na";
+  if (measured) {
+    local denominator = available.tofloat() - commitments.tofloat() + flow.tofloat() * tau;
+    tension = denominator <= 0 ? TENSION_INFINITE : cost.tofloat() / denominator;
+  }
   return {
-    resource = resource, tension = tension, cost = cost, available = available,
+    resource = resource, measured = measured, tension = tension, cost = cost, available = available,
     commitments = commitments, flow = flow, tau = tau,
   };
 }
 
 function OpexTensionGreater(left, right)
 {
+  if (!left.measured) return false;
+  if (!right.measured) return true;
   if (left.tension == TENSION_INFINITE) return right.tension != TENSION_INFINITE;
   if (right.tension == TENSION_INFINITE) return false;
   return left.tension > right.tension;
 }
 
 /* Rend les quatre tensions, la ressource dominante et l'ecart relatif (premiere - seconde) /
- * premiere. Une seule tension infinie donne l'ecart limite 1 ; deux tensions infinies donnent un
- * ecart nul. tau est exprime en MOIS pour les quatre lignes. */
+ * premiere, parmi les seules grandeurs mesurees. Une seule tension infinie donne l'ecart limite
+ * 1 ; deux tensions infinies donnent un ecart nul. Sans deux mesures, l'ecart est "na".
+ * tau est exprime en MOIS pour les quatre lignes. */
 function OpexTensionVector(project, ctx)
 {
   /* tau endogene. Garde explicite : profitAnnual <= 0 est deja ecarte a la creation des projets
@@ -291,17 +298,18 @@ function OpexTensionVector(project, ctx)
   }
 
   local mode = OpexTensionModeKey(project.mode);
-  local fleet = (mode != null && (mode in ctx.fleet)) ? ctx.fleet[mode] : 0;
-  local limit = (mode != null && (mode in ctx.limits)) ? ctx.limits[mode] : 0;
+  local fleet = (mode != null && (mode in ctx.fleet)) ? ctx.fleet[mode] : null;
+  local limit = (mode != null && (mode in ctx.limits)) ? ctx.limits[mode] : null;
+  local slots = fleet != null && limit != null ? limit - fleet : null;
 
   local vector = [
     OpexTensionEntry("argent", cap, ctx.moneyAvailable,
                      ctx.moneyCommitments, ctx.moneyFlow, tau),
     OpexTensionEntry("slots_vehicules", OpexTensionProjectVehicleCount(project),
-                     limit - fleet, 0, 0, tau),
+                     slots, 0, 0, tau),
     /* Opcodes : debit mensuel de la VM. Contrairement a l'argent, les opcodes ne se stockent pas
      * sur 25 mois : un pathfinder lourd bloque la VM immediatement sur le mois courant (tau = 1). */
-    OpexTensionEntry("opcodes", ("expectedOpcodes" in project) ? project.expectedOpcodes : 0,
+    OpexTensionEntry("opcodes", ("expectedOpcodes" in project) ? project.expectedOpcodes : null,
                      0, 0, ctx.opcodeFlow, 1.0),
     /* Une liaison neuve consomme DEUX origines, une a chaque bout : c'est ce qu'elle retire du
      * stock, et c'est pour ca que le cout n'est pas 1. Le flux est nul -- une origine ne se
@@ -313,6 +321,7 @@ function OpexTensionVector(project, ctx)
   local first = null;
   local second = null;
   foreach (entry in vector) {
+    if (!entry.measured) continue;
     if (first == null || OpexTensionGreater(entry, first)) {
       second = first;
       first = entry;
@@ -321,11 +330,14 @@ function OpexTensionVector(project, ctx)
     }
   }
 
-  local gap = 0.0;
-  if (first.tension == TENSION_INFINITE) {
-    if (second == null || second.tension != TENSION_INFINITE) gap = 1.0;
-  } else if (first.tension > 0 && second != null) {
-    gap = (first.tension - second.tension) / first.tension;
+  local gap = "na";
+  if (first != null && second != null) {
+    gap = 0.0;
+    if (first.tension == TENSION_INFINITE) {
+      if (second.tension != TENSION_INFINITE) gap = 1.0;
+    } else if (first.tension > 0) {
+      gap = (first.tension - second.tension) / first.tension;
+    }
   }
-  return { vector = vector, dominant = first.resource, gapRelative = gap };
+  return { vector = vector, dominant = first != null ? first.resource : "na", gapRelative = gap };
 }

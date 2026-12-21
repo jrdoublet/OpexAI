@@ -8,9 +8,11 @@
  *
  * GetOpsTillSuspend() rend le RESTE du tick courant. Un bloc de travail qui traverse des ticks se
  * compte donc : reste_au_depart + (ticks_traverses - 1) * OPS_PER_TICK + (OPS_PER_TICK - reste).
- * Verifie dans le binaire 15.3 : script_max_opcode_till_suspend = 10000.
+ * Le protocole 15.3 utilise script_max_opcode_till_suspend = 10000. La valeur ci-dessous
+ * suppose ce budget de script ; elle ne lit pas une modification du reglage du moteur.
  *
- * ATTENTION : non reentrant. Un seul begin()/end() a la fois, jamais imbrique.
+ * Les begin()/end() imbriques partagent la mesure externe : begin() conserve sa marque,
+ * end() interne rend 0, et seul end() externe impute le cout total a sa categorie.
  */
 
 OPS_PER_TICK <- 10000;
@@ -32,15 +34,24 @@ function OpexOpsMeasureEnd(mark)
     : mark.left + (elapsed - 1) * OPS_PER_TICK + (OPS_PER_TICK - left);
 }
 
+/* RAIL-NOMBRES-MAGIQUES (07/12) : echeance qui ne peut jamais etre atteinte.
+ * AIController.GetTick() compte les tours du script, pas les ticks de jeu : OpenTTD 15.3
+ * (src/ai/ai_core.cpp:79-82) ne fait tourner l'IA qu'un tick de jeu sur 2^(4 - competitor_speed),
+ * donc au plus 74 tours par jour de jeu (DAY_TICKS = 74, competitor_speed = 4 ; 18,5 au defaut 2).
+ * Le plus petit SQInteger garanti est l'entier signe 32 bits, de maximum 2^31 - 1 = 2147483647.
+ * GetTick() ne l'atteint qu'apres 2147483647 / 74 = 29020049 jours, soit 29020049 / 365 = 79506
+ * ans de jeu (divisions entieres) au rythme maximal : `GetTick() < OPEX_TICK_NEVER` reste vrai
+ * pendant toute partie plus courte, et la valeur est absolue (aucune addition a GetTick() qui
+ * deborderait en 32 bits). */
+const OPEX_TICK_NEVER = 2147483647;
+
 class OpexBudget {
   totals = null;   // categorie -> opcodes cumules
   _tick = 0;
   _left = 0;
   _open = false;
-  /* Compteur d'imbrications detectees. L'en-tete documente la non-reentrance depuis toujours,
-   * mais RIEN ne la verifiait : begin() ecrasait sans condition et end() rendait 0 en silence.
-   * Avec ~40 sites d'appel, une imbrication future attribuerait le cout du bloc interne a la
-   * categorie externe, sans exception ni trace (docs/taches.md S0 septies). */
+  /* Nombre d'imbrications detectees. _depth preserve la marque externe ; le cout interne
+   * est inclus dans la categorie externe, sans attribution autonome a la categorie interne. */
   nested = 0;
 
   constructor()
@@ -60,7 +71,8 @@ class OpexBudget {
     this._open = true;
   }
 
-  /* Cloture la mesure et l'impute a une categorie. Rend les opcodes consommes. */
+  /* Cloture la mesure externe et l'impute a une categorie. Rend 0 pour un end() interne
+   * ou sans begin(), sinon les opcodes consommes par toute la mesure externe. */
   function end(category)
   {
     if (!this._open) return 0;
@@ -79,6 +91,14 @@ class OpexBudget {
   function get(category)
   {
     return (category in this.totals) ? this.totals[category] : 0;
+  }
+
+  /* The dispatch boundary has no enclosing begin(). A task exception skips
+   * its end() calls; later tasks must start their own measurement. */
+  function discardOpenMeasurement()
+  {
+    this._depth = 0;
+    this._open = false;
   }
 
   function total()

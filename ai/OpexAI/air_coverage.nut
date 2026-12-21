@@ -15,13 +15,14 @@ function OpexAirResetSiteCache(invalidateGeometry = true)
 {
   if (V278_AIR_LAZY_SITES) OpexV278InvalidateSites();
   AIR_SITE_CACHE.clear();
+  AIR_771_WAIT_TOWNS.clear();
   AIR_STATION_COVERAGE_TOWN_CACHE.clear();
   AIR_C121_STATION_COVERAGE_CACHE.clear();
   if (invalidateGeometry) OpexC121InvalidateEndpointGeometry();
   AIR_STATION_COVERAGE_HITS = 0;
   AIR_STATION_COVERAGE_MISSES = 0;
   if (invalidateGeometry) OpexAir0310InvalidateSiteValidity();
-  if (V279_RESELECT_MEMO != 0) OPEX_AIR_SITE_EPOCH++;
+  if (V279_LARGE_MAP) OPEX_AIR_SITE_EPOCH++;
 }
 
 function OpexAirResetStationCoverageTownCache()
@@ -52,7 +53,7 @@ function OpexAir0310InvalidateSiteValidity()
 {
   if (V278_AIR_LAZY_SITES) OpexV278InvalidateSites();
   AIR0310_SITE_VALIDITY_STATE = null;
-  if (V279_RESELECT_MEMO != 0) OPEX_AIR_SITE_EPOCH++;
+  if (V279_LARGE_MAP) OPEX_AIR_SITE_EPOCH++;
 }
 
 function OpexAir0310SiteValidityBegin(stationLimitedTowns)
@@ -73,8 +74,12 @@ function OpexAir0310SiteValidityOk(state, key, site, airport, plane, reuse, stat
   local ok = OpexAirSiteStillBuildable(site, airport, plane, reuse, stationLimitedTowns);
   state.entries.rawset(key, ok);
   if (!reuse && !ok && site != null && ("town" in site) && site.town != null
-      && ("id" in site.town) && (site.town.id in stationLimitedTowns)) {
-    state.limited.rawset(site.town.id, true);
+      && ("id" in site.town)) {
+    local slotTownId = ("anchor" in site) ? OpexAirSlotTownId(site.anchor) : -1;
+    local limitedTownId = slotTownId >= 0 ? slotTownId : site.town.id;
+    if (limitedTownId in stationLimitedTowns) {
+      state.limited.rawset(limitedTownId, true);
+    }
   }
   return ok;
 }
@@ -90,7 +95,7 @@ function OpexAirInvalidateCachedSite(site, airport)
   local key = site.town.id + "_" + airport.type;
   if (key in AIR_SITE_CACHE && AIR_SITE_CACHE[key] == site.anchor) {
     delete AIR_SITE_CACHE[key];
-    if (V279_RESELECT_MEMO != 0) OPEX_AIR_SITE_EPOCH++;
+    if (V279_LARGE_MAP) OPEX_AIR_SITE_EPOCH++;
   }
 }
 
@@ -119,7 +124,10 @@ function OpexV278SiteMemo()
 
 function OpexV278SiteOk(site, airport, plane, limited)
 {
-  if (site.town.id in limited) return false;
+  if (limited.len() > 0) {
+    local slotTownId = OpexAirSlotTownId(site.anchor);
+    if ((slotTownId >= 0 ? slotTownId : site.town.id) in limited) return false;
+  }
   local memo = OpexV278SiteMemo();
   local key = OpexV278SiteKey(site, airport);
   if ((key in memo.entries) && AIController.GetTick() == memo.tick
@@ -222,26 +230,50 @@ function OpexAirJoinedMarginalProduction(stationId, airportTile, airportType, ca
   return marginal > 0 ? marginal : 0;
 }
 
-/* B9/G4 : prediction passive des arrets joints d'un site neuf.
- * Meme geometrie, meme tri et meme anti-chevauchement que le chantier reel,
- * mais aucun ordre n'est execute. Le AITestMode ne sert qu'a eliminer les
- * orientations impossibles ; AIAccounting imbrique jette leur cout simule. */
-function OpexAirB9PredictJoinedStops(site, airport, town, paxCargo)
+/* air_joined_all=1 : selection gloutonne des pieces (arrets de bus traversants)
+ * jointes a la gare d'un aeroport, PARTAGEE par la prediction (build=false,
+ * stationId=-1, sondage AITestMode en STATION_NEW) et par le chantier
+ * (build=true, stationId reel, pose effective). Les deux ne peuvent donc pas
+ * diverger, hormis une pose refusee par le moteur au chantier (sautee).
+ *
+ * Valeur d'une piece = nombre de tuiles productrices de cargo de son aire de
+ * captage (rectangle de rayon arret de bus, comme TileArea::Expand d'OpenTTD ;
+ * unite de AITile.GetCargoProduction, qui compte des tuiles productrices) qui ne
+ * sont couvertes ni par le rectangle de l'aeroport, ni par la couverture reelle
+ * de la gare si elle existe (AITileList_StationCoverage), ni par les pieces deja
+ * retenues. On retient la meilleure, on continue tant que la meilleure valeur
+ * marginale est > 0. Departage : distance au centre de la ville (comme le chemin
+ * historique), puis l'ordre de AIList.
+ *
+ * Glouton paresseux : la couverture ne fait que grandir, donc la valeur marginale
+ * d'un candidat ne fait que baisser (sous-modularite). La valeur stockee dans la
+ * file est une borne haute ; seule la tete est recalculee, et retenue si sa valeur
+ * exacte reste >= la borne de la suivante. Cle de tri = marginal * K + (K-1-dist),
+ * K = mapX + mapY > toute distance de Manhattan sur la carte.
+ *
+ * station.station_spread (game_settings.ini, defaut 12, min 4, max 64) : le
+ * rectangle englobant aeroport + pieces retenues reste <= spread sur chaque axe,
+ * calcule ici (STATION_NEW ne le verifie pas). Un spread < 4 (lecture invalide)
+ * est refuse, comme OpexV264SpreadJoinPlans, sans repli. station.distant_join_stations
+ * a 0 interdit de joindre une piece non contigue : aucune piece dans ce cas. */
+function OpexAirJoinedAllSelect(airportTile, airport, town, paxCargo, stationId, build)
 {
-  local chosen = [];
-  if (AIR_JOINED_STOP_LIMIT <= 0
-      || site == null || town == null || paxCargo < 0) return chosen;
-
+  local result = { tiles = [], marginalTotal = 0, candidates = 0, evals = 0, ops = -1, ticks = 0 };
+  local t0 = AIController.GetTick();
+  local o0 = AIController.GetOpsTillSuspend();
+  if (town == null || paxCargo < 0 || airport == null || !AIMap.IsValidTile(airportTile)) return result;
+  if (!OpexLevelAllows("air_joined_road_stops")) return result;
+  if (AIGameSettings.GetValue("station.distant_join_stations") == 0) return result;
+  local spread = AIGameSettings.GetValue("station.station_spread");
+  if (spread < 4) return result;
   local mapX = AIMap.GetMapSizeX();
   local mapY = AIMap.GetMapSizeY();
-  local spread = AIGameSettings.GetValue("station.station_spread");
-  if (spread < 4) spread = 12;
-  local airportTile = site.anchor;
   local w = airport.width;
   local h = airport.height;
   local ax = AIMap.GetTileX(airportTile);
   local ay = AIMap.GetTileY(airportTile);
-  local center = airportTile + AIMap.GetTileIndex(w / 2, h / 2);
+  /* Meme boite que le chemin historique : toute tuile hors de cette boite
+   * depasserait deja le spread avec l'aeroport seul ; bordure de carte exclue. */
   local minX = ax + w - spread;
   if (minX < 1) minX = 1;
   local maxX = ax + spread - 1;
@@ -250,14 +282,15 @@ function OpexAirB9PredictJoinedStops(site, airport, town, paxCargo)
   if (minY < 1) minY = 1;
   local maxY = ay + spread - 1;
   if (maxY >= mapY - 1) maxY = mapY - 2;
-  local coverage = AIStation.GetCoverageRadius(AIStation.STATION_BUS_STOP);
-  local airportCoverage = AIAirport.GetAirportCoverageRadius(airport.type);
-  local dirs = [
-    AIMap.GetTileIndex(1, 0), AIMap.GetTileIndex(0, 1),
-    AIMap.GetTileIndex(-1, 0), AIMap.GetTileIndex(0, -1)
-  ];
-  local candidates = [];
+  if (minX > maxX || minY > maxY) return result;
+  local radius = AIStation.GetCoverageRadius(AIStation.STATION_BUS_STOP);
+  local airportRadius = AIAirport.GetAirportCoverageRadius(airport.type);
+  if (radius < 0 || airportRadius < 0) return result;
 
+  /* Candidats : memes filtres natifs que le chemin historique (route libre,
+   * production brute > 0, ville la plus proche = ville hote). Les exclusions
+   * geometriques historiques (centre < 3, rayon aeroport, 2 x rayon entre pieces)
+   * sont remplacees par la valeur marginale. */
   local tiles = AITileList();
   tiles.AddRectangle(AIMap.GetTileIndex(minX, minY), AIMap.GetTileIndex(maxX, maxY));
   tiles.Valuate(AIRoad.IsRoadTile);
@@ -268,63 +301,137 @@ function OpexAirB9PredictJoinedStops(site, airport, town, paxCargo)
   tiles.KeepValue(0);
   tiles.Valuate(AITile.IsStationTile);
   tiles.KeepValue(0);
-  tiles.Valuate(AITile.GetCargoProduction, paxCargo, 1, 1, coverage);
+  tiles.Valuate(AITile.GetCargoProduction, paxCargo, 1, 1, radius);
   tiles.KeepAboveValue(0);
-  /* Meme intersection qu'avant, mais GetClosestTown ne tourne plus que sur
-   * les routes productrices. KeepList conserve la valeur cargo de tiles. */
   local townRoad = AITileList();
   townRoad.AddList(tiles);
   townRoad.Valuate(AITile.GetClosestTown);
   townRoad.KeepValue(town.id);
   tiles.KeepList(townRoad);
-  foreach (tile, val in tiles) {
-    if (AIMap.DistanceManhattan(tile, center) < 3) continue;
-    if (OpexAirDistanceToRect(tile, airportTile, w, h) <= airportCoverage) continue;
-    candidates.append({
-      tile = tile,
-      value = val,
-      dist = AIMap.DistanceManhattan(tile, town.tile)
-    });
+  if (tiles.IsEmpty()) return result;
+
+  /* Tuiles productrices encore non couvertes, dans l'enveloppe des aires candidates. */
+  local uLeft = minX - radius < 0 ? 0 : minX - radius;
+  local uTop = minY - radius < 0 ? 0 : minY - radius;
+  local uRight = maxX + radius > mapX - 1 ? mapX - 1 : maxX + radius;
+  local uBottom = maxY + radius > mapY - 1 ? mapY - 1 : maxY + radius;
+  local uncovered = AITileList();
+  uncovered.AddRectangle(AIMap.GetTileIndex(uLeft, uTop), AIMap.GetTileIndex(uRight, uBottom));
+  uncovered.Valuate(AITile.GetCargoProduction, paxCargo, 1, 1, 0);
+  uncovered.KeepAboveValue(0);
+  local aLeft = ax - airportRadius < 0 ? 0 : ax - airportRadius;
+  local aTop = ay - airportRadius < 0 ? 0 : ay - airportRadius;
+  local aRight = ax + w - 1 + airportRadius > mapX - 1 ? mapX - 1 : ax + w - 1 + airportRadius;
+  local aBottom = ay + h - 1 + airportRadius > mapY - 1 ? mapY - 1 : ay + h - 1 + airportRadius;
+  uncovered.RemoveRectangle(AIMap.GetTileIndex(aLeft, aTop), AIMap.GetTileIndex(aRight, aBottom));
+  if (stationId >= 0 && AIStation.IsValidStation(stationId)) {
+    uncovered.RemoveList(AITileList_StationCoverage(stationId));
   }
 
-  candidates.sort(function(a, b) {
-    if (a.value > b.value) return -1;
-    if (a.value < b.value) return 1;
-    if (a.dist < b.dist) return -1;
-    if (a.dist > b.dist) return 1;
-    return 0;
-  });
-  local maxStops = AIR_JOINED_STOP_LIMIT;
-  if (maxStops > 2) maxStops = 2;
-  foreach (cand in candidates) {
-    if (chosen.len() >= maxStops) break;
-    local overlaps = false;
-    foreach (prev in chosen) {
-      if (AIMap.DistanceManhattan(cand.tile, prev) <= 2 * coverage) {
-        overlaps = true;
-        break;
-      }
+  local K = mapX + mapY;
+  local queue = AIList();
+  queue.Sort(AIList.SORT_BY_VALUE, AIList.SORT_DESCENDING);
+  foreach (tile, raw in tiles) {
+    queue.AddItem(tile, raw * K + (K - 1 - AIMap.DistanceManhattan(tile, town.tile)));
+  }
+  result.candidates = queue.Count();
+
+  local testStation = build ? stationId : AIStation.STATION_NEW;
+  local dirs = [
+    AIMap.GetTileIndex(1, 0), AIMap.GetTileIndex(0, 1),
+    AIMap.GetTileIndex(-1, 0), AIMap.GetTileIndex(0, -1)
+  ];
+  local bx0 = ax;
+  local bx1 = ax + w - 1;
+  local by0 = ay;
+  local by1 = ay + h - 1;
+  while (!queue.IsEmpty()) {
+    local tile = queue.Begin();
+    local key = queue.GetValue(tile);
+    queue.RemoveItem(tile);
+    local x = AIMap.GetTileX(tile);
+    local y = AIMap.GetTileY(tile);
+    local nx0 = x < bx0 ? x : bx0;
+    local nx1 = x > bx1 ? x : bx1;
+    local ny0 = y < by0 ? y : by0;
+    local ny1 = y > by1 ? y : by1;
+    /* Le rectangle englobant ne fait que grandir : un candidat hors spread l'est pour de bon. */
+    if (nx1 - nx0 + 1 > spread || ny1 - ny0 + 1 > spread) continue;
+    local area = AITileList();
+    area.AddRectangle(
+        AIMap.GetTileIndex(x - radius < 0 ? 0 : x - radius, y - radius < 0 ? 0 : y - radius),
+        AIMap.GetTileIndex(x + radius > mapX - 1 ? mapX - 1 : x + radius,
+                           y + radius > mapY - 1 ? mapY - 1 : y + radius));
+    area.KeepList(uncovered);
+    local marginal = area.Count();
+    result.evals++;
+    local exactKey = marginal * K + key % K;
+    if (!queue.IsEmpty() && exactKey < queue.GetValue(queue.Begin())) {
+      queue.AddItem(tile, exactKey);
+      continue;
     }
-    if (overlaps) continue;
-    local buildable = false;
+    /* Tete exacte >= toutes les bornes : plus aucune piece n'ajoute de tuile. */
+    if (marginal <= 0) break;
+    local front = null;
     foreach (dir in dirs) {
-      local front = cand.tile + dir;
-      if (!AIMap.IsValidTile(front) || !AIRoad.IsRoadTile(front)) continue;
-      if (!AIRoad.AreRoadTilesConnected(cand.tile, front)) continue;
+      local tryFront = tile + dir;
+      if (!AIMap.IsValidTile(tryFront) || !AIRoad.IsRoadTile(tryFront)) continue;
+      if (!AIRoad.AreRoadTilesConnected(tile, tryFront)) continue;
       local shield = AIAccounting();
       local test = AITestMode();
       local ok = AIRoad.BuildDriveThroughRoadStation(
-          cand.tile, front, AIRoad.ROADVEHTYPE_BUS, AIStation.STATION_NEW);
+          tile, tryFront, AIRoad.ROADVEHTYPE_BUS, testStation);
       test = null;
       shield = null;
       if (ok) {
-        buildable = true;
+        front = tryFront;
         break;
       }
     }
-    if (buildable) chosen.append(cand.tile);
+    if (front == null) continue;
+    if (build) {
+      local ok = AIRoad.BuildDriveThroughRoadStation(tile, front, AIRoad.ROADVEHTYPE_BUS, stationId);
+      if (!ok && AIError.GetLastError() == AIError.ERR_LOCAL_AUTHORITY_REFUSES) {
+        OpexBoostTownRating(town.id, 800, 40);
+        ok = AIRoad.BuildDriveThroughRoadStation(tile, front, AIRoad.ROADVEHTYPE_BUS, stationId);
+      }
+      if (!ok) continue;
+      OpexAir0310InvalidateSiteValidity();
+      if (DECISION_LOG) {
+        OpexDecide("AIR_JOINED_STOP", "station=" + stationId + " town=" + town.id + " tile=" + tile
+            + " val=" + marginal + " mode=all");
+      }
+    }
+    uncovered.RemoveList(area);
+    bx0 = nx0;
+    bx1 = nx1;
+    by0 = ny0;
+    by1 = ny1;
+    result.tiles.append(tile);
+    result.marginalTotal += marginal;
   }
-  return chosen;
+  result.ticks = AIController.GetTick() - t0;
+  if (result.ticks == 0) result.ops = o0 - AIController.GetOpsTillSuspend();
+  if (DECISION_LOG) {
+    OpexDecide(build ? "AIR_JOINED_SUMMARY" : "AIR_JOINED_PREDICT",
+        "station=" + stationId + " town=" + town.id + " anchor=" + airportTile
+        + " pieces=" + result.tiles.len() + " marginal_total=" + result.marginalTotal
+        + " candidates=" + result.candidates + " evals=" + result.evals
+        + " ops=" + result.ops + " ticks=" + result.ticks);
+  }
+  return result;
+}
+
+/* B9/G4 : prediction passive des arrets joints d'un site neuf.
+ * Meme geometrie, meme tri et meme anti-chevauchement que le chantier reel,
+ * mais aucun ordre n'est execute. Le AITestMode ne sert qu'a eliminer les
+ * orientations impossibles ; AIAccounting imbrique jette leur cout simule. */
+function OpexAirB9PredictJoinedStops(site, airport, town, paxCargo)
+{
+  if (AIR_JOINED_STOP_LIMIT <= 0
+      || site == null || town == null || paxCargo < 0) return [];
+  /* Meme selection que le chantier (OpexAirBuildJoinedStops). */
+  return OpexAirJoinedAllSelect(site.anchor, airport, town, paxCargo, -1, false).tiles;
 }
 
 /* Production mensuelle de LA ville couverte par l'union pre-build.

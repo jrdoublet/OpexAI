@@ -312,6 +312,12 @@ function OpexEventBacklogFlush(curDate)
  * la sonde ne fait que tester `backlog` (avant, dans, et apres la boucle). */
 function OpexAI::_processEvents()
 {
+  if (AIR_PICKUP_RELEASE.len() > 0) {
+    for (local i = AIR_PICKUP_RELEASE.len() - 1; i >= 0; i--) {
+      local line = AIR_PICKUP_RELEASE[i];
+      if (!("airPickup" in line) || OpexAirPickupClear(line)) AIR_PICKUP_RELEASE.remove(i);
+    }
+  }
   local backlog = PROBE_EVENT_BACKLOG;
   local eventCount = 0;
   local mark = null;
@@ -361,6 +367,17 @@ function OpexAI::_processEvents()
     } else if (eventType == AIEvent.ET_ENGINE_AVAILABLE) {
       this._onEngineAvailable(event);
     } else if (eventType == AIEvent.ET_ENGINE_PREVIEW) {
+      if (MODE_AIR) {
+        local previewEvt = AIEventEnginePreview.Convert(event);
+        if (previewEvt != null && previewEvt.GetVehicleType() == AIVehicle.VT_AIR) {
+          if (previewEvt.AcceptPreview()) {
+            this._recomputeEpochBounds = true;
+            if (this._catalog != null) OpexRefreshEpochBounds(this._catalog);
+            this._markDirty("engine_available", ["air"], ["air"], true, true, "engine", -1,
+                            "air", true);
+          }
+        }
+      }
       /* Le prochain refresh compare les listes de moteurs par type d'aeroport. */
     } else if (eventType == AIEvent.ET_STATION_FIRST_VEHICLE) {
       this._onStationFirstVehicle(event);

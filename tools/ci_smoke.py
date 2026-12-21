@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
 """PUB-42 headless smoke: one short OpenTTD 15.3 game, OpexAI alone.
 
 Downloads the official linux generic build and OpenGFX from the CDN, then
@@ -11,9 +12,11 @@ fixed number of ticks. It is not the dedicated-server mode, which does not
 exit on its own. -X keeps the game off the user data directory. -x does not
 write configuration back.
 
-OpenTTD embeds Squirrel and compiles the AI at load. Failure is a non-zero
-engine exit or a script-death / load-failure line. There is no separate
-Squirrel compiler in this job.
+OpenTTD embeds Squirrel and compiles the AI at load. The smoke plays the
+exact public archive accepted by ci_validate, with log_level=1 explicitly
+enabled for this run. Success requires its existing OPEX SETTINGS startup
+message, a zero engine exit and no script-death / load-failure line.
+There is no separate Squirrel compiler in this job.
 
 The CDN rejects clients that send no User-Agent. Archives are checked
 against the pinned SHA-256 before use. Cache: OPEX_CI_CACHE, otherwise a
@@ -27,6 +30,7 @@ import argparse
 import hashlib
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -34,6 +38,11 @@ import tarfile
 import tempfile
 import urllib.request
 import zipfile
+
+if __package__:
+    from . import ci_validate
+else:
+    import ci_validate
 
 
 CDN = "https://cdn.openttd.org/"
@@ -49,6 +58,13 @@ OPENTTD_SHA256 = "f49eb25d61b00f8f4d332fee02b530ad75552d1efb8f2bb01e7ca5e6540fe0
 OPENGFX_SHA256 = "928fcf34efd0719a3560cbab6821d71ce686b6315e8825360fba87a7a94d7846"
 TICKS_PER_DAY = 74
 DAYS_PER_YEAR = 365
+# OpenTTD 15.3 src/script/api/script_log_types.hpp: LOG_INFO is debug level 4.
+SCRIPT_INFO_DEBUG_LEVEL = 4
+STARTUP_MARKER = re.compile(
+    r"(?:^|[ \t])\[[0-9]+\] \[I\] OPEX [0-9]+-[0-9]+-[0-9]+ SETTINGS "
+    r"road_pax_voirie=true road_pax_overlap=true[ \t]*\r?$",
+    re.MULTILINE,
+)
 # Engine strings. A healthy game must not print any of these.
 FAILURE_MARKERS = (
     "Your script made an error",
@@ -58,6 +74,7 @@ FAILURE_MARKERS = (
     "when trying to load the script",
     "Unable to load the script",
     "No suitable AI found",
+    "Failed to load the specified AI",
     "Can't start a new AI",
     "Encountered error while trying to read from script file",
 )
@@ -98,6 +115,10 @@ def failure_marker(output: str) -> str | None:
 
 def render_cfg(map_log2: int, year: int) -> str:
     """One company slot is filled by start_ai. No rival is started."""
+    # OpenTTD 15.3 src/table/settings/difficulty_settings.ini:84-92:
+    # number_towns uses the game's default index 2.
+    # The same file:96-106 defaults industry_density to ID_NORMAL;
+    # src/settings_type.h:55-64 defines ID_NORMAL as index 4.
     return (
         "[difficulty]\n"
         "number_towns = 2\n"
@@ -171,20 +192,6 @@ def install_opengfx(archive: Path, baseset: Path) -> None:
             shutil.copyfileobj(src, dst)
 
 
-def pack_ai(ai_dir: Path, dest: Path) -> None:
-    """Tar whose root folder is the AI name, which is how OpenTTD loads it."""
-    if not (ai_dir / "info.nut").is_file() or not (ai_dir / "main.nut").is_file():
-        raise CiSmokeError("AI directory needs info.nut and main.nut")
-    with tarfile.open(dest, "w", format=tarfile.USTAR_FORMAT) as archive:
-        for path in sorted(ai_dir.rglob("*")):
-            if path.is_symlink() or not path.is_file():
-                continue
-            if path.suffix == ".pyc" or "__pycache__" in path.parts:
-                continue
-            rel = path.relative_to(ai_dir).as_posix()
-            archive.add(path, arcname=f"OpexAI/{rel}")
-
-
 def _tail(text: str, limit: int = 80) -> str:
     lines = text.splitlines()
     return "\n".join(lines[-limit:])
@@ -204,17 +211,28 @@ def run_game(
         raise CiSmokeError("This smoke expects the linux generic amd64 build")
     if ticks < 1:
         raise CiSmokeError("Tick count must be positive")
-    openttd_archive = ensure_archive(OPENTTD_URL, OPENTTD_NAME, OPENTTD_SHA256, cache)
-    opengfx_archive = ensure_archive(OPENGFX_URL, OPENGFX_NAME, OPENGFX_SHA256, cache)
-    binary = openttd_binary(openttd_archive, cache)
     with tempfile.TemporaryDirectory(prefix="opexai-smoke-") as tmp:
         run_dir = Path(tmp)
+        repo_root = Path(__file__).resolve().parents[1]
+        try:
+            package = ci_validate.prepare_archive(
+                repo_root, run_dir / "package", ai_dir=ai_dir,
+                already_public=ci_validate.uses_public_profile(repo_root, False),
+            )
+        except (OSError, ValueError, RuntimeError) as exc:
+            message = ci_validate.leak_scan.redact_path(str(exc))
+            raise CiSmokeError(f"Package validation failed: {message}") from exc
+        openttd_archive = ensure_archive(OPENTTD_URL, OPENTTD_NAME, OPENTTD_SHA256, cache)
+        opengfx_archive = ensure_archive(OPENGFX_URL, OPENGFX_NAME, OPENGFX_SHA256, cache)
+        binary = openttd_binary(openttd_archive, cache)
         install_opengfx(opengfx_archive, run_dir / "baseset")
         (run_dir / "ai").mkdir()
         (run_dir / "scripts").mkdir()
-        pack_ai(ai_dir, run_dir / "ai" / "OpexAI.tar")
-        (run_dir / "scripts" / "game_start.scr").write_text("start_ai OpexAI\n", encoding="ascii")
-        (run_dir / "opexai-ci.cfg").write_text(render_cfg(map_log2, year), encoding="ascii")
+        shutil.copyfile(package["tar_path"], run_dir / "ai" / "OpexAI.tar")
+        (run_dir / "scripts" / "game_start.scr").write_text(
+            "start_ai OpexAI log_level=1\n", encoding="ascii", newline="\n",
+        )
+        (run_dir / "opexai-ci.cfg").write_text(render_cfg(map_log2, year), encoding="ascii", newline="\n")
         command = [
             str(binary),
             "-g",
@@ -228,7 +246,7 @@ def run_game(
             "-x",
             "-X",
             "-d",
-            "script=1",
+            f"script={SCRIPT_INFO_DEBUG_LEVEL}",
         ]
         nice = shutil.which("nice")
         if nice:
@@ -254,8 +272,8 @@ def run_game(
             return 1
         output = (proc.stdout or "") + "\n" + (proc.stderr or "")
         marker = failure_marker(output)
-        if proc.returncode != 0 or marker:
-            reason = marker or f"exit {proc.returncode}"
+        if proc.returncode != 0 or marker or not STARTUP_MARKER.search(output):
+            reason = marker or (f"exit {proc.returncode}" if proc.returncode else "OpexAI startup marker missing")
             print(f"Smoke failed: {reason}", file=sys.stderr)
             print(_tail(output), file=sys.stderr)
             return 1

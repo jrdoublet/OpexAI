@@ -60,10 +60,12 @@ function OpexC121ObserveLineMarginal(line, year, vehCount, profit, currentRevenu
   line.c121LastMarginalRevenue <- observedRevenue;
   if ("c121MarginalSamples" in line) line.c121MarginalSamples = samples + 1;
   else line.c121MarginalSamples <- samples + 1;
-  OpexDiagLog("C121_FLEET_MARGINAL line=" + line.lineId + " year=" + year
-      + " added=" + addedObserved + " obs_profit=" + observedProfit
-      + " obs_revenue=" + observedRevenue + " avg_profit=" + avgProfit
-      + " avg_revenue=" + avgRevenue + " samples=" + (samples + 1));
+  if (OpexProbeText()) {
+    OpexDiagLog("C121_FLEET_MARGINAL line=" + line.lineId + " year=" + year
+        + " added=" + addedObserved + " obs_profit=" + observedProfit
+        + " obs_revenue=" + observedRevenue + " avg_profit=" + avgProfit
+        + " avg_revenue=" + avgRevenue + " samples=" + (samples + 1));
+  }
   delete line.c121MarginalBaselineProfit;
   delete line.c121MarginalBaselineRevenue;
   delete line.c121MarginalBaselineVehicles;
@@ -177,7 +179,7 @@ function OpexAI::_markTownGrowthRejected(townId)
   local count = (key in this._abandonCounts) ? (this._abandonCounts[key] + 1) : 1;
   this._abandonCounts[key] <- count;
   this._abandonedPairs[key] <- { date = AIDate.GetCurrentDate(), count = count };
-  if (V279_RESELECT_MEMO != 0) OPEX_ABANDON_REVISION++;
+  if (V279_LARGE_MAP) OPEX_ABANDON_REVISION++;
 }
 
 /* R13 : sante annuelle d'une ligne de croissance urbaine (C87) ; peut rejeter la ville.
@@ -215,7 +217,7 @@ function OpexAI::_reportLines(year)
   local anchor = AIMap.GetTileIndex(1, 1);
   local c70Sums = { rail = [0.0, 0], road = [0.0, 0], air = [0.0, 0], water = [0.0, 0] };
   local c121RealizationSums = OpexC121RealizationSums();
-  local estimRevSums = (ESTIM_UNIFIE & 17) != 0 ? OpexEstimRevenueSums() : null;
+  local estimRevSums = OpexEstimRevenueSums();
   local c69ProfRatios = C69_BOTTLENECK_PROBE ? { rail = [], road = [], air = [], water = [] } : null;
   local c69RevRatios = C69_BOTTLENECK_PROBE ? { rail = [], road = [], air = [], water = [] } : null;
   local c69LineCounts = C69_BOTTLENECK_PROBE ? { rail = 0, road = 0, air = 0, water = 0 } : null;
@@ -230,17 +232,23 @@ function OpexAI::_reportLines(year)
         line.deadStreak <- streak + 1;
         if (!("scrapping" in line)) line.scrapping <- false;
         if (!("scrapVehicles" in line)) line.scrapVehicles <- [];
-        OpexSign(anchor, "OZ|" + line.lineId + "|" + year + "|SA|" + line.deadStreak);
+        if (DEBUG_SIGNS) OpexSign(anchor, "OZ|" + line.lineId + "|" + year + "|SA|" + line.deadStreak);
       }
       continue;
     }
 
-    local ratingA = AIStation.GetCargoRating(stationA, line.cargo);
-    local ratingB = AIStation.IsValidStation(stationB)
-        ? AIStation.GetCargoRating(stationB, line.cargo) : -1;
-    /* line.lineId, pas i : identite stable qui survit a un retrait de _lines par _scrapDeadLines
-     * (cf. commentaire sur _nextLineId). Toutes les lignes rail/avion/bateau en ont une. */
-    OpexSign(anchor, "OY|" + line.lineId + "|" + year + "|" + ratingA + "|" + ratingB);
+    /* Notes de gare : panneaux OY et, sous DECISION_LOG, le complement route.
+     * probes=0 ne les interroge pas. */
+    local ratingA = -1;
+    local ratingB = -1;
+    if (DEBUG_SIGNS || DECISION_LOG) {
+      ratingA = AIStation.GetCargoRating(stationA, line.cargo);
+      ratingB = AIStation.IsValidStation(stationB)
+          ? AIStation.GetCargoRating(stationB, line.cargo) : -1;
+      /* line.lineId, pas i : identite stable qui survit a un retrait de _lines par _scrapDeadLines
+       * (cf. commentaire sur _nextLineId). Toutes les lignes rail/avion/bateau en ont une. */
+      if (DEBUG_SIGNS) OpexSign(anchor, "OY|" + line.lineId + "|" + year + "|" + ratingA + "|" + ratingB);
+    }
 
     /* Profit reel (deja mesure), plus le detail qui manquait : combien de convois roulent
      * VRAIMENT (vs. le trains predit dans _tryBuild), leur cout de fonctionnement reel, et le
@@ -284,7 +292,7 @@ function OpexAI::_reportLines(year)
         diagSlot++;
       }
     }
-    OpexSign(anchor, "OZ|" + line.lineId + "|" + year + "|" + profit);
+    if (DEBUG_SIGNS) OpexSign(anchor, "OZ|" + line.lineId + "|" + year + "|" + profit);
     if (C56_TASK_TRACE) {
       local lineCargo = ("cargo" in line) ? line.cargo : this._catalog.paxCargo;
       local waitA = AIStation.IsValidStation(stationA) ? AIStation.GetCargoWaiting(stationA, lineCargo) : -1;
@@ -301,7 +309,7 @@ function OpexAI::_reportLines(year)
                      + " stA=" + stationA + " stB=" + stationB
                      + " waitA=" + waitA + " waitB=" + waitB + " rateA=" + rateA + " rateB=" + rateB);
     }
-    OpexSign(anchor, "OU|" + line.lineId + "|" + year + "|" + vehCount + "|" + runCost);
+    if (DEBUG_SIGNS) OpexSign(anchor, "OU|" + line.lineId + "|" + year + "|" + vehCount + "|" + runCost);
     /* Collision/crash detector: an owned train that disappears outside the explicit freight
      * scrapping path is never silently ignored. RX is an alarm (loss can also be engine-side),
      * not an unsafe recovery action; no replacement is launched from this path. */
@@ -311,11 +319,11 @@ function OpexAI::_reportLines(year)
         local lost = priorLive - vehCount;
         local priorCrashes = ("suspectedCrashes" in line) ? line.suspectedCrashes : 0;
         line.suspectedCrashes <- priorCrashes + lost;
-        OpexSign(anchor, "RX|" + (year % 100) + "|" + line.lineId + "|" + lost + "|" + line.suspectedCrashes);
+        if (DEBUG_SIGNS) OpexSign(anchor, "RX|" + (year % 100) + "|" + line.lineId + "|" + lost + "|" + line.suspectedCrashes);
       }
       line.lastLiveVehicles <- vehCount;
     }
-    OpexSign(anchor, "OO|" + line.lineId + "|" + year + "|" + (profit + runCost));
+    if (DEBUG_SIGNS) OpexSign(anchor, "OO|" + line.lineId + "|" + year + "|" + (profit + runCost));
     /* Rendement de vitesse (taches S4.3). Instantane annuel des convois EN MARCHE
      * (vitesse > 0, donc pas a quai). med / cat = rendement vs catalogue ; med / pred
      * vs la traction. "RV|99|999|8|999|999|999" = 22 caracteres. Rail seulement. */
@@ -338,28 +346,33 @@ function OpexAI::_reportLines(year)
                                + OpexMedianInt(moving) + "|" + pred + "|" + cat);
     }
     /* Rendement route (ROAD_SPEED_EFFICIENCY_PCT = 60, hypothese). Meme instantane que RV.
-     * "RY|99|999|P|8|999|999|999" = 24 caracteres. */
+     * "RY|99|999|P|8|999|999|999" = 24 caracteres. Vitesse lue seulement pour le
+     * panneau ou le complement DECISION_LOG (real_speed). */
     local roadRealSpeed = -1;
     if (vehicleType == AIVehicle.VT_ROAD) {
-      local moving = [];
-      local catalogs = [];
-      foreach (v in vehicles) {
-        if (!AIVehicle.IsValidVehicle(v)) continue;
-        if (AIVehicle.GetVehicleType(v) != AIVehicle.VT_ROAD) continue;
-        local speed = AIVehicle.GetCurrentSpeed(v);
-        if (speed <= 0) continue;
-        moving.append(speed);
-        catalogs.append(AIEngine.GetMaxSpeed(AIVehicle.GetEngineType(v)));
+      if (DEBUG_SIGNS || DECISION_LOG) {
+        local moving = [];
+        local catalogs = [];
+        foreach (v in vehicles) {
+          if (!AIVehicle.IsValidVehicle(v)) continue;
+          if (AIVehicle.GetVehicleType(v) != AIVehicle.VT_ROAD) continue;
+          local speed = AIVehicle.GetCurrentSpeed(v);
+          if (speed <= 0) continue;
+          moving.append(speed);
+          catalogs.append(AIEngine.GetMaxSpeed(AIVehicle.GetEngineType(v)));
+        }
+        local pred = ("effectiveSpeed" in line) ? line.effectiveSpeed.tointeger() : 0;
+        local cat = 0;
+        if (catalogs.len() > 0) cat = OpexMedianInt(catalogs);
+        else if ("catalogSpeed" in line) cat = line.catalogSpeed;
+        local kindCh = (("kind" in line) && line.kind == "pax") ? "P" : "F";
+        if (moving.len() > 0) roadRealSpeed = OpexMedianInt(moving);
+        if (DEBUG_SIGNS) {
+          OpexSign(anchor, "RY|" + (year % 100) + "|" + line.lineId + "|" + kindCh + "|"
+                                   + moving.len() + "|" + (roadRealSpeed >= 0 ? roadRealSpeed : 0) + "|"
+                                   + pred + "|" + cat);
+        }
       }
-      local pred = ("effectiveSpeed" in line) ? line.effectiveSpeed.tointeger() : 0;
-      local cat = 0;
-      if (catalogs.len() > 0) cat = OpexMedianInt(catalogs);
-      else if ("catalogSpeed" in line) cat = line.catalogSpeed;
-      local kindCh = (("kind" in line) && line.kind == "pax") ? "P" : "F";
-      if (moving.len() > 0) roadRealSpeed = OpexMedianInt(moving);
-      OpexSign(anchor, "RY|" + (year % 100) + "|" + line.lineId + "|" + kindCh + "|"
-                               + moving.len() + "|" + (roadRealSpeed >= 0 ? roadRealSpeed : 0) + "|"
-                               + pred + "|" + cat);
     }
     local currentRevenue = profit + runCost;
     if (c121RealizationSums != null && ("mode" in line) && line.mode == "air"
@@ -367,7 +380,7 @@ function OpexAI::_reportLines(year)
         && ("c121RawRevenueAnnual" in line) && line.c121RawRevenueAnnual > 0) {
       OpexC121ObserveLineRealization(line, year, vehCount, currentRevenue, c121RealizationSums);
     }
-    if (estimRevSums != null) OpexEstimAccumulateLine(line, year, vehCount, currentRevenue, estimRevSums);
+    OpexEstimAccumulateLine(line, year, vehCount, currentRevenue, estimRevSums);
     if (("mode" in line) && line.mode == "air"
         && ("c121MarginalObserveYear" in line) && year >= line.c121MarginalObserveYear
         && ("c121MarginalBaselineProfit" in line) && ("c121MarginalBaselineRevenue" in line)
@@ -486,7 +499,7 @@ function OpexAI::_reportLines(year)
               + " rating_b=" + ratingB + " pop_a=" + popA + " pop_b=" + popB + " prod_a=" + prodA
               + " prod_b=" + prodB + " wait_a=" + waitA + " wait_b=" + waitB + " cap=" + cap;
       }
-      if (V284_RAIL_GROWTH > 0 && lMode == "rail") {
+      if (lMode == "rail") {
         /* Sonde V270 c71b707 portee, sous le reglage pour conserver le chemin 0. */
         local srcInd = ("srcIndustry" in line) ? line.srcIndustry : -1;
         local srcOk = srcInd != null && srcInd >= 0 && AIIndustry.IsValidIndustry(srcInd);
@@ -545,9 +558,7 @@ function OpexAI::_reportLines(year)
           ? AIStation.GetCargoWaiting(stationB, line.cargo) : 0;
       /* AUTO150 alone needs the age of this snapshot. OFF must preserve its
        * historical line/save projection byte-for-byte. */
-      if (RAIL_SIDINGS_SHADOW && vehicleType == AIVehicle.VT_RAIL && isFreight)
-        line.lastWaitingADate <- AIDate.GetCurrentDate();
-      if (vehicleType == AIVehicle.VT_AIR) {
+      if (vehicleType == AIVehicle.VT_AIR && DEBUG_SIGNS) {
         OpexSign(anchor, "FA|" + (year % 100) + "|" + line.lineId + "|"
                          + line.lastWaitingA + "|" + line.lastWaitingB);
       }
@@ -559,7 +570,25 @@ function OpexAI::_reportLines(year)
       local srcAlive = AIIndustry.IsValidIndustry(line.srcIndustry) ? 1 : 0;
       local dstAlive = AIIndustry.IsValidIndustry(line.dstIndustry) ? 1 : 0;
       local srcProd = srcAlive ? AIIndustry.GetLastMonthProduction(line.srcIndustry, line.cargo) : -1;
-      OpexSign(anchor, "IA|" + line.lineId + "|" + year + "|" + srcAlive + "|" + dstAlive + "|" + srcProd);
+      if (DEBUG_SIGNS) OpexSign(anchor, "IA|" + line.lineId + "|" + year + "|" + srcAlive + "|" + dstAlive + "|" + srcProd);
+      /* RAIL-LINE-HEALTH : srcIndustry est lu sur le coin nord de l'emprise (-1 ou une autre
+       * industrie possibles) ; la vie et la production de la source se lisent alors sur
+       * l'identifiant du catalogue (OpexLineHealthSourceId). Le panneau IA garde la lecture brute. */
+      if (vehicleType == AIVehicle.VT_RAIL) {
+        local srcId = OpexLineHealthSourceId(line);
+        srcAlive = AIIndustry.IsValidIndustry(srcId) ? 1 : 0;
+        srcProd = srcAlive ? AIIndustry.GetLastMonthProduction(srcId, line.cargo) : -1;
+      }
+      /* RAIL-LINE-HEALTH : un IndustryID reattribue, un cargo plus produit (srcProd < 0) ou
+       * une fermeture annoncee rendent la source morte pour la sante de la ligne ; le panneau IA
+       * garde la lecture brute. */
+      if (srcAlive && vehicleType == AIVehicle.VT_RAIL
+          && OpexLineHealthSourceDead(line, srcProd)) {
+        srcAlive = 0;
+        if (DECISION_LOG) OpexDecide("LINE_HEALTH", "event=src_dead line=" + line.lineId
+            + " industry=" + line.srcIndustry + " cargo=" + line.cargo + " src_prod=" + srcProd
+            + " src_tile=" + (("lhSrcTile" in line) ? line.lhSrcTile : -1));
+      }
       OpexUpdateFreightLineHealth(line, year, anchor, stationB, profit, runCost, srcAlive, srcProd);
     } else if (vehicleType == AIVehicle.VT_AIR) {
       OpexUpdateAirLineHealth(line, year, anchor, profit);
@@ -593,7 +622,7 @@ function OpexAI::_reportLines(year)
   }
   /* Les projets AIR deja construits dans le vivier conservent l'ancien
    * decisionEconomics : la revision C121 seule ne les recalcule pas. */
-  if (estimRevSums != null && OpexEstimPublishRevenueFactors(estimRevSums, year, "annual"))
+  if (OpexEstimPublishRevenueFactors(estimRevSums, year, "annual"))
     this._portfolioInvalidated = true;
   if (C69_BOTTLENECK_PROBE && C69_PENDING_FOLLOWUPS != null) {
     foreach (item in C69_PENDING_FOLLOWUPS) {
@@ -622,18 +651,20 @@ function OpexAI::_reportLines(year)
     C69_PLANE_CHOICE_DIFFER_ROI = 0;
     C69_PLANE_CHOICE_DIFFER_C69 = 0;
     local c73Year = year - 1;
-    if (c73Year >= 1970) {
+    if (c73Year >= OPEX_START_YEAR) {
       OpexC73FlushLedger(c73Year);
       OpexC75FlushYear(c73Year);
       if (C39_INVALIDATION_PROBE) OpexC76FlushYear(c73Year);
       OpexC80FlushAirIncremental(c73Year);
     }
   }
+  /* Annee de depart reelle (OPEX_START_YEAR), pas 1970 : une partie 1930
+   * publie aussi ses bilans annuels (PUB-25, 04/12). */
   /* C75 bis : la telemetrie du bras causal doit rester disponible sans
    * probe_portfolio/C69, sinon activer la sonde changerait le protocole mesure. */
   {
     local c75BypassYear = year - 1;
-    if (c75BypassYear >= 1970 && C75_KPASS_BYPASS_LEDGER_YEAR == c75BypassYear) {
+    if (c75BypassYear >= OPEX_START_YEAR && C75_KPASS_BYPASS_LEDGER_YEAR == c75BypassYear) {
       OpexC75BypassFlushYear(c75BypassYear);
     }
   }
@@ -642,11 +673,11 @@ function OpexAI::_reportLines(year)
  * par _reportLines, on arrete l'hemorragie de cout de fonctionnement en vendant les convois --
  * mais AIVehicle.SellVehicle exige un convoi a l'arret DANS un depot (verifie sur la doc API
  * ai-api/classAIVehicle.html le 2026-08-28 : precondition "the vehicle must be stopped in the
- * depot", exception ERR_VEHICLE_NOT_IN_DEPOT sinon). La vente est donc etalee sur plusieurs
- * annees, au meme rythme annuel que le reste du cycle : l'annee ou le seuil est franchi on
+ * depot", exception ERR_VEHICLE_NOT_IN_DEPOT sinon). La vente se fait en plusieurs passages
+ * de _dispatchScrap, appele a chaque cycle : quand le seuil est franchi on
  * envoie chaque convoi au depot (SendVehicleToDepot) et on fige la liste de leurs IDs sur la
  * ligne (scrapVehicles), depuis la liste vehicles posee par cette ligne -- PAS une interrogation
- * par gare qui prendrait les convois du voisin sur un StationID partage. Les annees suivantes, on
+ * par gare qui prendrait les convois du voisin sur un StationID partage. Aux passages suivants, on
  * verifie IsStoppedInDepot() sur cette liste figee
  * et on vend (SellVehicle) ce qui est arrive ; quand elle est vide, la ligne est retiree de
  * _lines -- ce qui l'arrete d'etre rapportee chaque annee ET libere stationA/stationB/originA/
@@ -657,7 +688,6 @@ function OpexAI::_reportLines(year)
 
 function OpexAI::_triggerScrapLine(line, criterion)
 {
-  if (OpexRSProtected(line)) return;
   if (("scrapping" in line) && line.scrapping) return;
   line.scrapping = true;
   line.deadStreak = DEAD_STREAK_THRESHOLD;
@@ -678,8 +708,20 @@ function OpexAI::_triggerScrapLine(line, criterion)
   foreach (v in vehicles) {
     if (!AIVehicle.IsValidVehicle(v)) continue;
     if (AIVehicle.GetVehicleType(v) != vehicleType) continue;
-    AIVehicle.SendVehicleToDepot(v);
+    /* RAIL-LINE-HEALTH : ne pas annuler un ordre d'arret au depot deja actif. */
+    /* rail_double_link bit 1 : ligne convertie, envoi garde (refus retente par scrap_resend). */
+    if (vehicleType == AIVehicle.VT_RAIL) OpexLineHealthSendToDepot(v, line, "scrap_line");
+    else AIVehicle.SendVehicleToDepot(v);
     ids.append(v);
+  }
+  /* air_mail_planes : les avions postaux de la ligne partent aussi au hangar pour y etre
+   * vendus ; l'envoi ne bascule pas un arret au depot deja ordonne (vente en cours). */
+  if (("mailPlanes" in line) && line.mailPlanes != null) {
+    foreach (v in line.mailPlanes) {
+      if (!AIVehicle.IsValidVehicle(v) || AIVehicle.GetState(v) == AIVehicle.VS_CRASHED) continue;
+      OpexLineHealthSendToDepot(v);
+      ids.append(v);
+    }
   }
   line.scrapVehicles = ids;
   if (DECISION_LOG) {
@@ -704,7 +746,6 @@ function OpexAI::_scrapDeadLines(year)
   for (local i = 0; i < this._lines.len(); i++) {
     local line = this._lines[i];
     if (!("deadStreak" in line)) continue;
-    if (OpexRSProtected(line)) continue;
 
     if (!line.scrapping && line.deadStreak >= DEAD_STREAK_THRESHOLD) {
       this._triggerScrapLine(line, "dead_streak");
@@ -726,6 +767,17 @@ function OpexAI::_scrapDeadLines(year)
         }
       }
       line.scrapVehicles = remaining;
+      /* RAIL-LINE-HEALTH : a chaque passage, renvoyer au depot les trains qui n'y vont pas
+       * et n'y sont pas arretes ; et ne jamais retirer la ligne tant qu'un train vit encore
+       * (remaining ne garde que des vehicules valides). */
+      local completeScrap = OpexLineVehicleType(line) == AIVehicle.VT_RAIL;
+      if (completeScrap) {
+        foreach (v in remaining) {
+          if (OpexLineHealthSendToDepot(v, line, "scrap_resend") && DECISION_LOG) {
+            OpexDecide("LINE_HEALTH", "event=scrap_resend line=" + line.lineId + " vehicle=" + v);
+          }
+        }
+      }
       /* Sortie de secours du ferraillage. Sans elle, la SEULE sortie etait `remaining.len() == 0` :
        * un vehicule qui ne peut plus atteindre un depot -- depot detruit, route coupee, convoi
        * bloque -- figeait la ligne DEFINITIVEMENT. Elle restait alors dans _lines, re-scannee
@@ -739,6 +791,15 @@ function OpexAI::_scrapDeadLines(year)
        * sortie propre DL|...|3. */
       if (!("scrapStartYear" in line)) line.scrapStartYear <- year;
       local stuck = (year - line.scrapStartYear) >= SCRAP_TIMEOUT_YEARS;
+      if (completeScrap && remaining.len() > 0 && stuck) {
+        /* Le rail neutralise la sortie de secours : une trace par an et par ligne retenue. */
+        stuck = false;
+        if (DECISION_LOG && (!("lhHeldYear" in line) || line.lhHeldYear != year)) {
+          line.rawset("lhHeldYear", year);
+          OpexDecide("LINE_HEALTH", "event=scrap_held line=" + line.lineId
+              + " remaining=" + remaining.len() + " elapsed=" + (year - line.scrapStartYear));
+        }
+      }
       if (remaining.len() == 0 || stuck) {
         if (this._unprofitableStreaks != null) {
           foreach (v in line.scrapVehicles) {
@@ -762,9 +823,12 @@ function OpexAI::_scrapDeadLines(year)
   /* Retrait du plus grand indice au plus petit pour ne jamais invalider un indice pas encore
    * traite dans toRemove. */
   for (local k = toRemove.len() - 1; k >= 0; k--) {
+    if (AIR_PICKUP_ARMED.len() > 0 && (this._lines[toRemove[k]] in AIR_PICKUP_ARMED))
+      OpexAirPickupQueueRelease(this._lines[toRemove[k]]);
+    if ("_prepareSaveRemoval" in this) this._prepareSaveRemoval(toRemove[k]);
     this._lines.remove(toRemove[k]);
   }
-  if (toRemove.len() > 0 && V279_RESELECT_MEMO != 0) OPEX_LINES_REVISION++;
+  if (toRemove.len() > 0 && V279_LARGE_MAP) OPEX_LINES_REVISION++;
   if (toRemove.len() > 0) OpexAir0310InvalidateSiteValidity();
   if (toRemove.len() > 0) this._c76BumpLayer("lines", false);
 }
@@ -779,7 +843,6 @@ function OpexAI::_scrapRetiredVehicles(year)
   local clearStreaks = [];
   local upgradeTickets = [];
   foreach (vehicle, savedTicket in this._vehiclesToRetire) {
-    if (OpexRSVehicleProtected(vehicle)) continue;
     /* Compatibilite : les premieres sauvegardes portent simplement lineId (int).
      * Les tickets recents ajoutent le calendrier de relance sans invalider ces etats. */
     local ticket = null;
@@ -789,10 +852,6 @@ function OpexAI::_scrapRetiredVehicles(year)
       upgradeTickets.append({ vehicle = vehicle, ticket = ticket });
     }
     local lineId = ("lineId" in ticket) ? ticket.lineId : -1;
-    /* VehicleID alone is NOT ownership. A stale retirement ticket can
-     * survive an INVALID_HOLD that lost j.a/j.b; the protected line is the
-     * independent veto before any irreversible SellVehicle. */
-    if(OpexRSProtected(this._findLineById(lineId))) continue;
     if (!AIVehicle.IsValidVehicle(vehicle)) {
       removeTickets.append(vehicle);
       clearStreaks.append(vehicle);
@@ -1496,6 +1555,16 @@ function OpexAI::_logAirLazySelect(year)
 
 /* V292b : pose du QG une seule fois pres de la gare voyageurs la plus chargee.
  * Aucun deplacement. En cas d'echec, reessayer au plus une fois par an. */
+const V292_HQ_DEFAULT_RADIUS = 4;
+const V292_HQ_MAX_TRIES = 64;
+
+function OpexV292HqCandidateCompare(a, b)
+{
+  if (a.dist < b.dist) return -1;
+  if (a.dist > b.dist) return 1;
+  return 0;
+}
+
 function OpexAI::_v292TryBuildHq(year)
 {
   // 1. Ne jamais demenager : si le QG existe deja, rien a faire.
@@ -1522,6 +1591,18 @@ function OpexAI::_v292TryBuildHq(year)
   // Verifier qu'on a au moins une gare voyageurs et choisir celle qui a le plus de passagers en attente.
   local bestStation = -1;
   local maxWaiting = -1;
+  // Memes filtres que le scan historique. OpexLineStationId renvoie un id
+  // entier ou -1 (lines.nut:302-306), utilisable comme cle sans conversion.
+  local passengerStations = {};
+  if (this._lines != null) {
+    foreach (line in this._lines) {
+      if (line == null) continue;
+      if (("cargo" in line) && AICargo.HasCargoClass(line.cargo, AICargo.CC_PASSENGERS)) {
+        passengerStations.rawset(OpexLineStationId(line, "A"), true);
+        passengerStations.rawset(OpexLineStationId(line, "B"), true);
+      }
+    }
+  }
   local stList = AIStationList(AIStation.STATION_ANY);
   foreach (st, _ in stList) {
     local isPax = false;
@@ -1529,16 +1610,8 @@ function OpexAI::_v292TryBuildHq(year)
       isPax = true;
     } else if (AIStation.HasCargoRating(st, paxCargo) || AIStation.GetCargoWaiting(st, paxCargo) > 0) {
       isPax = true;
-    } else if (this._lines != null) {
-      foreach (line in this._lines) {
-        if (line == null) continue;
-        if (("cargo" in line) && AICargo.HasCargoClass(line.cargo, AICargo.CC_PASSENGERS)) {
-          if (OpexLineStationId(line, "A") == st || OpexLineStationId(line, "B") == st) {
-            isPax = true;
-            break;
-          }
-        }
-      }
+    } else if (st in passengerStations) {
+      isPax = true;
     }
     if (!isPax) continue;
 
@@ -1572,7 +1645,7 @@ function OpexAI::_v292TryBuildHq(year)
       radius = AIAirport.GetAirportCoverageRadius(AIAirport.GetAirportType(stTile));
     }
   }
-  if (radius <= 0) radius = 4;
+  if (radius <= 0) radius = V292_HQ_DEFAULT_RADIUS;
 
   // 6. Tuiles d'un carre autour de la gare dans son rayon de captage, du plus proche au plus loin.
   local cx = AIMap.GetTileX(stTile);
@@ -1589,11 +1662,7 @@ function OpexAI::_v292TryBuildHq(year)
     }
   }
 
-  candidates.sort(function(a, b) {
-    if (a.dist < b.dist) return -1;
-    if (a.dist > b.dist) return 1;
-    return 0;
-  });
+  candidates.sort(OpexV292HqCandidateCompare);
 
   // 7. Essayer AICompany.BuildCompanyHQ(t) en s'arretant au premier succes, borne a 64 essais.
   local tries = 0;
@@ -1606,7 +1675,7 @@ function OpexAI::_v292TryBuildHq(year)
       builtTile = cand.tile;
       break;
     }
-    if (tries >= 64) break;
+    if (tries >= V292_HQ_MAX_TRIES) break;
   }
 
   if (built) {
@@ -1619,4 +1688,27 @@ function OpexAI::_v292TryBuildHq(year)
       OpexDecide("V292_HQ", "event=fail station=" + bestStation + " tile=-1 tries=" + tries);
     }
   }
+}
+
+function OpexReviewTriggerScrapLine(line, criterion)
+{
+  if (("scrapping" in line) && line.scrapping) return;
+  // Publier la flotte complete avant que le premier envoi puisse suspendre le script.
+  // Le corps historique la remplace ensuite par la liste des envois effectifs.
+  local station = AIStation.GetStationID(line.stationA);
+  local vehicles = ("vehicles" in line) ? line.vehicles
+      : (AIStation.IsValidStation(station) ? OpexLineVehicleIds(line, station) : []);
+  local ids = [];
+  local kind = OpexLineVehicleType(line);
+  foreach (v in vehicles) {
+    if (AIVehicle.IsValidVehicle(v) && AIVehicle.GetVehicleType(v) == kind) ids.append(v);
+  }
+  if ("mailPlanes" in line && line.mailPlanes != null) {
+    foreach (v in line.mailPlanes) {
+      if (AIVehicle.IsValidVehicle(v) && AIVehicle.GetState(v) != AIVehicle.VS_CRASHED) ids.append(v);
+    }
+  }
+  line.scrapVehicles = ids;
+  OpexDropFleetProjection(this, line);
+  this._originalTriggerScrapLine(line, criterion);
 }

@@ -6,30 +6,17 @@
 function OpexAirEconomics(catalog, airport, plane, distance, monthlyPax,
                           infrastructureMaintenance, maxCapital, newAirportCount = 2,
                           opcodePadding = 0, fixedPlanes = 0, targetSizing = false,
-                          serviceScan = false, forcePhysicalTiming = false,
-                          forceC100RankReplay = false)
+                          serviceScan = false)
 {
-  local oneWayDays = 0;
-  local roundTripDays = 0;
-  local tripsPerMonth = 0;
-  local capacityPerPlane = 0;
-  local incomePerUnit = 0.0;
-
-  local trip = OpexAirTripModel(plane.speed, plane.capacity, distance, plane.id, airport.type,
-      forcePhysicalTiming, forceC100RankReplay);
-  oneWayDays = trip.oneWayDays;
-  roundTripDays = trip.roundTripDays;
-  tripsPerMonth = trip.tripsPerMonth;
-  capacityPerPlane = trip.capacityPerPlane;
+  local trip = OpexAirTripModel(plane.speed, plane.capacity, distance, plane.id, airport.type);
+  local oneWayDays = trip.oneWayDays;
+  local roundTripDays = trip.roundTripDays;
+  local tripsPerMonth = trip.tripsPerMonth;
+  local capacityPerPlane = trip.capacityPerPlane;
   if (capacityPerPlane <= 0) return null;
   local incomeDays = OpexCeilDiv(oneWayDays, 1);
   /* En soute, ~15 % du tarif postal par passager. */
-  incomePerUnit = OpexAirFarePerPax(catalog, plane, distance, incomeDays);
-
-  if (capacityPerPlane <= 0) {
-
-    return null;
-  }
+  local incomePerUnit = OpexAirFarePerPax(catalog, plane, distance, incomeDays);
   local airportMaintenanceAnnual =
       infrastructureMaintenance ? 12 * newAirportCount * airport.maintenance : 0;
   local airportAmortAnnual = (newAirportCount * airport.price * INFRA_AMORT_PCT / 100) / 30;
@@ -47,24 +34,10 @@ function OpexAirEconomics(catalog, airport, plane, distance, monthlyPax,
    * nombre theorique d'avions different de celui effectivement livre. */
   if (fixedPlanes > 0) targetPlanes = fixedPlanes;
 
-  /* air_margin : la marge exigee a l'acceptation (30 000 / 12 000 / 2 000 selon le nombre
-   * d'aeroports NEUFS -- autorite locale, terrassement, aleas) doit etre connue ici, sinon
-   * _tryBuildAir trouve un plan puis le rejette et gache son cycle. L'appliquer globalement du
-   * cote appelant a ete mesure a -11,5 % (t = -2,66) le 2026-09-01 : ca rabote aussi le hub-a-hub,
-   * dont la marge reelle n'est que 2 000. Ici la marge est appliquee PAR PLAN, au bon grain.
-   * L'appelant soustrait deja le plancher de 2 000, on ne compte donc que le supplement.
-   * Sous 0 ou maxCapital == 0 (chemin portefeuille), ce bloc ne change rien. Adopte le
-   * 2026-09-02 (defaut 1) : mesure NEUTRE, adopte pour la justesse -- voir main.nut. */
-  local extraMargin = 0;
-  if (maxCapital > 0) {
-    extraMargin = ((newAirportCount == 2) ? 30000 : (newAirportCount == 1 ? 12000 : 2000)) - 2000;
-  }
-  if ((ESTIM_UNIFIE & 2) != 0) extraMargin = 0;
-
   local firstPlanes = fixedPlanes > 0 ? fixedPlanes : 1;
   for (local planes = firstPlanes; planes <= targetPlanes; planes++) {
     local capital = newAirportCount * airport.price + planes * plane.price;
-    if (maxCapital > 0 && capital + extraMargin > maxCapital) break;
+    if (maxCapital > 0 && capital > maxCapital) break;
     local headwayDays = roundTripDays / planes;
     local stationRating = OpexStationRatingForHeadway(headwayDays);
     local offered = (monthlyPax * stationRating) / 100.0;
@@ -72,7 +45,7 @@ function OpexAirEconomics(catalog, airport, plane, distance, monthlyPax,
     local carried = (offered < monthlyCapacity ? offered : monthlyCapacity).tointeger();
     local revenueAnnual = (12 * carried * incomePerUnit).tointeger();
     local runningAnnual = planes * plane.runningCost + airportMaintenanceAnnual;
-    local lifeYears = 20;
+    local lifeYears = OpexAirPlaneLifeYears(plane);
     local amortAnnual = planes * plane.price / lifeYears + airportAmortAnnual;
     local profitAnnual = revenueAnnual - runningAnnual - amortAnnual;
     local immobilise = (TRANSIT_COST_PERMILLE > 0)
@@ -93,6 +66,18 @@ function OpexAirEconomics(catalog, airport, plane, distance, monthlyPax,
   }
 
   return best;
+}
+
+function OpexAirPlaneLifeYears(plane)
+{
+  local years = 20;
+  if (("ageYears" in plane) && plane.ageYears > 0) {
+    years = plane.ageYears;
+  } else if (("id" in plane) && AIEngine.IsValidEngine(plane.id)) {
+    local maxAge = AIEngine.GetMaxAge(plane.id);
+    if (maxAge >= 365) years = (maxAge / 365).tointeger();
+  }
+  return years >= 1 ? years : 1;
 }
 
 /* G4 : Reconcile le contrat economique d'une ligne air avec ce qui a ete effectivement pose.

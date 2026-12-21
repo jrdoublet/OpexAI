@@ -1,0 +1,9 @@
+[
+  "difficulty",
+  "log_level",
+  "show_signs",
+  "use_aircraft",
+  "use_road_vehicles",
+  "use_ships",
+  "use_trains"
+]
