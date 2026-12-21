@@ -216,6 +216,8 @@ def copy_whitelisted_sources(
             continue
         if not is_whitelisted_ai_file(rel):
             continue
+        if rel.as_posix() in ai_files.ROOT_FILE_SOURCES:
+            continue
         dst = staging_dir / rel
         dst.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(src, dst)
@@ -226,7 +228,7 @@ def copy_whitelisted_sources(
         for fname in OPTIONAL_ROOT_FILES:
             if fname in copied:
                 continue
-            candidate = repo_root / fname
+            candidate = repo_root / ai_files.ROOT_FILE_SOURCES.get(fname, fname)
             if candidate.is_symlink():
                 safe_fname = leak_scan.redact_path(fname)
                 raise ValueError(f"Symlink is not allowed in package: {safe_fname}")
