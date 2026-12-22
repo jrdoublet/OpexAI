@@ -236,9 +236,14 @@ function OpexV276PublishIndexed(owner, task, s, u)
       served.rawset(b, true);
     }
   }
+  /* La portee porte la publication comme methode : meme `this` qu'avec .call, sans
+   * cadre natif. Sous un cadre natif OpenTTD refuse toute commande, meme en mode test,
+   * et la publication en atteint par la reselection des projets : l'IA s'arretait sur
+   * les cartes d'au moins 1024x1024 (21/12). */
   local scope = { index = { exactLines = exact, servedRailOnly = served },
-                  OpexStagedCandidateStillValid = OpexV276RailValidation };
-  OpexV276PublishScan.call(scope, owner, task, s, u);
+                  OpexStagedCandidateStillValid = OpexV276RailValidation,
+                  publish = OpexV276PublishScan };
+  scope.publish(owner, task, s, u);
 }
 
 function OpexV276Publish(owner, task, s, u)

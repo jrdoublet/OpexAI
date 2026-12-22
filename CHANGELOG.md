@@ -4,6 +4,22 @@ All notable changes to OpexAI are documented in this file. Version numbers
 follow [Semantic Versioning](https://semver.org): the major version changes
 when savegames of the previous version can no longer be loaded.
 
+## [1.0.1] - 2026-12-21
+
+Bug fix release. Internal AI version 10 (`GetVersion`). Savegames of 1.0.0 can
+be loaded.
+
+### Fixed
+
+- On maps of 1024x1024 tiles or more, OpexAI could stop with a script error
+  during its first year ("You are not allowed to execute any DoCommand"). Smaller
+  maps were not affected.
+
+### Known limitations
+
+- On maps of 2048x2048 tiles, OpexAI built nothing in a four-year test game: its
+  first search for air routes takes too long. Use maps of up to 1024x1024 tiles.
+
 ## [1.0.0] - 2026-12-21
 
 First public release. Internal AI version 9 (`GetVersion`); requires OpenTTD 15

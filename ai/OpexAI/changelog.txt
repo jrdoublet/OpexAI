@@ -1,13 +1,23 @@
 OpexAI changelog
 ================
 
-1.0.0 (AI version 9) - unreleased
+1.0.1 (AI version 10) - 2026-12-21
+----------------------------------
+
+Bug fix release. Savegames of 1.0.0 can be loaded.
+
+- Fixed: on maps of 1024x1024 tiles or more, OpexAI could stop with a script
+  error during its first year. Smaller maps were not affected.
+- Known limitation: on maps of 2048x2048 tiles, OpexAI built nothing in a
+  four-year test game. Use maps of up to 1024x1024 tiles.
+
+1.0.0 (AI version 9) - 2026-12-21
 ---------------------------------
 
 First public release. Requires OpenTTD 15 or later (AI API 15).
 
-- Multimodal company: railways, road vehicles (buses and trucks), aircraft
-  and ships; each mode can be switched off.
+- Multimodal company: railways, road vehicles (buses and trucks) and
+  aircraft; each mode can be switched off. Ships are experimental.
 - Routes compared across modes by expected return on investment, within the
   money available to the company.
 - Construction of stations, track, roads, airports, docks and depots, then
@@ -19,5 +29,5 @@ First public release. Requires OpenTTD 15 or later (AI API 15).
   use_ships, show_signs, log_level. No debug signs and no decision log by
   default.
 - Known limitation: tested only in the temperate climate, on maps from
-  256x256 to 1024x1024 tiles, starting in 1970, with default OpenGFX
-  vehicles and no NewGRFs.
+  256x256 to 1024x1024 tiles, starting in 1930 and 1970, with default
+  OpenGFX vehicles and no NewGRFs.

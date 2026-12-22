@@ -1,6 +1,6 @@
 # OpexAI user guide
 
-This guide applies to OpexAI 1.0.0.
+This guide applies to OpexAI 1.0.1.
 
 ## Requirements
 
@@ -60,7 +60,7 @@ Notes:
 - When a transport mode is switched off, OpexAI neither searches for nor builds
   routes of that mode.
 - With `log_level` set to Off, OpexAI still reports warnings and errors. In
-  version 1.0.0, Summary and Decisions enable the same decision log; the two
+  version 1.0.1, Summary and Decisions enable the same decision log; the two
   levels may be separated in a later version.
 
 ## Difficulty
@@ -95,7 +95,7 @@ been measured.
 
 - OpexAI saves its state in the savegame and resumes after loading.
 - Savegames made with development versions earlier than 1.0.0 cannot be
-  loaded with OpexAI 1.0.0.
+  loaded with OpexAI 1.0.0 or later.
 - Several OpexAI companies can play in the same game. The first company is
   named "OpexAI", the next ones "OpexAI #2", "OpexAI #3" and so on.
 - In multiplayer games, AI players run on the server.
@@ -107,6 +107,8 @@ been measured.
   vehicles and without NewGRFs. Other climates, much smaller or larger maps,
   other start years and vehicle NewGRFs have not been tested and may give poor
   results or unexpected behaviour.
+- On maps of 2048x2048 tiles, OpexAI may never build anything: its first search
+  for air routes takes too long. Use maps of up to 1024x1024 tiles.
 - Ships are experimental. The code for docks and ships is included, but
   OpexAI did not build any ships in our test games.
 - Easy and Medium have only been measured in games starting in 1930 (see
