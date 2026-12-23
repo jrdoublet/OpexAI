@@ -64,7 +64,7 @@ function OpexAirportFeederRecordRecovery(owner, plan, result, year, createdSourc
   plan.recoveryTicket <- ticket;
   owner._nextLineId++;
   OpexSaveProjectionDrop(owner, ticket);
-  owner._c76BumpLayer("lines", false);
+  owner._bumpLayerRevision("lines", false);
   if (DECISION_LOG) OpexDecide("AIRPORT_FEEDER_RECOVERY", "mode=road line="
       + (owner._nextLineId - 1) + " town=" + plan.townId
       + " vehicle=" + result.vehicle);
@@ -115,7 +115,7 @@ function OpexAirportFeederRecover(owner)
             if ("_prepareSaveRemoval" in owner) owner._prepareSaveRemoval(i);
             owner._lines.remove(i);
             OpexSaveProjectionDrop(owner, line);
-            owner._c76BumpLayer("lines", false);
+            owner._bumpLayerRevision("lines", false);
             continue;
           }
         }
@@ -151,7 +151,7 @@ function OpexAirportFeederRecover(owner)
           pending = true;
           continue;
         }
-        OpexAir0310InvalidateSiteValidity();
+        OpexAirInvalidateSiteValidity();
       }
       line.createdSourceStop = false;
       OpexSaveProjectionDrop(owner, line);
@@ -172,7 +172,7 @@ function OpexAirportFeederRecover(owner)
     if ("_prepareSaveRemoval" in owner) owner._prepareSaveRemoval(i);
     owner._lines.remove(i);
     OpexSaveProjectionDrop(owner, line);
-    owner._c76BumpLayer("lines", false);
+    owner._bumpLayerRevision("lines", false);
   }
   return pending;
 }
@@ -346,10 +346,10 @@ function OpexAirportFeederTryNewSource(owner, year, suppliedPlan = null)
     if (!clearedSource || !clearedStub)
       OpexAirportFeederRecordRecovery(owner, plan,
           { vehicle = null }, year, true);
-    OpexAir0310InvalidateSiteValidity();
+    OpexAirInvalidateSiteValidity();
     return false;
   }
-  OpexAir0310InvalidateSiteValidity();
+  OpexAirInvalidateSiteValidity();
   if (city) OpexAirportFeederRecordRecovery(owner, plan,
       { vehicle = null }, year, true);
   if (city && !OpexCityFeederCanSpend(owner, engine.id,
@@ -373,7 +373,7 @@ function OpexAirportFeederTryNewSource(owner, year, suppliedPlan = null)
       if (!clearedStop || !clearedRoad)
         OpexAirportFeederRecordRecovery(owner, plan,
             { vehicle = null }, year, true);
-      OpexAir0310InvalidateSiteValidity();
+      OpexAirInvalidateSiteValidity();
       return false;
     }
   }
@@ -393,7 +393,7 @@ function OpexAirportFeederTryNewSource(owner, year, suppliedPlan = null)
       OpexAirportFeederRecordRecovery(owner, plan,
           { vehicle = null }, year, true);
     }
-    OpexAir0310InvalidateSiteValidity();
+    OpexAirInvalidateSiteValidity();
     return false;
   }
   local r = OpexAirportFeederBuild(owner._catalog, owner._lines, plan,
@@ -416,6 +416,6 @@ function OpexAirportFeederTryNewSource(owner, year, suppliedPlan = null)
       || OpexAirportFeederRollbackRoadEdges(plan.newRoadEdges);
   if (!cleanedStop || !cleanedDepot || !cleanedRoad)
     OpexAirportFeederRecordRecovery(owner, plan, r, year, true);
-  OpexAir0310InvalidateSiteValidity();
+  OpexAirInvalidateSiteValidity();
   return false;
 }

@@ -202,7 +202,7 @@ function OpexAirRankedClipDistance(tiles, townX, townY, minX, minY, maxX, maxY, 
 /* Lot O, bit 1048576. Distance en X maximale parmi les deux ancres
  * extremes. Si elle laisse assez de rayon pour la distance en Y, toute
  * la rangee est admise. Les deux franges gardent l'ordre des retraits. */
-function OpexAirRankedClipEdges(tiles, townX, townY, minX, minY, maxX, maxY, w, h)
+function OpexAirRankedClipDistanceEdges(tiles, townX, townY, minX, minY, maxX, maxY, w, h)
 {
   local left = townX - (minX + w - 1);
   local right = maxX - townX;
@@ -212,11 +212,11 @@ function OpexAirRankedClipEdges(tiles, townX, townY, minX, minY, maxX, maxY, w, 
   local first = townY - (h - 1) - room;
   local last = townY + room;
   if (room < 0 || last < minY || first > maxY)
-    return OpexAirRankedClipRows(tiles, townX, townY, minX, minY, maxX, maxY, w, h);
+    return OpexAirRankedClipDistanceBeforeEdges(tiles, townX, townY, minX, minY, maxX, maxY, w, h);
   if (first > minY)
-    OpexAirRankedClipRows(tiles, townX, townY, minX, minY, maxX, first - 1, w, h);
+    OpexAirRankedClipDistanceBeforeEdges(tiles, townX, townY, minX, minY, maxX, first - 1, w, h);
   if (last < maxY)
-    OpexAirRankedClipRows(tiles, townX, townY, minX, last + 1, maxX, maxY, w, h);
+    OpexAirRankedClipDistanceBeforeEdges(tiles, townX, townY, minX, last + 1, maxX, maxY, w, h);
 }
 
 function OpexAirRankedTiles(town, airport, requiredSlotTownId, paxCargo, rInner, rOuter, probes)
@@ -317,7 +317,7 @@ function OpexAirRankedSpiralRest(town, airport, probes, requiredSlotTownId, key,
   local bestRing = -1;
 
   for (local r = 4; r <= AIR_SITE_RADIUS; r++) {
-    if (firstValidRing >= 0 && r > firstValidRing + C96_AIR_SITE_EXTRA_RINGS) break;
+    if (firstValidRing >= 0 && r > firstValidRing + OPEX_AIR_SITE_EXTRA_RINGS) break;
     if (used >= allowance || probes.left <= 0) break;
     local ring = OpexAirFindSiteRing(town, airport, requiredSlotTownId, townX, townY, r, offX, offY, mapX, mapY);
     if (ring == null) continue;
@@ -343,12 +343,12 @@ function OpexAirRankedSpiralRest(town, airport, probes, requiredSlotTownId, key,
 
       if (used >= allowance || probes.left <= 0) {
         if (best != null) {
-          OpexAirC96LogChoice(town, airport, firstAnchor, firstScore, best, bestScore,
+          OpexAirLogSiteChoice(town, airport, firstAnchor, firstScore, best, bestScore,
               valid, firstValidRing, bestRing, used);
           if (useSiteCache) AIR_SITE_CACHE[key] <- best.anchor;
           return { site = best, used = used, execLevels = execLevels, allowance = allowance };
         }
-        OpexAirC78NoteNoSite(probes, "no_site_budget");
+        OpexAirNoteNoSiteReason(probes, "no_site_budget");
         if (useSiteCache && used >= allowance && !saw771) AIR_SITE_CACHE[key] <- null;
         return { site = null, saw771 = saw771, used = used, execLevels = execLevels, allowance = allowance };
       }
@@ -388,7 +388,7 @@ function OpexAirRankedSpiralRest(town, airport, probes, requiredSlotTownId, key,
         continue;
       }
       if (firstValidRing < 0) firstValidRing = r;
-      local score = OpexAirC96SiteCatchmentScore(anchor, airport, paxCargo);
+      local score = OpexAirSiteCatchmentScore(anchor, airport, paxCargo);
       valid++;
       if (firstAnchor < 0) {
         firstAnchor = anchor;
@@ -399,8 +399,8 @@ function OpexAirRankedSpiralRest(town, airport, probes, requiredSlotTownId, key,
         bestScore = score;
         bestRing = r;
       }
-      if (valid >= C96_AIR_SITE_MAX_VALID) {
-        OpexAirC96LogChoice(town, airport, firstAnchor, firstScore, best, bestScore,
+      if (valid >= OPEX_AIR_SITE_MAX_VALID) {
+        OpexAirLogSiteChoice(town, airport, firstAnchor, firstScore, best, bestScore,
             valid, firstValidRing, bestRing, used);
         if (useSiteCache) AIR_SITE_CACHE[key] <- best.anchor;
         return { site = best, used = used, execLevels = execLevels, allowance = allowance };
@@ -409,7 +409,7 @@ function OpexAirRankedSpiralRest(town, airport, probes, requiredSlotTownId, key,
   }
 
   if (best != null) {
-    OpexAirC96LogChoice(town, airport, firstAnchor, firstScore, best, bestScore,
+    OpexAirLogSiteChoice(town, airport, firstAnchor, firstScore, best, bestScore,
         valid, firstValidRing, bestRing, used);
     if (useSiteCache) AIR_SITE_CACHE[key] <- best.anchor;
     return { site = best, used = used, execLevels = execLevels, allowance = allowance };
@@ -466,7 +466,7 @@ function OpexAirRankedListed(town, airport, probes, requiredSlotTownId, key, use
       bestScore = score;
       break; // Native list is sorted by descending C96 production.
     }
-    if (best != null && OpexAirB9TileInExpandedRect(town.tile, best.anchor,
+    if (best != null && OpexAirTileInExpandedRect(town.tile, best.anchor,
         airport.width, airport.height, AIAirport.GetAirportCoverageRadius(airport.type))) break;
   }
   if (best != null) {
@@ -484,7 +484,7 @@ function OpexAirRankedListed(town, airport, probes, requiredSlotTownId, key, use
 }
 
 // PO01C yields once before sharing the synchronous cache, search and measurement.
-function OpexPO01CAirFindSite(result, town, airport, probes, requiredSlotTownId = -1)
+function OpexAsyncAirFindSite(result, town, airport, probes, requiredSlotTownId = -1)
 {
   yield null; // PO01C_CHECKPOINT
   result.value = OpexAirFindSite(town, airport, probes, requiredSlotTownId);

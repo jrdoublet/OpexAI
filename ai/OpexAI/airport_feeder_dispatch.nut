@@ -75,7 +75,7 @@ function OpexAirportFeederRegisterBuilt(owner, plan, r, year, createdSource = fa
     owner._nextLineId++;
   }
   OpexSaveProjectionDrop(owner, activeLine);
-  owner._c76BumpLayer("lines", false);
+  owner._bumpLayerRevision("lines", false);
   if (DECISION_LOG) OpexDecide("AIRPORT_FEEDER", "mode=road action=built line="
       + id + " town=" + plan.townId + " hub=" + r.hubStation
       + " parent_air=" + r.parentLine + " vehicle=" + v);

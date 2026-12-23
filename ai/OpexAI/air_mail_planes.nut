@@ -13,6 +13,7 @@
 
 /* Calendrier OpenTTD : douze mois par an (GetCargoIncome et les profits sont annuels). */
 AIR_MAIL_MONTHS_PER_YEAR <- 12;
+AIR_SCRAP_ROUTE_ORDERS <- 2; // un ordre par terminus
 /* DistributionType::DT_MANUAL (linkgraph_type.h) : sans cargodist, le courrier attendu
  * n'a pas de prochain arret et GetCargoWaiting le compte entier. */
 AIR_MAIL_DT_MANUAL <- 0;
@@ -26,7 +27,7 @@ AIR_MAIL_STATE <- { day = -1, month = -1, line = null, scanned = false, release 
 /* Lot O, bit 2097152. OpexD3Queue filtre la file triee par rendement
  * decroissant sans la reordonner. Le cumul d'indice zero est la sentinelle.
  * La recherche inclut tous les ex aequo voyageurs, comme OpexD3Reserve. */
-function OpexD3ReserveBinary(queue, ret)
+function OpexMailReserveByScanBinary(queue, ret)
 {
   local last = queue.len() - 1;
   if (last == 0 || queue[1].ret < ret) return queue[0];
@@ -74,6 +75,8 @@ function OpexAirMailInitLine(line)
 function OpexAirMailActionClear(line)
 {
   local act = line.airMailAction;
+  if ("unloadPeer" in act) delete act.unloadPeer;
+  if ("unloadOrders" in act) delete act.unloadOrders;
   act.kind = "";
   act.vehicle = -1;
   if (AIR_MAIL_STATE.line == line) AIR_MAIL_STATE.line = null;
@@ -95,11 +98,11 @@ function OpexAirMailRoundTrip(line, engine, cache)
 {
   local key = line.lineId + "|" + engine;
   if (key in cache) return cache[key];
-  local oneWay = OpexC121ProbePhysicalOneWay(line, engine);
+  local oneWay = OpexAirProbePhysicalOneWay(line, engine);
   local trip = -1.0;
   if (oneWay > 0.0) {
-    trip = 2.0 * oneWay + OpexC121HubDelayDays(AIStation.GetStationID(line.stationA))
-        + OpexC121HubDelayDays(AIStation.GetStationID(line.stationB));
+    trip = 2.0 * oneWay + OpexAirHubDelayDays(AIStation.GetStationID(line.stationA))
+        + OpexAirHubDelayDays(AIStation.GetStationID(line.stationB));
   }
   cache.rawset(key, trip);
   return trip;
@@ -107,7 +110,7 @@ function OpexAirMailRoundTrip(line, engine, cache)
 
 /* Capacite postale mensuelle offerte a la gare `station` par toutes les lignes air qui la
  * desservent (avions pax : soute postale ; avions postaux : soute entiere). */
-function OpexAirMailStationOutflow(lines, station, mail, cache)
+function OpexMailOutflowScan(lines, station, mail, cache)
 {
   local monthDays = OpexEstimDaysPerMonth();
   local total = 0.0;
@@ -150,9 +153,9 @@ function OpexAirMailResidual(owner, line, end, mail, waiting, cache)
   else {
     local origin = end == "A" ? (("originA" in line) ? line.originA : tile) : (("originB" in line) ? line.originB : tile);
     local town = AITile.GetClosestTown(AIMap.IsValidTile(origin) ? origin : tile);
-    local union = OpexAirB9TownUnionMonthly({ id = town }, tile, AIAirport.GetAirportType(tile), mail, [], station);
-    local rating = OpexC121RatingPercentToByteMid(AIStation.GetCargoRating(station, mail));
-    local inflow = OpexC121StationAllocatedMonthly(union.monthly.tofloat(), rating, union.competition);
+    local union = OpexAirTownUnionMonthly({ id = town }, tile, AIAirport.GetAirportType(tile), mail, [], station);
+    local rating = OpexAirRatingPctToByteMid(AIStation.GetCargoRating(station, mail));
+    local inflow = OpexAirStationAllocMonthly(union.monthly.tofloat(), rating, union.competition);
     balance = inflow - OpexAirMailStationOutflow(owner._lines, station, mail, cache);
     cache.rawset(key, balance);
   }
@@ -293,7 +296,7 @@ function OpexAirMailWorstLoser(line, now)
  * S, L, stock pax au sol C14 (W : buildNum = (max(attente A, B) - bottom) / planeCapacity),
  * marginal V161 non nul. La cadence (Y) et la caisse (M) sont des delais, pas des refus du
  * creneau ; la caisse de la croissance pax est reservee a part (OpexAirMailReview). */
-function OpexAirMailPaxWant(line, catalog, routesIndex)
+function OpexAirMailDirectPaxWant(line, catalog, routesIndex)
 {
   local have = ("vehCount" in line) ? line.vehCount
       : (("vehicles" in line) && line.vehicles != null ? line.vehicles.len() : 0);
@@ -330,7 +333,7 @@ function OpexAirMailPaxWant(line, catalog, routesIndex)
       count = 1;
     }
   }
-  local margin = OpexV161NextMarginal(line, catalog, have, OpexV161NeighbourCount(line, routesIndex));
+  local margin = OpexAirMarginalNextPlane(line, catalog, have, OpexAirHubNeighbourCount(line, routesIndex));
   if (margin == null) return out;
   out.count = count;
   out.price = margin.price;
@@ -340,7 +343,14 @@ function OpexAirMailPaxWant(line, catalog, routesIndex)
 
 /* La revue d'investissement lit le marginal V161, meme quand la liberation
  * d'un creneau tient compte des remplacements de crash (air_replacement). */
-OpexD3PaxWant <- OpexAirMailPaxWant;
+function OpexAirMailPaxWant(line, catalog, routesIndex)
+{
+  if (("airCrash" in line) && line.airCrash.missing > 0) {
+    local quote = OpexAirCrashQuote(line, catalog);
+    if (quote != null) return { count = 1, price = quote.planePrice, have = quote.baseVehicles };
+  }
+  return OpexAirMailDirectPaxWant(line, catalog, routesIndex);
+}
 
 /* Avion postal le moins rentable : profit de l'annee en cours et de l'annee passee rapporte
  * aux jours de vie qu'ils couvrent (AIVehicle.GetAge borne au 1er janvier de l'an passe). */
@@ -437,6 +447,19 @@ function OpexAirMailBetter(best, rank, score)
 /* Fin d'action : un avion arrete au hangar qui n'est ni vendu ni converti repart. */
 function OpexAirMailAbort(line, v, reason, restart)
 {
+  if (reason != "scrapping" && reason != "vanished"
+      && ("unloadPeer" in line.airMailAction)) {
+    local peer = line.airMailAction.unloadPeer;
+    if (AIVehicle.IsValidVehicle(peer) && AIOrder.GetOrderCount(peer) == 2
+        && AIOrder.GetOrderCount(v) == 2) {
+      local same = true;
+      for (local i = 0; i < 2; i++) {
+        if (OpexAirPickupOrderStation(v, i) != OpexAirPickupOrderStation(peer, i)
+            || AIOrder.GetOrderFlags(v, i) != AIOrder.GetOrderFlags(peer, i)) same = false;
+      }
+      if (same) AIOrder.ShareOrders(v, peer);
+    }
+  }
   if (restart && AIVehicle.IsValidVehicle(v) && AIVehicle.IsStoppedInDepot(v)) AIVehicle.StartStopVehicle(v);
   OpexAirMailLog("skip", line, AIVehicle.IsValidVehicle(v) ? AIVehicle.GetEngineType(v) : -1, -1, -1, -1, 0, reason);
   OpexAirMailActionClear(line);
@@ -503,9 +526,15 @@ function OpexAirMailAdvance(line, mail, now)
   local stopped = AIVehicle.IsStoppedInDepot(v);
   if (("scrapping" in line) && line.scrapping) {
     /* La liquidation reprend l'avion : il reste au hangar pour y etre vendu. */
-    if (!stopped) OpexLineHealthSendToDepot(v);
+    OpexAirUnloadBeforeHangar(line, v);
     return OpexAirMailAbort(line, v, "scrapping", false);
   }
+  if ((!stopped || !OpexAirHoldsEmpty(v)) && now <= act.deadline) {
+    OpexAirUnloadBeforeHangar(line, v);
+    return;
+  }
+  if (!OpexAirClearUnloadOrders(v, act)) return;
+  if (stopped && !OpexAirHoldsEmpty(v)) return OpexAirMailAbort(line, v, "loaded", true);
   if (!stopped) {
     if (now <= act.deadline) {
       OpexLineHealthSendToDepot(v);
@@ -610,6 +639,12 @@ function OpexAirUnloadBeforeHangar(line, v)
   if (!AIVehicle.IsValidVehicle(v) || AIVehicle.GetState(v) == AIVehicle.VS_CRASHED) return;
   local stopped = AIVehicle.IsStoppedInDepot(v);
   local count = AIOrder.GetOrderCount(v);
+  // La disparition de la gare a pu supprimer un ordre. La rotation de vidage
+  // est impossible, meme si le dernier avion a encore des voyageurs.
+  if ("airSwapFailed" in line && count < AIR_SCRAP_ROUTE_ORDERS) {
+    if (!stopped) OpexLineHealthSendToDepot(v);
+    return;
+  }
   if (count == 2 && OpexAirHoldsEmpty(v)) {
     if (!stopped) OpexLineHealthSendToDepot(v);
     return;
@@ -641,79 +676,13 @@ function OpexAirUnloadBeforeHangar(line, v)
   if (stopped && !OpexAirHoldsEmpty(v)) AIVehicle.StartStopVehicle(v);
 }
 
-function OpexAirUnloadAdvance(line, mail, now)
-{
-  local act = line.airMailAction;
-  local v = act.vehicle;
-  if (!AIVehicle.IsValidVehicle(v) || AIVehicle.GetState(v) == AIVehicle.VS_CRASHED)
-    return OpexAirMailAbort(line, v, "vanished", false);
-  local stopped = AIVehicle.IsStoppedInDepot(v);
-  if (("scrapping" in line) && line.scrapping) {
-    /* La liquidation reprend l'avion : il reste au hangar pour y etre vendu. */
-    OpexAirUnloadBeforeHangar(line, v);
-    return OpexAirMailAbort(line, v, "scrapping", false);
-  }
-  if ((!stopped || !OpexAirHoldsEmpty(v)) && now <= act.deadline) {
-    OpexAirUnloadBeforeHangar(line, v);
-    return;
-  }
-  if (!OpexAirClearUnloadOrders(v, act)) return;
-  if (stopped && !OpexAirHoldsEmpty(v)) return OpexAirMailAbort(line, v, "loaded", true);
-  if (!stopped) {
-    if (now <= act.deadline) {
-      OpexLineHealthSendToDepot(v);
-      return;
-    }
-    if (AIOrder.IsGotoDepotOrder(v, AIOrder.ORDER_CURRENT)
-        && (AIOrder.GetOrderFlags(v, AIOrder.ORDER_CURRENT) & AIOrder.OF_STOP_IN_DEPOT) != 0)
-      AIVehicle.SendVehicleToDepot(v); // second envoi : annule l'arret au depot
-    return OpexAirMailAbort(line, v, "timeout", false);
-  }
-  if (act.kind == "sell") {
-    local engine = AIVehicle.GetEngineType(v);
-    local profit = AIVehicle.GetProfitLastYear(v);
-    if (!AIVehicle.SellVehicle(v)) return OpexAirMailAbort(line, v, "sell_failed", true);
-    OpexAirMailRemove(line.mailPlanes, v);
-    OpexAirMailLog("sell", line, engine, -1, -1, -1, profit, "sold");
-    return OpexAirMailActionClear(line);
-  }
-  return OpexAirMailFinishRefit(line, v, mail);
-}
 
-function OpexAirUnloadAbort(line, v, reason, restart)
-{
-  if (reason != "scrapping" && reason != "vanished"
-      && ("unloadPeer" in line.airMailAction)) {
-    local peer = line.airMailAction.unloadPeer;
-    if (AIVehicle.IsValidVehicle(peer) && AIOrder.GetOrderCount(peer) == 2
-        && AIOrder.GetOrderCount(v) == 2) {
-      local same = true;
-      for (local i = 0; i < 2; i++) {
-        if (OpexAirPickupOrderStation(v, i) != OpexAirPickupOrderStation(peer, i)
-            || AIOrder.GetOrderFlags(v, i) != AIOrder.GetOrderFlags(peer, i)) same = false;
-      }
-      if (same) AIOrder.ShareOrders(v, peer);
-    }
-  }
-  if (restart && AIVehicle.IsValidVehicle(v) && AIVehicle.IsStoppedInDepot(v)) AIVehicle.StartStopVehicle(v);
-  OpexAirMailLog("skip", line, AIVehicle.IsValidVehicle(v) ? AIVehicle.GetEngineType(v) : -1, -1, -1, -1, 0, reason);
-  OpexAirUnloadActionClear(line);
-}
 
-function OpexAirUnloadActionClear(line)
-{
-  local act = line.airMailAction;
-  if ("unloadPeer" in act) delete act.unloadPeer;
-  if ("unloadOrders" in act) delete act.unloadOrders;
-  act.kind = "";
-  act.vehicle = -1;
-  if (AIR_MAIL_STATE.line == line) AIR_MAIL_STATE.line = null;
-}
 
 /* Lot O, bit 32. The review owns cache and does not change station tiles.
  * Keep references in line order, never vehicle lists or capacity snapshots:
  * OpexAirMailPurge may still drop a plane before the next station. */
-function OpexMailOutflowIndexed(lines, station, mail, cache)
+function OpexAirMailStationOutflow(lines, station, mail, cache)
 {
   if (!("mailRoutes" in cache)) {
     local routes = {};

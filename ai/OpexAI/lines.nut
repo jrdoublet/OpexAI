@@ -3,7 +3,7 @@
 /* C65 : deplace depuis main.nut (passe 1, deplacement pur, aucun corps retouche). */
 /* C41.4/C41.5 : l'attribution ne consulte que l'identite deja persistee par la ligne.
  * Elle ne reconstruit pas un voisinage de gares et ne modifie jamais la table retournee. */
-function OpexC41PersistedLineForVehicle(lines, vehicle)
+function OpexFindPersistedLineForVeh(lines, vehicle)
 {
   return OpexFindLineForVehicle(lines, vehicle);
 }
@@ -359,9 +359,9 @@ function OpexAI::_markPairAbandoned(key)
   local count = (key in this._abandonCounts) ? (this._abandonCounts[key] + 1) : 1;
   this._abandonCounts[key] <- count;
   this._abandonedPairs[key] <- { date = now, count = count };
-  if (V279_LARGE_MAP) OPEX_ABANDON_REVISION++;
+  if (LARGE_MAP_SITE_CACHE) OPEX_ABANDON_REVISION++;
   /* v233l_reemit : un couple V233L abandonne quitte la table (meme cle). */
-  OpexV233LReemitDrop(key, "abandoned");
+  OpexLongGoodsDropReemitKey(key, "abandoned");
   /* G4S1 : signaler qu'un abandon a eu lieu dans cette passe. _tryBuildProjects lit ce
    * drapeau pour declencher la reelection incrementale C36.1 apres un echec, sans
    * dependre de passDiscards qui est garde par DECISION_LOG (defaut 0). */
@@ -369,7 +369,7 @@ function OpexAI::_markPairAbandoned(key)
   if (DECISION_LOG) {
     OpexDecide("ABANDON_PAIR", "key=" + key + " count=" + count + " cooldown=" + (ABANDON_COOLDOWN_DAYS * count));
   }
-  if (!PFIX_PO01C_ABANDON_ACK) this._c76BumpLayer("lines", false);
+  if (!ASYNC_ABANDON_SKIP_BUMP) this._bumpLayerRevision("lines", false);
 }
 /* C33.3 : Purge les paires dont le delai de reprise est ecoule.
  * Delai = ABANDON_COOLDOWN_DAYS * count (plafonne a 5 ans / 1825 jours). */
@@ -388,7 +388,7 @@ function OpexAI::_pruneAbandonedPairs(now)
   foreach (k in toDelete) {
     delete this._abandonedPairs[k];
   }
-  if (toDelete.len() > 0 && V279_LARGE_MAP) OPEX_ABANDON_REVISION++;
+  if (toDelete.len() > 0 && LARGE_MAP_SITE_CACHE) OPEX_ABANDON_REVISION++;
   if (toDelete.len() > 0 && DECISION_LOG) {
     OpexDecide("ABANDON_PRUNE", "count=" + toDelete.len() + " remaining=" + this._abandonedPairs.len());
   }
@@ -416,7 +416,7 @@ function OpexRailMemGeoKey(candidate, pairKey)
  * rien d'un site isole : la memoire de site les ignore. */
 function OpexRailMemSiteApplies(candidate)
 {
-  if (OpexV233LIs(candidate) || ("joinPlatform" in candidate)) return false;
+  if (OpexIsLongGoodsCandidate(candidate) || ("joinPlatform" in candidate)) return false;
   return true;
 }
 
@@ -535,7 +535,7 @@ function OpexRailMemRecord(owner, candidate, reason, railPlan)
  * "date" : la purge du couple ne l'efface pas ; il sert seulement au journal double_cooldown. */
 function OpexRailMemRecordDouble(owner, candidate, result, railPlan)
 {
-  if (result.reason != "DOUBLEFAIL" || !OpexV233LIs(candidate)) return;
+  if (result.reason != "DOUBLEFAIL" || !OpexIsLongGoodsCandidate(candidate)) return;
   local paid = ("actualCost" in result) ? result.actualCost : 0;
   if (paid <= 0) return;
   local pk = OpexAbandonedPairKey(candidate);
@@ -554,7 +554,7 @@ function OpexRailMemRecordDouble(owner, candidate, result, railPlan)
  * refroidissement depuis un DOUBLEFAIL V233L paye (meme date que la signature memorisee). */
 function OpexRailMemDoubleCooldownLog(owner, candidate, pairKey)
 {
-  if (!OpexV233LIs(candidate)) return;
+  if (!OpexIsLongGoodsCandidate(candidate)) return;
   local sigKey = "railmem|sig|" + pairKey;
   if (!(sigKey in owner._abandonedPairs)) return;
   local stored = owner._abandonedPairs[sigKey];
@@ -593,10 +593,10 @@ function OpexRailMemInheritPair(owner, pairKey, entry)
   owner._abandonedPairs[pairKey] <- { date = date, count = count };
   /* Comme _markPairAbandoned : le couple sort aussi de la table des couples V233L
    * reproposes, sinon le generateur le reevalue a chaque passe jusqu'a la purge. */
-  OpexV233LReemitDrop(pairKey, "abandoned");
-  if (V279_LARGE_MAP) OPEX_ABANDON_REVISION++;
+  OpexLongGoodsDropReemitKey(pairKey, "abandoned");
+  if (LARGE_MAP_SITE_CACHE) OPEX_ABANDON_REVISION++;
   owner._hadAbandonsThisPass = true;
-  if (!PFIX_PO01C_ABANDON_ACK) owner._c76BumpLayer("lines", false);
+  if (!ASYNC_ABANDON_SKIP_BUMP) owner._bumpLayerRevision("lines", false);
 }
 /* RAIL-TOOCLOSE (adopte le 18/11/2026) : une de nos gares rail d'un autre cargo, posee pour une
  * autre industrie d'origine, ne capte pas le trafic du candidat. Les captures CoS du 17/11 montrent
@@ -628,7 +628,7 @@ function OpexAI::_tooClose(candidate)
    * (centre de la ville) mais sur un site choisi par l'entonnoir V233L, qui verifie
    * lui-meme la constructibilite ; la distance du centre aux gares existantes ne dit
    * rien du site reel. On exempte donc B dans les deux boucles. A reste controlee. */
-  local v233DestB = OpexV233LDestSharedCandidate(candidate);
+  local v233DestB = OpexLongGoodsSharedDest(candidate);
   /* Source par cargo : un candidat marque ignore, pour son entree A seulement,
    * l'extremite liberee de sa source (bout B, ou bout A d'un autre cargo). */
   local originCargo = ("originCargoKeep" in candidate);
@@ -643,7 +643,7 @@ function OpexAI::_tooClose(candidate)
     foreach (lineEnd in ["A", "B"]) {
       local originTile = lineEnd == "A" ? line.originA : line.originB;
       foreach (entry in entries) {
-        if (OpexV233LSourceNeighbour(candidate, line, entry[0])) continue;
+        if (OpexLongGoodsAllowSrcNeighbour(candidate, line, entry[0])) continue;
         if (isSharedDest && entry[0] == "B") continue;
         if (shareEndB && entry[0] == "B") continue;
         if (v233DestB && entry[0] == "B") continue;
@@ -672,7 +672,7 @@ function OpexAI::_tooClose(candidate)
       if (isSharedDest && stationId == joinStationId) continue;
       local stationTile = lineEnd == "A" ? line.stationA : line.stationB;
       foreach (entry in entries) {
-        if (OpexV233LSourceNeighbour(candidate, line, entry[0])) continue;
+        if (OpexLongGoodsAllowSrcNeighbour(candidate, line, entry[0])) continue;
         if (isSharedDest && entry[0] == "B") continue;
         if (shareEndB && entry[0] == "B") continue;
         if (v233DestB && entry[0] == "B") continue;

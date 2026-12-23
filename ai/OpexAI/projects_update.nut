@@ -30,10 +30,10 @@ function OpexInjectFleetProjects(projects, fleetPlan, abandonedPairs = null, cap
     foreach (entry in fleetPlan) {
       local p = OpexProjectFromFleet(entry);
       if (p != null) {
-        if (C69_BOTTLENECK_PROBE) OpexC73RecordProduced("fleet", 1, 1);
+        if (PROBE_BOTTLENECK_ENABLED) OpexPoolPipelineRecordProduced("fleet", 1, 1);
         OpexProjectRememberAll(winners, p, scratch);
-      } else if (C69_BOTTLENECK_PROBE) {
-        OpexC73RecordRejection("fleet", "profit_nonpositive", 1);
+      } else if (PROBE_BOTTLENECK_ENABLED) {
+        OpexPoolPipelineRecordReject("fleet", "profit_nonpositive", 1);
       }
     }
   }
@@ -45,7 +45,7 @@ function OpexInjectFleetProjects(projects, fleetPlan, abandonedPairs = null, cap
 
 /* Un plan AIR touche-t-il une ville de l'ensemble fourni ? Un payload inconnu
  * est traite conservativement comme concerne. */
-function OpexC121PlanTouchesTowns(project, towns)
+function OpexAirPlanTouchesTowns(project, towns)
 {
   if (towns == null || !("payload" in project) || project.payload == null) return true;
   local plan = project.payload;
@@ -108,7 +108,7 @@ function OpexIncrementalUpdateProjects(projects, catalog, budget, lines, capital
           /* C121 catalogue incremental : ne jeter que les plans qui touchent une ville du
            * chantier ; les autres restent (bonus early slot recalcule a la selection) et le
            * catalogue decoupe ajoutera les nouvelles paires par tranches. */
-          if (OpexC121PlanTouchesTowns(p, airTouchedTowns)) continue;
+          if (OpexAirPlanTouchesTowns(p, airTouchedTowns)) continue;
         }
 
         if (OpexCandidateIsAbandoned(p, abandonedPairs)) {
@@ -136,10 +136,10 @@ function OpexIncrementalUpdateProjects(projects, catalog, budget, lines, capital
     foreach (entry in fleetPlan) {
       local p = OpexProjectFromFleet(entry);
       if (p != null) {
-        if (C69_BOTTLENECK_PROBE) OpexC73RecordProduced("fleet", 1, 1);
+        if (PROBE_BOTTLENECK_ENABLED) OpexPoolPipelineRecordProduced("fleet", 1, 1);
         OpexProjectRememberAll(newWinners, p, stats);
-      } else if (C69_BOTTLENECK_PROBE) {
-        OpexC73RecordRejection("fleet", "profit_nonpositive", 1);
+      } else if (PROBE_BOTTLENECK_ENABLED) {
+        OpexPoolPipelineRecordReject("fleet", "profit_nonpositive", 1);
       }
     }
   }
@@ -151,9 +151,9 @@ function OpexIncrementalUpdateProjects(projects, catalog, budget, lines, capital
     if (airBuilt) {
       /* Replanification AIR differee au catalogue decoupe (couche C76 lines non acquittee
        * par l'appelant) : plus de OpexAirPlans synchrone de 4 a 18 M opcodes ici. */
-      if (C69_BOTTLENECK_PROBE) OpexC80RecordAirIncremental("deferred");
+      if (PROBE_BOTTLENECK_ENABLED) OpexRecordAirRebuildCount("deferred");
     } else {
-      if (C69_BOTTLENECK_PROBE) OpexC80RecordAirIncremental("none");
+      if (PROBE_BOTTLENECK_ENABLED) OpexRecordAirRebuildCount("none");
     }
   }
 
@@ -165,7 +165,7 @@ function OpexIncrementalUpdateProjects(projects, catalog, budget, lines, capital
     stats.odProjects++;
     foreach (project in list) alternatives.push(project);
   }
-  if ((MODE_AIR && MODE_RAIL) && !C121_CATALOG_FIRST_YEAR_ACTIVE) {
+  if ((MODE_AIR && MODE_RAIL) && !OPEX_AIR_CAT_FIRST_YEAR_ACTIVE) {
     if (railReadyStock == null && ("railReadyStock" in projects) && projects.railReadyStock != null)
       railReadyStock = projects.railReadyStock;
     alternatives = OpexRailPrepMergeAlternatives(alternatives, railReadyStock);
@@ -173,7 +173,7 @@ function OpexIncrementalUpdateProjects(projects, catalog, budget, lines, capital
   local extValidity = (INCR_REVALIDATE_INDEX == 1 && ctx != null) ? ctx.airSiteValidity : null;
   local extTownLim = (INCR_REVALIDATE_INDEX == 1 && ctx != null) ? ctx.stationLimitedTowns : null;
   alternatives = OpexFilterAirAlternativesStillValid(alternatives, abandonedPairs, lines, extValidity, extTownLim);
-  if (MODE_AIR && C121_CATALOG_FIRST_YEAR_ACTIVE) {
+  if (MODE_AIR && OPEX_AIR_CAT_FIRST_YEAR_ACTIVE) {
     local airOnly = [];
     foreach (project in alternatives) if (project.mode == "air") airOnly.append(project);
     alternatives = airOnly;
@@ -188,10 +188,10 @@ function OpexIncrementalUpdateProjects(projects, catalog, budget, lines, capital
   stats.knapsackNodes = 0;
   stats.knapsackExact = false;
   stats.selectionOpcodes <- OpexOpsMeasureEnd(opsMark);
-  OpexB6LogSelectionCausality("incremental", alternatives, funded, capitalBudget, b6BudgetDate,
+  OpexLogPoolSelectionCausality("incremental", alternatives, funded, capitalBudget, b6BudgetDate,
                              recycledKeys);
-  if (V216_PROBE) OpexV216LogSelection("incremental", alternatives, funded, capitalBudget);
-  OpexB6LogRepricedFreightTop(catalog, lines, funded, recycledKeys, capitalBudget);
+  if (ESTIMATOR_SCORES_PROBE) OpexEstProbeLogSelection("incremental", alternatives, funded, capitalBudget);
+  OpexLogRepricedFreightTop(catalog, lines, funded, recycledKeys, capitalBudget);
 
   /* 6. Cloture des statistiques et du capital restant */
   local selectedRev = 0;
@@ -230,9 +230,9 @@ function OpexIncrementalUpdateProjects(projects, catalog, budget, lines, capital
   projects.all = stats.odProjects;
   projects.best = funded;
   if ("selectionStale" in projects) projects.selectionStale = false;
-  if (C69_BOTTLENECK_PROBE) {
-    projects.c69Best <- ::C69_LAST_AFFORDABLE;
-    projects.c69KDecData <- ::C69_LAST_KDEC_DATA;
+  if (PROBE_BOTTLENECK_ENABLED) {
+    projects.c69Best <- ::BOTTLENECK_LAST_AFFORDABLE;
+    projects.c69KDecData <- ::DISCOUNT_LAST_COMPUTED_DATA;
   }
   projects.stats = stats;
   projects.capitalBudget = capitalBudget;
@@ -250,14 +250,14 @@ function OpexIncrementalUpdateProjects(projects, catalog, budget, lines, capital
 /* Eau et flotte sont memorises apres l'air. Une subvention a souvent le mode
  * route, mais sa cle n'est creee qu'apres l'air : la traiter comme la route
  * la ferait passer devant les plans neufs au departage. */
-function OpexAir0310KeyIsLate(key)
+function OpexAirLatePriorityKey(key)
 {
   if (typeof key != "string") return false;
   return (key.len() >= 8 && key.slice(0, 8) == "subsidy|")
       || (key.len() >= 6 && key.slice(0, 6) == "fleet|");
 }
 
-function OpexAir0310ModeIsLate(project)
+function OpexAirLatePriorityMode(project)
 {
   if (project == null || !("mode" in project)) return false;
   return project.mode == "water" || project.mode == "fleet";
@@ -267,12 +267,12 @@ function OpexAir0310ModeIsLate(project)
  * egal et que son revenu est >= (`prior.revenueAnnual >= project.revenueAnnual`).
  * L'ordre d'emission doit donc suivre OpexBuildProjects : rail, route, air deja
  * publie, air neuf, puis eau et flotte. */
-function OpexAir0310InsertAirBlock(others, airBlock)
+function OpexAirInsertPlanGroup(others, airBlock)
 {
   local out = [];
   local inserted = false;
   foreach (project in others) {
-    if (!inserted && OpexAir0310ModeIsLate(project)) {
+    if (!inserted && OpexAirLatePriorityMode(project)) {
       foreach (airProject in airBlock) out.append(airProject);
       inserted = true;
     }
@@ -287,7 +287,7 @@ function OpexAir0310InsertAirBlock(others, airBlock)
 /* Champs que OpexProjectFromAir reecrit sans relire l'economie du plan :
  * planningOpcodes (airOps / N, pas opcodeScore), economicsDate, cargo.
  * budgetScore / opcodeScore / capital viennent du payload. */
-function OpexV141PublishedAirStillValid(payload)
+function OpexAirPublishedPlanValid(payload)
 {
   if (payload == null || !("economics" in payload)) return false;
   local economics = payload.economics;
@@ -304,14 +304,14 @@ function OpexV141PublishedAirStillValid(payload)
  * neuve sans un nouveau calcul C121. Reevaluer seulement au debut d'une
  * nouvelle serie AIR ; les appels suivants republient le meme prefixe.
  * Copie de plan, car une erreur de calcul ne doit pas muter l'ancien projet. */
-function OpexEB14RepricePublishedAir(catalog, project, lines, planningOps)
+function OpexAirRepricePublishedPlan(catalog, project, lines, planningOps)
 {
   if (project == null || !("payload" in project) || project.payload == null) return null;
   local plan = clone project.payload;
   if (!("siteA" in plan) || !("siteB" in plan) || !("airport" in plan)
       || !("arm" in plan) || plan.siteA == null || plan.siteB == null
       || plan.airport == null) return null;
-  local choice = OpexC121CatalogChoice(catalog, plan, lines);
+  local choice = OpexAirCatalogChoice(catalog, plan, lines);
   if (choice == null || !("plane" in choice) || choice.plane == null
       || !("economics" in choice) || choice.economics == null) return null;
   plan.plane = choice.plane;
@@ -335,7 +335,7 @@ function OpexEB14RepricePublishedAir(catalog, project, lines, planningOps)
  * L'identite d'une alternative doit inclure bras, sites, aeroport et moteur.
  * Le dernier plan revalue (nouveau scan) l'emporte, sans fusionner des
  * alternatives distinctes ou supprimer les projets d'autres modes. */
-function OpexEB14DedupAirBlock(airBlock)
+function OpexAirDedupPublishedBlock(airBlock)
 {
   local seen = {}, reversed = [];
   for (local i = airBlock.len() - 1; i >= 0; i--) {
@@ -362,7 +362,7 @@ function OpexEB14DedupAirBlock(airBlock)
 /* Ajouter les nouveaux plans au portefeuille. Les anciens projets AIR
  * sont reevalues au debut du scan, puis seuls leurs couts de planification
  * evoluent. Un retour null impose une reconstruction par l'appelant. */
-function OpexAir0310PublishIncremental(owner, scanPlans, publishedCount, airOps, bestPlan)
+function OpexAirPublishIncremental(owner, scanPlans, publishedCount, airOps, bestPlan)
 {
   /* EB-14 : le tout premier lot d'une nouvelle revision est egalement
    * additif des qu'un portefeuille existe ; evite un rebuild multimodal
@@ -397,7 +397,7 @@ function OpexAir0310PublishIncremental(owner, scanPlans, publishedCount, airOps,
       invalidated++;
       continue;
     }
-    if (V277_AIR_PUB_FAST >= 1 && !OpexV141PublishedAirStillValid(created.payload)) {
+    if (OPEX_AIR_FAST_PUBLISH_MODE >= 1 && !OpexAirPublishedPlanValid(created.payload)) {
       invalidated++;
       continue;
     }
@@ -434,12 +434,12 @@ function OpexAir0310PublishIncremental(owner, scanPlans, publishedCount, airOps,
         continue;
       }
       {
-        if (!OpexV141PublishedAirStillValid(payload)) {
+        if (!OpexAirPublishedPlanValid(payload)) {
           invalidated++;
           continue;
         }
         if (publishedCount <= 0) {
-          local repriced = OpexEB14RepricePublishedAir(catalog, project,
+          local repriced = OpexAirRepricePublishedPlan(catalog, project,
               owner._lines, airOpsPerPlan);
           if (repriced == null) {
             invalidated++;
@@ -482,7 +482,7 @@ function OpexAir0310PublishIncremental(owner, scanPlans, publishedCount, airOps,
     }
     local hasKept = (slotKey in keptAir);
     local hasIncoming = (slotKey in pendingNew) || (slotKey in movedAir);
-    if (!OpexAir0310KeyIsLate(slotKey) && (hasRailRoad || hasKept)) {
+    if (!OpexAirLatePriorityKey(slotKey) && (hasRailRoad || hasKept)) {
       preKeys.append(slotKey);
       preMark.rawset(slotKey, true);
     } else if (!hasIncoming && (lane.len() > 0 || hasKept)) {
@@ -521,8 +521,8 @@ function OpexAir0310PublishIncremental(owner, scanPlans, publishedCount, airOps,
     if (slotKey in pendingNew) {
       foreach (project in pendingNew[slotKey]) airBlock.append(project);
     }
-    airBlock = OpexEB14DedupAirBlock(airBlock);
-    local spliced = OpexAir0310InsertAirBlock(row, airBlock);
+    airBlock = OpexAirDedupPublishedBlock(airBlock);
+    local spliced = OpexAirInsertPlanGroup(row, airBlock);
     if (spliced.len() > 0) rebuilt.rawset(slotKey, spliced);
   }
   if (spPubInsert != null) OpexSpanEnd(spPubInsert);
@@ -533,7 +533,7 @@ function OpexAir0310PublishIncremental(owner, scanPlans, publishedCount, airOps,
   projects.candidateGroups = rebuilt;
   projects.airPlans = storedPlans;
   projects.airPlanningOpcodes = airOps;
-  if (V277_AIR_PUB_FAST >= 1) {
+  if (OPEX_AIR_FAST_PUBLISH_MODE >= 1) {
     projects.airOpsPerPlan <- airOpsPerPlan;
     projects.airEconomicsDate <- AIDate.GetCurrentDate();
   }

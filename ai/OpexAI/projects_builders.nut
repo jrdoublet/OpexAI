@@ -44,7 +44,7 @@ function OpexProjectVehicleCount(project)
  * inferieur a la moyenne realisee par vehicule des lignes existantes du meme mode.
  * Un profit calibre non positif est ecarte d'abord, meme sans ligne mature du mode. Sinon,
  * sans lignes matures ou si le profit realise du mode est non positif, ne filtre rien. */
-function OpexC80ProjectBelowMarginalFloor(lines, project)
+function OpexFloorScan(lines, project)
 {
   if (project == null) return false;
   /* Revue 07/12 P0-1 (ancien profit_floor_fix, bit 2) : le test du profit calibre passe avant
@@ -76,34 +76,9 @@ function OpexC80ProjectBelowMarginalFloor(lines, project)
   return projProfitPerVeh < modeProfitPerVeh;
 }
 
-/* Lot O, bit 1024. The only caller of the floor is the projects pass.
- * Builders append new lines. Fleet attempts can change vehCount even on
- * REPLACE or refusal. Profit is written outside this pass (annual report).
- * No references survive the pass, including after a task error. */
-function OpexInstallOpcodeFloor()
-{
-  ::OpexFloorScan <- OpexC80ProjectBelowMarginalFloor;
-  ::OpexC80ProjectBelowMarginalFloor = OpexFloorIndexed;
-  OpexAI._floorProjects <- OpexAI._tryBuildProjects;
-  OpexAI._tryBuildProjects <- OpexFloorProjects;
-  OpexAI._floorFleet <- OpexAI._tryBuildFleetProject;
-  OpexAI._tryBuildFleetProject <- OpexFloorFleet;
-}
-
-function OpexFloorProjects(year)
-{
-  OPEX_FLOOR_PASS = null;
-  try {
-    local result = this._floorProjects(year);
-    OPEX_FLOOR_PASS = null;
-    return result;
-  } catch (error) {
-    OPEX_FLOOR_PASS = null;
-    throw error;
-  }
-}
-
-function OpexFloorIndexed(lines, project)
+/* Les totaux progressent au fil de la passe. Les ajouts de lignes et les
+ * changements de flotte actualisent le meme index jusqu'a la fin de la passe. */
+function OpexProjectBelowMarginalFloor(lines, project)
 {
   if (lines == null || project == null) return OpexFloorScan(lines, project);
   local pass = OPEX_FLOOR_PASS;
@@ -128,23 +103,6 @@ function OpexFloorIndexed(lines, project)
   local mode = ("mode" in project) ? project.mode : "unknown";
   if (mode == "fleet") mode = "air";
   return OpexFloorScan(mode in pass.totals ? pass.totals[mode] : null, project);
-}
-
-function OpexFloorFleet(year, project, rank, discards, builtKeys = null)
-{
-  local pass = OPEX_FLOOR_PASS;
-  local line = project != null ? project.payload.line : null;
-  if (pass == null || line == null || !(line in pass.members))
-    return this._floorFleet(year, project, rank, discards, builtKeys);
-  local before = "vehCount" in line ? line.vehCount : 0;
-  local result = this._floorFleet(year, project, rank, discards, builtKeys);
-  local after = "vehCount" in line ? line.vehCount : 0;
-  if (before != after) {
-    // Rebuild on an eligibility change to keep profit additions in line order.
-    if (before <= 0 || after <= 0) OPEX_FLOOR_PASS = null;
-    else pass.totals[line.mode][0].vehCount += (after - before) * pass.members[line];
-  }
-  return result;
 }
 
 /* ESTIM-1 lot 3 : meme schema comptable pour les lignes neuves et les
@@ -237,6 +195,18 @@ function OpexProjectFromCandidate(candidate)
  * publication (C121 avec cannibalisation ou modele physique sans voisines). */
 function OpexProjectFromFleet(entry)
 {
+  if (entry != null && ("crashEngine" in entry)) {
+    local line = entry.line;
+    local capital = entry.planePrice;
+    return { mode = "fleet", kind = "fleet", cargo = line.cargo, src = line.stationA,
+        dst = line.stationB, payload = entry, distance = 0, capital = capital,
+        budgetCapital = capital, profitAnnual = entry.profit, revenueAnnual = entry.revenue,
+        profitIsObserved = true, roi = OpexProjectScore(entry.profit, capital),
+        expectedOpcodes = PROJECT_ROAD_TRANSACTION_OPS, planningOpcodes = 0,
+        budgetScore = OpexProjectScore(entry.revenue, capital),
+        opcodeScore = OpexProjectScore(entry.revenue, PROJECT_ROAD_TRANSACTION_OPS),
+        economicsDate = AIDate.GetCurrentDate() };
+  }
   if (OpexEstimFleetStepCurrent(entry))
     return OpexEstimProjectFromFleet(entry);
   if (entry == null || entry.want != 1 || entry.planePrice <= 0) return null;
@@ -423,22 +393,4 @@ function OpexProjectRememberAll(winners, project, stats)
   }
   stats.modeAlternatives++;
   winners[key].push(project);
-}
-
-OpexAirOrdinaryFleetProject <- OpexProjectFromFleet;
-function OpexAirCrashProject(entry)
-{
-  if (entry != null && ("crashEngine" in entry)) {
-    local line = entry.line;
-    local capital = entry.planePrice;
-    return { mode = "fleet", kind = "fleet", cargo = line.cargo, src = line.stationA,
-        dst = line.stationB, payload = entry, distance = 0, capital = capital,
-        budgetCapital = capital, profitAnnual = entry.profit, revenueAnnual = entry.revenue,
-        profitIsObserved = true, roi = OpexProjectScore(entry.profit, capital),
-        expectedOpcodes = PROJECT_ROAD_TRANSACTION_OPS, planningOpcodes = 0,
-        budgetScore = OpexProjectScore(entry.revenue, capital),
-        opcodeScore = OpexProjectScore(entry.revenue, PROJECT_ROAD_TRANSACTION_OPS),
-        economicsDate = AIDate.GetCurrentDate() };
-  }
-  return OpexAirOrdinaryFleetProject(entry);
 }

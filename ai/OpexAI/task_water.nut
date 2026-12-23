@@ -17,13 +17,13 @@ function OpexAI::_tryBuildWaterProject(year, project, rank, builtCount, passDisc
   if (project == null) return { outcome = "no_candidate", discards = passDiscards };
   local i = rank;
       if (this._waterBuilt || this._catalog.ships.len() == 0 || this._catalog.paxCargo < 0) {
-        if (DECISION_LOG || C63_INVEST_PROBE || MONTHLY_FUNNEL) passDiscards.append({ rank = i, mode = "water", src = project.src, dst = project.dst, reason = "water_unavailable", extra = "" });
+        if (DECISION_LOG || PROBE_INVEST_LEDGER_ENABLED || MONTHLY_FUNNEL) passDiscards.append({ rank = i, mode = "water", src = project.src, dst = project.dst, reason = "water_unavailable", extra = "" });
         return { outcome = "rejected", discards = passDiscards };
       }
       local plan = project.payload;
       if (builtCount > 0 && (!OpexWaterBatchSiteStillBuildable(plan.siteA) ||
                              !OpexWaterBatchSiteStillBuildable(plan.siteB))) {
-        if (DECISION_LOG || C63_INVEST_PROBE
+        if (DECISION_LOG || PROBE_INVEST_LEDGER_ENABLED
             || MONTHLY_FUNNEL) passDiscards.append({ rank = i, mode = "water", src = plan.siteA.town.id, dst = plan.siteB.town.id, reason = "batch_site_unbuildable", extra = "" });
         return { outcome = "rejected", discards = passDiscards };
       }
@@ -32,8 +32,8 @@ function OpexAI::_tryBuildWaterProject(year, project, rank, builtCount, passDisc
           ("immobilise" in plan.economics) ? plan.economics.immobilise : 0);
       local money = AICompany.GetBankBalance(AICompany.COMPANY_SELF);
       if (money < need) {
-        if (C50_CHRONOLOGY_PROBE) this._logC50CashRefusal("water", i, capital, plan.economics.profitAnnual, project.roi, plan.siteA.town.id, plan.siteB.town.id, need, money);
-        if (DECISION_LOG || C63_INVEST_PROBE
+        if (PROBE_CHRONOLOGY_ENABLED) this._logDedupedCashRefusal("water", i, capital, plan.economics.profitAnnual, project.roi, plan.siteA.town.id, plan.siteB.town.id, need, money);
+        if (DECISION_LOG || PROBE_INVEST_LEDGER_ENABLED
             || MONTHLY_FUNNEL) passDiscards.append({ rank = i, mode = "water", src = plan.siteA.town.id, dst = plan.siteB.town.id, reason = "insufficient_cash", extra = "need=" + need + " cash=" + money });
         return { outcome = "rejected", discards = passDiscards };
       }
@@ -41,11 +41,11 @@ function OpexAI::_tryBuildWaterProject(year, project, rank, builtCount, passDisc
       OpexSign(anchor, "IP|" + yy + "|W|" + project.budgetScore + "|" + project.opcodeScore);
       local planOps = ("planningOpcodes" in project) ? project.planningOpcodes : 0;
       local result = OpexBuildWaterRoute(this._catalog, this._budget, plan);
-      if (C63_INVEST_PROBE) OpexC63RecordSpendResult("water", result, capital);
+      if (PROBE_INVEST_LEDGER_ENABLED) OpexInvestLedgerRecordResult("water", result, capital);
       if (result.ok) OpexSign(anchor, "OM|W|" + year + "|" + plan.distance + "|" + planOps);
       else OpexSign(anchor, "ON|W|" + result.reason + "|" + result.error);
       if (!result.ok) {
-        if (C49_SCARCITY_LEDGER || C63_INVEST_PROBE
+        if (LEDGER_SCARCITY_ENABLED || PROBE_INVEST_LEDGER_ENABLED
             || MONTHLY_FUNNEL) passDiscards.append({ rank = i, mode = "water", src = plan.siteA.town.id, dst = plan.siteB.town.id, reason = "build_failed", extra = "" });
         if (DECISION_LOG) {
           OpexDecide("PROJECT_DISCARD", "rank=" + i + " mode=water src=" + plan.siteA.town.id + " dst=" + plan.siteB.town.id + " reason=build_failed detail=" + result.reason + " error=" + result.error);
@@ -62,13 +62,13 @@ function OpexAI::_tryBuildWaterProject(year, project, rank, builtCount, passDisc
           OpexDecide("PROJECT_CHOSEN", "rank=" + i + " mode=water cargo=" + cargoStr + " src=" + result.dockA + " dst=" + result.dockB + " dist=" + plan.distance + " cost=" + capital + " roi=" + project.roi);
           OpexDecide("WATER_BUILD", "line=" + this._nextLineId + " src=" + result.dockA + " dst=" + result.dockB + " cargo=" + cargoStr + " dist=" + plan.distance + " cost=" + capital);
         }
-        if (C56_TASK_TRACE) {
-          OpexC56TaskLog("WATER_BUILT", "water", "-",
+        if (PROBE_TASK_DISPATCH_TRACE) {
+          OpexLogTaskDispatchTrace("WATER_BUILT", "water", "-",
                          "line=" + this._nextLineId + " cost=" + capital + " dist=" + plan.distance
                          + " profit=0");
         }
         this._waterBuilt = true;
-        OpexAir0310InvalidateSiteValidity();
+        OpexAirInvalidateSiteValidity();
         this._lines.append({
           stationA = result.dockA, stationB = result.dockB,
           originA = result.dockA, originB = result.dockB,
@@ -80,11 +80,11 @@ function OpexAI::_tryBuildWaterProject(year, project, rank, builtCount, passDisc
           isLowRatio = false, opcodeRatio = -1,   /* plan, pas de candidat : sans objet */
           lineId = this._nextLineId,
         });
-        if (V279_LARGE_MAP) OPEX_LINES_REVISION++;
+        if (LARGE_MAP_SITE_CACHE) OPEX_LINES_REVISION++;
         OpexSign(anchor, "PM|" + this._nextLineId + "|W|" + plan.distance + "|"
                          + AICargo.GetCargoLabel(this._catalog.paxCargo));
         this._nextLineId++;
-        this._c76BumpLayer("lines", false);
+        this._bumpLayerRevision("lines", false);
         return { outcome = "built", discards = passDiscards };
       }
   return { outcome = "rejected", discards = passDiscards };
@@ -107,10 +107,10 @@ function OpexAI::_refleetCrashedWaterLines(year)
       if ("trains" in line) line.trains = 1;
       else line.trains <- 1;
       line.needsRefleet = false;
-      if (DECISION_LOG || C52_CRASH_LOG) {
+      if (DECISION_LOG || PROBE_VEHICLE_CRASH_LOG) {
         OpexDecide("CRASH_REFLEET", "mode=water line=" + line.lineId + " vehicle=" + line.vehicle);
       }
-    } else if (DECISION_LOG || C52_CRASH_LOG) {
+    } else if (DECISION_LOG || PROBE_VEHICLE_CRASH_LOG) {
       OpexDecide("CRASH_REFLEET", "mode=water line=" + line.lineId + " reason=" + recovered.reason);
     }
   }

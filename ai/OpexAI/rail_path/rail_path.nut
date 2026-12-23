@@ -271,7 +271,7 @@ class OpexRailPath
       max_bridge_length = 6,
       max_tunnel_length = 6,
       max_cost = 2000000000,
-      astar_weight_pct = V91_ASTAR_WEIGHT_PCT,
+      astar_weight_pct = RAIL_ASTAR_WEIGHT_PCT,
     };
   }
 
@@ -304,8 +304,8 @@ class OpexRailPath
     local goals = this._args[1];
     local ignored = this._args[2];
     /* Reglages V214 lus une fois par recherche, avant tout cout. */
-    this._v214Turn = V214_RAIL_TURN_COST;
-    this._v214Tight = V214_RAIL_TIGHT_TURN_COST;
+    this._v214Turn = RAIL_PATH_TURN_COST;
+    this._v214Tight = RAIL_PATH_TIGHT_TURN_COST;
     if (this._v214RouteDist < 0) this._v214RouteDist = this._RouteDistance(sources, goals);
     if (this._v214RouteDist >= 0 && this._v214RouteDist < 40 && this._v214Tight > 100) this._v214Tight = 100;
     this._Prepare();
@@ -592,8 +592,8 @@ class OpexRailPath
   function TraceCost(tiles)
   {
     if (tiles == null || tiles.len() == 0) return -1;
-    this._v214Turn = V214_RAIL_TURN_COST;
-    this._v214Tight = V214_RAIL_TIGHT_TURN_COST;
+    this._v214Turn = RAIL_PATH_TURN_COST;
+    this._v214Tight = RAIL_PATH_TIGHT_TURN_COST;
     if (AIMap.DistanceManhattan(tiles[0], tiles[tiles.len() - 1]) < 40 && this._v214Tight > 100) this._v214Tight = 100;
     this._guide = null;
     this._Prepare();
@@ -873,9 +873,11 @@ class OpexRailPath
     if (x < x0) { dx = x0 - x; xc = x0; } else if (x > this._goalMaxX) { dx = x - this._goalMaxX; xc = this._goalMaxX; }
     if (y < y0) { dy = y0 - y; yc = y0; } else if (y > this._goalMaxY) { dy = y - this._goalMaxY; yc = this._goalMaxY; }
     local hm = dx + dy;
-    local hc = (dx > dy) ? dx : dy;
+    local hc = dx;
     local cells = this._cellM;
-    if (cells != null) {
+    if (cells == null) {
+      if (dy > dx) hc = dy;
+    } else {
       local ix = xc - x0;
       local iy = yc - y0;
       local k = ix + iy * this._boxW;
@@ -910,7 +912,8 @@ class OpexRailPath
     local gx = this._gx;
     local gy = this._gy;
     local best = abs(xc - gx[0]) + abs(yc - gy[0]);
-    for (local i = 1; i < gx.len(); i++) {
+    local count = gx.len();
+    for (local i = 1; i < count; i++) {
       local d = abs(xc - gx[i]) + abs(yc - gy[i]);
       if (d < best) best = d;
     }
@@ -920,7 +923,8 @@ class OpexRailPath
   function _AxisMin(coords, v)
   {
     local best = abs(v - coords[0]);
-    for (local i = 1; i < coords.len(); i++) {
+    local count = coords.len();
+    for (local i = 1; i < count; i++) {
       local d = abs(v - coords[i]);
       if (d < best) best = d;
     }
@@ -1278,7 +1282,11 @@ function OpexRailAbndProbeNew(sources, goals)
 }
 
 /* Fabrique unique des appelants (builder_rail.nut, probe_v307.nut). */
+RAIL_BRIDGE_CROSS_TILES <- null;
 function OpexNewRailPathfinder()
 {
-  return OpexRailPath();
+  // La voie secondaire a ses propres regles de pont, sans tarification.
+  if (RAIL_BRIDGE_CROSS_TILES != null) return OpexRailPathCross();
+  if (OpexAvailableCapital() >= AICompany.GetLoanAmount()) return OpexRailPath();
+  return OpexRailPricedClass();
 }

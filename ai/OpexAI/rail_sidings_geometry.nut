@@ -4,7 +4,7 @@
  * Tile paths specify boundary corners, not guessed left/right track masks.
  * No demolition, earthworks, continuous double track or historical P4 journal.
  */
-function OpexRSBit(a, b, c)
+function OpexSidingBit(a, b, c)
 {
   if (!AIMap.IsValidTile(a) || !AIMap.IsValidTile(b) || !AIMap.IsValidTile(c)
       || AIMap.DistanceManhattan(a, b) != 1 || AIMap.DistanceManhattan(b, c) != 1
@@ -20,12 +20,12 @@ function OpexRSBit(a, b, c)
   return 0;
 }
 
-function OpexRSNo90(path)
+function OpexSidingPathHasNoSharpTurn(path)
 {
   if (path == null || path.len() < 3) return false;
   local prior = 0;
   for (local i = 1; i < path.len() - 1; i++) {
-    local bit = OpexRSBit(path[i-1], path[i], path[i+1]);
+    local bit = OpexSidingBit(path[i-1], path[i], path[i+1]);
     if (bit == 0) return false;
     /* TrackCrossesTracks: X/Y and Upper,Lower/Left,Right. */
     if ((prior == 1 && bit == 2) || (prior == 2 && bit == 1)
@@ -38,7 +38,7 @@ function OpexRSNo90(path)
 
 /* Count physical distance, including the length of bridge/tunnel spans that
  * OpexV284Trace represents by two end tiles. */
-function OpexRSRouteTiles(route)
+function OpexSidingRouteTiles(route)
 {
   if(route==null || route.len()<2) return -1;
   local length=0;
@@ -51,7 +51,7 @@ function OpexRSRouteTiles(route)
  * In particular BuildRailTrack accepts several slopes that a platform cannot.
  * This is only a cheap rejection filter: the exact bit must also pass the
  * engine in AITestMode, followed by full-plan/build-time verification. */
-function OpexRSRailSite(tile)
+function OpexSidingRailSite(tile)
 {
   return AIMap.IsValidTile(tile) && AITile.IsBuildable(tile)
       && !AITile.IsHouseTile(tile) && !AITile.IsStationTile(tile)
@@ -61,19 +61,19 @@ function OpexRSRailSite(tile)
       && !AIBridge.IsBridgeTile(tile) && !AITunnel.IsTunnelTile(tile);
 }
 
-function OpexRSStationSite(tile)
+function OpexSidingStationSite(tile)
 {
-  return OpexRSRailSite(tile) && AITile.GetSlope(tile)==AITile.SLOPE_FLAT;
+  return OpexSidingRailSite(tile) && AITile.GetSlope(tile)==AITile.SLOPE_FLAT;
 }
 
-function OpexRSDepotSite(tile)
+function OpexSidingDepotSite(tile)
 {
   /* Keep the conservative depot footprint; the exact front and direction
    * are validated by BuildRailDepot in AITestMode. */
-  return OpexRSStationSite(tile);
+  return OpexSidingStationSite(tile);
 }
 
-function OpexRSPlain(tile)
+function OpexSidingPlain(tile)
 {
   return AIMap.IsValidTile(tile) && AIRail.IsRailTile(tile)
       && !AIRail.IsRailStationTile(tile) && !AIRail.IsRailDepotTile(tile)
@@ -82,9 +82,9 @@ function OpexRSPlain(tile)
       && AITile.GetOwner(tile) == AICompany.ResolveCompanyID(AICompany.COMPANY_SELF);
 }
 
-function OpexRSPathPhysical(path)
+function OpexSidingPathPhysical(path)
 {
-  if (!OpexRSNo90(path)) return false;
+  if (!OpexSidingPathHasNoSharpTurn(path)) return false;
   foreach (t in path)
     if (AITile.GetOwner(t) != AICompany.ResolveCompanyID(AICompany.COMPANY_SELF)) return false;
   for (local i = 1; i < path.len()-1; i++)
@@ -96,7 +96,7 @@ function OpexRSPathPhysical(path)
 /* Existing routes are traced by OpexV284Trace. Its representation legitimately
  * jumps from one bridge/tunnel portal to the other, unlike the new siding ops
  * which must remain adjacent and pass OpexRSPathPhysical. */
-function OpexRSRealSpan(a,b)
+function OpexSidingRealSpan(a,b)
 {
   return (AIBridge.IsBridgeTile(a) && AIBridge.IsBridgeTile(b)
            && AIBridge.GetOtherBridgeEnd(a)==b && AIBridge.GetOtherBridgeEnd(b)==a)
@@ -104,7 +104,7 @@ function OpexRSRealSpan(a,b)
            && AITunnel.GetOtherTunnelEnd(a)==b && AITunnel.GetOtherTunnelEnd(b)==a);
 }
 
-function OpexRSExistingRouteIssue(route)
+function OpexSidingExistingRouteIssue(route)
 {
   if(route==null || route.len()<3) return "SHORT_ROUTE";
   foreach(t in route) {
@@ -116,12 +116,12 @@ function OpexRSExistingRouteIssue(route)
   for(local i=1;i<route.len()-1;i++) {
     local a=route[i-1];local b=route[i];local c=route[i+1];
     if(AIMap.DistanceManhattan(a,b)!=1 || AIMap.DistanceManhattan(b,c)!=1) {
-      if(AIMap.DistanceManhattan(a,b)!=1 && !OpexRSRealSpan(a,b)) return "INVALID_SPAN";
-      if(AIMap.DistanceManhattan(b,c)!=1 && !OpexRSRealSpan(b,c)) return "INVALID_SPAN";
+      if(AIMap.DistanceManhattan(a,b)!=1 && !OpexSidingRealSpan(a,b)) return "INVALID_SPAN";
+      if(AIMap.DistanceManhattan(b,c)!=1 && !OpexSidingRealSpan(b,c)) return "INVALID_SPAN";
       prior=0;
       continue;
     }
-    local bit=OpexRSBit(a,b,c);
+    local bit=OpexSidingBit(a,b,c);
     if(bit==0) return "NO_BIT";
     if((prior==1 && bit==2) || (prior==2 && bit==1)
         || ((prior&12)!=0 && (bit&48)!=0)
@@ -135,16 +135,16 @@ function OpexRSExistingRouteIssue(route)
 
 /* Plafond historique de 256 essais natifs par plan, commun aux variantes.
  * Aucune derivation mesuree citee en revue du 07/12, etape 29 P3-3. */
-const RS_RAIL_TEST_LIMIT = 256;
+const SIDING_RAIL_TEST_LIMIT = 256;
 
-function OpexRSRailOps(path, first, last, budget = null)
+function OpexSidingRailOps(path, first, last, budget = null)
 {
-  if (!OpexRSNo90(path)) return null;
+  if (!OpexSidingPathHasNoSharpTurn(path)) return null;
   local ops = [];
   for (local i = first; i <= last; i++) {
-    local tile = path[i]; local bit = OpexRSBit(path[i-1], tile, path[i+1]);
-    local before = OpexRSPlain(tile) ? AIRail.GetRailTracks(tile) : 0;
-    if (before == 0 && !OpexRSRailSite(tile)) return null;
+    local tile = path[i]; local bit = OpexSidingBit(path[i-1], tile, path[i+1]);
+    local before = OpexSidingPlain(tile) ? AIRail.GetRailTracks(tile) : 0;
+    if (before == 0 && !OpexSidingRailSite(tile)) return null;
     if (before != 0 && (before & bit) != 0) continue;
     local possible = false; local cost = 0;
     local key=tile+":"+bit;
@@ -152,7 +152,7 @@ function OpexRSRailOps(path, first, last, budget = null)
       possible=budget.tested[key].ok;cost=budget.tested[key].cost;
     } else {
       if(budget!=null) {
-        if(budget.tests>=RS_RAIL_TEST_LIMIT) return null;
+        if(budget.tests>=SIDING_RAIL_TEST_LIMIT) return null;
         budget.tests++;
       }
       local account = AIAccounting(); local test = AITestMode();
@@ -179,7 +179,7 @@ function OpexRSRailOps(path, first, last, budget = null)
 /* The station command always extends along positive X/Y, irrespective of
  * which end the train uses. This same footprint is checked before execution
  * and after an interrupted command, never inferred from a successful test. */
-function OpexRSStationShape(op)
+function OpexSidingStationShape(op)
 {
   if(typeof op!="table" || !("tile" in op) || !("direction" in op)
       || !("length" in op) || !("station" in op) || !("tiles" in op)
@@ -201,20 +201,20 @@ function OpexRSStationShape(op)
 /* A PBS may stand on a single curved track too. Testing the actual signal
  * command is the authority, not an axis-aligned three-tile approximation.
  * Keep a clear tile between its waiting point and the planned turnout. */
-function OpexRSSourceTargets(route, rejects)
+function OpexSidingSourceTargets(route, rejects)
 {
   local targets={};local oldSignal=null;
   local offsets=[1,-1,AIMap.GetMapSizeX(),-AIMap.GetMapSizeX()];
   for(local j=3;j<min(48,route.len()-3);j++) {
     local s=j-2;
-    if(oldSignal==null && OpexRSPlain(route[s]) && OpexTileTrackCount(route[s])==1
-        && OpexRSOldMainPBSReady(route,s,s-1,AIRail.SIGNALTYPE_PBS))
+    if(oldSignal==null && OpexSidingPlain(route[s]) && OpexTileTrackCount(route[s])==1
+        && OpexSidingExistingPathSignalsReady(route,s,s-1,AIRail.SIGNALTYPE_PBS))
       oldSignal={kind="signal",tile=route[s],front=route[s-1],type=AIRail.SIGNALTYPE_PBS};
     if(oldSignal==null) {rejects.no_signal++;continue;}
     if(AIMap.DistanceManhattan(route[j-1],route[j])!=1
         || AIMap.DistanceManhattan(route[j],route[j+1])!=1
         || AIMap.DistanceManhattan(route[j+1],route[j+2])!=1
-        || !OpexRSPlain(route[j]) || OpexTileTrackCount(route[j])!=1
+        || !OpexSidingPlain(route[j]) || OpexTileTrackCount(route[j])!=1
         || AIRail.GetRailType(route[j])!=AIRail.GetCurrentRailType()) continue;
     /* A* can only enter a turnout from a vacant adjacent tile, and its
      * continuation is fixed by this old route. Discard impossible targets
@@ -224,9 +224,9 @@ function OpexRSSourceTargets(route, rejects)
     foreach(delta in offsets) {
       local near=route[j]+delta;
       if(!AIMap.IsValidTile(near)
-          || AIMap.DistanceManhattan(route[j],near)!=1 || !OpexRSRailSite(near)) continue;
+          || AIMap.DistanceManhattan(route[j],near)!=1 || !OpexSidingRailSite(near)) continue;
       local entrance=[near,route[j],route[j+1],route[j+2]];
-      if(OpexRSNo90(entrance)) {approach=true;break;}
+      if(OpexSidingPathHasNoSharpTurn(entrance)) {approach=true;break;}
     }
     if(!approach) continue;
     targets.rawset(route[j],{index=j,signal=oldSignal});
@@ -234,7 +234,7 @@ function OpexRSSourceTargets(route, rejects)
   return targets;
 }
 
-function OpexRSSourceDistance(tile, targets, distances = null)
+function OpexSidingSourceDistance(tile, targets, distances = null)
 {
   if(distances!=null && tile in distances) return distances[tile];
   local distance=1000;
@@ -253,7 +253,7 @@ function OpexRSSourceDistance(tile, targets, distances = null)
  * except at the single terminal junction. */
 /* R52: all candidate paths are only geometric hypotheses.
  * No rail bit, station, owner, PBS or No90 guard may be bypassed. */
-function OpexRSR52Knots(fromTile,toTile)
+function OpexSidingBendPatterns(fromTile,toTile)
 {
   local w=AIMap.GetMapSizeX(),h=AIMap.GetMapSizeY();
   local sx=AIMap.GetTileX(fromTile),sy=AIMap.GetTileY(fromTile);
@@ -270,7 +270,7 @@ function OpexRSR52Knots(fromTile,toTile)
 /* R52: add at most a short axial segment, never existing rail. The caller
  * separately checks No90 over the ENTIRE joined itinerary and tests every
  * complete track mask with OpexRSRailOps in native AITestMode. */
-function OpexRSR52ExtendAxis(path,target,budget,bounds,forbidden,stopOps,maxLen)
+function OpexSidingExtendSwitchAxis(path,target,budget,bounds,forbidden,stopOps,maxLen)
 {
   local current=path[path.len()-1],w=AIMap.GetMapSizeX();
   local sameX=AIMap.GetTileX(current)==AIMap.GetTileX(target);
@@ -293,14 +293,14 @@ function OpexRSR52ExtendAxis(path,target,budget,bounds,forbidden,stopOps,maxLen)
     foreach(t in path) if(t==next) {repeated=true;break;}
     if(repeated) return false;
     if(!(next in budget.r52RailCache))
-      budget.r52RailCache.rawset(next,OpexRSRailSite(next));
+      budget.r52RailCache.rawset(next,OpexSidingRailSite(next));
     if(!budget.r52RailCache[next]) return false;
     path.append(next);
   }
   return true;
 }
 
-function OpexRSR52SourcePretrace(initial,end,route,rejects,berth,targets,budget,stopOps)
+function OpexSidingFindMainlineRejoin(initial,end,route,rejects,berth,targets,budget,stopOps)
 {
   local w=AIMap.GetMapSizeX(),h=AIMap.GetMapSizeY();
   local ex=AIMap.GetTileX(end),ey=AIMap.GetTileY(end);
@@ -318,26 +318,26 @@ function OpexRSR52SourcePretrace(initial,end,route,rejects,berth,targets,budget,
       local near=goal+delta;
       if(!AIMap.IsValidTile(near)
           || AIMap.DistanceManhattan(near,goal)!=1
-          || !OpexRSRailSite(near)
-          || !OpexRSNo90([near,goal,route[j+1],route[j+2]])) continue;
-      local patterns=OpexRSR52Knots(initial[2],near);
+          || !OpexSidingRailSite(near)
+          || !OpexSidingPathHasNoSharpTurn([near,goal,route[j+1],route[j+2]])) continue;
+      local patterns=OpexSidingBendPatterns(initial[2],near);
       foreach(knots in patterns) {
         if(OpexOpsMeasureEnd(budget.mark)>=stopOps) return null;
         local path=initial.slice(0),valid=true;
         foreach(pivot in knots) {
-          if(!OpexRSR52ExtendAxis(path,pivot,budget,bounds,forbidden,
+          if(!OpexSidingExtendSwitchAxis(path,pivot,budget,bounds,forbidden,
                                    stopOps,45)) {valid=false;break;}
         }
-        if(!valid || !OpexRSR52ExtendAxis(path,near,budget,bounds,forbidden,
+        if(!valid || !OpexSidingExtendSwitchAxis(path,near,budget,bounds,forbidden,
                                            stopOps,45)) continue;
         local finished=path.slice(0);
         finished.append(goal);finished.append(route[j+1]);finished.append(route[j+2]);
-        if(!OpexRSNo90(finished)) {rejects.no90++;continue;}
+        if(!OpexSidingPathHasNoSharpTurn(finished)) {rejects.no90++;continue;}
         /* R52: actual native rail command proof, never a host-only shortcut. */
         if(budget.tests>=256 || budget.tests-testsBegin>=32) return null;
         if(finished.len()-4>32-(budget.tests-testsBegin)) continue;
         if(OpexOpsMeasureEnd(budget.mark)>=stopOps) return null;
-        local ops=OpexRSRailOps(finished,2,finished.len()-3,budget);
+        local ops=OpexSidingRailOps(finished,2,finished.len()-3,budget);
         if(ops==null) {rejects.rail_test++;continue;}
         return {path=finished,ops=ops,joinIndex=j,oldSignal=match.signal};
       }
@@ -346,14 +346,14 @@ function OpexRSR52SourcePretrace(initial,end,route,rejects,berth,targets,budget,
   return null;
 }
 
-function OpexRSR52LoopPretrace(route,first,last,trainTiles,lateral,budget)
+function OpexSidingPlanOffsetLoop(route,first,last,trainTiles,lateral,budget)
 {
   local w=AIMap.GetMapSizeX(),h=AIMap.GetMapSizeY();
   local start=route[first]+lateral,finish=route[last]+lateral;
   if(!AIMap.IsValidTile(start) || !AIMap.IsValidTile(finish)
       || AIMap.DistanceManhattan(route[first],start)!=1
       || AIMap.DistanceManhattan(route[last],finish)!=1
-      || !OpexRSRailSite(start) || !OpexRSRailSite(finish)) return null;
+      || !OpexSidingRailSite(start) || !OpexSidingRailSite(finish)) return null;
   local bounds={minx=w-1,maxx=0,miny=h-1,maxy=0};
   for(local i=first;i<=last;i++) {
     local x=AIMap.GetTileX(route[i]),y=AIMap.GetTileY(route[i]);
@@ -362,45 +362,45 @@ function OpexRSR52LoopPretrace(route,first,last,trainTiles,lateral,budget)
   }
   bounds.minx=max(0,bounds.minx-8);bounds.maxx=min(w-1,bounds.maxx+8);
   bounds.miny=max(0,bounds.miny-8);bounds.maxy=min(h-1,bounds.maxy+8);
-  local stopOps=60000;
+  local stopOps=SIDING_TOTAL_OPS;
   if("phaseLimit" in budget) stopOps=min(stopOps,budget.phaseLimit);
-  local prepCap=min(stopOps,OpexOpsMeasureEnd(budget.mark)+1500);
+  local prepCap=min(stopOps,OpexOpsMeasureEnd(budget.mark)+SIDING_PREP_OPS);
   local maxPath=min(100,(last-first)*3+28);
   /* The same 48-test allowance also includes any failed direct native test
    * previously attempted by LoopAt before this pretrace. */
   local forbidden={};
   local testsBegin=("r52LoopTestsStart" in budget)
       ?budget.r52LoopTestsStart:budget.tests;
-  foreach(knots in OpexRSR52Knots(start,finish)) {
+  foreach(knots in OpexSidingBendPatterns(start,finish)) {
     if(OpexOpsMeasureEnd(budget.mark)>=prepCap) return null;
     local path=[route[first-1],route[first],start],valid=true;
     foreach(pivot in knots) {
-      if(!OpexRSR52ExtendAxis(path,pivot,budget,bounds,forbidden,
+      if(!OpexSidingExtendSwitchAxis(path,pivot,budget,bounds,forbidden,
                                prepCap,maxPath-2)) {valid=false;break;}
     }
-    if(!valid || !OpexRSR52ExtendAxis(path,finish,budget,bounds,forbidden,
+    if(!valid || !OpexSidingExtendSwitchAxis(path,finish,budget,bounds,forbidden,
                                        prepCap,maxPath-2)) continue;
     path.append(route[last]);path.append(route[last+1]);
-    if(path.len()<trainTiles+8 || !OpexRSNo90(path)) continue;
+    if(path.len()<trainTiles+8 || !OpexSidingPathHasNoSharpTurn(path)) continue;
     local joined=[route[first-2]];
     foreach(t in path) joined.append(t);
     joined.append(route[last+2]);
-    if(!OpexRSNo90(joined)) continue;
+    if(!OpexSidingPathHasNoSharpTurn(joined)) continue;
     /* R52: no AITestMode rail command until this ENTIRE path is valid. */
     if(budget.tests>=256 || budget.tests-testsBegin>=48
         || OpexOpsMeasureEnd(budget.mark)>=prepCap) return null;
     if(path.len()-2>48-(budget.tests-testsBegin)) continue;
-    local ops=OpexRSRailOps(path,1,path.len()-2,budget);
+    local ops=OpexSidingRailOps(path,1,path.len()-2,budget);
     if(ops!=null) return {path=path,ops=ops};
   }
   return null;
 }
 
-function OpexRSSourceConnector(end, outward, route, rejects, berth, targets, budget)
+function OpexSidingSourceConnector(end, outward, route, rejects, berth, targets, budget)
 {
   /* Old standalone diagnostic probes pass the same seven arguments but
    * predate R34's phaseLimit field. Preserve their original 60k behaviour. */
-  if(!("phaseLimit" in budget)) budget.phaseLimit <- 60000;
+  if(!("phaseLimit" in budget)) budget.phaseLimit <- SIDING_TOTAL_OPS;
   local stationPrev=end-outward;
   if (!AIMap.IsValidTile(stationPrev) || !AIMap.IsValidTile(end)
       || AIMap.DistanceManhattan(stationPrev,end)!=1) return null;
@@ -409,12 +409,12 @@ function OpexRSSourceConnector(end, outward, route, rejects, berth, targets, bud
    * a compulsory second straight tile hid legal exits beside local obstacles. */
   for (local k=1;k<=1;k++) {
     local tile=end+k*outward;
-    if (!OpexRSRailSite(tile) || AIMap.DistanceManhattan(initial[initial.len()-1],tile)!=1) {
+    if (!OpexSidingRailSite(tile) || AIMap.DistanceManhattan(initial[initial.len()-1],tile)!=1) {
       rejects.occupied++;return null;
     }
     initial.append(tile);
   }
-  if (!OpexRSNo90(initial)) { rejects.no90++;return null; }
+  if (!OpexSidingPathHasNoSharpTurn(initial)) { rejects.no90++;return null; }
   if(targets.len()==0) return null;
   local offsets=[1,-1,AIMap.GetMapSizeX(),-AIMap.GetMapSizeX()];
   local paths=[initial];local visited={};local head=0;
@@ -424,19 +424,19 @@ function OpexRSSourceConnector(end, outward, route, rejects, berth, targets, bud
    * permission to build: the final entire path still uses the native bit
    * preflight and No90. The 45k / 60k global limits remain unchanged. */
   local beforeOps=OpexOpsMeasureEnd(budget.mark);
-  local sourceAttemptLimit=min(budget.phaseLimit,beforeOps+13000);
+  local sourceAttemptLimit=min(budget.phaseLimit,beforeOps+SIDING_SOURCE_OPS);
   if(!("sourceRailSites" in budget)) budget.sourceRailSites <- {};
-  local priorBits=[OpexRSBit(initial[0],initial[1],initial[2])];
+  local priorBits=[OpexSidingBit(initial[0],initial[1],initial[2])];
   local open=AIList();open.Sort(AIList.SORT_BY_VALUE,true);
-  open.AddItem(0,OpexRSSourceDistance(initial[2],targets,budget.distances)*100);
+  open.AddItem(0,OpexSidingSourceDistance(initial[2],targets,budget.distances)*100);
   local costs=[0];
   if(!("tested" in budget)) budget.tested <- {};
   local forbidden={};foreach(t in berth) forbidden.rawset(t,true);
   local ex=AIMap.GetTileX(end),ey=AIMap.GetTileY(end);
   /* R52: reserve at most 2.2k of this SAME 13k connector budget. */
-  local pretraceCap=min(sourceAttemptLimit,beforeOps+2200);
+  local pretraceCap=min(sourceAttemptLimit,beforeOps+SIDING_PRETRACE_OPS);
   if(OpexOpsMeasureEnd(budget.mark)<pretraceCap) {
-    local prepared=OpexRSR52SourcePretrace(initial,end,route,rejects,
+    local prepared=OpexSidingFindMainlineRejoin(initial,end,route,rejects,
         berth,targets,budget,pretraceCap);
     if(prepared!=null) return prepared;
   }
@@ -466,10 +466,10 @@ function OpexRSSourceConnector(end, outward, route, rejects, berth, targets, bud
         local match=targets[next];local j=match.index;
         local finished=path.slice(0);
         finished.append(next);finished.append(route[j+1]);finished.append(route[j+2]);
-        if (!OpexRSNo90(finished)) {rejects.no90++;continue;}
+        if (!OpexSidingPathHasNoSharpTurn(finished)) {rejects.no90++;continue;}
         /* This is the final existing-rail turnout; all preceding new tiles
          * were verified clear before they entered the search frontier. */
-        local ops=OpexRSRailOps(finished,2,finished.len()-3,budget);
+        local ops=OpexSidingRailOps(finished,2,finished.len()-3,budget);
         if (ops==null) {rejects.rail_test++;continue;}
         if(DECISION_LOG) OpexDiagLog("RS_SOURCE_LOCAL_END result=FOUND"
             +" nodes_added="+(budget.nodes-nodeStart)
@@ -483,7 +483,7 @@ function OpexRSSourceConnector(end, outward, route, rejects, berth, targets, bud
        * AITestMode-only planner invocation; negative results are also cached.
        * This cache never survives Save/Load or a physical command. */
       if(!(next in budget.sourceRailSites)) {
-        if(!OpexRSRailSite(next)) {
+        if(!OpexSidingRailSite(next)) {
           budget.sourceRailSites.rawset(next,false);
           rejects.occupied++;continue;
         }
@@ -495,7 +495,7 @@ function OpexRSSourceConnector(end, outward, route, rejects, berth, targets, bud
       }
       local extended=path.slice(0);extended.append(next);
       local prevBit=priorBits[id];
-      local priorBit=OpexRSBit(path[path.len()-2],cur,next);
+      local priorBit=OpexSidingBit(path[path.len()-2],cur,next);
       if(priorBit==0 || (prevBit==1 && priorBit==2)
           || (prevBit==2 && priorBit==1)
           || ((prevBit & 12)!=0 && (priorBit & 48)!=0)
@@ -514,7 +514,7 @@ function OpexRSSourceConnector(end, outward, route, rejects, berth, targets, bud
       visited.rawset(key,travel);
       local nid=paths.len();paths.append(extended);
       costs.append(travel);priorBits.append(priorBit);
-      open.AddItem(nid,travel+100*OpexRSSourceDistance(next,targets,budget.distances));
+      open.AddItem(nid,travel+100*OpexSidingSourceDistance(next,targets,budget.distances));
     }
   }
   if(DECISION_LOG) OpexDiagLog("RS_SOURCE_LOCAL_END result=NO_PATH"
@@ -525,7 +525,7 @@ function OpexRSSourceConnector(end, outward, route, rejects, berth, targets, bud
   return null;
 }
 
-function OpexRSSourcePlan(line, route, trainTiles, excludedSource = null)
+function OpexSidingSourcePlan(line, route, trainTiles, excludedSource = null)
 {
   local p = line.platformA; local d = p.step;
   local lateral = abs(d) == 1 ? AIMap.GetMapSizeX() : 1;
@@ -545,9 +545,9 @@ function OpexRSSourcePlan(line, route, trainTiles, excludedSource = null)
   d=canonical;
   local rejects={short_berth=0,blocked_berth=0,no_egress=0,offset=0,no90=0,
                  occupied=0,rail_test=0,station_test=0,no_signal=0};
-  local targets=OpexRSSourceTargets(route,rejects);
+  local targets=OpexSidingSourceTargets(route,rejects);
   local budget={nodes=0,candidates=0,tests=0,tested={},distances={},
-                phaseLimit=60000,mark=OpexOpsMeasureBegin()};
+                phaseLimit=SIDING_TOTAL_OPS,mark=OpexOpsMeasureBegin()};
   /* Without a proven old-main PBS, no connector can be accepted. Avoid
    * testing station footprints and rail commands for an impossible plan. */
   if(targets.len()==0) {
@@ -585,11 +585,11 @@ function OpexRSSourcePlan(line, route, trainTiles, excludedSource = null)
    * fallback instead of ranking all 136 gap1..4 candidates after time is
    * already exhausted. The positive short-radius candidates still run first.
    * A new phase must not inherit untested phase-0 entries in its rank queue. */
-  local phaseLimit=phase==0?45000:60000;
+  local phaseLimit=phase==0?SIDING_FIRST_PHASE_OPS:SIDING_TOTAL_OPS;
   budget.phaseLimit=phaseLimit;
   local ranked=AIList();ranked.Sort(AIList.SORT_BY_VALUE,true);
   if(phase==1 && (best!=null || attempts>=8 || budget.nodes>=4096
-      || budget.tests>=256 || OpexOpsMeasureEnd(budget.mark)>=60000)) break;
+      || budget.tests>=256 || OpexOpsMeasureEnd(budget.mark)>=SIDING_TOTAL_OPS)) break;
   foreach(radius in r52RadiusOrder) {
   if(budget.candidates>=192 || budget.nodes>=4096
       || OpexOpsMeasureEnd(budget.mark)>=phaseLimit) break;
@@ -619,7 +619,7 @@ function OpexRSSourcePlan(line, route, trainTiles, excludedSource = null)
     local berthUsable=true;
     for(local k=0;k<berthLength;k++) {
       local t=anchor+k*d;
-      if(!(t in stationSites)) stationSites.rawset(t,OpexRSStationSite(t));
+      if(!(t in stationSites)) stationSites.rawset(t,OpexSidingStationSite(t));
       if(!stationSites[t] || AIMap.DistanceManhattan(anchor,t)!=k
           || AIMap.DistanceManhattan(t,oldAnchor+(shift+k)*d)!=gap)
         {berthUsable=false;break;}
@@ -629,16 +629,16 @@ function OpexRSSourcePlan(line, route, trainTiles, excludedSource = null)
      * cannot possibly satisfy the unchanged SourceConnector entry guard.
      * The check is necessary, not a native BuildRailStation certificate. */
     local egressA=firstTile-d,egressB=lastTile+d;
-    if(!(egressA in railSites)) railSites.rawset(egressA,OpexRSRailSite(egressA));
-    if(!(egressB in railSites)) railSites.rawset(egressB,OpexRSRailSite(egressB));
+    if(!(egressA in railSites)) railSites.rawset(egressA,OpexSidingRailSite(egressA));
+    if(!(egressB in railSites)) railSites.rawset(egressB,OpexSidingRailSite(egressB));
     if(!railSites[egressA] && !railSites[egressB]) {
       rejects.no_egress++;continue;
     }
     /* Rank nearby usable coordinates, but NEVER scan the next radius before
      * trying this radius's candidates. Every actual candidate still undergoes
      * the unchanged native Station/No90/rail-bit preflight in the while loop. */
-    local rank=OpexRSSourceDistance(firstTile,targets,budget.distances);
-    rank=min(rank,OpexRSSourceDistance(lastTile,targets,budget.distances));
+    local rank=OpexSidingSourceDistance(firstTile,targets,budget.distances);
+    rank=min(rank,OpexSidingSourceDistance(lastTile,targets,budget.distances));
     local candidate=footprints.len();
     footprints.append({anchor=anchor,gap=gap,shift=shift});
     ranked.AddItem(candidate,rank*10+gap+abs(shift));
@@ -654,7 +654,7 @@ function OpexRSSourcePlan(line, route, trainTiles, excludedSource = null)
      * for a shortlist entry considered in geometric rank order. */
     for(local k=0;k<berthLength;k++) {
       local t=anchor+k*d;berth.append(t);
-      if(!(t in stationSites)) stationSites.rawset(t,OpexRSStationSite(t));
+      if(!(t in stationSites)) stationSites.rawset(t,OpexSidingStationSite(t));
       if(!stationSites[t] || AIMap.DistanceManhattan(anchor,t)!=k
           || AIMap.DistanceManhattan(t,oldAnchor+(shift+k)*d)!=gap)
         {clear=false;break;}
@@ -662,8 +662,8 @@ function OpexRSSourcePlan(line, route, trainTiles, excludedSource = null)
     if(!clear) {rejects.blocked_berth++;continue;}
     if(phase==1) {
       local outwardA=berth[0]-d,outwardB=berth[berth.len()-1]+d;
-      if(!(outwardA in railSites)) railSites.rawset(outwardA,OpexRSRailSite(outwardA));
-      if(!(outwardB in railSites)) railSites.rawset(outwardB,OpexRSRailSite(outwardB));
+      if(!(outwardA in railSites)) railSites.rawset(outwardA,OpexSidingRailSite(outwardA));
+      if(!(outwardB in railSites)) railSites.rawset(outwardB,OpexSidingRailSite(outwardB));
       if(!railSites[outwardA] && !railSites[outwardB]) {
         rejects.no_egress++;continue;
       }
@@ -680,7 +680,7 @@ function OpexRSSourcePlan(line, route, trainTiles, excludedSource = null)
     foreach (directionSign in [exitSign,-exitSign]) {
       local outward=directionSign*d;
       local end=directionSign==1?berth[berth.len()-1]:berth[0];
-      local connector=OpexRSSourceConnector(end,outward,route,rejects,berth,targets,budget);
+      local connector=OpexSidingSourceConnector(end,outward,route,rejects,berth,targets,budget);
       if (connector==null) continue;
       local cost=price;foreach(op in connector.ops) cost+=max(0,op.quote);
       if(best!=null && cost>=bestCost) continue;
@@ -716,7 +716,7 @@ function OpexRSSourcePlan(line, route, trainTiles, excludedSource = null)
 
 /* A null result is intentionally fail-closed; the caller accumulates causal
  * rejection counters over all candidate windows, without new mutations. */
-function OpexRSLoopReject(rejects, reason)
+function OpexSidingLoopReject(rejects, reason)
 {
   if(rejects!=null) {
     if(!(reason in rejects)) rejects.rawset(reason,0);
@@ -731,15 +731,15 @@ function OpexRSLoopReject(rejects, reason)
  * future rebuild: AITestMode never executes the planned RemoveSignal.
  * Accept only a connected single-bit site free of historical signals and a
  * successful actual engine test. Parallel rails are still tested at BUILD. */
-function OpexRSOldMainPBSReady(route, index, frontIndex, signalType)
+function OpexSidingExistingPathSignalsReady(route, index, frontIndex, signalType)
 {
   if(route==null || index<=0 || index+1>=route.len()
       || (frontIndex!=index-1 && frontIndex!=index+1)) return false;
   local prev=route[index-1], tile=route[index], next=route[index+1];
-  if(!OpexRSPlain(tile) || AIRail.GetRailType(tile)!=AIRail.GetCurrentRailType()
+  if(!OpexSidingPlain(tile) || AIRail.GetRailType(tile)!=AIRail.GetCurrentRailType()
       || AIMap.DistanceManhattan(prev,tile)!=1
       || AIMap.DistanceManhattan(tile,next)!=1) return false;
-  local track=OpexRSBit(prev,tile,next);
+  local track=OpexSidingBit(prev,tile,next);
   if(track==0 || AIRail.GetRailTracks(tile)!=track) return false;
   if(AIRail.GetSignalType(tile,prev)!=AIRail.SIGNALTYPE_NONE
       || AIRail.GetSignalType(tile,next)!=AIRail.SIGNALTYPE_NONE) return false;
@@ -755,7 +755,7 @@ function OpexRSOldMainPBSReady(route, index, frontIndex, signalType)
  * switch commands; the intermediate route may bend or vary its lateral gap.
  * The open set and native tile/bit proof cache live only for this immutable
  * planning call. No cached result survives a map edit or Save/Load. */
-function OpexRSLoopPath(route, first, last, trainTiles, lateral, preferredGap, rejects, budget)
+function OpexSidingLoopPath(route, first, last, trainTiles, lateral, preferredGap, rejects, budget)
 {
   local end=route[last],start=route[first],w=AIMap.GetMapSizeX();
   local minx=AIMap.GetTileX(start),maxx=minx;
@@ -778,7 +778,7 @@ function OpexRSLoopPath(route, first, last, trainTiles, lateral, preferredGap, r
       ?budget.r52LoopTestsStart:budget.tests;
   while(!open.IsEmpty() && budget.nodes-startNodes<160
       && budget.tests-startTests<48 && budget.nodes<4000 && budget.tests<256
-      && OpexOpsMeasureEnd(budget.mark)<60000
+      && OpexOpsMeasureEnd(budget.mark)<SIDING_TOTAL_OPS
       && (!("phaseLimit" in budget) || OpexOpsMeasureEnd(budget.mark)<budget.phaseLimit)) {
     local id=open.Begin();open.RemoveItem(id);
     local path=paths[id],cur=path[path.len()-1],prev=path[path.len()-2];
@@ -787,7 +787,7 @@ function OpexRSLoopPath(route, first, last, trainTiles, lateral, preferredGap, r
       /* The outer guard alone could admit another expensive native probe
        * after a per-attempt or global cap was already exhausted. */
       local used=OpexOpsMeasureEnd(budget.mark);
-      if(used>=60000 || (("phaseLimit" in budget) && used>=budget.phaseLimit)) break;
+      if(used>=SIDING_TOTAL_OPS || (("phaseLimit" in budget) && used>=budget.phaseLimit)) break;
       local next=cur+delta;
       if(!AIMap.IsValidTile(next) || AIMap.DistanceManhattan(cur,next)!=1
           || next==prev) continue;
@@ -804,10 +804,10 @@ function OpexRSLoopPath(route, first, last, trainTiles, lateral, preferredGap, r
          * persist a tile proof across a real build, Save or Load. */
         if(!("railCache" in budget)) budget.railCache <- {};
         if(!(next in budget.railCache))
-          budget.railCache.rawset(next,OpexRSRailSite(next));
+          budget.railCache.rawset(next,OpexSidingRailSite(next));
         if(!budget.railCache[next]) continue;
       }
-      local bit=OpexRSBit(prev,cur,next);
+      local bit=OpexSidingBit(prev,cur,next);
       if(bit==0) continue;
       /* Incremental No90 uses EXACTLY the same crossing pairs as
        * OpexRSNo90: priorBit is the mask at the previous path tile. It is
@@ -819,7 +819,7 @@ function OpexRSLoopPath(route, first, last, trainTiles, lateral, preferredGap, r
       local candidate=path.slice(0);candidate.append(next);
       if(next==end) {
         candidate.append(route[last+1]);
-        if(candidate.len()<trainTiles+8 || !OpexRSNo90(candidate)) continue;
+        if(candidate.len()<trainTiles+8 || !OpexSidingPathHasNoSharpTurn(candidate)) continue;
       }
       /* R52: no speculative BuildRailTrack on an incomplete frontier.
        * Native command authority remains OpexRSRailOps on complete paths. */
@@ -828,7 +828,7 @@ function OpexRSLoopPath(route, first, last, trainTiles, lateral, preferredGap, r
         /* Conservative cap: no more than the historical 48 native tests
          * are even attempted on one A* invocation. */
         if(candidate.len()-2>48-(budget.tests-startTests)) continue;
-        local ops=OpexRSRailOps(candidate,1,candidate.len()-2,budget);
+        local ops=OpexSidingRailOps(candidate,1,candidate.len()-2,budget);
         if(ops!=null) return {path=candidate,ops=ops};
         continue;
       }
@@ -852,10 +852,10 @@ function OpexRSLoopPath(route, first, last, trainTiles, lateral, preferredGap, r
   }
   /* A* with no opcode allowance has not ruled out a physical path. Keep
    * budget exhaustion distinguishable from a bounded real search failure. */
-  if(OpexOpsMeasureEnd(budget.mark)>=60000
+  if(OpexOpsMeasureEnd(budget.mark)>=SIDING_TOTAL_OPS
       || (("phaseLimit" in budget) && OpexOpsMeasureEnd(budget.mark)>=budget.phaseLimit))
-    return OpexRSLoopReject(rejects,"PATH_BUDGET_EXHAUSTED");
-  return OpexRSLoopReject(rejects,"PATH_SEARCH_EXHAUSTED");
+    return OpexSidingLoopReject(rejects,"PATH_BUDGET_EXHAUSTED");
+  return OpexSidingLoopReject(rejects,"PATH_SEARCH_EXHAUSTED");
 }
 
 /* Cheap exact subset of the search: parallel side tiles, possibly following
@@ -863,7 +863,7 @@ function OpexRSLoopPath(route, first, last, trainTiles, lateral, preferredGap, r
  * No90 and native BuildRailTrack still decide whether it is connected.
  * This is NEVER the only geometry method; the directed path search handles
  * independent detours and variable lateral distances. */
-function OpexRSLoopDirectPath(route, first, last, lateral, gap, cache = null)
+function OpexSidingLoopDirectPath(route, first, last, lateral, gap, cache = null)
 {
   if(first<2 || last+2>=route.len() || gap<1 || gap>4) return null;
   /* A single planning invocation sees an immutable map: all its command
@@ -879,38 +879,38 @@ function OpexRSLoopDirectPath(route, first, last, lateral, gap, cache = null)
   for(local k=1;k<gap;k++) {
     local tile=route[first]+k*lateral;
     if(!(tile in cache.railCache))
-      cache.railCache.rawset(tile,OpexRSRailSite(tile));
+      cache.railCache.rawset(tile,OpexSidingRailSite(tile));
     if(!cache.railCache[tile] || AIMap.DistanceManhattan(route[first],tile)!=k) return null;
     path.append(tile);
   }
   for(local i=first;i<=last;i++) {
     local oldTile=route[i];
     if(!(oldTile in cache.plainCache))
-      cache.plainCache.rawset(oldTile,OpexRSPlain(oldTile));
+      cache.plainCache.rawset(oldTile,OpexSidingPlain(oldTile));
     if(!cache.plainCache[oldTile]
         || AIMap.DistanceManhattan(oldTile,route[i+1])!=1) return null;
     local tile=route[i]+gap*lateral;
     if(!(tile in cache.railCache))
-      cache.railCache.rawset(tile,OpexRSRailSite(tile));
+      cache.railCache.rawset(tile,OpexSidingRailSite(tile));
     if(!cache.railCache[tile] || AIMap.DistanceManhattan(oldTile,tile)!=gap) return null;
     path.append(tile);
   }
   for(local k=gap-1;k>0;k--) {
     local tile=route[last]+k*lateral;
     if(!(tile in cache.railCache))
-      cache.railCache.rawset(tile,OpexRSRailSite(tile));
+      cache.railCache.rawset(tile,OpexSidingRailSite(tile));
     if(!cache.railCache[tile] || AIMap.DistanceManhattan(route[last],tile)!=k) return null;
     path.append(tile);
   }
   path.append(route[last]);path.append(route[last+1]);
-  return OpexRSNo90(path)?path:null;
+  return OpexSidingPathHasNoSharpTurn(path)?path:null;
 }
 
 /* R84 TEST-ONLY: four orthogonal rail segments, bounded enumeration.
  * No A*, no topology mutation; the existing LoopAt/No90/RailOps/PBS/owner
  * must approve the whole route. A leg is >=1 tile and <=4 sideways; along
  * the mainline, travel <=18. Native 6500-attempt and 42k/60k remain strict. */
-function OpexRSDogleg4(route,first,last,length,lateral,budget,r84Cap)
+function OpexSidingFourSegDogleg(route,first,last,length,lateral,budget,r84Cap)
 {
   if(route==null || budget==null || first<2 || last+2>=route.len()
       || OpexOpsMeasureEnd(budget.mark)>=r84Cap) return null;
@@ -964,27 +964,27 @@ function OpexRSDogleg4(route,first,last,length,lateral,budget,r84Cap)
   return null;
 }
 
-function OpexRSLoopAt(route, first, length, side, rejects = null, serviceDepot = -1, gap = 1, span = 0, budget = null, straightOnly = false, preparedDirect = null)
+function OpexSidingLoopAt(route, first, length, side, rejects = null, serviceDepot = -1, gap = 1, span = 0, budget = null, straightOnly = false, preparedDirect = null)
 {
   /* In particular, do not enter expensive terrain, PBS and native-command
    * preflights when a previous A* has already spent this attempt allowance. */
   if(budget!=null && ("mark" in budget)) {
     local used=OpexOpsMeasureEnd(budget.mark);
-    if(used>=60000 || (("phaseLimit" in budget) && used>=budget.phaseLimit))
-      return OpexRSLoopReject(rejects,"PATH_BUDGET_EXHAUSTED");
+    if(used>=SIDING_TOTAL_OPS || (("phaseLimit" in budget) && used>=budget.phaseLimit))
+      return OpexSidingLoopReject(rejects,"PATH_BUDGET_EXHAUSTED");
   }
   local last = first+length+4+span;
   if (first < 2 || last+2 >= route.len())
-    return OpexRSLoopReject(rejects,"WINDOW_BOUND");
+    return OpexSidingLoopReject(rejects,"WINDOW_BOUND");
   local d = route[first+1]-route[first],dLast=route[last+1]-route[last];
   if ((abs(d) != 1 && abs(d) != AIMap.GetMapSizeX())
       || (abs(dLast)!=1 && abs(dLast)!=AIMap.GetMapSizeX()))
-    return OpexRSLoopReject(rejects,"CURVED_OR_BRIDGE");
+    return OpexSidingLoopReject(rejects,"CURVED_OR_BRIDGE");
   /* The branch begins/ends at a private single-piece mainline turnout.
    * Middle mainline tiles are deliberately unrestricted (curves, slopes,
    * bridges) because the pathfinder never builds on them. */
   if(route[first]-route[first-1]!=d || route[last+1]-route[last]!=d)
-    return OpexRSLoopReject(rejects,"SWITCH_APPROACH");
+    return OpexSidingLoopReject(rejects,"SWITCH_APPROACH");
   local lateral = side * (abs(d) == 1 ? AIMap.GetMapSizeX() : 1);
   /* The new branch's first curved rail is immediately adjacent to an OLD
    * mainline rail at first-1. The old V3g check ran OpexRSNo90 only on the
@@ -993,33 +993,33 @@ function OpexRSLoopAt(route, first, length, side, rejects = null, serviceDepot =
    * even though both rail pieces and all AITestMode commands are valid.
    * Test the joined itinerary, rather than accepting two separately valid
    * rails that make a forbidden 90-degree pair at their boundary. */
-  if(!OpexRSNo90([route[first-2],route[first-1],route[first],route[first]+lateral]))
-    return OpexRSLoopReject(rejects,"SWITCH_OUTER_90");
+  if(!OpexSidingPathHasNoSharpTurn([route[first-2],route[first-1],route[first],route[first]+lateral]))
+    return OpexSidingLoopReject(rejects,"SWITCH_OUTER_90");
   foreach(i in [first-1,first,first+1,last-1,last,last+1]) {
     local t = route[i];
-    if (!OpexRSPlain(t) || OpexTileTrackCount(t) != 1
+    if (!OpexSidingPlain(t) || OpexTileTrackCount(t) != 1
         || (i>0 && AIMap.DistanceManhattan(route[i-1],t)!=1))
-      return OpexRSLoopReject(rejects,"MAIN_NOT_SIMPLE_FLAT");
+      return OpexSidingLoopReject(rejects,"MAIN_NOT_SIMPLE_FLAT");
   }
-  if(!OpexRSOldMainPBSReady(route,last-1,last-2,AIRail.SIGNALTYPE_PBS_ONEWAY))
-    return OpexRSLoopReject(rejects,"MAIN_PBS_PREFLIGHT");
-  if(!OpexRSRailSite(route[first]+lateral))
-    return OpexRSLoopReject(rejects,"SIDING_TERRAIN_OCCUPIED");
+  if(!OpexSidingExistingPathSignalsReady(route,last-1,last-2,AIRail.SIGNALTYPE_PBS_ONEWAY))
+    return OpexSidingLoopReject(rejects,"MAIN_PBS_PREFLIGHT");
+  if(!OpexSidingRailSite(route[first]+lateral))
+    return OpexSidingLoopReject(rejects,"SIDING_TERRAIN_OCCUPIED");
   if(budget==null) budget={nodes=0,tests=0,tested={},mark=OpexOpsMeasureBegin()};
   /* R52: one 48-test window shared by pretrace AND A*. */
   if("r52LoopTestsStart" in budget) budget.r52LoopTestsStart=budget.tests;
   else budget.r52LoopTestsStart <- budget.tests;
   local found=null;
   local direct=preparedDirect;
-  if(direct==null) direct=OpexRSLoopDirectPath(route,first,last,lateral,gap,budget);
+  if(direct==null) direct=OpexSidingLoopDirectPath(route,first,last,lateral,gap,budget);
   if(direct!=null) {
-    local directOps=OpexRSRailOps(direct,1,direct.len()-2,budget);
+    local directOps=OpexSidingRailOps(direct,1,direct.len()-2,budget);
     if(directOps!=null) found={path=direct,ops=directOps};
   }
   if(found==null && !straightOnly)
-    found=OpexRSR52LoopPretrace(route,first,last,length,lateral,budget);
+    found=OpexSidingPlanOffsetLoop(route,first,last,length,lateral,budget);
   if(found==null && !straightOnly)
-    found=OpexRSLoopPath(route,first,last,length,lateral,gap,rejects,budget);
+    found=OpexSidingLoopPath(route,first,last,length,lateral,gap,rejects,budget);
   if(found==null) return null;
   local path=found.path,ops=found.ops;
   /* Also inspect the last original rail AFTER the exiting turnout. Neither
@@ -1027,12 +1027,12 @@ function OpexRSLoopAt(route, first, length, side, rejects = null, serviceDepot =
    * a forbidden bend on the unchanged route directly outside the LOOP. */
   if(path.len()<4 || path[0]!=route[first-1] || path[1]!=route[first]
       || path[path.len()-2]!=route[last] || path[path.len()-1]!=route[last+1])
-    return OpexRSLoopReject(rejects,"SWITCH_ROUTE_MISMATCH");
+    return OpexSidingLoopReject(rejects,"SWITCH_ROUTE_MISMATCH");
   local joined=[route[first-2]];
   foreach(tile in path) joined.append(tile);
   joined.append(route[last+2]);
-  if(!OpexRSNo90(joined))
-    return OpexRSLoopReject(rejects,"SWITCH_OUTER_90");
+  if(!OpexSidingPathHasNoSharpTurn(joined))
+    return OpexSidingLoopReject(rejects,"SWITCH_OUTER_90");
   /* Future new-side PBS is a real single-bit rail piece with an adjacent
    * forward tile, well clear of both turnouts. */
   local sidePBS=-1,sideFront=-1,sideBit=0;
@@ -1041,7 +1041,7 @@ function OpexRSLoopAt(route, first, length, side, rejects = null, serviceDepot =
    * complete new branch rather than assuming a fixed index. */
   for(local k=3;k+4<path.len();k++) {
     if(path[k]-path[k-1]!=path[k+1]-path[k]) continue;
-    local bit=OpexRSBit(path[k-1],path[k],path[k+1]);
+    local bit=OpexSidingBit(path[k-1],path[k],path[k+1]);
     if(bit==0 || (bit & (bit-1))!=0) continue;
     /* R3 on an independent native save showed that flipping this to path[k-1]
      * prevents the opposite train from entering the siding altogether. Keep
@@ -1050,7 +1050,7 @@ function OpexRSLoopAt(route, first, length, side, rejects = null, serviceDepot =
   }
   if(sidePBS<0 || sideBit==0
       || AIMap.DistanceManhattan(sidePBS,sideFront)!=1)
-    return OpexRSLoopReject(rejects,"SIDE_PBS_PREFLIGHT");
+    return OpexSidingLoopReject(rejects,"SIDE_PBS_PREFLIGHT");
   /* Prefer a depot on the outer side of the passing rail for BOTH trains.
    * A single depot at the old SOURCE is not proof that trains returning along
    * either platform can actually enter it: site123 native v7/v10 demonstrated
@@ -1060,7 +1060,7 @@ function OpexRSLoopAt(route, first, length, side, rejects = null, serviceDepot =
   /* All candidate windows belong to the same untouched old corridor. The
    * planner proves depot reachability once and shares that read-only result. */
   local reuseDepot=(rejects!=null && "depotProof" in rejects)?rejects.depotProof:
-      OpexRSDepotReachable(serviceDepot,route);
+      OpexSidingDepotReachable(serviceDepot,route);
   local wantSidingDepot=!reuseDepot || (RAIL_DEPOT_PLACE&4)!=0;
   local center=(2+path.len()-3)/2;
   for(local shift=0;shift<path.len() && depot==null && wantSidingDepot;shift++) {
@@ -1070,14 +1070,14 @@ function OpexRSLoopAt(route, first, length, side, rejects = null, serviceDepot =
       local sideTile=path[index];
       if((RAIL_DEPOT_PLACE&4)!=0 && sideTile==sidePBS) continue;
       local depotTile=sideTile+lateral;
-      if(!OpexRSDepotSite(depotTile) || AIMap.DistanceManhattan(sideTile,depotTile)!=1) continue;
+      if(!OpexSidingDepotSite(depotTile) || AIMap.DistanceManhattan(sideTile,depotTile)!=1) continue;
       /* A curved parallel branch may exist, but attach the depot only to a
        * truly straight branch segment; never add a new crossing at a bend. */
       if(sideTile-path[index-1]!=path[index+1]-sideTile) continue;
-      if((RAIL_DEPOT_PLACE&4)!=0 && (!OpexRSNo90([path[index-2],path[index-1],sideTile,depotTile])
-          || !OpexRSNo90([path[index+2],path[index+1],sideTile,depotTile]))) continue;
-      local straight=OpexRSBit(path[index-1],sideTile,path[index+1]);
-      local curve=OpexRSBit(path[index-1],sideTile,depotTile);
+      if((RAIL_DEPOT_PLACE&4)!=0 && (!OpexSidingPathHasNoSharpTurn([path[index-2],path[index-1],sideTile,depotTile])
+          || !OpexSidingPathHasNoSharpTurn([path[index+2],path[index+1],sideTile,depotTile]))) continue;
+      local straight=OpexSidingBit(path[index-1],sideTile,path[index+1]);
+      local curve=OpexSidingBit(path[index-1],sideTile,depotTile);
       if(straight==0 || curve==0 || (straight&curve)!=0) continue;
       local entryPBS=null;
       local spurIn=null;
@@ -1089,13 +1089,13 @@ function OpexRSLoopAt(route, first, length, side, rejects = null, serviceDepot =
           if(AIMap.DistanceManhattan(path[ek-1],path[ek])!=1
               || AIMap.DistanceManhattan(path[ek],path[ek+1])!=1) continue;
           if(path[ek]-path[ek-1]!=path[ek+1]-path[ek]) continue;
-          local ebit=OpexRSBit(path[ek-1],path[ek],path[ek+1]);
+          local ebit=OpexSidingBit(path[ek-1],path[ek],path[ek+1]);
           if(ebit==0 || (ebit&(ebit-1))!=0) continue;
           entryPBS={kind="signal",tile=path[ek],front=path[ek+1],type=AIRail.SIGNALTYPE_PBS_ONEWAY};
           break;
         }
         if(entryPBS==null && reuseDepot) continue;
-        local curveIn=OpexRSBit(path[index+1],sideTile,depotTile);
+        local curveIn=OpexSidingBit(path[index+1],sideTile,depotTile);
         if(curveIn!=0 && ((straight|curve)&curveIn)==0) {
           local spurInOK=false;local spurInCost=0;
           { local cost=AIAccounting();local test=AITestMode();
@@ -1126,7 +1126,7 @@ function OpexRSLoopAt(route, first, length, side, rejects = null, serviceDepot =
   if(depot==null) {
     if(!reuseDepot) {
       if(DECISION_LOG) OpexDiagLog("RS_LOOP reason=NO_SAFE_DEPOT first="+first+" last="+last);
-      return OpexRSLoopReject(rejects,"DEPOT_FOOTPRINT_OR_PREFLIGHT");
+      return OpexSidingLoopReject(rejects,"DEPOT_FOOTPRINT_OR_PREFLIGHT");
     }
     if(DECISION_LOG) OpexDiagLog("RS_LOOP reason=REUSE_ORIGINAL_DEPOT depot="+serviceDepot
         +" first="+first+" last="+last);
@@ -1138,7 +1138,7 @@ function OpexRSLoopAt(route, first, length, side, rejects = null, serviceDepot =
    * already exists or the AITestMode op list was pruned. */
   if(ops.len()<3 || ops[0].kind!="rail" || ops[0].tile!=route[first]
       || ops[ops.len()-1].kind!="rail" || ops[ops.len()-1].tile!=route[last])
-    return OpexRSLoopReject(rejects,"SWITCH_OP_MISMATCH");
+    return OpexSidingLoopReject(rejects,"SWITCH_OP_MISMATCH");
   local firstSwitch=ops.remove(0);
   local lastSwitch=ops.remove(ops.len()-1);
   if(depot!=null) {
@@ -1170,9 +1170,9 @@ function OpexRSLoopAt(route, first, length, side, rejects = null, serviceDepot =
  * selected LOOP and the SOURCE/signal footprint. Permit ONE different first
  * passing loop, never the same failed site. All native safety tests still
  * apply to the alternative; this is not a geometry override. */
-function OpexRSPlan(line, route = null, excludedLoop = null, excludedSource = null)
+function OpexSidingPlan(line, route = null, excludedLoop = null, excludedSource = null)
 {
-  if (route == null) route = OpexV284Trace(line);
+  if (route == null) route = OpexRailGrowTraceTrack(line);
   if (route == null || route.len() < 35 || route.len() > 1200) {
     OpexDiagLog("RS_PLAN line="+line.lineId+" reason=ROUTE length="+(route==null?-1:route.len()));return null;
   }
@@ -1180,12 +1180,12 @@ function OpexRSPlan(line, route = null, excludedLoop = null, excludedSource = nu
   if (length16 <= 0 || length16 > line.platformA.length*16
       || length16 > line.platformB.length*16) return null;
   local length = (length16+15)/16;
-  local source = OpexRSSourcePlan(line, route, length,excludedSource);
+  local source = OpexSidingSourcePlan(line, route, length,excludedSource);
   if (source == null) {OpexDiagLog("RS_PLAN line="+line.lineId+" reason=SOURCE");return null;}
   /* Full existing-route verification is required before accepting any plan,
    * but has no safety effect when no SOURCE candidate exists at all. Defer
    * this expensive pass until a physical SOURCE plan has been discovered. */
-  local physicalIssue=OpexRSExistingRouteIssue(route);
+  local physicalIssue=OpexSidingExistingRouteIssue(route);
   if (physicalIssue!="OK") {
     OpexDiagLog("RS_PLAN line="+line.lineId+" reason=ROUTE_PHYSICAL length="+route.len()
         +" issue="+physicalIssue);return null;
@@ -1217,7 +1217,7 @@ function OpexRSPlan(line, route = null, excludedLoop = null, excludedSource = nu
   local planMark=OpexOpsMeasureBegin();
   local loopBudget={nodes=0,tests=0,tested={},mark=planMark,plainCache={},railCache={}};
   while(desired<physicalLength-length-12 && loops.len()<1) {
-    local loopRejects={depotProof=OpexRSDepotReachable(line.depot,route)};
+    local loopRejects={depotProof=OpexSidingDepotReachable(line.depot,route)};
     local center=-1;local bestDelta=1000000;
     for(local k=minFirst;k<route.len()-length-12;k++) {
       local delta=abs(distance[k]-desired);
@@ -1231,7 +1231,7 @@ function OpexRSPlan(line, route = null, excludedLoop = null, excludedSource = nu
      * gains a PBS/No90/owner/rail/depots exemption: LoopAt still certifies.
      * Rank by abs(PHYSICAL distance - desired), not by smallest first index;
      * a source-near site may rank only if no closer legal direct candidate. */
-    if(found==null && OpexOpsMeasureEnd(planMark)<12000) {
+    if(found==null && OpexOpsMeasureEnd(planMark)<SIDING_DIRECT_OPS) {
       local r52DirectRanked=AIList();r52DirectRanked.Sort(AIList.SORT_BY_VALUE,true);
       local r52DirectWindows=[];
       /* Keep the first screening pass in only the first 5.5k of the original
@@ -1241,9 +1241,9 @@ function OpexRSPlan(line, route = null, excludedLoop = null, excludedSource = nu
       local r52Reach=max(1,route.len()-length-9-minFirst);
       local r52Stride=max(1,(r52Reach+23)/24);
       for(local scanPhase=0;scanPhase<r52Stride
-          && OpexOpsMeasureEnd(planMark)<5500;scanPhase++) {
+          && OpexOpsMeasureEnd(planMark)<SIDING_SCAN_OPS;scanPhase++) {
       for(local first=minFirst+scanPhase;first+length+6<route.len()-3
-          && OpexOpsMeasureEnd(planMark)<5500;first+=r52Stride) {
+          && OpexOpsMeasureEnd(planMark)<SIDING_SCAN_OPS;first+=r52Stride) {
         local last=first+length+4;
         if(last+2>=route.len()) continue;
         local d=route[first+1]-route[first];
@@ -1252,12 +1252,12 @@ function OpexRSPlan(line, route = null, excludedLoop = null, excludedSource = nu
             || route[last+1]-route[last]!=d) continue;
         foreach(side in [-1,1]) {
           local lateral=side*(abs(d)==1?AIMap.GetMapSizeX():1);
-          if(!OpexRSNo90([route[first-2],route[first-1],
+          if(!OpexSidingPathHasNoSharpTurn([route[first-2],route[first-1],
                            route[first],route[first]+lateral])) continue;
           if(excludedLoop!=null && first==excludedLoop.first
               && lateral==excludedLoop.lateral
               && (!("span" in excludedLoop) || excludedLoop.span==0)) continue;
-          local direct=OpexRSLoopDirectPath(route,first,last,lateral,1,loopBudget);
+          local direct=OpexSidingLoopDirectPath(route,first,last,lateral,1,loopBudget);
           if(direct==null) continue;
           local id=r52DirectWindows.len();
           r52DirectWindows.append({first=first,side=side,path=direct});
@@ -1267,10 +1267,10 @@ function OpexRSPlan(line, route = null, excludedLoop = null, excludedSource = nu
       }
       }
       while(!r52DirectRanked.IsEmpty() && found==null
-          && OpexOpsMeasureEnd(planMark)<12000) {
+          && OpexOpsMeasureEnd(planMark)<SIDING_DIRECT_OPS) {
         local id=r52DirectRanked.Begin();r52DirectRanked.RemoveItem(id);
         local candidate=r52DirectWindows[id];
-        found=OpexRSLoopAt(route,candidate.first,length,candidate.side,
+        found=OpexSidingLoopAt(route,candidate.first,length,candidate.side,
                            loopRejects,line.depot,1,0,loopBudget,true,candidate.path);
       }
     }
@@ -1289,7 +1289,7 @@ function OpexRSPlan(line, route = null, excludedLoop = null, excludedSource = nu
     foreach(shortCenter in centers) {
     foreach(span in spans) {
     for(local offset=0;offset<=min(24,route.len()) && found==null
-        && OpexOpsMeasureEnd(planMark)<12000;offset++) {
+        && OpexOpsMeasureEnd(planMark)<SIDING_DIRECT_OPS;offset++) {
       foreach(sign in [1,-1]) {
         local first=shortCenter+offset*sign;
         if(first<minFirst || first+length+6>=route.len()-3) continue;
@@ -1299,24 +1299,24 @@ function OpexRSPlan(line, route = null, excludedLoop = null, excludedSource = nu
           local lateral=side*(abs(d)==1?AIMap.GetMapSizeX():1);
           /* Avoid costly direct-path/native tests for a switch the train
            * cannot traverse because its preceding OLD rail is a curve. */
-          if(first<2 || !OpexRSNo90([route[first-2],route[first-1],
+          if(first<2 || !OpexSidingPathHasNoSharpTurn([route[first-2],route[first-1],
                                     route[first],route[first]+lateral])) continue;
           if(first+length+span+6>=route.len()-3) continue;
-          local direct=OpexRSLoopDirectPath(route,first,first+length+4+span,
+          local direct=OpexSidingLoopDirectPath(route,first,first+length+4+span,
                                            lateral,gap,loopBudget);
           if(direct==null) continue;
           if(excludedLoop!=null && first==excludedLoop.first
               && lateral==excludedLoop.lateral && gap==excludedLoop.gap) continue;
-          found=OpexRSLoopAt(route,first,length,side,loopRejects,line.depot,
+          found=OpexSidingLoopAt(route,first,length,side,loopRejects,line.depot,
                              gap,span,loopBudget,true,direct);
           if(found!=null) break;
         }
         if(found!=null) break;
       }
     }
-    if(found!=null || OpexOpsMeasureEnd(planMark)>=12000) break;
+    if(found!=null || OpexOpsMeasureEnd(planMark)>=SIDING_DIRECT_OPS) break;
     }
-    if(found!=null || OpexOpsMeasureEnd(planMark)>=12000) break;
+    if(found!=null || OpexOpsMeasureEnd(planMark)>=SIDING_DIRECT_OPS) break;
     }
     /* R60 only after unchanged original near/far LOOP preflight.
      * R53B first25 positive L18 is preserved. Screen at most one
@@ -1331,7 +1331,7 @@ function OpexRSPlan(line, route = null, excludedLoop = null, excludedSource = nu
      * Shortlist is provisional until the original LoopAt verifies all rails,
      * two PBS signals, exclusive old track, depot and transaction geometry.
      */
-    if(found==null && r60Start<26000) {
+    if(found==null && r60Start<SIDING_SPREAD_START_OPS) {
       local r55Direct=[],r55Seen={},r55SeenCount=0;
       local r55Focus=[minFirst,
                       max(minFirst,(minFirst+center)/2-(length+6)),
@@ -1343,7 +1343,7 @@ function OpexRSPlan(line, route = null, excludedLoop = null, excludedSource = nu
       foreach(r55Delta in [2,10,0,4,8,6,12,16]) {
         foreach(r55Origin in r55Focus) {
           foreach(r55Sign in [1,-1]) {
-            if(OpexOpsMeasureEnd(planMark)>=r60Start+3800 || r55SeenCount>=96) break;
+            if(OpexOpsMeasureEnd(planMark)>=r60Start+SIDING_SPREAD_SCAN_OPS || r55SeenCount>=96) break;
             local r55First=r55Origin+r55Sign*r55Delta;
             if(r55First<minFirst || r55First+length+6>=route.len()-3) continue;
             local r55D=route[r55First+1]-route[r55First];
@@ -1356,7 +1356,7 @@ function OpexRSPlan(line, route = null, excludedLoop = null, excludedSource = nu
               if((abs(r55Out)!=1 && abs(r55Out)!=AIMap.GetMapSizeX())
                   || route[r55Last+1]-route[r55Last]!=r55Out) continue;
               foreach(r55Side in [-1,1]) {
-                if(OpexOpsMeasureEnd(planMark)>=r60Start+3800 || r55SeenCount>=96) break;
+                if(OpexOpsMeasureEnd(planMark)>=r60Start+SIDING_SPREAD_SCAN_OPS || r55SeenCount>=96) break;
                 local r55Lateral=r55Side*(abs(r55D)==1?AIMap.GetMapSizeX():1);
                 local r55Key=r55First+":"+r55Last+":"+r55Lateral;
                 if(r55Key in r55Seen) continue;
@@ -1365,17 +1365,17 @@ function OpexRSPlan(line, route = null, excludedLoop = null, excludedSource = nu
                 if(excludedLoop!=null && r55First==excludedLoop.first
                     && r55Lateral==excludedLoop.lateral
                     && (!("span" in excludedLoop) || r55Span==excludedLoop.span)) continue;
-                if(!OpexRSNo90([route[r55First-2],route[r55First-1],
+                if(!OpexSidingPathHasNoSharpTurn([route[r55First-2],route[r55First-1],
                       route[r55First],route[r55First]+r55Lateral])) continue;
                 /* One whole alternative route, no speculative half-rail. */
-                local r55Path=OpexRSLoopDirectPath(route,r55First,r55Last,
+                local r55Path=OpexSidingLoopDirectPath(route,r55First,r55Last,
                                       r55Lateral,1,loopBudget);
                 if(r55Path==null) {
                   /* A curved/obstructed mainline cannot be translated.
                    * Retain just one non-direct pair for an unchanged A*;
                    * this is a search opportunity, never an acceptance. */
                   if(r55CurvedCandidate==null
-                      && OpexRSRailSite(route[r55First]+r55Lateral))
+                      && OpexSidingRailSite(route[r55First]+r55Lateral))
                     r55CurvedCandidate={first=r55First,side=r55Side,
                                         span=r55Span};
                   continue;
@@ -1383,7 +1383,7 @@ function OpexRSPlan(line, route = null, excludedLoop = null, excludedSource = nu
                 local r55Joined=[route[r55First-2]];
                 foreach(r55Tile in r55Path) r55Joined.append(r55Tile);
                 r55Joined.append(route[r55Last+2]);
-                if(!OpexRSNo90(r55Joined)) continue;
+                if(!OpexSidingPathHasNoSharpTurn(r55Joined)) continue;
                 r55Direct.append({first=r55First,side=r55Side,
                                   span=r55Span,path=r55Path});
               }
@@ -1393,7 +1393,7 @@ function OpexRSPlan(line, route = null, excludedLoop = null, excludedSource = nu
       }
       local r55Attempts=0,r55TriedFirst={};
       foreach(r55Candidate in r55Direct) {
-        if(found!=null || r55Attempts>=2 || OpexOpsMeasureEnd(planMark)>=min(42000,r60Start+20000))
+        if(found!=null || r55Attempts>=2 || OpexOpsMeasureEnd(planMark)>=min(SIDING_LOOP_OPS,r60Start+SIDING_SPREAD_OPS))
           break;
         /* Do not let both orientations of one turnout pair consume the
          * entire early window before testing another physical location. */
@@ -1401,9 +1401,9 @@ function OpexRSPlan(line, route = null, excludedLoop = null, excludedSource = nu
         if(r55Pair in r55TriedFirst) continue;
         r55TriedFirst.rawset(r55Pair,true);
         r55Attempts++;
-        local r55AttemptCap=min(42000,OpexOpsMeasureEnd(planMark)+6500);
+        local r55AttemptCap=min(SIDING_LOOP_OPS,OpexOpsMeasureEnd(planMark)+SIDING_ATTEMPT_OPS);
         loopBudget.phaseLimit <- r55AttemptCap;
-        found=OpexRSLoopAt(route,r55Candidate.first,length,r55Candidate.side,
+        found=OpexSidingLoopAt(route,r55Candidate.first,length,r55Candidate.side,
                  loopRejects,line.depot,1,r55Candidate.span,loopBudget,
                  true,r55Candidate.path);
         loopBudget.rawdelete("phaseLimit");
@@ -1418,18 +1418,18 @@ function OpexRSPlan(line, route = null, excludedLoop = null, excludedSource = nu
      * The parent early/direct phase remains untouched. This replaces the
      * expensive R82 single A* curved probe, not the original broader search. */
     if(found==null && r55CurvedCandidate!=null
-        && OpexOpsMeasureEnd(planMark)<42000) {
+        && OpexOpsMeasureEnd(planMark)<SIDING_LOOP_OPS) {
       local r84Start=OpexOpsMeasureEnd(planMark);
-      local r84AttemptCap=min(42000,r84Start+6500);
+      local r84AttemptCap=min(SIDING_LOOP_OPS,r84Start+SIDING_ATTEMPT_OPS);
       /* Keep time for exact native RailOps/PBS/depot authority after shaping. */
-      local r84ShapeCap=min(r84AttemptCap,r84Start+1800);
+      local r84ShapeCap=min(r84AttemptCap,r84Start+SIDING_SHAPE_OPS);
       local r84First=r55CurvedCandidate.first;
       local r84Last=r84First+length+4+r55CurvedCandidate.span;
       local r84D=route[r84First+1]-route[r84First];
       local r84Lateral=r55CurvedCandidate.side
           *(abs(r84D)==1?AIMap.GetMapSizeX():1);
       loopBudget.phaseLimit <- r84AttemptCap;
-      local r84Path=OpexRSDogleg4(route,r84First,r84Last,length,
+      local r84Path=OpexSidingFourSegDogleg(route,r84First,r84Last,length,
                                   r84Lateral,loopBudget,r84ShapeCap);
       local r84ShapeSpent=OpexOpsMeasureEnd(planMark)-r84Start;
       /* R92: recover the EXACT original R84 all-new-rail invariant AFTER
@@ -1445,7 +1445,7 @@ function OpexRSPlan(line, route = null, excludedLoop = null, excludedSource = nu
           if(OpexOpsMeasureEnd(planMark)>=r84AttemptCap) {
             r92SiteOK=false;r92Reject="SITE_BUDGET";break;
           }
-          if(!OpexRSRailSite(r84Path[r92K])) {
+          if(!OpexSidingRailSite(r84Path[r92K])) {
             r92SiteOK=false;r92Reject="SITE_OCCUPIED";break;
           }
           r92Sites++;
@@ -1454,7 +1454,7 @@ function OpexRSPlan(line, route = null, excludedLoop = null, excludedSource = nu
       /* A single expensive engine query can overshoot its entry allowance;
        * never enter LoopAt when even the next budget check has expired. */
       if(r92SiteOK && OpexOpsMeasureEnd(planMark)<r84AttemptCap)
-        found=OpexRSLoopAt(route,r84First,length,r55CurvedCandidate.side,
+        found=OpexSidingLoopAt(route,r84First,length,r55CurvedCandidate.side,
                  loopRejects,line.depot,1,r55CurvedCandidate.span,loopBudget,
                  true,r84Path);
       else if(r92SiteOK) r92Reject="NATIVE_BUDGET";
@@ -1480,15 +1480,15 @@ function OpexRSPlan(line, route = null, excludedLoop = null, excludedSource = nu
      * opcode ceiling PER ATTEMPT, including the alternate route regions.
      * The private 42k phase still leaves budget for the old full fallback;
      * total 60k budget and 256 native tests never change. */
-    if(found==null && OpexOpsMeasureEnd(planMark)<42000) {
+    if(found==null && OpexOpsMeasureEnd(planMark)<SIDING_LOOP_OPS) {
       local probed={},diverseAttempts=0;
-      loopBudget.phaseLimit <- 42000;
+      loopBudget.phaseLimit <- SIDING_LOOP_OPS;
       local diverseSpans=length<=3?[0,8,20,36]:[8,20,0,36];
       foreach(focus in [center+4,center-12,center-8,route.len()/2]) {
-        if(found!=null || diverseAttempts>=4 || OpexOpsMeasureEnd(planMark)>=42000) break;
+        if(found!=null || diverseAttempts>=4 || OpexOpsMeasureEnd(planMark)>=SIDING_LOOP_OPS) break;
         local attemptedAtFocus=false;
         for(local spread=0;spread<=4 && !attemptedAtFocus && found==null
-            && OpexOpsMeasureEnd(planMark)<42000;spread++) {
+            && OpexOpsMeasureEnd(planMark)<SIDING_LOOP_OPS;spread++) {
           foreach(sign in [1,-1]) {
             local first=focus+spread*sign;
             if(first<minFirst || first+length+6>=route.len()-3) continue;
@@ -1503,13 +1503,13 @@ function OpexRSPlan(line, route = null, excludedLoop = null, excludedSource = nu
                   || route[last+1]-route[last]!=dLast) continue;
               local simple=true;
               foreach(k in [first-1,first,first+1,last-1,last,last+1])
-                if(!OpexRSPlain(route[k]) || OpexTileTrackCount(route[k])!=1)
+                if(!OpexSidingPlain(route[k]) || OpexTileTrackCount(route[k])!=1)
                   {simple=false;break;}
               if(!simple) continue;
               foreach(side in [-1,1]) {
                 local lateral=side*(abs(d)==1?AIMap.GetMapSizeX():1);
-                if(!OpexRSRailSite(route[first]+lateral)
-                    || !OpexRSNo90([route[first-2],route[first-1],
+                if(!OpexSidingRailSite(route[first]+lateral)
+                    || !OpexSidingPathHasNoSharpTurn([route[first-2],route[first-1],
                                      route[first],route[first]+lateral])) continue;
                 local key=first+":"+last+":"+lateral;
                 if(key in probed) continue;
@@ -1519,14 +1519,14 @@ function OpexRSPlan(line, route = null, excludedLoop = null, excludedSource = nu
                     && (!("span" in excludedLoop) || span==excludedLoop.span)) continue;
                 diverseAttempts++;
                 attemptedAtFocus=true;
-                local attemptCap=min(42000,OpexOpsMeasureEnd(planMark)+6500);
+                local attemptCap=min(SIDING_LOOP_OPS,OpexOpsMeasureEnd(planMark)+SIDING_ATTEMPT_OPS);
                 loopBudget.phaseLimit=attemptCap;
                 if(DECISION_LOG) OpexDiagLog("RS_LOOP_DIVERSE line="+line.lineId
                     +" first="+first+" last="+last+" side="+side
                     +" span="+span+" attempt="+diverseAttempts
                     +" budget="+OpexOpsMeasureEnd(planMark)+" attempt_cap="+attemptCap);
                 local beforeNodes=loopBudget.nodes,beforeTests=loopBudget.tests;
-                found=OpexRSLoopAt(route,first,length,side,loopRejects,line.depot,
+                found=OpexSidingLoopAt(route,first,length,side,loopRejects,line.depot,
                                    1,span,loopBudget);
                 if(DECISION_LOG) OpexDiagLog("RS_LOOP_DIVERSE_END line="+line.lineId
                     +" first="+first+" last="+last+" side="+side
@@ -1534,7 +1534,7 @@ function OpexRSPlan(line, route = null, excludedLoop = null, excludedSource = nu
                     +" nodes_added="+(loopBudget.nodes-beforeNodes)
                     +" tests_added="+(loopBudget.tests-beforeTests)
                     +" found="+(found!=null?1:0));
-                loopBudget.phaseLimit=42000;
+                loopBudget.phaseLimit=SIDING_LOOP_OPS;
                 break;
               }
               if(attemptedAtFocus) break;
@@ -1543,13 +1543,13 @@ function OpexRSPlan(line, route = null, excludedLoop = null, excludedSource = nu
           }
         }
       }
-      loopBudget.phaseLimit=60000;
+      loopBudget.phaseLimit=SIDING_TOTAL_OPS;
     }
     /* Longer corridors have curved and sloped runs: search all bounded
      * positions near the physical target rather than ruling out a legal
      * passing loop because it lies >48 trace entries from one portal. */
     for(local offset=0;offset<=min(96,route.len()) && found==null
-        && OpexOpsMeasureEnd(planMark)<60000;offset++) {
+        && OpexOpsMeasureEnd(planMark)<SIDING_TOTAL_OPS;offset++) {
       foreach(sign in [1,-1]) {
         local first=center+offset*sign;
         if(first<minFirst || first+length+6>=route.len()-3) continue;
@@ -1557,7 +1557,7 @@ function OpexRSPlan(line, route = null, excludedLoop = null, excludedSource = nu
          * translated segment. Short, medium and longer passing intervals
          * share native tile/bit proofs on this same unchanged map. */
         foreach(span in [0,8,20,36]) foreach(side in [-1,1]) {
-          if(OpexOpsMeasureEnd(planMark)>=60000) break;
+          if(OpexOpsMeasureEnd(planMark)>=SIDING_TOTAL_OPS) break;
           if(loops.len()==0 && excludedLoop!=null && first==excludedLoop.first) {
             local d=route[first+1]-route[first];
             local lateral=side*(abs(d)==1?AIMap.GetMapSizeX():1);
@@ -1565,7 +1565,7 @@ function OpexRSPlan(line, route = null, excludedLoop = null, excludedSource = nu
                 && (!("span" in excludedLoop) || span==excludedLoop.span)) continue;
           }
           if(found!=null) break;
-          found=OpexRSLoopAt(route,first,length,side,loopRejects,line.depot,1,span,loopBudget);
+          found=OpexSidingLoopAt(route,first,length,side,loopRejects,line.depot,1,span,loopBudget);
           if(found!=null) break;
         }
         if(found!=null) break;
@@ -1606,9 +1606,9 @@ function OpexRSPlan(line, route = null, excludedLoop = null, excludedSource = nu
   foreach (loop in loops) foreach (sig in loop.signals) signals.append(sig);
   local sink = null;
   for (local k = route.len()-2; k > max(loops[loops.len()-1].last+length+2, route.len()-12); k--) {
-    if (OpexRSPlain(route[k]) && OpexTileTrackCount(route[k]) == 1
+    if (OpexSidingPlain(route[k]) && OpexTileTrackCount(route[k]) == 1
         && route[k]-route[k-1] == route[k+1]-route[k]
-        && OpexRSOldMainPBSReady(route,k,k+1,AIRail.SIGNALTYPE_PBS)) {
+        && OpexSidingExistingPathSignalsReady(route,k,k+1,AIRail.SIGNALTYPE_PBS)) {
       sink = { kind = "signal", tile = route[k], front = route[k+1], type = AIRail.SIGNALTYPE_PBS };
       break;
     }
@@ -1623,12 +1623,12 @@ function OpexRSPlan(line, route = null, excludedLoop = null, excludedSource = nu
     local r63Checked=0,r63Native=0;
     local r63Min=max(loops[loops.len()-1].last+length+2,route.len()-12);
     for(local k=route.len()-2;k>r63Min;k--) {
-      if(r63Native>=3 || OpexOpsMeasureEnd(r63Mark)>=6500) break;
-      if(!OpexRSPlain(route[k]) || OpexTileTrackCount(route[k])!=1
+      if(r63Native>=3 || OpexOpsMeasureEnd(r63Mark)>=SIDING_ATTEMPT_OPS) break;
+      if(!OpexSidingPlain(route[k]) || OpexTileTrackCount(route[k])!=1
           || route[k]-route[k-1]==route[k+1]-route[k]) continue;
       r63Checked++;
       r63Native++;
-      if(OpexRSOldMainPBSReady(route,k,k+1,AIRail.SIGNALTYPE_PBS)) {
+      if(OpexSidingExistingPathSignalsReady(route,k,k+1,AIRail.SIGNALTYPE_PBS)) {
         sink={kind="signal",tile=route[k],front=route[k+1],
               type=AIRail.SIGNALTYPE_PBS};
         break;
@@ -1647,7 +1647,7 @@ function OpexRSPlan(line, route = null, excludedLoop = null, excludedSource = nu
   /* A signal inside a single section would make it an unsafe waiting point.
    * Remove existing signals only while the sole original train is parked. */
   for (local i = 1; i < route.len()-1; i++) {
-    if (!OpexRSPlain(route[i])) continue;
+    if (!OpexSidingPlain(route[i])) continue;
     foreach (front in [route[i-1],route[i+1]]) {
       local signalType = AIRail.GetSignalType(route[i], front);
       if (signalType != AIRail.SIGNALTYPE_NONE)
@@ -1663,7 +1663,7 @@ function OpexRSPlan(line, route = null, excludedLoop = null, excludedSource = nu
 /* A depot's owner/type alone does not prove access. Follow oriented track
  * connections from its mouth; depot spurs and bridges are ordinary branches.
  * A bounded search may prove access, but exhaustion never grants it. */
-function OpexRSDepotReachable(depot,route)
+function OpexSidingDepotReachable(depot,route)
 {
   if(!AIMap.IsValidTile(depot) || !AIRail.IsRailDepotTile(depot)
       || !AICompany.IsMine(AITile.GetOwner(depot))
@@ -1693,7 +1693,7 @@ function OpexRSDepotReachable(depot,route)
               && !AIBridge.IsBridgeTile(next) && !AITunnel.IsTunnelTile(next))) continue;
       if(!AIRail.AreTilesConnected(s.prev,s.cur,next)
           || !AIRail.AreTilesConnected(next,s.cur,s.prev)) continue;
-      local bit=OpexRSBit(s.prev,s.cur,next);
+      local bit=OpexSidingBit(s.prev,s.cur,next);
       if(bit==0 || (s.prior==1 && bit==2) || (s.prior==2 && bit==1)
           || ((s.prior&12)!=0 && (bit&48)!=0)
           || ((s.prior&48)!=0 && (bit&12)!=0)) continue;
@@ -1721,13 +1721,13 @@ function OpexRSDepotReachable(depot,route)
  * path leaving the corridor arrives on; a depot counts only through its mouth.
  * Returns null (= proof unavailable, caller must refuse) on unknown owner,
  * degenerate bridge/tunnel or exhausted bound: never a partial table. */
-RS_EXCL_STATS <- {floods=0,starts=0,states=0,ops=0,complete=false};
+SIDING_EXCL_STATS <- {floods=0,starts=0,states=0,ops=0,complete=false};
 
 /* True when `tile` owns a rail piece leaving through the edge shared with its
  * neighbour `toward`. Adjacent rails whose trackbits do not touch that edge
  * are not connected. Depots open only at their mouth, bridge and tunnel
  * heads only at their axial entrance. */
-function OpexRSEdgeOpen(tile,toward,offsets)
+function OpexSidingEdgeOpen(tile,toward,offsets)
 {
   if(AIRail.IsRailDepotTile(tile)) return toward==AIRail.GetRailDepotFrontTile(tile);
   if(AIBridge.IsBridgeTile(tile) || AITunnel.IsTunnelTile(tile)) {
@@ -1744,13 +1744,13 @@ function OpexRSEdgeOpen(tile,toward,offsets)
   return false;
 }
 
-function OpexRSCorridorReach(used)
+function OpexSidingCorridorReach(used)
 {
   local me=AICompany.ResolveCompanyID(AICompany.COMPANY_SELF);
   local w=AIMap.GetMapSizeX(),offsets=[1,-1,w,-w];
   local open=[],seen={},reach={},head=0;
   local mark=OpexOpsMeasureBegin();
-  RS_EXCL_STATS.floods++; RS_EXCL_STATS.complete=false;
+  SIDING_EXCL_STATS.floods++; SIDING_EXCL_STATS.complete=false;
   /* Own tiles bordering the corridor: owner filter in one AIList pass. */
   local fringe=AITileList();
   foreach(u,_ in used) {
@@ -1771,14 +1771,14 @@ function OpexRSCorridorReach(used)
       /* The corridor tile must really own a track piece leaving toward n;
        * the n side is verified when the state is dequeued. */
       if(u in used && AIMap.DistanceManhattan(u,n)==1
-          && OpexRSEdgeOpen(u,n,offsets)) open.append([u,n]);
+          && OpexSidingEdgeOpen(u,n,offsets)) open.append([u,n]);
     }
   }
-  RS_EXCL_STATS.starts=open.len();
+  SIDING_EXCL_STATS.starts=open.len();
   while(head<open.len()) {
     /* Same bounds as the former per-service proof; exhaustion is never
      * interpreted as independence. */
-    if(head>=4096 || ((head&15)==0 && OpexOpsMeasureEnd(mark)>=90000)) return null;
+    if(head>=4096 || ((head&15)==0 && OpexOpsMeasureEnd(mark)>=SIDING_CORRIDOR_OPS)) return null;
     local state=open[head++],previous=state[0],tile=state[1];
     local key=previous+":"+tile;
     if(key in seen) continue;
@@ -1818,8 +1818,8 @@ function OpexRSCorridorReach(used)
     }
     if(entered) reach.rawset(tile,true);
   }
-  RS_EXCL_STATS.states=head; RS_EXCL_STATS.ops=OpexOpsMeasureEnd(mark);
-  RS_EXCL_STATS.complete=true;
+  SIDING_EXCL_STATS.states=head; SIDING_EXCL_STATS.ops=OpexOpsMeasureEnd(mark);
+  SIDING_EXCL_STATS.complete=true;
   return reach;
 }
 
@@ -1828,8 +1828,18 @@ function OpexRSCorridorReach(used)
  * SECOND platform footprint on both ends and its depot mouth against the
  * one complete, physically oriented reach. This proof is local to this call:
  * no result survives a change of track, owner, vehicle or Save/Load. */
-function OpexRSSecondaryDisjoint(other,used,reach)
+/* Sinon un seul doublement sans A2 invaliderait la preuve d'isolement
+ * de toutes les autres lignes. Pour un repli atteste, le seul depot a
+ * verifier est A1. Garder les controles des deux quais et ne modifier
+ * ni la ligne ni les anciens doubles dont le depot a disparu. */
+function OpexSidingSecondaryDisjoint(other,used,reach)
 {
+  if (("depot2" in other) && other.depot2 == null && ("depot" in other)
+      && ("platformA2" in other) && typeof other.platformA2 == "table"
+      && ("reuseFirstDepot" in other.platformA2) && other.platformA2.reuseFirstDepot) {
+    other = clone other;
+    other.depot2 = other.depot;
+  }
   if(!("stationA2" in other) || !("stationB2" in other)
       || !("platformA2" in other) || !("platformB2" in other)
       || !("depot2" in other) || typeof other.stationA2!="integer"
@@ -1863,7 +1873,7 @@ function OpexRSSecondaryDisjoint(other,used,reach)
   return true;
 }
 
-function OpexRSNetworkDisjoint(other,used,reach)
+function OpexSidingNetworkDisjoint(other,used,reach)
 {
   if(reach==null || typeof reach!="table") return false;
   local dual=("doubleTrack" in other) && other.doubleTrack==1;
@@ -1874,7 +1884,7 @@ function OpexRSNetworkDisjoint(other,used,reach)
       || (("doubleTrack" in other) && other.doubleTrack!=0 && !dual)
       || (!dual && (("platformA2" in other) && other.platformA2!=null))
       || (!dual && (("platformB2" in other) && other.platformB2!=null))) return false;
-  if(dual && !OpexRSSecondaryDisjoint(other,used,reach)) return false;
+  if(dual && !OpexSidingSecondaryDisjoint(other,used,reach)) return false;
   /* The station tiles are the origin and end of OpexV284Trace: testing them
    * makes this proof at least as strict as the traced-route comparison. */
   if(typeof other.stationA!="integer" || typeof other.stationB!="integer"

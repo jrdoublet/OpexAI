@@ -41,7 +41,7 @@ function OpexAirportRailFeederRecover(owner)
     }
     if ("_prepareSaveRemoval" in owner) owner._prepareSaveRemoval(i);
     owner._lines.remove(i);
-    owner._c76BumpLayer("lines", false);
+    owner._bumpLayerRevision("lines", false);
   }
   return pending;
 }

@@ -5,7 +5,7 @@
 /* A different line may reuse a physical section without sharing stations.
  * Changing its PBS signals while our first locomotive is parked would be
  * destructive. Reject the entire upgrade BEFORE laying the first rail. */
-function OpexRSCorridorExclusive(owner,line,route)
+function OpexSidingCorridorExclusive(owner,line,route)
 {
   local used={},reach=null,reachDone=false;
   foreach(t in route) used.rawset(t,true);
@@ -14,7 +14,7 @@ function OpexRSCorridorExclusive(owner,line,route)
     if(("depot" in other) && ("depot" in line) && other.depot==line.depot) return false;
     /* One corridor-side flood per decision, recomputed at every call: no
      * state survives a build, removal, ownership change or Save/Load. */
-    if(!reachDone) {reach=OpexRSCorridorReach(used);reachDone=true;}
+    if(!reachDone) {reach=OpexSidingCorridorReach(used);reachDone=true;}
     /* A foreign-service train on the corridor, or on a branch really
      * connected to it, vetoes even when that service's nominal route traces
      * as disjoint (the trace fallback below cannot see a stranded train). */
@@ -29,11 +29,11 @@ function OpexRSCorridorExclusive(owner,line,route)
      * shared tile would put that station tile in `reach`. Tracing 45 services
      * cost 587 655 opcodes natively; trace only when the proof is unavailable
      * (unsupported layout, flood refused) or negative. */
-    if(OpexRSNetworkDisjoint(other,used,reach)) continue;
+    if(OpexSidingNetworkDisjoint(other,used,reach)) continue;
     /* A primary-route fallback cannot certify a DOUBLE service's second
      * lane. Any unknown or connected secondary witness remains a veto. */
     if(("doubleTrack" in other) && other.doubleTrack!=0) return false;
-    local otherRoute=OpexV284Trace(other);
+    local otherRoute=OpexRailGrowTraceTrack(other);
     /* A branched line can share track in the MIDDLE even when its stations
      * and current vehicles are elsewhere. Untraceable != disjoint. */
     if(otherRoute==null) return false;

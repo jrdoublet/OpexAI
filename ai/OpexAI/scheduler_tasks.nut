@@ -7,7 +7,7 @@
  * complet (10000). Les 2000 restent une marge historique, sans calibration
  * citee par la revue 07/12 etape 03 P3-6. Une tranche peut suspendre la VM : ne pas enchainer alors
  * sur le budget neuf, rendre la main a la boucle d'evenements. */
-function OpexC121CatalogCanContinue(owner, continuationTick)
+function OpexAirCatalogCanContinue(owner, continuationTick)
 {
   return  owner._activeWorker == null
       && owner._railSearch == null && owner._railExpansion == null
@@ -15,7 +15,7 @@ function OpexC121CatalogCanContinue(owner, continuationTick)
       && AIController.GetOpsTillSuspend() > 2000;
 }
 
-function OpexC78StartCatalogAirRebuild(owner, task, ym, fleetPlan, refreshReason,
+function OpexAirRebuildStart(owner, task, ym, fleetPlan, refreshReason,
                                        c76Full = false, c76Quarter = 0, c76Reason = null)
 {
   /* Every phase is required to finish. Let catalog use its synchronous
@@ -55,9 +55,9 @@ function OpexC78StartCatalogAirRebuild(owner, task, ym, fleetPlan, refreshReason
     c76Reason = c76Reason,
     /* AC06 v2 : snapshot apres refresh initial, avant les evenements tardifs. */
     c76StartRevisions = c76Full
-        ? OpexAC06CaptureRevisionNumbers(owner) : null,
+        ? OpexCaptureLayerRevisions(owner) : null,
   };
-  OpexV147ArmPhases(owner);
+  OpexAirPhaseArm(owner);
   return true;
 }
 
@@ -70,6 +70,7 @@ function OpexAirPhaseFailed(owner)
 function OpexScheduleCatalogRetry(owner)
 {
   local catalog = owner._taskQueue[0];
+  if (DECISION_LOG) OpexDecide("PORTFOLIO_FLAG", "op=raise site=opex_schedule_catalog_retry was=" + (owner._portfolioInvalidated ? 1 : 0));
   owner._portfolioInvalidated = true;
   catalog.enabled = true;
   catalog.dueCycle = owner._taskCycle + 1;
@@ -88,23 +89,18 @@ function OpexAI::_continueAirCatalogPhase(task, year)
   return this._dispatchTaskGuarded(task, year, this._dispatchAirCatalogPhase);
 }
 
-function OpexC78RequeueInitialCatalogSlice(owner, task)
-{
-  /* Les phases AIR ont leurs propres entrees de file. */
-}
-
 /* V147 (CD07/B) : entrees de file des phases du rebuild AIR. L'etat reste porte par
  * l'entree catalog (index 0) ; seule l'entree de la phase courante est activee. */
-function OpexV147ExtendQueue(owner)
+function OpexAirPhaseInitQueue(owner)
 {
-  if (owner._taskQueue == null || V147_TASK_BASE >= 0) return;
-  V147_TASK_BASE = owner._taskQueue.len();
+  if (owner._taskQueue == null || OPEX_AIR_PHASE_TASK_INDEX >= 0) return;
+  OPEX_AIR_PHASE_TASK_INDEX = owner._taskQueue.len();
   owner._taskQueue.append({ name = "air_cat_scan", dueCycle = 2147483647, enabled = false });
   owner._taskQueue.append({ name = "air_cat_publish", dueCycle = 2147483647, enabled = false });
   owner._taskQueue.append({ name = "air_cat_apply", dueCycle = 2147483647, enabled = false });
 }
 
-function OpexV147CurrentPhase(s)
+function OpexAirPhaseCurrent(s)
 {
   if (s == null || typeof s != "table") return null;
   if (("partialPending" in s) && s.partialPending) return "air_cat_publish";
@@ -114,14 +110,14 @@ function OpexV147CurrentPhase(s)
 
 /* Active la seule phase due. Bootstrap (aucun portefeuille) : due au cycle courant avec le
  * curseur sur elle, comme le requeue historique de l'index 0 ; sinon un pas par tour. */
-function OpexV147ArmPhases(owner)
+function OpexAirPhaseArm(owner)
 {
-  if (V147_TASK_BASE < 0) return;
+  if (OPEX_AIR_PHASE_TASK_INDEX < 0) return;
   local catalogTask = owner._taskQueue[0];
   local s = (("c78AirRebuild" in catalogTask) && catalogTask.c78AirRebuild != null)
       ? catalogTask.c78AirRebuild : null;
-  local current = OpexV147CurrentPhase(s);
-  for (local i = V147_TASK_BASE; i < V147_TASK_BASE + 3; i++) {
+  local current = OpexAirPhaseCurrent(s);
+  for (local i = OPEX_AIR_PHASE_TASK_INDEX; i < OPEX_AIR_PHASE_TASK_INDEX + 3; i++) {
     local t = owner._taskQueue[i];
     if (current != null && t.name == current) {
       t.enabled = true;
@@ -138,13 +134,13 @@ function OpexV147ArmPhases(owner)
   }
 }
 
-function OpexV147PhaseTask(owner)
+function OpexAirPhaseActiveTask(owner)
 {
-  if (V147_TASK_BASE < 0) return null;
+  if (OPEX_AIR_PHASE_TASK_INDEX < 0) return null;
   local catalogTask = owner._taskQueue[0];
   if (!("c78AirRebuild" in catalogTask) || catalogTask.c78AirRebuild == null) return null;
-  local current = OpexV147CurrentPhase(catalogTask.c78AirRebuild);
-  for (local i = V147_TASK_BASE; i < V147_TASK_BASE + 3; i++) {
+  local current = OpexAirPhaseCurrent(catalogTask.c78AirRebuild);
+  for (local i = OPEX_AIR_PHASE_TASK_INDEX; i < OPEX_AIR_PHASE_TASK_INDEX + 3; i++) {
     if (owner._taskQueue[i].name == current) return owner._taskQueue[i];
   }
   return null;
@@ -155,21 +151,21 @@ function OpexAI::_dispatchAirCatalogPhase(task, year)
   local catalogTask = this._taskQueue[0];
   local s = (("c78AirRebuild" in catalogTask) && catalogTask.c78AirRebuild != null)
       ? catalogTask.c78AirRebuild : null;
-  if (s == null || OpexV147CurrentPhase(s) != task.name) {
-    OpexV147ArmPhases(this);
-    if (C56_TASK_TRACE) OpexC56TaskLog("TASK_EXIT", task.name, this._taskCycle);
+  if (s == null || OpexAirPhaseCurrent(s) != task.name) {
+    OpexAirPhaseArm(this);
+    if (PROBE_TASK_DISPATCH_TRACE) OpexLogTaskDispatchTrace("TASK_EXIT", task.name, this._taskCycle);
     return false;
   }
-  V147_IN_PHASE = true;
+  IN_CATALOG_PHASE_DISPATCH = true;
   local ran = this._dispatchCatalog(catalogTask, year);
-  V147_IN_PHASE = false;
-  OpexV147ArmPhases(this);
+  IN_CATALOG_PHASE_DISPATCH = false;
+  OpexAirPhaseArm(this);
   return ran;
 }
 
 /* CD06: publication au passage suivant et apply final restent des transactions
  * distinctes, sans changer le budget ou le curseur de C78. */
-function OpexC78PublishPartialAir(owner, s)
+function OpexAirPublishPartial(owner, s)
 {
     local partialAir = {
       complete = true,
@@ -181,7 +177,7 @@ function OpexC78PublishPartialAir(owner, s)
     /* Le premier lot peut deja completer un portefeuille existant. */
     local publishCounts = null;
     if (owner._projects != null && ("lastPublishedCount" in s)) {
-      publishCounts = OpexAir0310PublishIncremental(owner, s.plans, s.lastPublishedCount,
+      publishCounts = OpexAirPublishIncremental(owner, s.plans, s.lastPublishedCount,
           s.airOps, partialAir.airPlan);
     }
     if (publishCounts == null) {
@@ -216,6 +212,7 @@ function OpexC78PublishPartialAir(owner, s)
           + " total_plans=" + s.plans.len());
     }
     owner._ranked = owner._projects != null ? owner._projects.rail : null;
+    if (DECISION_LOG) OpexDecide("PORTFOLIO_FLAG", "op=lower site=opex_air_publish_partial was=" + (owner._portfolioInvalidated ? 1 : 0));
     owner._portfolioInvalidated = false;
     s.published = true;
     s.lastPublishedCount = s.plans.len();
@@ -225,37 +222,37 @@ function OpexC78PublishPartialAir(owner, s)
 }
 
 /* Terminer le scan AIR sans regenerer les autres modes. */
-function OpexEB14ApplyAir(owner, s)
+function OpexAirFinishRebuild(owner, s)
 {
   if (owner._projects == null) return false;
-  return OpexAir0310PublishIncremental(owner, s.plans,
+  return OpexAirPublishIncremental(owner, s.plans,
       s.lastPublishedCount, s.airOps, s.bestPlan) != null;
 }
 
 /* EB-14 : la fin d'un scan AIR ne peut acquitter ni les couches RAIL ni
  * les autres modes qui n'ont PAS ete regeneres. PO01C consommera leurs
  * revisions independamment et progressivement. */
-function OpexEB14AcknowledgeAirOnly(owner, snapshot)
+function OpexAirAcknowledgeOnly(owner, snapshot)
 {
   if (snapshot != null) {
     if (!("air" in owner._c76ModeConsumed))
       owner._c76ModeConsumed.rawset("air", {});
     local consumed = owner._c76ModeConsumed["air"];
     local sumRev = 0;
-    foreach (layer in owner._c76GetModeDeps("air")) {
-      local rev = OpexAC06SnapshotLayer(snapshot, layer);
+    foreach (layer in owner._getModeLayerDeps("air")) {
+      local rev = OpexGetSnapshotLayerRev(snapshot, layer);
       local old = layer in consumed ? consumed[layer] : 0;
       consumed.rawset(layer, rev > old ? rev : old);
       sumRev += consumed[layer];
     }
     owner._c76ModeConsumedRevision.rawset("air", sumRev);
-    PO02_LAST_PUBLISH_DATE["air"] = AIDate.GetCurrentDate();
+    ASYNC_LAST_PUBLISH_DATE["air"] = AIDate.GetCurrentDate();
   }
   owner._po01cPending = true;
   if (DECISION_LOG) OpexDecide("EB14_C76", "ack=air_only land=pending");
 }
 
-function OpexC78ApplyAir(owner, task, year, s)
+function OpexAirApplyRebuild(owner, task, year, s)
 {
     local airOverride = {
       complete = true,
@@ -268,26 +265,26 @@ function OpexC78ApplyAir(owner, task, year, s)
     /* EB-14 : la tranche AIR a deja ete publiee dans le portefeuille
      * courant. Revaluer seulement les plans neufs et les candidats vivants,
      * sans reconstruire les autres modes a chaque fermeture de curseur. */
-    if (!OpexEB14ApplyAir(owner, s))
+    if (!OpexAirFinishRebuild(owner, s))
       owner._rebuildProjects(s.fleetPlan, airOverride);
     if (spApply != null) OpexSpanEnd(spApply);
     s.regenOps += OpexOpsMeasureEnd(rebuildMark);
-    if (C39_INVALIDATION_PROBE) {
+    if (PROBE_POOL_INVALIDATION) {
       local reason = s.c76Full && s.c76Reason != null ? s.c76Reason : s.refreshReason;
       // Conversion de sonde historique : 186000 ops/jour, arrondi par demi-diviseur.
       // Pas une conversion API ; calibration non citee (revue 07/12 etape 03 P3-6).
       local regenDays = (s.regenOps + 93000) / 186000;
-      owner._c76RecordRegen("full", s.regenOps, regenDays, year, reason);
+      owner._recordLayerRegenMetric("full", s.regenOps, regenDays, year, reason);
     }
     if (s.c76Full) {
-      if (PO01C_REGEN_SPLIT) {
-        OpexEB14AcknowledgeAirOnly(owner,
+      if (ASYNC_REGEN_ENABLED) {
+        OpexAirAcknowledgeOnly(owner,
             ("c76StartRevisions" in s) ? s.c76StartRevisions : null);
       } else if (("c76StartRevisions" in s)
           && s.c76StartRevisions != null) {
-        OpexAC06AcknowledgeSnapshot(owner, s.c76StartRevisions);
+        OpexAckLayerSnapshot(owner, s.c76StartRevisions);
       } else {
-        owner._c76AcknowledgeAllLayers();
+        owner._acknowledgeAllLayers();
       }
       owner._c76LastRegenQuarter = s.c76Quarter;
       owner._c76ForceReloadRegen = false;
@@ -297,7 +294,7 @@ function OpexC78ApplyAir(owner, task, year, s)
     return true;
 }
 
-function OpexC78ContinueCatalogAirRebuild(owner, task, year)
+function OpexAirContinueRebuild(owner, task, year)
 {
   if (!("c78AirRebuild" in task) || task.c78AirRebuild == null
       || typeof task.c78AirRebuild != "table") return true;
@@ -316,11 +313,11 @@ function OpexC78ContinueCatalogAirRebuild(owner, task, year)
    * ou se replient sur un _rebuildProjects complet sinon. advanceStage=false garde
    * le meme cargo fret jusqu'au lot exact en phase apply. */
   if (("partialPending" in s) && s.partialPending)
-    return OpexC78PublishPartialAir(owner, s);
+    return OpexAirPublishPartial(owner, s);
 
   /* La tranche AIR est un calcul prive jusqu'a sa completion. L'appliquer dans
    * le meme passage qui vient d'epuiser son budget annulerait le bornage. */
-  if (s.phase == "apply") return OpexC78ApplyAir(owner, task, year, s);
+  if (s.phase == "apply") return OpexAirApplyRebuild(owner, task, year, s);
 
   local liveOps = AIController.GetOpsTillSuspend();
   local sliceBudget = liveOps;
@@ -329,7 +326,7 @@ function OpexC78ContinueCatalogAirRebuild(owner, task, year)
    * (revue du 07/12, rapport 02 P3-4). Garder ces comparaisons :
    * les retirer changerait les opcodes executes. */
   if (sliceBudget > AIR_PLAN_SLICE_OPS) sliceBudget = AIR_PLAN_SLICE_OPS;
-  if (sliceBudget > 150000) sliceBudget = 150000;
+  if (sliceBudget > AIR_SCAN_SLICE_OPS) sliceBudget = AIR_SCAN_SLICE_OPS;
   local mark = OpexOpsMeasureBegin();
 
 
@@ -347,13 +344,11 @@ function OpexC78ContinueCatalogAirRebuild(owner, task, year)
       s.partialPending = true;
       s.partialBestPlan = best;
     }
-    OpexC78RequeueInitialCatalogSlice(owner, task);
     return false;
   }
 
   s.bestPlan = best;
   s.phase = "apply";
-  OpexC78RequeueInitialCatalogSlice(owner, task);
   return false;
 }
 
@@ -362,38 +357,40 @@ function OpexAI::_dispatchCatalog(task, year)
   if (MODE_AIR) {
     if (this._generationStageMonth < 0)
       this._generationStageMonth = year * 12 + AIDate.GetMonth(AIDate.GetCurrentDate());
-    C121_CATALOG_FIRST_YEAR_ACTIVE = year == (this._generationStageMonth - 1) / 12
-        && OpexV293AirEngineBuildable()
+    OPEX_AIR_CAT_FIRST_YEAR_ACTIVE = year == (this._generationStageMonth - 1) / 12
+        && OpexAnyAirEngineBuildable()
         && (!this._airBuilt || MODE_ROAD)
         && !OpexModePrioRailFirst();
   }
-  if (C121_CATALOG_TOWN_BATCH_DATE != AIDate.GetCurrentDate()) {
-    C121_CATALOG_TOWN_BATCH_DATE = AIDate.GetCurrentDate();
+  if (OPEX_AIR_CAT_TOWN_BATCH_DATE != AIDate.GetCurrentDate()) {
+    OPEX_AIR_CAT_TOWN_BATCH_DATE = AIDate.GetCurrentDate();
     local spTownBatch = PROBE_SPAN_TRACE ? OpexSpanBegin("catalog.town_batch") : null;
-    OpexC121CatalogTownProductionBatch(this._catalog);
+    OpexAirCatalogAuditTownBatch(this._catalog);
     if (spTownBatch != null) OpexSpanEnd(spTownBatch);
   }
   local refreshReason = "event";
   if (("c78AirRebuild" in task) && task.c78AirRebuild != null) {
     /* Un chantier peut marquer C76 invalide pendant le scan. Le portefeuille
      * partiel est revalide a l'execution et le scan continue sans redemarrer. */
-    if (task.c78AirRebuild.published)
+    if (task.c78AirRebuild.published) {
+      if (DECISION_LOG) OpexDecide("PORTFOLIO_FLAG", "op=lower site=dispatch_catalog was=" + (this._portfolioInvalidated ? 1 : 0));
       this._portfolioInvalidated = false;
+    }
     if (typeof task.c78AirRebuild == "table"
         && ("refreshReason" in task.c78AirRebuild)) {
       refreshReason = task.c78AirRebuild.refreshReason;
     }
-    if (!V147_IN_PHASE) {
+    if (!IN_CATALOG_PHASE_DISPATCH) {
       /* CD07/B : la phase courante tourne dans sa propre entree de file. */
-      OpexV147ArmPhases(this);
-      if (C56_TASK_TRACE) OpexC56TaskLog("TASK_EXIT", task.name, this._taskCycle);
+      OpexAirPhaseArm(this);
+      if (PROBE_TASK_DISPATCH_TRACE) OpexLogTaskDispatchTrace("TASK_EXIT", task.name, this._taskCycle);
       return false;
     }
     local spSlice = PROBE_SPAN_TRACE ? OpexSpanBegin("catalog.slice") : null;
-    local sliceDone = OpexC78ContinueCatalogAirRebuild(this, task, year);
+    local sliceDone = OpexAirContinueRebuild(this, task, year);
     if (spSlice != null) OpexSpanEnd(spSlice);
     if (!sliceDone) {
-      if (C56_TASK_TRACE) OpexC56TaskLog("TASK_EXIT", task.name, this._taskCycle);
+      if (PROBE_TASK_DISPATCH_TRACE) OpexLogTaskDispatchTrace("TASK_EXIT", task.name, this._taskCycle);
       return false;
     }
   } else {
@@ -425,7 +422,7 @@ function OpexAI::_dispatchCatalog(task, year)
   local c76ReloadDue = false;
   local c76CurYear = 0;
   {
-    c76LayerChanged = this._c76AnyLayerChanged();
+    c76LayerChanged = this._anyLayerChanged();
     c76CurYear = year;
     /* _c76LastRegenQuarter contient une annee ; le nom historique du champ
      * et la cle sauvee lastRegenQuarter sont conserves pour la persistance. */
@@ -435,7 +432,7 @@ function OpexAI::_dispatchCatalog(task, year)
     if (cadenceFresh && this._projects != null && !stale && !this._portfolioInvalidated
         && !c76LayerChanged && !c76PeriodicDue && !c76ReloadDue) {
       if (spGuard != null) OpexSpanEnd(spGuard);
-      if (C56_TASK_TRACE) OpexC56TaskLog("TASK_EXIT", task.name, this._taskCycle);
+      if (PROBE_TASK_DISPATCH_TRACE) OpexLogTaskDispatchTrace("TASK_EXIT", task.name, this._taskCycle);
       return false;
     }
   }
@@ -456,6 +453,7 @@ function OpexAI::_dispatchCatalog(task, year)
   } else {
     this._catalog.refresh(this._budget, year);
   }
+  if (CATALOG_EARLY_LAYERS != null) OpexCatalogReadComplete(this);
   this._advanceRailSearchThroughput();
   local fleetPlan = null;
   {
@@ -474,11 +472,11 @@ function OpexAI::_dispatchCatalog(task, year)
     local c80Modes = null;
     if (c76LayerChanged && this._projects != null
         && !this._portfolioInvalidated && !budgetStale && !c76PeriodicDue && !c76ReloadDue) {
-      c80Modes = this._c80ModeRegenModes();
+      c80Modes = this._modeRegenTargets();
     }
     if (c80Modes != null) {
       local spModeRegen = PROBE_SPAN_TRACE ? OpexSpanBegin("catalog.mode_regen") : null;
-      this._c80DoModeRegen(c80Modes, "layers", year);
+      this._doTargetedModeRegen(c80Modes, "layers", year);
       if (spModeRegen != null) OpexSpanEnd(spModeRegen);
     } else if (c76NeedFullRegen) {
       local c76Reason = c76ReloadDue ? "reload"
@@ -486,23 +484,23 @@ function OpexAI::_dispatchCatalog(task, year)
           : (this._portfolioInvalidated ? "invalidated"
           : (budgetStale ? "budget"
           : (c76PeriodicDue ? "periodic" : "initial"))));
-      if (OpexC78StartCatalogAirRebuild(this, task, ym, fleetPlan, refreshReason,
+      if (OpexAirRebuildStart(this, task, ym, fleetPlan, refreshReason,
                                         true, c76CurYear, c76Reason)) {
-        if (C56_TASK_TRACE) OpexC56TaskLog("TASK_EXIT", task.name, this._taskCycle);
+        if (PROBE_TASK_DISPATCH_TRACE) OpexLogTaskDispatchTrace("TASK_EXIT", task.name, this._taskCycle);
         return false;
       }
-      local c76Mark = C39_INVALIDATION_PROBE ? OpexOpsMeasureBegin() : null;
+      local c76Mark = PROBE_POOL_INVALIDATION ? OpexOpsMeasureBegin() : null;
       local spRebuild = PROBE_SPAN_TRACE ? OpexSpanBegin("catalog.rebuild") : null;
       this._rebuildCatalogProjects(fleetPlan);
       if (spRebuild != null) OpexSpanEnd(spRebuild);
       this._advanceRailSearchThroughput();
-      if (C39_INVALIDATION_PROBE) {
+      if (PROBE_POOL_INVALIDATION) {
         local c76Ops = OpexOpsMeasureEnd(c76Mark);
         // Meme conversion historique de sonde que regenDays, pas une mesure de jours API.
         local c76Days = (c76Ops + 93000) / 186000;
-        this._c76RecordRegen("full", c76Ops, c76Days, year, c76Reason);
+        this._recordLayerRegenMetric("full", c76Ops, c76Days, year, c76Reason);
       }
-      this._c76AcknowledgeAllLayers();
+      this._acknowledgeAllLayers();
       this._c76LastRegenQuarter = c76CurYear;
       this._c76ForceReloadRegen = false;
     } else {
@@ -511,7 +509,7 @@ function OpexAI::_dispatchCatalog(task, year)
       this._projects = OpexReselectProjects(
           this._projects, budgetNow, this._abandonedPairs, this._lines);
 
-      this._c76RecordAvoided(year);
+      this._recordAvoidedLayerRegen(year);
     }
   }
   this._lastCatalogMonth = ym;
@@ -519,31 +517,31 @@ function OpexAI::_dispatchCatalog(task, year)
   this._advanceRailSearchThroughput();
   /* C39.5 : le vivier vient d'etre (re)genere. Horodater ici, et pas seulement au prochain
    * tour projects, pour que D2 mesure toute la fenetre de financabilite. */
-  if (C39_PROJECTS_CADENCE_PROBE) this._c39StampFinanceable();
+  if (PROBE_PROJECTS_CADENCE) this._stampProjectsFinanceable();
   if (this._catalog != null && this._catalog.bounds != null) {
     local b = this._catalog.bounds;
     OpexSign(AIMap.GetTileIndex(1, 2), "EB|" + b.roadMin + "|" + b.railMin
              + "|" + b.railAirOverlapMin + "|" + b.railMax);
   }
-  if ((C41_ROAD_CANDIDATE_PROFILE || C41_ROAD_FREIGHT_PROFILE || C41_ROAD_FREIGHT_TOWN_PROFILE) && this._projects != null && ("road" in this._projects) &&
+  if ((PROFILE_ROAD_CANDIDATES || PROFILE_ROAD_FREIGHT || PROFILE_ROAD_FREIGHT_TOWN) && this._projects != null && ("road" in this._projects) &&
       this._projects.road != null && ("profile" in this._projects.road) &&
       this._projects.road.profile != null) {
     local profile = this._projects.road.profile;
-    if (C41_ROAD_CANDIDATE_PROFILE) {
-      OpexC39Log("C41_ROAD_CANDIDATE_PROFILE", "ops=" + this._projects.road.opcodes
+    if (PROFILE_ROAD_CANDIDATES) {
+      OpexLogCatalogueProbe("C41_ROAD_CANDIDATE_PROFILE", "ops=" + this._projects.road.opcodes
                  + " pax_ops=" + profile.paxOps + " freight_ops=" + profile.freightOps
                  + " topk_ops=" + profile.topKOps
                  + " candidates=" + this._projects.road.all);
     }
-    if (C41_ROAD_FREIGHT_PROFILE) {
-      OpexC39Log("C41_ROAD_FREIGHT_PROFILE", "road_ops=" + this._projects.road.opcodes
+    if (PROFILE_ROAD_FREIGHT) {
+      OpexLogCatalogueProbe("C41_ROAD_FREIGHT_PROFILE", "road_ops=" + this._projects.road.opcodes
                  + " preparation_ops=" + profile.freightPreparationOps
                  + " industry_ops=" + profile.freightIndustryOps
                  + " town_ops=" + profile.freightTownOps
                  + " candidates=" + this._projects.road.all);
     }
-    if (C41_ROAD_FREIGHT_TOWN_PROFILE) {
-      OpexC39Log("C41_ROAD_FREIGHT_TOWN_PROFILE", "road_ops=" + this._projects.road.opcodes
+    if (PROFILE_ROAD_FREIGHT_TOWN) {
+      OpexLogCatalogueProbe("C41_ROAD_FREIGHT_TOWN_PROFILE", "road_ops=" + this._projects.road.opcodes
                  + " scanned=" + profile.freightTownScanned
                  + " acceptance_hits=" + profile.freightTownAcceptanceHits
                  + " acceptance_misses=" + profile.freightTownAcceptanceMisses
@@ -552,10 +550,10 @@ function OpexAI::_dispatchCatalog(task, year)
                  + " candidate_ops=" + profile.freightTownCandidateOps);
     }
   }
-  if (C41_RAIL_PORTFOLIO_PROFILE && this._projects != null && ("stats" in this._projects)
+  if (PROFILE_RAIL_PORTFOLIO && this._projects != null && ("stats" in this._projects)
       && this._projects.stats != null && ("railProfile" in this._projects.stats)) {
     local railProfile = this._projects.stats.railProfile;
-    OpexC39Log("C41_RAIL_PORTFOLIO_PROFILE", "generation_ops=" + railProfile.generationOps
+    OpexLogCatalogueProbe("C41_RAIL_PORTFOLIO_PROFILE", "generation_ops=" + railProfile.generationOps
                + " generation_candidates=" + railProfile.generationCandidates
                + " topk_candidates=" + railProfile.topKCandidates
                + " insert_ops=" + railProfile.insertOps
@@ -564,104 +562,104 @@ function OpexAI::_dispatchCatalog(task, year)
                + " selection_considered=" + this._projects.stats.budgetConsidered
                + " selection_selected=" + this._projects.stats.budgetSelected);
   }
-  if (C41_RAIL_CANDIDATE_PROFILE && this._projects != null && ("rail" in this._projects)
+  if (PROFILE_RAIL_CANDIDATES && this._projects != null && ("rail" in this._projects)
       && this._projects.rail != null && ("profile" in this._projects.rail)
       && this._projects.rail.profile != null) {
     local profile = this._projects.rail.profile;
-    OpexC39Log("C41_RAIL_CANDIDATE_PROFILE", "ops=" + this._projects.rail.opcodes
+    OpexLogCatalogueProbe("C41_RAIL_CANDIDATE_PROFILE", "ops=" + this._projects.rail.opcodes
                + " pax_ops=" + profile.paxOps + " freight_ops=" + profile.freightOps
                + " topk_ops=" + profile.topKOps + " candidates=" + this._projects.rail.all);
   }
-  if (C41_RAIL_PAX_PROFILE && this._projects != null && ("rail" in this._projects)
+  if (PROFILE_RAIL_PAX && this._projects != null && ("rail" in this._projects)
       && this._projects.rail != null && ("profile" in this._projects.rail)
       && this._projects.rail.profile != null) {
     local profile = this._projects.rail.profile;
-    OpexC39Log("C41_RAIL_PAX_PROFILE", "preparation_ops=" + profile.paxPreparationOps
+    OpexLogCatalogueProbe("C41_RAIL_PAX_PROFILE", "preparation_ops=" + profile.paxPreparationOps
                + " pair_total_ops=" + profile.paxPairTotalOps
                + " candidate_ops=" + profile.paxCandidateOps
                + " pairs_scanned=" + profile.paxPairsScanned
                + " candidate_calls=" + profile.paxCandidateCalls
                + " candidates=" + this._projects.rail.all);
   }
-  if (C41_RAIL_PAX_CANDIDATE_PROFILE && this._projects != null && ("rail" in this._projects)
+  if (PROFILE_RAIL_PAX_CANDIDATE && this._projects != null && ("rail" in this._projects)
       && this._projects.rail != null && ("profile" in this._projects.rail)
       && this._projects.rail.profile != null) {
     local profile = this._projects.rail.profile;
-    OpexC39Log("C41_RAIL_PAX_CANDIDATE_PROFILE", "sitable_ops=" + profile.paxSitableOps
+    OpexLogCatalogueProbe("C41_RAIL_PAX_CANDIDATE_PROFILE", "sitable_ops=" + profile.paxSitableOps
                + " sitable_calls=" + profile.paxSitableCalls
                + " economics_ops=" + profile.paxEconomicsOps
                + " economics_calls=" + profile.paxEconomicsCalls);
   }
-  if (C41_RAIL_PAX_ECONOMICS_PROFILE && this._projects != null && ("rail" in this._projects)
+  if (PROFILE_RAIL_PAX_ECON && this._projects != null && ("rail" in this._projects)
       && this._projects.rail != null && ("profile" in this._projects.rail)
       && this._projects.rail.profile != null) {
     local profile = this._projects.rail.profile;
-    OpexC39Log("C41_RAIL_PAX_ECONOMICS_PROFILE", "total_ops=" + profile.paxEconomicsOps
+    OpexLogCatalogueProbe("C41_RAIL_PAX_ECONOMICS_PROFILE", "total_ops=" + profile.paxEconomicsOps
                + " calls=" + profile.paxEconomicsCalls
                + " setup_ops=" + profile.paxEconomicsSetupOps
                + " loop_ops=" + profile.paxEconomicsLoopOps
                + " loop_calls=" + profile.paxEconomicsLoopCalls
                + " post_ops=" + profile.paxEconomicsPostOps);
   }
-  if (C41_RAIL_PAX_SPEED_PROFILE && this._projects != null && ("rail" in this._projects)
+  if (PROFILE_RAIL_PAX_SPEED && this._projects != null && ("rail" in this._projects)
       && this._projects.rail != null && ("profile" in this._projects.rail)
       && this._projects.rail.profile != null) {
     local profile = this._projects.rail.profile;
-    OpexC39Log("C41_RAIL_PAX_SPEED_PROFILE", "setup_ops=" + profile.paxEconomicsSetupOps
+    OpexLogCatalogueProbe("C41_RAIL_PAX_SPEED_PROFILE", "setup_ops=" + profile.paxEconomicsSetupOps
                + " speed_ops=" + profile.paxSpeedOps
                + " speed_calls=" + profile.paxSpeedCalls
                + " corrected_speed_calls=" + profile.paxCorrectedSpeedCalls);
   }
-  if (C41_RAIL_PAX_SPEED_DETAIL_PROFILE && this._projects != null && ("rail" in this._projects)
+  if (PROFILE_RAIL_PAX_SPEED_DETAIL && this._projects != null && ("rail" in this._projects)
       && this._projects.rail != null && ("profile" in this._projects.rail)
       && this._projects.rail.profile != null) {
     local profile = this._projects.rail.profile;
-    OpexC39Log("C41_RAIL_PAX_SPEED_DETAIL_PROFILE", "cruise_ops=" + profile.paxCruiseOps
+    OpexLogCatalogueProbe("C41_RAIL_PAX_SPEED_DETAIL_PROFILE", "cruise_ops=" + profile.paxCruiseOps
                + " acceleration_ops=" + profile.paxAccelerationOps
                + " integration_ops=" + profile.paxIntegrationOps
                + " speed_calls=" + profile.paxSpeedCalls
                + " unique_keys=" + profile.paxSpeedUniqueKeys
                + " cacheable_hits=" + profile.paxSpeedCacheableHits);
   }
-  if (C41_RAIL_PAX_CRUISE_PROFILE && this._projects != null && ("rail" in this._projects)
+  if (PROFILE_RAIL_PAX_CRUISE && this._projects != null && ("rail" in this._projects)
       && this._projects.rail != null && ("profile" in this._projects.rail)
       && this._projects.rail.profile != null) {
     local profile = this._projects.rail.profile;
-    OpexC39Log("C41_RAIL_PAX_CRUISE_PROFILE", "cruise_ops=" + profile.paxCruiseOps
+    OpexLogCatalogueProbe("C41_RAIL_PAX_CRUISE_PROFILE", "cruise_ops=" + profile.paxCruiseOps
                + " cruise_calls=" + profile.paxCruiseCalls
                + " unique_keys=" + profile.paxCruiseUniqueKeys
                + " cacheable_hits=" + profile.paxCruiseCacheableHits);
   }
-  if (C41_RAIL_FREIGHT_PROFILE && this._projects != null && ("rail" in this._projects)
+  if (PROFILE_RAIL_FREIGHT && this._projects != null && ("rail" in this._projects)
       && this._projects.rail != null && ("profile" in this._projects.rail)
       && this._projects.rail.profile != null) {
     local profile = this._projects.rail.profile;
-    OpexC39Log("C41_RAIL_FREIGHT_PROFILE", "preparation_ops=" + profile.freightPreparationOps
+    OpexLogCatalogueProbe("C41_RAIL_FREIGHT_PROFILE", "preparation_ops=" + profile.freightPreparationOps
                + " industry_ops=" + profile.freightIndustryOps
                + " town_ops=" + profile.freightTownOps);
   }
-  if (C41_RAIL_FREIGHT_CANDIDATE_PROFILE && this._projects != null && ("rail" in this._projects)
+  if (PROFILE_RAIL_FREIGHT_CANDIDATE && this._projects != null && ("rail" in this._projects)
       && this._projects.rail != null && ("profile" in this._projects.rail)
       && this._projects.rail.profile != null) {
     local profile = this._projects.rail.profile;
-    OpexC39Log("C41_RAIL_FREIGHT_CANDIDATE_PROFILE", "industry_ops=" + profile.freightIndustryOps
+    OpexLogCatalogueProbe("C41_RAIL_FREIGHT_CANDIDATE_PROFILE", "industry_ops=" + profile.freightIndustryOps
                + " industry_candidate_ops=" + profile.freightIndustryCandidateOps
                + " industry_candidate_calls=" + profile.freightIndustryCandidateCalls
                + " town_ops=" + profile.freightTownOps
                + " town_candidate_ops=" + profile.freightTownCandidateOps
                + " town_candidate_calls=" + profile.freightTownCandidateCalls);
   }
-  if (C41_RAIL_FREIGHT_ECONOMICS_PROFILE && this._projects != null && ("rail" in this._projects)
+  if (PROFILE_RAIL_FREIGHT_ECON && this._projects != null && ("rail" in this._projects)
       && this._projects.rail != null && ("profile" in this._projects.rail)
       && this._projects.rail.profile != null) {
     local profile = this._projects.rail.profile;
-    OpexC39Log("C41_RAIL_FREIGHT_ECONOMICS_PROFILE", "ops=" + profile.freightEconomicsOps
+    OpexLogCatalogueProbe("C41_RAIL_FREIGHT_ECONOMICS_PROFILE", "ops=" + profile.freightEconomicsOps
                + " calls=" + profile.freightEconomicsCalls);
   }
-  if (C41_RAIL_FREIGHT_ECONOMICS_DETAIL_PROFILE && this._projects != null && ("rail" in this._projects)
+  if (PROFILE_RAIL_FREIGHT_ECON_DETAIL && this._projects != null && ("rail" in this._projects)
       && this._projects.rail != null && ("profile" in this._projects.rail) && this._projects.rail.profile != null) {
     local profile = this._projects.rail.profile;
-    OpexC39Log("C41_RAIL_FREIGHT_ECONOMICS_DETAIL_PROFILE", "ops=" + profile.freightEconomicsOps
+    OpexLogCatalogueProbe("C41_RAIL_FREIGHT_ECONOMICS_DETAIL_PROFILE", "ops=" + profile.freightEconomicsOps
                + " calls=" + profile.freightEconomicsCalls
                + " setup_ops=" + profile.freightEconomicsSetupOps
                + " setup_calls=" + profile.freightEconomicsSetupCalls
@@ -670,10 +668,10 @@ function OpexAI::_dispatchCatalog(task, year)
                + " post_ops=" + profile.freightEconomicsPostOps
                + " post_calls=" + profile.freightEconomicsPostCalls);
   }
-  if (C41_RAIL_FREIGHT_ECONOMICS_SETUP_PROFILE && this._projects != null && ("rail" in this._projects)
+  if (PROFILE_RAIL_FREIGHT_ECON_SETUP && this._projects != null && ("rail" in this._projects)
       && this._projects.rail != null && ("profile" in this._projects.rail) && this._projects.rail.profile != null) {
     local profile = this._projects.rail.profile;
-    OpexC39Log("C41_RAIL_FREIGHT_ECONOMICS_SETUP_PROFILE", "ops=" + profile.freightEconomicsOps
+    OpexLogCatalogueProbe("C41_RAIL_FREIGHT_ECONOMICS_SETUP_PROFILE", "ops=" + profile.freightEconomicsOps
                + " calls=" + profile.freightEconomicsCalls
                + " reference_ops=" + profile.freightEconomicsReferenceOps
                + " reference_calls=" + profile.freightEconomicsReferenceCalls
@@ -682,42 +680,43 @@ function OpexAI::_dispatchCatalog(task, year)
                + " capital_ops=" + profile.freightEconomicsCapitalOps
                + " capital_calls=" + profile.freightEconomicsCapitalCalls);
   }
-  if (C41_RAIL_FREIGHT_ECONOMICS_CONSIST_PROFILE && this._projects != null && ("rail" in this._projects)
+  if (PROFILE_RAIL_FREIGHT_CONSIST && this._projects != null && ("rail" in this._projects)
       && this._projects.rail != null && ("profile" in this._projects.rail) && this._projects.rail.profile != null) {
     local profile = this._projects.rail.profile;
-    OpexC39Log("C41_RAIL_FREIGHT_ECONOMICS_CONSIST_PROFILE", "ops=" + profile.freightEconomicsOps
+    OpexLogCatalogueProbe("C41_RAIL_FREIGHT_ECONOMICS_CONSIST_PROFILE", "ops=" + profile.freightEconomicsOps
                + " initial_speed_ops=" + profile.freightEconomicsConsistInitialSpeedOps
                + " initial_speed_calls=" + profile.freightEconomicsConsistInitialSpeedCalls
                + " corrected_speed_ops=" + profile.freightEconomicsConsistCorrectedSpeedOps
                + " corrected_speed_calls=" + profile.freightEconomicsConsistCorrectedSpeedCalls);
   }
-  if (C41_RAIL_FREIGHT_CRUISE_PROFILE && this._projects != null && ("rail" in this._projects)
+  if (PROFILE_RAIL_FREIGHT_CRUISE && this._projects != null && ("rail" in this._projects)
       && this._projects.rail != null && ("profile" in this._projects.rail) && this._projects.rail.profile != null) {
     local profile = this._projects.rail.profile;
-    OpexC39Log("C41_RAIL_FREIGHT_CRUISE_PROFILE", "cruise_calls=" + profile.freightCruiseCalls
+    OpexLogCatalogueProbe("C41_RAIL_FREIGHT_CRUISE_PROFILE", "cruise_calls=" + profile.freightCruiseCalls
                + " unique_keys=" + profile.freightCruiseUniqueKeys
                + " cacheable_hits=" + profile.freightCruiseCacheableHits);
   }
-  if (C41_RAIL_FREIGHT_SPEED_DETAIL_PROFILE && this._projects != null && ("rail" in this._projects)
+  if (PROFILE_RAIL_FREIGHT_SPEED_DET && this._projects != null && ("rail" in this._projects)
       && this._projects.rail != null && ("profile" in this._projects.rail) && this._projects.rail.profile != null) {
     local profile = this._projects.rail.profile;
-    OpexC39Log("C41_RAIL_FREIGHT_SPEED_DETAIL_PROFILE", "acceleration_ops=" + profile.freightAccelerationOps
+    OpexLogCatalogueProbe("C41_RAIL_FREIGHT_SPEED_DETAIL_PROFILE", "acceleration_ops=" + profile.freightAccelerationOps
                + " acceleration_calls=" + profile.freightAccelerationCalls
                + " integration_ops=" + profile.freightIntegrationOps
                + " integration_calls=" + profile.freightIntegrationCalls);
   }
-  if (C41_RAIL_FREIGHT_EFFECTIVE_SPEED_PROFILE && this._projects != null && ("rail" in this._projects)
+  if (PROFILE_RAIL_FREIGHT_EFF_SPEED && this._projects != null && ("rail" in this._projects)
       && this._projects.rail != null && ("profile" in this._projects.rail) && this._projects.rail.profile != null) {
     local profile = this._projects.rail.profile;
-    OpexC39Log("C41_RAIL_FREIGHT_EFFECTIVE_SPEED_PROFILE", "calls=" + profile.freightSpeedCalls
+    OpexLogCatalogueProbe("C41_RAIL_FREIGHT_EFFECTIVE_SPEED_PROFILE", "calls=" + profile.freightSpeedCalls
                + " unique_keys=" + profile.freightSpeedUniqueKeys + " cacheable_hits=" + profile.freightSpeedCacheableHits);
   }
-  if (C41_RAIL_FREIGHT_TOWN_GUARDS_PROFILE && this._projects != null && ("rail" in this._projects)
+  if (PROFILE_RAIL_FREIGHT_GUARDS && this._projects != null && ("rail" in this._projects)
       && this._projects.rail != null && ("profile" in this._projects.rail) && this._projects.rail.profile != null) {
     local profile = this._projects.rail.profile;
-    OpexC39Log("C41_RAIL_FREIGHT_TOWN_GUARDS_PROFILE", "ops=" + profile.freightTownGuardsOps + " calls=" + profile.freightTownGuardsCalls + " service_ops=" + profile.freightTownServiceOps + " service_calls=" + profile.freightTownServiceCalls);
+    OpexLogCatalogueProbe("C41_RAIL_FREIGHT_TOWN_GUARDS_PROFILE", "ops=" + profile.freightTownGuardsOps + " calls=" + profile.freightTownGuardsCalls + " service_ops=" + profile.freightTownServiceOps + " service_calls=" + profile.freightTownServiceCalls);
   }
   this._logStalenessRefresh(refreshReason);
+  if (DECISION_LOG) OpexDecide("PORTFOLIO_FLAG", "op=lower site=dispatch_catalog_2 was=" + (this._portfolioInvalidated ? 1 : 0));
   this._portfolioInvalidated = false;
   this._ranked = this._projects.rail;
   if (PORTFOLIO_LOG) {
@@ -744,88 +743,88 @@ function OpexAI::_dispatchCatalog(task, year)
    * Cette tache ne construit rien elle-meme, donc B0 est exact. */
   OpexSign(anchor, "IB|" + yy + "|" + this._projects.capitalBudget + "|"
            + this._projects.stats.selectedCapital + "|B0");
-  if (C56_TASK_TRACE) OpexC56TaskLog("TASK_EXIT", task.name, this._taskCycle);
+  if (PROBE_TASK_DISPATCH_TRACE) OpexLogTaskDispatchTrace("TASK_EXIT", task.name, this._taskCycle);
   return true;
 }
-function OpexAI::_dispatchC41RailSignals(task, year)
+function OpexAI::_dispatchLostRailSignalRepair(task, year)
 {
   task.dueCycle = 2147483647;
-  if (!C41_RAIL_LOST_SIGNAL_REPAIR || this._c41RailSignalLines == null) {
-    if (C56_TASK_TRACE) OpexC56TaskLog("TASK_EXIT", task.name, this._taskCycle);
+  if (!RAIL_LOST_SIGNAL_REPAIR || this._c41RailSignalLines == null) {
+    if (PROBE_TASK_DISPATCH_TRACE) OpexLogTaskDispatchTrace("TASK_EXIT", task.name, this._taskCycle);
     return false;
   }
   local lineId = -1;
   foreach (pendingLine, ignored in this._c41RailSignalLines) { lineId = pendingLine.tointeger(); break; }
-  if (lineId < 0) { task.enabled = false; if (C56_TASK_TRACE) OpexC56TaskLog("TASK_EXIT", task.name, this._taskCycle); return false; }
+  if (lineId < 0) { task.enabled = false; if (PROBE_TASK_DISPATCH_TRACE) OpexLogTaskDispatchTrace("TASK_EXIT", task.name, this._taskCycle); return false; }
   delete this._c41RailSignalLines["" + lineId];
   local line = this._findLineById(lineId);
   if (line == null || !("mode" in line) || line.mode != "rail" ||
       !("doubleTrack" in line) || line.doubleTrack != 1) {
-    OpexC41RailSignalRepairLog("C41_RAIL_SIGNAL_REPAIR", "line=" + lineId + " status=stale");
-    if (C56_TASK_TRACE) OpexC56TaskLog("TASK_EXIT", task.name, this._taskCycle);
+    OpexLogRailSignalRepair("C41_RAIL_SIGNAL_REPAIR", "line=" + lineId + " status=stale");
+    if (PROBE_TASK_DISPATCH_TRACE) OpexLogTaskDispatchTrace("TASK_EXIT", task.name, this._taskCycle);
     return false;
   }
-  local a = OpexC41BuildPbsAtApproach(("platformA" in line) ? line.platformA : null);
-  local b = OpexC41BuildPbsAtApproach(("platformB" in line) ? line.platformB : null);
-  local a2 = OpexC41BuildPbsAtApproach(("platformA2" in line) ? line.platformA2 : null,
+  local a = OpexRailBuildPbsAtApproach(("platformA" in line) ? line.platformA : null);
+  local b = OpexRailBuildPbsAtApproach(("platformB" in line) ? line.platformB : null);
+  local a2 = OpexRailBuildPbsAtApproach(("platformA2" in line) ? line.platformA2 : null,
                                        ("stationA2" in line) ? line.stationA2 : null);
-  local b2 = OpexC41BuildPbsAtApproach(("platformB2" in line) ? line.platformB2 : null,
+  local b2 = OpexRailBuildPbsAtApproach(("platformB2" in line) ? line.platformB2 : null,
                                        ("stationB2" in line) ? line.stationB2 : null);
-  OpexC41RailSignalRepairLog("C41_RAIL_SIGNAL_REPAIR", "line=" + lineId + " a=" + a + " b=" + b
+  OpexLogRailSignalRepair("C41_RAIL_SIGNAL_REPAIR", "line=" + lineId + " a=" + a + " b=" + b
                              + " a2=" + a2 + " b2=" + b2);
   if (this._c41RailSignalLines.len() > 0) task.dueCycle = this._taskCycle + 1;
   else task.enabled = false;
-  if (C56_TASK_TRACE) OpexC56TaskLog("TASK_EXIT", task.name, this._taskCycle);
+  if (PROBE_TASK_DISPATCH_TRACE) OpexLogTaskDispatchTrace("TASK_EXIT", task.name, this._taskCycle);
   return a == 1 || b == 1 || a2 == 1 || b2 == 1;
 }
-function OpexAI::_dispatchC41RailJunction(task, year)
+function OpexAI::_dispatchLostRailJunctionHeal(task, year)
 {
   task.dueCycle = 2147483647;
-  if (!C41_RAIL_LOST_JUNCTION_REPAIR || this._c41RailJunctionLines == null) {
-    if (C56_TASK_TRACE) OpexC56TaskLog("TASK_EXIT", task.name, this._taskCycle);
+  if (!RAIL_LOST_JUNCTION_REPAIR || this._c41RailJunctionLines == null) {
+    if (PROBE_TASK_DISPATCH_TRACE) OpexLogTaskDispatchTrace("TASK_EXIT", task.name, this._taskCycle);
     return false;
   }
   local lineId = -1;
   foreach (pendingLine, ignored in this._c41RailJunctionLines) { lineId = pendingLine.tointeger(); break; }
-  if (lineId < 0) { task.enabled = false; if (C56_TASK_TRACE) OpexC56TaskLog("TASK_EXIT", task.name, this._taskCycle); return false; }
+  if (lineId < 0) { task.enabled = false; if (PROBE_TASK_DISPATCH_TRACE) OpexLogTaskDispatchTrace("TASK_EXIT", task.name, this._taskCycle); return false; }
   delete this._c41RailJunctionLines["" + lineId];
   local line = this._findLineById(lineId);
   if (line == null || !("mode" in line) || line.mode != "rail" ||
       !("doubleTrack" in line) || line.doubleTrack != 1) {
-    OpexC41RailJunctionRepairLog("C41_RAIL_JUNCTION_REPAIR", "line=" + lineId + " status=stale");
-    if (C56_TASK_TRACE) OpexC56TaskLog("TASK_EXIT", task.name, this._taskCycle);
+    OpexLogRailJunctionRepair("C41_RAIL_JUNCTION_REPAIR", "line=" + lineId + " status=stale");
+    if (PROBE_TASK_DISPATCH_TRACE) OpexLogTaskDispatchTrace("TASK_EXIT", task.name, this._taskCycle);
     return false;
   }
   local exitA = ("platformA" in line && line.platformA != null && ("station_exit" in line.platformA)) ? line.platformA.station_exit : null;
   local exitB = ("platformB" in line && line.platformB != null && ("station_exit" in line.platformB)) ? line.platformB.station_exit : null;
-  local leadA = OpexC41RailApproachLead(("platformA" in line) ? line.platformA : null);
-  local leadB = OpexC41RailApproachLead(("platformB" in line) ? line.platformB : null);
-  local leadA2 = OpexC41RailApproachLead(("platformA2" in line) ? line.platformA2 : null,
+  local leadA = OpexRailApproachLead(("platformA" in line) ? line.platformA : null);
+  local leadB = OpexRailApproachLead(("platformB" in line) ? line.platformB : null);
+  local leadA2 = OpexRailApproachLead(("platformA2" in line) ? line.platformA2 : null,
                                          ("stationA2" in line) ? line.stationA2 : null);
-  local leadB2 = OpexC41RailApproachLead(("platformB2" in line) ? line.platformB2 : null,
+  local leadB2 = OpexRailApproachLead(("platformB2" in line) ? line.platformB2 : null,
                                          ("stationB2" in line) ? line.stationB2 : null);
-  local a = OpexC41RepairJunction(leadA, exitA);
-  local b = OpexC41RepairJunction(leadB, exitB);
-  local a2 = OpexC41RepairJunction(leadA2, ("stationA2" in line) ? line.stationA2 : null);
-  local b2 = OpexC41RepairJunction(leadB2, ("stationB2" in line) ? line.stationB2 : null);
+  local a = OpexRailRepairJunction(leadA, exitA);
+  local b = OpexRailRepairJunction(leadB, exitB);
+  local a2 = OpexRailRepairJunction(leadA2, ("stationA2" in line) ? line.stationA2 : null);
+  local b2 = OpexRailRepairJunction(leadB2, ("stationB2" in line) ? line.stationB2 : null);
   local depot = ("depot" in line) ? line.depot : null;
   local front = (depot != null && AIMap.IsValidTile(depot) && AIRail.IsRailDepotTile(depot))
       ? AIRail.GetRailDepotFrontTile(depot) : null;
-  local depotRepair = OpexC41RepairJunction(front, depot);
+  local depotRepair = OpexRailRepairJunction(front, depot);
   local depot2 = ("depot2" in line) && line.depot2 != null ? line.depot2 : -1;
   local front2 = (AIMap.IsValidTile(depot2) && AIRail.IsRailDepotTile(depot2))
       ? AIRail.GetRailDepotFrontTile(depot2) : null;
-  local depot2Repair = OpexC41RepairJunction(front2, depot2);
-  OpexC41RailJunctionRepairLog("C41_RAIL_JUNCTION_REPAIR", "line=" + lineId + " a=" + a + " b=" + b
+  local depot2Repair = OpexRailRepairJunction(front2, depot2);
+  OpexLogRailJunctionRepair("C41_RAIL_JUNCTION_REPAIR", "line=" + lineId + " a=" + a + " b=" + b
                                + " a2=" + a2 + " b2=" + b2 + " depot=" + depotRepair + " depot2=" + depot2Repair);
   if (this._c41RailJunctionLines.len() > 0) task.dueCycle = this._taskCycle + 1;
   else task.enabled = false;
-  if (C56_TASK_TRACE) OpexC56TaskLog("TASK_EXIT", task.name, this._taskCycle);
+  if (PROBE_TASK_DISPATCH_TRACE) OpexLogTaskDispatchTrace("TASK_EXIT", task.name, this._taskCycle);
   return a == 1 || b == 1 || a2 == 1 || b2 == 1 || depotRepair == 1 || depot2Repair == 1;
 }
 function OpexAI::_dispatchReport(task, year)
 {
-  if (this._lastReportYear == year) { if (C56_TASK_TRACE) OpexC56TaskLog("TASK_EXIT", task.name, this._taskCycle); return false; }
+  if (this._lastReportYear == year) { if (PROBE_TASK_DISPATCH_TRACE) OpexLogTaskDispatchTrace("TASK_EXIT", task.name, this._taskCycle); return false; }
   this._lastReportYear = year;
   this._ensureSelection();
   if (DECISION_LOG) {
@@ -840,7 +839,7 @@ function OpexAI::_dispatchReport(task, year)
    * sont volontairement compacts (< 31 caracteres) pour etre relus depuis le
    * chunk SIGN sans dependre du journal stdout d'OpenTTD. Ils sont publies
    * avant _logC49ScarcityLedger(), qui remet le registre annuel a zero. */
-  if (C49_SCARCITY_LEDGER) {
+  if (LEDGER_SCARCITY_ENABLED) {
     local ucCash = AICompany.GetBankBalance(AICompany.COMPANY_SELF);
     local ucLoan = AICompany.GetLoanAmount();
     local ucAvail = OpexAvailableCapital();
@@ -872,9 +871,9 @@ function OpexAI::_dispatchReport(task, year)
                + "|" + this._c49ScarcityLedger.stop_cash + "|" + this._c49ScarcityLedger.stop_rail_search
                + "|" + this._c49ScarcityLedger.stop_list_end + "|" + this._c49ScarcityLedger.stop_other);
     }
-    if (C75_YEAR_LEDGER != null) {
-      OpexSign(AIMap.GetTileIndex(2, 6), "UB|" + (year % 100) + "|" + C75_YEAR_LEDGER.passes
-               + "|" + C75_YEAR_LEDGER.builds + "|" + C75_YEAR_LEDGER.multi_passes);
+    if (CHAIN_BUILD_YEAR_LEDGER != null) {
+      OpexSign(AIMap.GetTileIndex(2, 6), "UB|" + (year % 100) + "|" + CHAIN_BUILD_YEAR_LEDGER.passes
+               + "|" + CHAIN_BUILD_YEAR_LEDGER.builds + "|" + CHAIN_BUILD_YEAR_LEDGER.multi_passes);
     }
   }
   if (PORTFOLIO_REFRESH_PROBE) {
@@ -895,27 +894,27 @@ function OpexAI::_dispatchReport(task, year)
                                  + " refresh_ops=" + refreshOps + " refresh_count=" + refreshCount);
   }
   /* C41.11 : le rapport exclut son propre cout, publie au plus une fois par an. */
-  this._logC41SlackLedger(year);
-  this._logC41OpportunityLedger(year);
-  this._logC41AdmissionLedger(year);
-  this._logC41RailSliceLedger(year);
-  this._logC39PassClockLedger(year);
-  this._logC89AnnualRail(year);
-  if (C49_SCARCITY_LEDGER) this._logC49ScarcityLedger(year);
-  if (C55_ORIGIN_RELAX_PROBE) this._logC55OriginRelaxLedger(year);
-  if (C52_AUTOREPLACE_LOG) this._logC52AutoreplaceLedger(year);
-  if (C52_EVENT_EXPOSURE_PROBE) this._logC52EventExposureLedger(year);
-  if (C54_VEHICLE_ORDERS_PROBE) this._logC54VehicleOrders(year);
-  if (C60_TOWN_RATING_PROBE) this._logC60TownRatingLedger(year);
-  if (C50_CHRONOLOGY_PROBE) this._logC50AnnualReport(year);
+  this._logAnnualSlackLedger(year);
+  this._logLayerOpportunityLedger(year);
+  this._logTaskAdmissionLedger(year);
+  this._logRailSliceOpsLedger(year);
+  this._logPassClockLedger(year);
+  this._logAnnualRailSearchOps(year);
+  if (LEDGER_SCARCITY_ENABLED) this._logCapitalScarcityLedger(year);
+  if (PROBE_ROAD_ORIGIN_RELAX) this._logRoadOriginRelaxLedger(year);
+  if (PROBE_AUTOREPLACE_ENABLED) this._logAutoreplaceEventLedger(year);
+  if (PROBE_EVENT_EXPOSURE) this._logEventExposureLedger(year);
+  if (PROBE_VEHICLE_ORDERS) this._logAnnualVehicleOrders(year);
+  if (PROBE_TOWN_RATING_EXPOSURE) this._logTownRatingExposureLedger(year);
+  if (PROBE_CHRONOLOGY_ENABLED) this._logAnnualTreasuryReport(year);
   local spReportYear = PROBE_SPAN_TRACE ? OpexSpanBegin("report.year") : null;
   this._reportYear(year, this._ranked);
   if (spReportYear != null) OpexSpanEnd(spReportYear);
   local spReportLines = PROBE_SPAN_TRACE ? OpexSpanBegin("report.lines") : null;
   this._reportLines(year);
   if (spReportLines != null) OpexSpanEnd(spReportLines);
-  if (C63_INVEST_PROBE) OpexC63EnsureYear(year);
-  if (C56_TASK_TRACE) OpexC56TaskLog("TASK_EXIT", task.name, this._taskCycle);
+  if (PROBE_INVEST_LEDGER_ENABLED) OpexInvestLedgerEnsureYear(year);
+  if (PROBE_TASK_DISPATCH_TRACE) OpexLogTaskDispatchTrace("TASK_EXIT", task.name, this._taskCycle);
   return true;
 }
 function OpexAI::_dispatchScrap(task, year)
@@ -934,7 +933,7 @@ function OpexAI::_dispatchScrap(task, year)
   spScrap = PROBE_SPAN_TRACE ? OpexSpanBegin("scrap.streaks") : null;
   this._purgeUnprofitableStreaks();
   if (spScrap != null) OpexSpanEnd(spScrap);
-  if (C56_TASK_TRACE) OpexC56TaskLog("TASK_EXIT", task.name, this._taskCycle);
+  if (PROBE_TASK_DISPATCH_TRACE) OpexLogTaskDispatchTrace("TASK_EXIT", task.name, this._taskCycle);
   return true;
 }
 function OpexAI::_dispatchAir(task, year)
@@ -946,7 +945,7 @@ function OpexAI::_dispatchAir(task, year)
    * 63 % de l'annee 1. Eteindre cette tache supprime la moitie du goulot, et l'executeur du
    * portefeuille sait deja batir mode == "air" (main.nut:1839). */
   task.enabled = false;
-  if (C56_TASK_TRACE) OpexC56TaskLog("TASK_EXIT", task.name, this._taskCycle);
+  if (PROBE_TASK_DISPATCH_TRACE) OpexLogTaskDispatchTrace("TASK_EXIT", task.name, this._taskCycle);
   return false;
 }
 function OpexAI::_dispatchAirFleet(task, year)
@@ -968,7 +967,7 @@ function OpexAI::_dispatchAirFleet(task, year)
         this._ranked = this._projects.rail;
       }
     }
-    if (C56_TASK_TRACE) OpexC56TaskLog("TASK_EXIT", task.name, this._taskCycle);
+    if (PROBE_TASK_DISPATCH_TRACE) OpexLogTaskDispatchTrace("TASK_EXIT", task.name, this._taskCycle);
     return false;
   }
 
@@ -979,15 +978,15 @@ function OpexAI::_dispatchProjects(task, year)
   this._ensureSelection();
   /* Si l'evenement est arrive apres le passage catalog dans le cycle courant, attendre
    * sa reconstruction plutot que de choisir une ligne dans le vivier devenu obsolete. */
-  if (C39_PROJECTS_CADENCE_PROBE) {
+  if (PROBE_PROJECTS_CADENCE) {
     local date = AIDate.GetCurrentDate();
     local tick = AIController.GetTick();
     /* C39.5b : un seul OpexAvailableCapital() par dispatch -- reutilise pour le comptage
      * financable ET pour le champ capital= ci-dessous, au lieu de l'appeler deux fois pour la
      * meme valeur. isProjectsTurn=true : c'est le seul site qui doit avancer turns/topTurns. */
     local capitalNow = OpexAvailableCapital();
-    local financeable = this._c39StampFinanceable(capitalNow, true);
-    OpexC39ProjectsCadenceLog("phase=dispatch days_since_last="
+    local financeable = this._stampProjectsFinanceable(capitalNow, true);
+    OpexLogProjectsCadenceProbe("phase=dispatch days_since_last="
         + (this._c39CadenceLastDate >= 0 ? date - this._c39CadenceLastDate : -1)
         + " ticks_since_last="
         + (this._c39CadenceLastTick >= 0 ? tick - this._c39CadenceLastTick : -1)
@@ -1004,12 +1003,13 @@ function OpexAI::_dispatchProjects(task, year)
     this._c39CadenceLastCycle = this._taskCycle;
   }
   if (this._portfolioInvalidated) {
-    if (C56_TASK_TRACE) OpexC56TaskLog("TASK_EXIT", task.name, this._taskCycle);
+    if (DECISION_LOG) OpexDecide("PORTFOLIO_FLAG", "op=block site=projects");
+    if (PROBE_TASK_DISPATCH_TRACE) OpexLogTaskDispatchTrace("TASK_EXIT", task.name, this._taskCycle);
     return false;
   }
-  if (C56_TASK_TRACE) {
+  if (PROBE_TASK_DISPATCH_TRACE) {
     local builtProjects = this._tryBuildProjects(year);
-    OpexC56TaskLog("TASK_EXIT", task.name, this._taskCycle);
+    OpexLogTaskDispatchTrace("TASK_EXIT", task.name, this._taskCycle);
     return builtProjects;
   }
   return this._tryBuildProjects(year);
@@ -1020,16 +1020,17 @@ function OpexAI::_dispatchExpand(task, year)
   /* G6S1 : le bloc RAIL_REFLEET (second train, double voie) vit dans _expandRailLines. */
 
   this._expandRailLines(year);
-  if (C56_TASK_TRACE) OpexC56TaskLog("TASK_EXIT", task.name, this._taskCycle);
+  if (PROBE_TASK_DISPATCH_TRACE) OpexLogTaskDispatchTrace("TASK_EXIT", task.name, this._taskCycle);
   return true;
 }
 function OpexAI::_dispatchRefleet(task, year)
 {
-  if (ROAD_ONLY) OpexRoad1ySpreadStep(this);
+  if (ROAD_ONLY) OpexRoadSpreadStep(this);
   this._refleetRoadLines(year);
-  if (ROAD_ONLY) OpexRoad1yWeakStep(this, year);
+  if (ROAD_ONLY) OpexBusDistrictReallocWeak(this, year);
   this._refleetCrashedWaterLines(year);
-  if (C56_TASK_TRACE) OpexC56TaskLog("TASK_EXIT", task.name, this._taskCycle);
+  if (PROBE_TASK_DISPATCH_TRACE) OpexLogTaskDispatchTrace("TASK_EXIT", task.name, this._taskCycle);
+  OpexCityFeederTry(this, year);
   return true;
 }
 
@@ -1037,61 +1038,12 @@ function OpexAI::_dispatchRepay(task, year)
 {
   local date = AIDate.GetCurrentDate();
   local ym = year * 12 + AIDate.GetMonth(date);
-  if (this._lastRepayMonth == ym) { if (C56_TASK_TRACE) OpexC56TaskLog("TASK_EXIT", task.name, this._taskCycle); return false; }
+  if (this._lastRepayMonth == ym) { if (PROBE_TASK_DISPATCH_TRACE) OpexLogTaskDispatchTrace("TASK_EXIT", task.name, this._taskCycle); return false; }
   this._lastRepayMonth = ym;
   this._tryRepayLoan(year);
-  this._v292TryBuildHq(year);
-  if (C56_TASK_TRACE) OpexC56TaskLog("TASK_EXIT", task.name, this._taskCycle);
+  this._tryBuildCompanyHq(year);
+  if (PROBE_TASK_DISPATCH_TRACE) OpexLogTaskDispatchTrace("TASK_EXIT", task.name, this._taskCycle);
   return true;
-}
-
-/* Review 02 P2-1. Install after AIR and Save/Load, before instantiation.
- * The first pass of a new VM (including a reload) always reads live lines.
- * A report can change deadStreak, and an external trigger (health, mail or
- * feeder) can start scrapping between reports. Invalidate BEFORE either
- * operation, including when a task throws after a partial change. */
-function OpexInstallOpcodeScrap()
-{
-  OpexAI._opcodeScrapIdle <- null;
-  OpexAI._opcodeReportLines <- OpexAI._reportLines;
-  OpexAI._opcodeTriggerScrap <- OpexAI._triggerScrapLine;
-  OpexAI._opcodeScrapLines <- OpexAI._scrapDeadLines;
-  OpexAI._reportLines <- OpexOpcodeReportLines;
-  OpexAI._triggerScrapLine <- OpexOpcodeTriggerScrap;
-  OpexAI._scrapDeadLines <- OpexOpcodeScrapLines;
-}
-
-function OpexOpcodeReportLines(year)
-{
-  this._opcodeScrapIdle = null;
-  return this._opcodeReportLines(year);
-}
-
-function OpexOpcodeTriggerScrap(line, criterion)
-{
-  this._opcodeScrapIdle = null;
-  return this._opcodeTriggerScrap(line, criterion);
-}
-
-function OpexOpcodeScrapLines(year)
-{
-  /* Unknown, idle or active. New lines start healthy. Recovery tickets
-   * marked scrapping but without deadStreak are skipped by both originals.
-   * An active sale keeps every pass until the lines are removed. */
-  if (this._opcodeScrapIdle == null) {
-    local idle = true;
-    foreach (line in this._lines) {
-      if (("deadStreak" in line) && (line.scrapping || line.deadStreak >= DEAD_STREAK_THRESHOLD)) {
-        idle = false;
-        break;
-      }
-    }
-    this._opcodeScrapIdle = idle;
-  }
-  if (this._opcodeScrapIdle) return;
-  local count = this._lines.len();
-  this._opcodeScrapLines(year);
-  if (count != this._lines.len()) this._opcodeScrapIdle = null;
 }
 
 /* Only old saves can supply needsRefleet on a ship. No new line or event
@@ -1111,35 +1063,4 @@ function OpexOpcodeWaterLines(year)
       return this._opcodeWaterLines(year);
   }
   this._opcodeWaterIdle = true;
-}
-
-/* Keep only the permutation and its exact numeric inputs, never the lines.
- * Equal yields can move in the native sort, so reuse indices, not identities
- * or a new tie breaker. Preserve integer vs float comparisons as well. */
-function OpexInstallOpcodeFleetSort()
-{
-  ::OPEX_OPCODE_FLEET_SORT <- null;
-  ::OpexAirFleetSortSelect = OpexOpcodeFleetSort;
-}
-
-function OpexOpcodeFleetSort(airLines)
-{
-  local prior = OPEX_OPCODE_FLEET_SORT;
-  local same = prior != null && prior.values.len() == airLines.len();
-  local values = [];
-  foreach (i, line in airLines) {
-    local value = OpexAirFleetYield(line);
-    if (same && (prior.values[i] != value || typeof prior.values[i] != typeof value)) same = false;
-    values.append(value);
-  }
-  if (!same) {
-    local order = [];
-    foreach (i, value in values) order.append({ index = i, lineYield = value });
-    order.sort(OpexAirFleetYieldCompare);
-    prior = { values = values, order = order };
-    ::OPEX_OPCODE_FLEET_SORT = prior;
-  }
-  local out = [];
-  foreach (item in prior.order) out.append(airLines[item.index]);
-  return out;
 }

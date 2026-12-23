@@ -37,7 +37,7 @@ function OpexRoadNoteRefleet(year)
     OpexAirportRailFeederRecover(this);
     OpexAirportFeederRecover(this);
   }
-  return this._roadNoteLines(year, ROAD1Y_SAVED_STOPS);
+  return this._roadNoteLines(year, ROAD_SAVED_STOPS_ACTIVE);
 }
 
 function OpexRoadNoteRefleetSaved(year)
@@ -46,5 +46,5 @@ function OpexRoadNoteRefleetSaved(year)
 }
 
 require("road_note_lines.nut");
-OpexAI._refleetRoadLines <- (ROAD1Y_EXTRA_STOPS > 0 || ROAD1Y_MAIL_ON_PAX)
+OpexAI._refleetRoadLines <- (ROAD_BUS_EXTRA_STOPS_MAX > 0 || ROAD_MAIL_ON_PAX_ENABLED)
     ? OpexRoadNoteRefleetSaved : OpexRoadNoteRefleet;

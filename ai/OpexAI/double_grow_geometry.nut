@@ -23,7 +23,7 @@ function OpexDoubleGrowPrimaryRoute(line)
       AIMap.DistanceManhattan(planB.station_exit, planB.lead) != 1 ||
       AIStation.GetStationID(planA.station_exit) != AIStation.GetStationID(line.stationA) ||
       AIStation.GetStationID(planB.station_exit) != AIStation.GetStationID(line.stationB)) return null;
-  local route = OpexV271TraceTrackTiles(planA.station_exit, planA.lead,
+  local route = OpexRailTraceLineTrackTiles(planA.station_exit, planA.lead,
                                       planB.station_exit, true);
   if (route == null || route.len() < 36 ||
       route[0] != planA.station_exit || route[1] != planA.lead ||
@@ -89,7 +89,7 @@ function OpexDoubleGrowTurnsSafe(tiles)
 {
   local previousBit = 0;
   for (local i = 1; i < tiles.len() - 1; i++) {
-    local bit = OpexV190Fix2TrackBit(tiles[i - 1], tiles[i], tiles[i + 1]);
+    local bit = OpexRailDirTrackBit(tiles[i - 1], tiles[i], tiles[i + 1]);
     if (bit == 0) {
       if (AIMap.DistanceManhattan(tiles[i - 1], tiles[i]) == 1 &&
           AIMap.DistanceManhattan(tiles[i], tiles[i + 1]) == 1) return false;

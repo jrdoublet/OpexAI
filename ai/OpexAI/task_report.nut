@@ -8,7 +8,7 @@
 
 /* C121 : echantillon de realisation (ligne a flotte de construction). Mutation de
  * la ligne + accumulation dans les sommes publiees en fin de rapport. */
-function OpexC121ObserveLineRealization(line, year, vehCount, currentRevenue, c121RealizationSums)
+function OpexAirObserveLineRealization(line, year, vehCount, currentRevenue, c121RealizationSums)
 {
   local c121Age = ("year" in line) ? year - line.year : -1;
   local c121N0 = ("trains0" in line) ? line.trains0 : 0;
@@ -28,7 +28,7 @@ function OpexC121ObserveLineRealization(line, year, vehCount, currentRevenue, c1
 }
 
 /* C121 : marge observee d'un renfort de flotte (moyenne glissante persistee sur la ligne). */
-function OpexC121ObserveLineMarginal(line, year, vehCount, profit, currentRevenue)
+function OpexAirObserveLineMarginal(line, year, vehCount, profit, currentRevenue)
 {
   local addedObserved = vehCount - line.c121MarginalBaselineVehicles;
   local observedProfit = profit - line.c121MarginalBaselineProfit;
@@ -76,14 +76,16 @@ function OpexC121ObserveLineMarginal(line, year, vehCount, profit, currentRevenu
  * construction est partielle). Par convoi initial, amortissement predit retire du realise
  * (GetProfitLastYear n'amortit rien). Ratio de sommes : une annee aberrante pese son poids.
  * Mutation persistante (c70Real/c70Pred) + accumulation dans c70Sums. */
-function OpexC70C82AccumulateLine(line, year, profit, vehCount, c70Sums)
+function OpexRealizationAccumulateLine(line, year, profit, vehCount, c70Sums)
 {
   local cMode = ("mode" in line) ? line.mode : "unknown";
   local cAge = ("year" in line) ? (year - line.year) : -1;
   local cPred = ("predicted" in line) ? line.predicted : 0;
   local cN0 = ("trains0" in line) ? line.trains0 : 0;
   local modeOk = (c70Sums != null && (cMode in c70Sums)) || (cMode == "air");
-  if (cAge >= 2 && cPred > 0 && cN0 > 0 && vehCount > 0 && modeOk) {
+  if (cAge >= 2 && cPred > 0 && cN0 > 0 && vehCount > 0 && modeOk
+      && (!("initialRailWagons" in line) || (RAIL_BUILD_OPTIONS_MASK & 128) == 0
+          || line.wagons + (("wagons2" in line) ? line.wagons2 : 0) <= line.initialRailWagons)) {
     local cAmort = ("predAmort" in line) ? line.predAmort : 0;
     local real = profit.tofloat() * cN0 / vehCount - cAmort;
     if (!("c70Real" in line)) { line.c70Real <- 0.0; line.c70Pred <- 0.0; }
@@ -99,15 +101,15 @@ function OpexC70C82AccumulateLine(line, year, profit, vehCount, c70Sums)
 }
 
 /* C70 : publication des facteurs par mode (etat global lu par l'economie). */
-function OpexC70PublishModeFactors(c70Sums, year)
+function OpexRealizationPublishFactors(c70Sums, year)
 {
   /* Pseudo-ligne a 1 : k = (somme des ratios + 1) / (n + 1). Sans ligne mure, k = 1 ; la premiere
    * ligne ne pese que la moitie ; l'effet s'efface a mesure que les lignes s'accumulent. */
   foreach (m, acc in c70Sums) {
-    C70_MODE_FACTOR[m] = (acc[0] + 1.0) / (acc[1] + 1).tofloat();
-    if (C69_BOTTLENECK_PROBE) {
-      OpexC69Log("phase=c70_factor year=" + year + " mode=" + m + " lines=" + acc[1]
-          + " k=" + C70_MODE_FACTOR[m]);
+    MODE_REALIZATION_FACTOR[m] = (acc[0] + 1.0) / (acc[1] + 1).tofloat();
+    if (PROBE_BOTTLENECK_ENABLED) {
+      OpexLogBottleneckProbe("phase=c70_factor year=" + year + " mode=" + m + " lines=" + acc[1]
+          + " k=" + MODE_REALIZATION_FACTOR[m]);
     }
   }
 }
@@ -155,6 +157,7 @@ function OpexUpdateFreightLineHealth(line, year, anchor, stationB, profit, runCo
 /* R13 : sante annuelle d'une ligne air (G10). */
 function OpexUpdateAirLineHealth(line, year, anchor, profit)
 {
+  if (line.vehCount > 0) OpexAirObserveCrashEarnings(this, line, profit, line.lastRevenue, line.vehCount);
   /* G10 : une ligne air n'a pas de signal industrie. Son bilan annuel est donc la mesure
    * directe de sa viabilite. Deux pertes consecutives, comme le seuil fret, evitent de
    * vendre un appareil sur une seule annee de mise en route ou de fluctuation du trafic. */
@@ -179,7 +182,7 @@ function OpexAI::_markTownGrowthRejected(townId)
   local count = (key in this._abandonCounts) ? (this._abandonCounts[key] + 1) : 1;
   this._abandonCounts[key] <- count;
   this._abandonedPairs[key] <- { date = AIDate.GetCurrentDate(), count = count };
-  if (V279_LARGE_MAP) OPEX_ABANDON_REVISION++;
+  if (LARGE_MAP_SITE_CACHE) OPEX_ABANDON_REVISION++;
 }
 
 /* R13 : sante annuelle d'une ligne de croissance urbaine (C87) ; peut rejeter la ville.
@@ -213,16 +216,27 @@ function OpexUpdateTownGrowthLineHealth(ai, line, year, anchor, profit)
  * C'est exactement la mesure qui manquait a la campagne v3. */
 function OpexAI::_reportLines(year)
 {
+  this._opcodeScrapIdle = null;
+  return this._opcodeReportLines(year);
+}
+
+function OpexAI::_opcodeReportLines(year)
+{
+  local detailSigns = DEBUG_SIGNS && !OpexBenchSignsOnly();
   this._purgeUnprofitableStreaks();
   local anchor = AIMap.GetTileIndex(1, 1);
   local c70Sums = { rail = [0.0, 0], road = [0.0, 0], air = [0.0, 0], water = [0.0, 0] };
-  local c121RealizationSums = OpexC121RealizationSums();
+  local c121RealizationSums = OpexAirInitRealizationSums();
   local estimRevSums = OpexEstimRevenueSums();
-  local c69ProfRatios = C69_BOTTLENECK_PROBE ? { rail = [], road = [], air = [], water = [] } : null;
-  local c69RevRatios = C69_BOTTLENECK_PROBE ? { rail = [], road = [], air = [], water = [] } : null;
-  local c69LineCounts = C69_BOTTLENECK_PROBE ? { rail = 0, road = 0, air = 0, water = 0 } : null;
-  for (local i = 0; i < this._lines.len(); i++) {
-    local line = this._lines[i];
+  local c69ProfRatios = PROBE_BOTTLENECK_ENABLED ? { rail = [], road = [], air = [], water = [] } : null;
+  local c69RevRatios = PROBE_BOTTLENECK_ENABLED ? { rail = [], road = [], air = [], water = [] } : null;
+  local c69LineCounts = PROBE_BOTTLENECK_ENABLED ? { rail = 0, road = 0, air = 0, water = 0 } : null;
+  /* Le retrait des lignes se fait apres le bilan. La borne reste stable. */
+  local lines = this._lines;
+  local lineCount = lines.len();
+  local freightSampleLimit = 3; // Format historique VS/VL, par ligne et par an.
+  for (local i = 0; i < lineCount; i++) {
+    local line = lines[i];
     local stationA = AIStation.GetStationID(line.stationA);
     local stationB = AIStation.GetStationID(line.stationB);
     local vehicleType = OpexLineVehicleType(line);
@@ -232,7 +246,7 @@ function OpexAI::_reportLines(year)
         line.deadStreak <- streak + 1;
         if (!("scrapping" in line)) line.scrapping <- false;
         if (!("scrapVehicles" in line)) line.scrapVehicles <- [];
-        if (DEBUG_SIGNS) OpexSign(anchor, "OZ|" + line.lineId + "|" + year + "|SA|" + line.deadStreak);
+        if (detailSigns) OpexSign(anchor, "OZ|" + line.lineId + "|" + year + "|SA|" + line.deadStreak);
       }
       continue;
     }
@@ -241,13 +255,13 @@ function OpexAI::_reportLines(year)
      * probes=0 ne les interroge pas. */
     local ratingA = -1;
     local ratingB = -1;
-    if (DEBUG_SIGNS || DECISION_LOG) {
+    if (detailSigns || DECISION_LOG) {
       ratingA = AIStation.GetCargoRating(stationA, line.cargo);
       ratingB = AIStation.IsValidStation(stationB)
           ? AIStation.GetCargoRating(stationB, line.cargo) : -1;
       /* line.lineId, pas i : identite stable qui survit a un retrait de _lines par _scrapDeadLines
        * (cf. commentaire sur _nextLineId). Toutes les lignes rail/avion/bateau en ont une. */
-      if (DEBUG_SIGNS) OpexSign(anchor, "OY|" + line.lineId + "|" + year + "|" + ratingA + "|" + ratingB);
+      if (detailSigns) OpexSign(anchor, "OY|" + line.lineId + "|" + year + "|" + ratingA + "|" + ratingB);
     }
 
     /* Profit reel (deja mesure), plus le detail qui manquait : combien de convois roulent
@@ -278,11 +292,11 @@ function OpexAI::_reportLines(year)
        * gare a UNE seule voie, donc un convoi bloque au puits peut faire la queue derriere les
        * autres, qui rendraient "en marche, vitesse 0" sans etre eux-memes la cause). L'ordre
        * courant (0 = source, 1 = puits), l'etat, la vitesse et le chargement du cargo de la
-       * ligne. Limite a 3 convois (MAX_TRAINS le permet toujours ici en pratique). */
+       * ligne. Echantillon borne par freightSampleLimit. */
       /* VS/VL sont des panneaux purs : ne pas interroger l'etat et les ordres
        * des convois en partie normale (probes=0). Les gains et le suivi de
        * sante des lignes, calcules ci-dessus, restent inchanges. */
-      if (DEBUG_SIGNS && isFreight && diagSlot < 3) {
+      if (detailSigns && isFreight && diagSlot < freightSampleLimit) {
         local state = AIVehicle.GetState(v);
         local order = AIOrder.ResolveOrderPosition(v, AIOrder.ORDER_CURRENT);
         local speed = AIVehicle.GetCurrentSpeed(v);
@@ -292,8 +306,8 @@ function OpexAI::_reportLines(year)
         diagSlot++;
       }
     }
-    if (DEBUG_SIGNS) OpexSign(anchor, "OZ|" + line.lineId + "|" + year + "|" + profit);
-    if (C56_TASK_TRACE) {
+    if (detailSigns) OpexSign(anchor, "OZ|" + line.lineId + "|" + year + "|" + profit);
+    if (PROBE_TASK_DISPATCH_TRACE) {
       local lineCargo = ("cargo" in line) ? line.cargo : this._catalog.paxCargo;
       local waitA = AIStation.IsValidStation(stationA) ? AIStation.GetCargoWaiting(stationA, lineCargo) : -1;
       local waitB = AIStation.IsValidStation(stationB) ? AIStation.GetCargoWaiting(stationB, lineCargo) : -1;
@@ -303,13 +317,13 @@ function OpexAI::_reportLines(year)
       local cap = ("actualCapital" in line) ? line.actualCapital : (("capital" in line) ? line.capital : -1);
       local dist = ("distance" in line) ? line.distance : -1;
       local buildYr = ("year" in line) ? line.year : -1;
-      OpexC56TaskLog("LINE_PROFIT", line.lineId, "-", "year=" + year + " profit=" + profit
+      OpexLogTaskDispatchTrace("LINE_PROFIT", line.lineId, "-", "year=" + year + " profit=" + profit
                      + " veh=" + vehCount + " mode=" + modeName + " capital=" + cap
                      + " dist=" + dist + " built=" + buildYr
                      + " stA=" + stationA + " stB=" + stationB
                      + " waitA=" + waitA + " waitB=" + waitB + " rateA=" + rateA + " rateB=" + rateB);
     }
-    if (DEBUG_SIGNS) OpexSign(anchor, "OU|" + line.lineId + "|" + year + "|" + vehCount + "|" + runCost);
+    if (detailSigns) OpexSign(anchor, "OU|" + line.lineId + "|" + year + "|" + vehCount + "|" + runCost);
     /* Collision/crash detector: an owned train that disappears outside the explicit freight
      * scrapping path is never silently ignored. RX is an alarm (loss can also be engine-side),
      * not an unsafe recovery action; no replacement is launched from this path. */
@@ -323,11 +337,11 @@ function OpexAI::_reportLines(year)
       }
       line.lastLiveVehicles <- vehCount;
     }
-    if (DEBUG_SIGNS) OpexSign(anchor, "OO|" + line.lineId + "|" + year + "|" + (profit + runCost));
+    if (detailSigns) OpexSign(anchor, "OO|" + line.lineId + "|" + year + "|" + (profit + runCost));
     /* Rendement de vitesse (taches S4.3). Instantane annuel des convois EN MARCHE
      * (vitesse > 0, donc pas a quai). med / cat = rendement vs catalogue ; med / pred
      * vs la traction. "RV|99|999|8|999|999|999" = 22 caracteres. Rail seulement. */
-    if (DEBUG_SIGNS && vehicleType == AIVehicle.VT_RAIL) {
+    if (detailSigns && vehicleType == AIVehicle.VT_RAIL) {
       local moving = [];
       local catalogs = [];
       foreach (v in vehicles) {
@@ -350,7 +364,7 @@ function OpexAI::_reportLines(year)
      * panneau ou le complement DECISION_LOG (real_speed). */
     local roadRealSpeed = -1;
     if (vehicleType == AIVehicle.VT_ROAD) {
-      if (DEBUG_SIGNS || DECISION_LOG) {
+      if (detailSigns || DECISION_LOG) {
         local moving = [];
         local catalogs = [];
         foreach (v in vehicles) {
@@ -367,7 +381,7 @@ function OpexAI::_reportLines(year)
         else if ("catalogSpeed" in line) cat = line.catalogSpeed;
         local kindCh = (("kind" in line) && line.kind == "pax") ? "P" : "F";
         if (moving.len() > 0) roadRealSpeed = OpexMedianInt(moving);
-        if (DEBUG_SIGNS) {
+        if (detailSigns) {
           OpexSign(anchor, "RY|" + (year % 100) + "|" + line.lineId + "|" + kindCh + "|"
                                    + moving.len() + "|" + (roadRealSpeed >= 0 ? roadRealSpeed : 0) + "|"
                                    + pred + "|" + cat);
@@ -378,44 +392,44 @@ function OpexAI::_reportLines(year)
     if (c121RealizationSums != null && ("mode" in line) && line.mode == "air"
         && ("c121Arm" in line) && (line.c121Arm in c121RealizationSums)
         && ("c121RawRevenueAnnual" in line) && line.c121RawRevenueAnnual > 0) {
-      OpexC121ObserveLineRealization(line, year, vehCount, currentRevenue, c121RealizationSums);
+      OpexAirObserveLineRealization(line, year, vehCount, currentRevenue, c121RealizationSums);
     }
     OpexEstimAccumulateLine(line, year, vehCount, currentRevenue, estimRevSums);
     if (("mode" in line) && line.mode == "air"
         && ("c121MarginalObserveYear" in line) && year >= line.c121MarginalObserveYear
         && ("c121MarginalBaselineProfit" in line) && ("c121MarginalBaselineRevenue" in line)
         && ("c121MarginalBaselineVehicles" in line) && vehCount > line.c121MarginalBaselineVehicles) {
-      OpexC121ObserveLineMarginal(line, year, vehCount, profit, currentRevenue);
+      OpexAirObserveLineMarginal(line, year, vehCount, profit, currentRevenue);
     }
     /* `<-` : le slot n'existe pas a la construction. `=` leve "the index 'vehCount' does not
      * exist" et tue le script (mesure 2026-08-29, toutes les graines, des 1971). */
     line.vehCount <- vehCount;
     line.lastProfit <- profit;
     line.lastRevenue <- currentRevenue;
-    if (C50_CHRONOLOGY_PROBE) {
+    if (PROBE_CHRONOLOGY_ENABLED) {
       local cLabel = AICargo.IsValidCargo(line.cargo) ? AICargo.GetCargoLabel(line.cargo) : "unknown";
       local lMode = ("mode" in line) ? line.mode : "unknown";
       local lAge = ("year" in line) ? (year - line.year) : -1;
       local predProfit = ("predicted" in line) ? line.predicted : 0;
       local lineRoi = ("roi" in line) ? line.roi : 0;
-      OpexC50ChronologyLog("phase=line_profit year=" + year + " profit_year=" + (year - 1)
+      OpexLogChronologyProbe("phase=line_profit year=" + year + " profit_year=" + (year - 1)
           + " line=" + line.lineId + " mode=" + lMode + " cargo=" + cLabel + " vehs=" + vehCount
           + " profit=" + profit + " run_cost=" + runCost + " rev=" + (profit + runCost)
           + " pred_profit=" + predProfit + " roi=" + lineRoi + " age=" + lAge);
     }
-    if (C63_INVEST_PROBE) {
+    if (PROBE_INVEST_LEDGER_ENABLED) {
       local lMode = ("mode" in line) ? line.mode : "unknown";
       local lAge = ("year" in line) ? (year - line.year) : -1;
       local predProfit = ("predicted" in line) ? line.predicted : 0;
       local predRev = ("predRevenue" in line) ? line.predRevenue : 0;
-      OpexC63RecordLine(lMode, lAge, predProfit, profit, predRev, profit + runCost,
+      OpexInvestLedgerLogLine(lMode, lAge, predProfit, profit, predRev, profit + runCost,
                         vehCount, line.lineId, year - 1);
     }
     /* C70 : accumulation de calibration (effet metier, cf. OpexC70C82AccumulateLine). */
     {
-      OpexC70C82AccumulateLine(line, year, profit, vehCount, c70Sums);
+      OpexRealizationAccumulateLine(line, year, profit, vehCount, c70Sums);
     }
-    if (C69_BOTTLENECK_PROBE) {
+    if (PROBE_BOTTLENECK_ENABLED) {
       local lMode = ("mode" in line) ? line.mode : "unknown";
       local lAge = ("year" in line) ? (year - line.year) : -1;
       if (lAge >= 1 && (lMode in c69ProfRatios)) {
@@ -428,7 +442,7 @@ function OpexAI::_reportLines(year)
          * croissance de flotte, pas l'erreur du modele. */
         local n0 = ("trains0" in line) ? line.trains0 : 0;
         /* C70 : une ligne brute par ligne mure, pour les medianes hors partie (M1-M4). */
-        OpexC69Log("phase=line_calib year=" + (year - 1) + " mode=" + lMode
+        OpexLogBottleneckProbe("phase=line_calib year=" + (year - 1) + " mode=" + lMode
             + " line=" + (("lineId" in line) ? line.lineId : -1) + " age=" + lAge
             + " pred_p=" + predProfit + " real_p=" + profit
             + " pred_r=" + predRev + " real_r=" + realRev
@@ -461,6 +475,27 @@ function OpexAI::_reportLines(year)
       local lPurpose = ("purpose" in line) ? line.purpose : "profit";
       local cLabel = AICargo.GetCargoLabel(line.cargo);
       local extra = "";
+      if (lMode == "air") {
+        local changed = ("lastAirFleetDate" in line) ? line.lastAirFleetDate : ("buildDate" in line ? line.buildDate : -1);
+        local today = AIDate.GetCurrentDate();
+        local counts = {};
+        local models = [];
+        if ("vehicles" in line && line.vehicles != null) foreach (v in line.vehicles) {
+          if (!AIVehicle.IsValidVehicle(v) || AIVehicle.GetState(v) == AIVehicle.VS_CRASHED) continue;
+          // Un remplacement automatique peut etre plus recent que le dernier renfort.
+          local born = today - AIVehicle.GetAge(v);
+          if (born > changed) changed = born;
+          local id = AIVehicle.GetEngineType(v);
+          if (!(id in counts)) {
+            counts.rawset(id, 0);
+            models.append(id);
+          }
+          counts[id]++;
+        }
+        local result = " engines=";
+        foreach (i, id in models) result += (i ? "," : "") + id + "x" + counts[id];
+        extra = result + (models.len() ? "" : "none") + " fleet_date=" + changed;
+      }
       if (lMode == "road") {
         local rawVehs = ("predVehiclesForVolume" in line) ? line.predVehiclesForVolume
                       : (("predTrains" in line) ? line.predTrains : 0);
@@ -558,7 +593,7 @@ function OpexAI::_reportLines(year)
           ? AIStation.GetCargoWaiting(stationB, line.cargo) : 0;
       /* AUTO150 alone needs the age of this snapshot. OFF must preserve its
        * historical line/save projection byte-for-byte. */
-      if (vehicleType == AIVehicle.VT_AIR && DEBUG_SIGNS) {
+      if (vehicleType == AIVehicle.VT_AIR && detailSigns) {
         OpexSign(anchor, "FA|" + (year % 100) + "|" + line.lineId + "|"
                          + line.lastWaitingA + "|" + line.lastWaitingB);
       }
@@ -570,7 +605,7 @@ function OpexAI::_reportLines(year)
       local srcAlive = AIIndustry.IsValidIndustry(line.srcIndustry) ? 1 : 0;
       local dstAlive = AIIndustry.IsValidIndustry(line.dstIndustry) ? 1 : 0;
       local srcProd = srcAlive ? AIIndustry.GetLastMonthProduction(line.srcIndustry, line.cargo) : -1;
-      if (DEBUG_SIGNS) OpexSign(anchor, "IA|" + line.lineId + "|" + year + "|" + srcAlive + "|" + dstAlive + "|" + srcProd);
+      if (detailSigns) OpexSign(anchor, "IA|" + line.lineId + "|" + year + "|" + srcAlive + "|" + dstAlive + "|" + srcProd);
       /* RAIL-LINE-HEALTH : srcIndustry est lu sur le coin nord de l'emprise (-1 ou une autre
        * industrie possibles) ; la vie et la production de la source se lisent alors sur
        * l'identifiant du catalogue (OpexLineHealthSourceId). Le panneau IA garde la lecture brute. */
@@ -596,7 +631,7 @@ function OpexAI::_reportLines(year)
       OpexUpdateTownGrowthLineHealth(this, line, year, anchor, profit);
     }
   }
-  if (C50_CHRONOLOGY_PROBE) {
+  if (PROBE_CHRONOLOGY_ENABLED) {
     local sumProf = 0;
     local sumRev = 0;
     local profCount = 0;
@@ -609,28 +644,30 @@ function OpexAI::_reportLines(year)
       if (p >= 0) profCount++;
       else lossCount++;
     }
-    OpexC50ChronologyLog("phase=line_profit_summary year=" + year + " profit_year=" + (year - 1)
+    OpexLogChronologyProbe("phase=line_profit_summary year=" + year + " profit_year=" + (year - 1)
         + " lines=" + this._lines.len()
         + " prof_sum=" + sumProf + " rev_sum=" + sumRev
         + " prof_lines=" + profCount + " loss_lines=" + lossCount);
   }
   {
-    OpexC70PublishModeFactors(c70Sums, year);
+    OpexRealizationPublishFactors(c70Sums, year);
   }
   if (c121RealizationSums != null) {
-    OpexC121ApplyRealizationSums(c121RealizationSums, year, "annual");
+    OpexAirApplyRealizationSums(c121RealizationSums, year, "annual");
   }
   /* Les projets AIR deja construits dans le vivier conservent l'ancien
    * decisionEconomics : la revision C121 seule ne les recalcule pas. */
-  if (OpexEstimPublishRevenueFactors(estimRevSums, year, "annual"))
+  if (OpexEstimPublishRevenueFactors(estimRevSums, year, "annual")) {
+    if (DECISION_LOG) OpexDecide("PORTFOLIO_FLAG", "op=raise site=opcode_report_lines was=" + (this._portfolioInvalidated ? 1 : 0));
     this._portfolioInvalidated = true;
-  if (C69_BOTTLENECK_PROBE && C69_PENDING_FOLLOWUPS != null) {
-    foreach (item in C69_PENDING_FOLLOWUPS) {
-      OpexC69Log("phase=c3_pending pass=" + item.passId + " passes_waited=" + item.passesWaited
+  }
+  if (PROBE_BOTTLENECK_ENABLED && BOTTLENECK_PENDING_FOLLOWUPS != null) {
+    foreach (item in BOTTLENECK_PENDING_FOLLOWUPS) {
+      OpexLogBottleneckProbe("phase=c3_pending pass=" + item.passId + " passes_waited=" + item.passesWaited
           + " target=" + item.c69Key);
     }
   }
-  if (C69_BOTTLENECK_PROBE) {
+  if (PROBE_BOTTLENECK_ENABLED) {
     foreach (m in ["rail", "road", "air", "water"]) {
       local nLines = c69LineCounts[m];
       if (nLines > 0) {
@@ -638,24 +675,24 @@ function OpexAI::_reportLines(year)
         local rList = c69RevRatios[m];
         local medP = OpexMedianFloat(pList);
         local medR = OpexMedianFloat(rList);
-        OpexC69Log("phase=annual_calibration year=" + year + " profit_year=" + (year - 1)
+        OpexLogBottleneckProbe("phase=annual_calibration year=" + year + " profit_year=" + (year - 1)
             + " mode=" + m + " n=" + nLines + " n_prof=" + pList.len() + " n_rev=" + rList.len()
             + " med_real_pred_prof=" + medP + " med_real_pred_rev=" + medR);
       }
     }
-    OpexC69Log("phase=plane_choice_count year=" + year
-        + " calls=" + C69_PLANE_CHOICE_CALLS
-        + " differ_roi=" + C69_PLANE_CHOICE_DIFFER_ROI
-        + " differ_c69=" + C69_PLANE_CHOICE_DIFFER_C69);
-    C69_PLANE_CHOICE_CALLS = 0;
-    C69_PLANE_CHOICE_DIFFER_ROI = 0;
-    C69_PLANE_CHOICE_DIFFER_C69 = 0;
+    OpexLogBottleneckProbe("phase=plane_choice_count year=" + year
+        + " calls=" + OPEX_AIR_DISCOUNT_CHOICE_CALLS
+        + " differ_roi=" + OPEX_AIR_DISCOUNT_DIFFER_ROI
+        + " differ_c69=" + OPEX_AIR_DISCOUNT_DIFFER_COUNT);
+    OPEX_AIR_DISCOUNT_CHOICE_CALLS = 0;
+    OPEX_AIR_DISCOUNT_DIFFER_ROI = 0;
+    OPEX_AIR_DISCOUNT_DIFFER_COUNT = 0;
     local c73Year = year - 1;
     if (c73Year >= OPEX_START_YEAR) {
-      OpexC73FlushLedger(c73Year);
-      OpexC75FlushYear(c73Year);
-      if (C39_INVALIDATION_PROBE) OpexC76FlushYear(c73Year);
-      OpexC80FlushAirIncremental(c73Year);
+      OpexPoolPipelineFlushLedger(c73Year);
+      OpexChainBuildFlushYear(c73Year);
+      if (PROBE_POOL_INVALIDATION) OpexLayerRegenProbeFlushYear(c73Year);
+      OpexFlushAirRebuildCounts(c73Year);
     }
   }
   /* Annee de depart reelle (OPEX_START_YEAR), pas 1970 : une partie 1930
@@ -664,8 +701,8 @@ function OpexAI::_reportLines(year)
    * probe_portfolio/C69, sinon activer la sonde changerait le protocole mesure. */
   {
     local c75BypassYear = year - 1;
-    if (c75BypassYear >= OPEX_START_YEAR && C75_KPASS_BYPASS_LEDGER_YEAR == c75BypassYear) {
-      OpexC75BypassFlushYear(c75BypassYear);
+    if (c75BypassYear >= OPEX_START_YEAR && CHAIN_BUILD_BYPASS_YEAR == c75BypassYear) {
+      OpexChainBypassFlushYear(c75BypassYear);
     }
   }
 }
@@ -688,6 +725,12 @@ function OpexAI::_reportLines(year)
 
 function OpexAI::_triggerScrapLine(line, criterion)
 {
+  this._opcodeScrapIdle = null;
+  return this._opcodeTriggerScrap(line, criterion);
+}
+
+function OpexAI::_opcodeTriggerScrap(line, criterion)
+{
   if (("scrapping" in line) && line.scrapping) return;
   line.scrapping = true;
   line.deadStreak = DEAD_STREAK_THRESHOLD;
@@ -705,9 +748,11 @@ function OpexAI::_triggerScrapLine(line, criterion)
   local stationA = AIStation.GetStationID(line.stationA);
   local vehicles = ("vehicles" in line) ? line.vehicles
       : (AIStation.IsValidStation(stationA) ? OpexLineVehicleIds(line, stationA) : []);
+  local unload = vehicleType == AIVehicle.VT_AIR;
   foreach (v in vehicles) {
     if (!AIVehicle.IsValidVehicle(v)) continue;
     if (AIVehicle.GetVehicleType(v) != vehicleType) continue;
+    if (unload) { ids.append(v); continue; }
     /* RAIL-LINE-HEALTH : ne pas annuler un ordre d'arret au depot deja actif. */
     /* rail_double_link bit 1 : ligne convertie, envoi garde (refus retente par scrap_resend). */
     if (vehicleType == AIVehicle.VT_RAIL) OpexLineHealthSendToDepot(v, line, "scrap_line");
@@ -719,11 +764,16 @@ function OpexAI::_triggerScrapLine(line, criterion)
   if (("mailPlanes" in line) && line.mailPlanes != null) {
     foreach (v in line.mailPlanes) {
       if (!AIVehicle.IsValidVehicle(v) || AIVehicle.GetState(v) == AIVehicle.VS_CRASHED) continue;
-      OpexLineHealthSendToDepot(v);
+      if (!unload) OpexLineHealthSendToDepot(v);
       ids.append(v);
     }
   }
+  OpexAirPickupDropProjection(this, line);
   line.scrapVehicles = ids;
+  if (unload) {
+    line.airScrapUnload <- true;
+    foreach (v in ids) OpexAirUnloadBeforeHangar(line, v);
+  }
   if (DECISION_LOG) {
     local m = ("mode" in line) ? line.mode : "unknown";
     OpexDecide("SCRAP_LINE", "action=start line=" + line.lineId + " mode=" + m
@@ -735,10 +785,31 @@ function OpexAI::_triggerScrapLine(line, criterion)
   if (("mailChildLineId" in line) && line.mailChildLineId >= 0) {
     local child = this._findLineById(line.mailChildLineId);
     line.mailChildLineId = -1;
-    if (child != null) OpexRoad1yAbandonMailChild(this, child, "PARENT_SCRAPPED");
+    if (child != null) OpexBusDistrictScrapMailChild(this, child, "PARENT_SCRAPPED");
   }
 }
 function OpexAI::_scrapDeadLines(year)
+{
+  /* Unknown, idle or active. New lines start healthy. Recovery tickets
+   * marked scrapping but without deadStreak are skipped by both originals.
+   * An active sale keeps every pass until the lines are removed. */
+  if (this._opcodeScrapIdle == null) {
+    local idle = true;
+    foreach (line in this._lines) {
+      if (("deadStreak" in line) && (line.scrapping || line.deadStreak >= DEAD_STREAK_THRESHOLD)) {
+        idle = false;
+        break;
+      }
+    }
+    this._opcodeScrapIdle = idle;
+  }
+  if (this._opcodeScrapIdle) return;
+  local count = this._lines.len();
+  this._opcodeScrapLines(year);
+  if (count != this._lines.len()) this._opcodeScrapIdle = null;
+}
+
+function OpexAI::_opcodeScrapLines(year)
 {
   local anchor = AIMap.GetTileIndex(1, 1);
   local toRemove = [];
@@ -755,6 +826,14 @@ function OpexAI::_scrapDeadLines(year)
       local remaining = [];
       foreach (v in line.scrapVehicles) {
         if (!AIVehicle.IsValidVehicle(v)) continue;  // deja vendu ou detruit
+        if ("_identityForeign" in this && this._identityForeign(line, v)) continue;
+        if (("mode" in line) && line.mode == "air"
+            && (!AIVehicle.IsStoppedInDepot(v) || (!OpexAirHoldsEmpty(v)
+                && !("airSwapFailed" in line && AIOrder.GetOrderCount(v) < AIR_SCRAP_ROUTE_ORDERS)))) {
+          OpexAirUnloadBeforeHangar(line, v);
+          remaining.append(v);
+          continue;
+        }
         if (AIVehicle.IsStoppedInDepot(v) && AIVehicle.SellVehicle(v)) {
           if (this._unprofitableStreaks != null && (v in this._unprofitableStreaks)) {
             delete this._unprofitableStreaks[v];
@@ -791,6 +870,7 @@ function OpexAI::_scrapDeadLines(year)
        * sortie propre DL|...|3. */
       if (!("scrapStartYear" in line)) line.scrapStartYear <- year;
       local stuck = (year - line.scrapStartYear) >= SCRAP_TIMEOUT_YEARS;
+      if (stuck && "airSwapFailed" in line) stuck = false;
       if (completeScrap && remaining.len() > 0 && stuck) {
         /* Le rail neutralise la sortie de secours : une trace par an et par ligne retenue. */
         stuck = false;
@@ -800,6 +880,8 @@ function OpexAI::_scrapDeadLines(year)
               + " remaining=" + remaining.len() + " elapsed=" + (year - line.scrapStartYear));
         }
       }
+      if (stuck && ("mode" in line) && line.mode == "air"
+          && !OpexAirReleaseScrapOrders(remaining)) stuck = false;
       if (remaining.len() == 0 || stuck) {
         if (this._unprofitableStreaks != null) {
           foreach (v in line.scrapVehicles) {
@@ -828,9 +910,9 @@ function OpexAI::_scrapDeadLines(year)
     if ("_prepareSaveRemoval" in this) this._prepareSaveRemoval(toRemove[k]);
     this._lines.remove(toRemove[k]);
   }
-  if (toRemove.len() > 0 && V279_LARGE_MAP) OPEX_LINES_REVISION++;
-  if (toRemove.len() > 0) OpexAir0310InvalidateSiteValidity();
-  if (toRemove.len() > 0) this._c76BumpLayer("lines", false);
+  if (toRemove.len() > 0 && LARGE_MAP_SITE_CACHE) OPEX_LINES_REVISION++;
+  if (toRemove.len() > 0) OpexAirInvalidateSiteValidity();
+  if (toRemove.len() > 0) this._bumpLayerRevision("lines", false);
 }
 /* Vente autonome des retraites unitaires C52. Contrairement a la mise au rebut
  * d'une ligne, la ligne reste exploitee : cette file ne touche ni scrapping ni
@@ -838,6 +920,8 @@ function OpexAI::_scrapDeadLines(year)
 function OpexAI::_scrapRetiredVehicles(year)
 {
   if (this._vehiclesToRetire == null) return;
+  const RETIRE_DAYS_PER_YEAR = 365;
+  const RETIRE_RETRY_DAYS = 90; // delai historique entre deux envois
   local now = AIDate.GetCurrentDate();
   local removeTickets = [];
   local clearStreaks = [];
@@ -857,22 +941,31 @@ function OpexAI::_scrapRetiredVehicles(year)
       clearStreaks.append(vehicle);
       continue;
     }
+    if ("_identityForeign" in this && lineId >= 0) {
+      local source = this._findLineById(lineId);
+      if (source != null && this._identityForeign(source, vehicle)) {
+        removeTickets.append(vehicle);
+        clearStreaks.append(vehicle);
+        continue;
+      }
+    }
     local started = ("startedDate" in ticket) ? ticket.startedDate : now;
+    local expired = now - started >= SCRAP_TIMEOUT_YEARS * RETIRE_DAYS_PER_YEAR && !("mandatory" in ticket);
     if (AIVehicle.IsStoppedInDepot(vehicle)) {
       if (AIVehicle.SellVehicle(vehicle)) {
         removeTickets.append(vehicle);
         clearStreaks.append(vehicle);
-        if (C52_UNPROFITABLE_LOG || DECISION_LOG) {
+        if (PROBE_UNPROFITABLE_LOG || DECISION_LOG) {
           OpexDecide("UNPROFITABLE_RETIRE", "action=sell vehicle=" + vehicle + " line=" + lineId);
         }
         continue;
       }
       /* Si la vente echoue durablement meme au depot, laisser tomber dans le
        * chemin timeout ci-dessous plutot que garder un ticket a vie. */
-      if (now - started < SCRAP_TIMEOUT_YEARS * 365) continue;
+      if (!expired) continue;
     }
 
-    if (now - started >= SCRAP_TIMEOUT_YEARS * 365) {
+    if (expired) {
       /* Ne jamais laisser une retraite impossible rendre l'inventaire permanent
        * mensonger. On annule le retrait, remet le vehicule dans l'inventaire de
        * la ligne et le redemarre s'il attend finalement au depot. */
@@ -909,14 +1002,14 @@ function OpexAI::_scrapRetiredVehicles(year)
       if (AIVehicle.IsStoppedInDepot(vehicle)) AIVehicle.StartStopVehicle(vehicle);
       removeTickets.append(vehicle);
       clearStreaks.append(vehicle);
-      if (C52_UNPROFITABLE_LOG || DECISION_LOG) {
+      if (PROBE_UNPROFITABLE_LOG || DECISION_LOG) {
         OpexDecide("UNPROFITABLE_RETIRE", "action=cancel_timeout vehicle=" + vehicle + " line=" + lineId);
       }
       continue;
     }
 
     local lastSend = ("lastSendDate" in ticket) ? ticket.lastSendDate : -1;
-    if (lastSend < 0 || now - lastSend >= 90) {
+    if (lastSend < 0 || now - lastSend >= RETIRE_RETRY_DAYS) {
       /* R22 : SendVehicleToDepot annule un ordre d'arret au depot deja actif.
        * Lire ORDER_CURRENT directement : l'envoi manuel est hors liste.
        * Un simple entretien peut en revanche etre converti en arret. */
@@ -961,7 +1054,7 @@ function OpexAI::_reportYear(year, ranked)
 {
   /* Les tableaux annuels ne pilotent aucune decision. Conserver cependant
    * la sonde C69/C78 meme lorsque les panneaux sont desactives. */
-  if (!DEBUG_SIGNS && !C69_BOTTLENECK_PROBE) return;
+  if (!DEBUG_SIGNS && !PROBE_BOTTLENECK_ENABLED) return;
   local anchor = AIMap.GetTileIndex(1, 1);
   local best = ranked.best.len() > 0 ? ranked.best[0] : null;
   local stats = ranked.stats;
@@ -1017,7 +1110,7 @@ function OpexAI::_reportYear(year, ranked)
   if (DEBUG_SIGNS) {
     if (!OpexSignAllowed("budget")) {
       OpexClearBudgetSigns(_budgetSignIds);
-    } else {
+    } else if (!OpexBenchSignsOnly()) {
       if ("tot" in _budgetSignIds && AISign.IsValidSign(_budgetSignIds["tot"])) {
         AISign.SetName(_budgetSignIds["tot"], btText);
       } else {
@@ -1059,19 +1152,19 @@ function OpexAI::_reportYear(year, ranked)
   }
   OpexSign(anchor, "OD|" + year + "|" + ranked.bands[0] + "|" + ranked.bands[1]
                            + "|" + ranked.bands[2] + "|" + ranked.bands[3]);
-  if (this._catalog.loco != null) {
+  if (this._catalog.loco != null && !OpexBenchSignsOnly()) {
     OpexSign(anchor, "OL|" + year + "|" + this._catalog.loco.speed
                              + "|" + this._catalog.costTrackPerTile
                              + "|" + this._catalog.costStation);
   }
 
-  if (C69_BOTTLENECK_PROBE) {
-    this._reportC78Candidates(year);
+  if (PROBE_BOTTLENECK_ENABLED) {
+    this._reportAirPoolCandidates(year);
   }
 }
 
 /* C78 : deduction des extremites (villes et industries) d'un projet ou candidat. */
-function OpexC78ProjectTowns(p)
+function OpexAirSlotProjectTowns(p)
 {
   local townA = -1;
   local townB = -1;
@@ -1170,9 +1263,9 @@ function OpexC78ProjectTowns(p)
 }
 
 /* C78 : publication annuelle passive du vivier de candidats OpexAI */
-function OpexAI::_reportC78Candidates(year)
+function OpexAI::_reportAirPoolCandidates(year)
 {
-  if (!C69_BOTTLENECK_PROBE) return;
+  if (!PROBE_BOTTLENECK_ENABLED) return;
   if (this._projects == null) return;
 
   local bestRank = {};
@@ -1214,7 +1307,7 @@ function OpexAI::_reportC78Candidates(year)
 
   foreach (p in allCandidates) {
     local mode = ("mode" in p) ? p.mode : "unknown";
-    local towns = OpexC78ProjectTowns(p);
+    local towns = OpexAirSlotProjectTowns(p);
     local townA = towns.townA;
     local townB = towns.townB;
     local indA = towns.indA;
@@ -1229,16 +1322,16 @@ function OpexAI::_reportC78Candidates(year)
     local fields = "year=" + year + " mode=" + mode + " townA=" + townA + " townB=" + townB
                  + " indA=" + indA + " indB=" + indB + " P=" + pP + " C=" + pC
                  + " rank=" + rank + " affordable=" + affordable;
-    OpexC78CandidateLog(fields);
+    OpexLogAirSlotCandidate(fields);
   }
 }
 
-function OpexAI::_c76RecordRegen(kind, ops, days, year, reason = "unknown")
+function OpexAI::_recordLayerRegenMetric(kind, ops, days, year, reason = "unknown")
 {
-  if (!C39_INVALIDATION_PROBE) return;
+  if (!PROBE_POOL_INVALIDATION) return;
 
   local dateNow = AIDate.GetCurrentDate();
-  local prev = C76_PREV_STATE;
+  local prev = LAYER_REGEN_PREV_STATE;
   local daysSincePrev = (prev != null && ("date" in prev)) ? (dateNow - prev.date) : 0;
 
   local townPopSum = 0;
@@ -1262,7 +1355,7 @@ function OpexAI::_c76RecordRegen(kind, ops, days, year, reason = "unknown")
       if (!(id in townsCurr)) townsDelta++;
     }
   }
-  local townPopDeltaPct = OpexC76FormatPct(townPopSum, (prev != null && ("towns_pop" in prev)) ? prev.towns_pop : null);
+  local townPopDeltaPct = OpexFormatDeltaPct(townPopSum, (prev != null && ("towns_pop" in prev)) ? prev.towns_pop : null);
 
   local indCurr = {};
   local indProdSum = 0;
@@ -1295,30 +1388,30 @@ function OpexAI::_c76RecordRegen(kind, ops, days, year, reason = "unknown")
       if (!(id in indCurr)) indChanged++;
     }
   }
-  local indProdDeltaPct = OpexC76FormatPct(indProdSum, (prev != null && ("ind_prod" in prev)) ? prev.ind_prod : null);
+  local indProdDeltaPct = OpexFormatDeltaPct(indProdSum, (prev != null && ("ind_prod" in prev)) ? prev.ind_prod : null);
 
-  local enginesRail = OpexC76GetBuildableEngines(AIVehicle.VT_RAIL);
-  local enginesRoad = OpexC76GetBuildableEngines(AIVehicle.VT_ROAD);
-  local enginesAir = OpexC76GetBuildableEngines(AIVehicle.VT_AIR);
-  local enginesWater = OpexC76GetBuildableEngines(AIVehicle.VT_WATER);
+  local enginesRail = OpexListBuildableEngineIds(AIVehicle.VT_RAIL);
+  local enginesRoad = OpexListBuildableEngineIds(AIVehicle.VT_ROAD);
+  local enginesAir = OpexListBuildableEngineIds(AIVehicle.VT_AIR);
+  local enginesWater = OpexListBuildableEngineIds(AIVehicle.VT_WATER);
 
-  local chgRail = OpexC76CountEngineChanges(enginesRail, (prev != null && ("engines" in prev) && ("rail" in prev.engines)) ? prev.engines.rail : null);
-  local chgRoad = OpexC76CountEngineChanges(enginesRoad, (prev != null && ("engines" in prev) && ("road" in prev.engines)) ? prev.engines.road : null);
-  local chgAir = OpexC76CountEngineChanges(enginesAir, (prev != null && ("engines" in prev) && ("air" in prev.engines)) ? prev.engines.air : null);
-  local chgWater = OpexC76CountEngineChanges(enginesWater, (prev != null && ("engines" in prev) && ("water" in prev.engines)) ? prev.engines.water : null);
+  local chgRail = OpexCountAddedBuildableEngines(enginesRail, (prev != null && ("engines" in prev) && ("rail" in prev.engines)) ? prev.engines.rail : null);
+  local chgRoad = OpexCountAddedBuildableEngines(enginesRoad, (prev != null && ("engines" in prev) && ("road" in prev.engines)) ? prev.engines.road : null);
+  local chgAir = OpexCountAddedBuildableEngines(enginesAir, (prev != null && ("engines" in prev) && ("air" in prev.engines)) ? prev.engines.air : null);
+  local chgWater = OpexCountAddedBuildableEngines(enginesWater, (prev != null && ("engines" in prev) && ("water" in prev.engines)) ? prev.engines.water : null);
 
   local linesN = (this._lines != null) ? this._lines.len() : 0;
   local linesDelta = (prev != null && ("lines_n" in prev)) ? (linesN - prev.lines_n) : 0;
 
   local budgetNow = OpexAvailableCapital();
-  local cashBudgetDeltaPct = OpexC76FormatPct(budgetNow, (prev != null && ("budget" in prev)) ? prev.budget : null);
+  local cashBudgetDeltaPct = OpexFormatDeltaPct(budgetNow, (prev != null && ("budget" in prev)) ? prev.budget : null);
 
   local evStr = "0";
-  if (C76_EVENTS_SINCE_PREV != null) {
-    evStr = "" + C76_EVENTS_SINCE_PREV.total;
-    if (C76_EVENTS_SINCE_PREV.total > 0 && C76_EVENTS_SINCE_PREV.by_type.len() > 0) {
+  if (LAYER_REGEN_PENDING_EVENTS != null) {
+    evStr = "" + LAYER_REGEN_PENDING_EVENTS.total;
+    if (LAYER_REGEN_PENDING_EVENTS.total > 0 && LAYER_REGEN_PENDING_EVENTS.by_type.len() > 0) {
       local parts = [];
-      foreach (k, v in C76_EVENTS_SINCE_PREV.by_type) {
+      foreach (k, v in LAYER_REGEN_PENDING_EVENTS.by_type) {
         parts.append(k + ":" + v);
       }
       evStr += "(" + parts[0];
@@ -1380,8 +1473,8 @@ function OpexAI::_c76RecordRegen(kind, ops, days, year, reason = "unknown")
             if (diff <= tol) sameEconCount++;
           }
         }
-        candSameKeys.rawset(m, OpexC76FormatRatioPct(commonCount, maxN));
-        candSameEcon.rawset(m, (commonCount > 0) ? OpexC76FormatRatioPct(sameEconCount, commonCount) : "0.00");
+        candSameKeys.rawset(m, OpexFormatRatioPct(commonCount, maxN));
+        candSameEcon.rawset(m, (commonCount > 0) ? OpexFormatRatioPct(sameEconCount, commonCount) : "0.00");
       }
     }
   }
@@ -1421,7 +1514,7 @@ function OpexAI::_c76RecordRegen(kind, ops, days, year, reason = "unknown")
       foreach (k in bestKeys) {
         if (k in prevBestTable) commonBest++;
       }
-      bestSameKeysPct = OpexC76FormatRatioPct(commonBest, maxBest);
+      bestSameKeysPct = OpexFormatRatioPct(commonBest, maxBest);
     }
   }
 
@@ -1461,11 +1554,11 @@ function OpexAI::_c76RecordRegen(kind, ops, days, year, reason = "unknown")
   line += " best_same_top1=" + bestSameTop1
         + " best_same_keys_pct=" + bestSameKeysPct;
 
-  OpexC76Log(line);
+  OpexLogLayerRegenProbe(line);
 
-  if (C76_YEAR_LEDGER != null) {
-    if (!(year in C76_YEAR_LEDGER)) {
-      C76_YEAR_LEDGER.rawset(year, {
+  if (LAYER_REGEN_YEAR_LEDGER != null) {
+    if (!(year in LAYER_REGEN_YEAR_LEDGER)) {
+      LAYER_REGEN_YEAR_LEDGER.rawset(year, {
         full = 0,
         incremental = 0,
         avoided = 0,
@@ -1476,7 +1569,7 @@ function OpexAI::_c76RecordRegen(kind, ops, days, year, reason = "unknown")
         reasons = {}
       });
     }
-    local rec = C76_YEAR_LEDGER[year];
+    local rec = LAYER_REGEN_YEAR_LEDGER[year];
     if (kind == "full") rec.full++;
     else if (kind == "incremental") rec.incremental++;
     rec.ops_total += ops;
@@ -1488,7 +1581,7 @@ function OpexAI::_c76RecordRegen(kind, ops, days, year, reason = "unknown")
     else rec.reasons.rawset(reason, 1);
   }
 
-  C76_PREV_STATE = {
+  LAYER_REGEN_PREV_STATE = {
     date = dateNow,
     towns = townsCurr,
     towns_n = townsN,
@@ -1509,15 +1602,15 @@ function OpexAI::_c76RecordRegen(kind, ops, days, year, reason = "unknown")
     best_top1 = bestTop1
   };
 
-  C76_EVENTS_SINCE_PREV = { total = 0, by_type = {} };
+  LAYER_REGEN_PENDING_EVENTS = { total = 0, by_type = {} };
 }
 
-function OpexAI::_c76RecordAvoided(year)
+function OpexAI::_recordAvoidedLayerRegen(year)
 {
-  if (!C39_INVALIDATION_PROBE) return;
-  if (C76_YEAR_LEDGER != null) {
-    if (!(year in C76_YEAR_LEDGER)) {
-      C76_YEAR_LEDGER.rawset(year, {
+  if (!PROBE_POOL_INVALIDATION) return;
+  if (LAYER_REGEN_YEAR_LEDGER != null) {
+    if (!(year in LAYER_REGEN_YEAR_LEDGER)) {
+      LAYER_REGEN_YEAR_LEDGER.rawset(year, {
         full = 0,
         incremental = 0,
         avoided = 0,
@@ -1528,13 +1621,13 @@ function OpexAI::_c76RecordAvoided(year)
         reasons = {}
       });
     }
-    local rec = C76_YEAR_LEDGER[year];
+    local rec = LAYER_REGEN_YEAR_LEDGER[year];
     if (!("avoided" in rec)) rec.avoided <- 0;
     rec.avoided++;
   }
-  local avoidedCount = (C76_YEAR_LEDGER != null && (year in C76_YEAR_LEDGER) && ("avoided" in C76_YEAR_LEDGER[year]))
-      ? C76_YEAR_LEDGER[year].avoided : 1;
-  OpexC76Log("phase=regen_avoided year=" + year + " avoided_count=" + avoidedCount);
+  local avoidedCount = (LAYER_REGEN_YEAR_LEDGER != null && (year in LAYER_REGEN_YEAR_LEDGER) && ("avoided" in LAYER_REGEN_YEAR_LEDGER[year]))
+      ? LAYER_REGEN_YEAR_LEDGER[year].avoided : 1;
+  OpexLogLayerRegenProbe("phase=regen_avoided year=" + year + " avoided_count=" + avoidedCount);
 }
 
 /* V158 : rapport annuel de selection paresseuse sous DECISION_LOG */
@@ -1555,17 +1648,17 @@ function OpexAI::_logAirLazySelect(year)
 
 /* V292b : pose du QG une seule fois pres de la gare voyageurs la plus chargee.
  * Aucun deplacement. En cas d'echec, reessayer au plus une fois par an. */
-const V292_HQ_DEFAULT_RADIUS = 4;
-const V292_HQ_MAX_TRIES = 64;
+const HQ_BUILD_DEFAULT_RADIUS = 4;
+const HQ_BUILD_MAX_TRIES = 64;
 
-function OpexV292HqCandidateCompare(a, b)
+function OpexCompareHqSiteCandidates(a, b)
 {
   if (a.dist < b.dist) return -1;
   if (a.dist > b.dist) return 1;
   return 0;
 }
 
-function OpexAI::_v292TryBuildHq(year)
+function OpexAI::_tryBuildCompanyHq(year)
 {
   // 1. Ne jamais demenager : si le QG existe deja, rien a faire.
   local hqTile = AICompany.GetCompanyHQ(AICompany.COMPANY_SELF);
@@ -1645,7 +1738,7 @@ function OpexAI::_v292TryBuildHq(year)
       radius = AIAirport.GetAirportCoverageRadius(AIAirport.GetAirportType(stTile));
     }
   }
-  if (radius <= 0) radius = V292_HQ_DEFAULT_RADIUS;
+  if (radius <= 0) radius = HQ_BUILD_DEFAULT_RADIUS;
 
   // 6. Tuiles d'un carre autour de la gare dans son rayon de captage, du plus proche au plus loin.
   local cx = AIMap.GetTileX(stTile);
@@ -1662,7 +1755,7 @@ function OpexAI::_v292TryBuildHq(year)
     }
   }
 
-  candidates.sort(OpexV292HqCandidateCompare);
+  candidates.sort(OpexCompareHqSiteCandidates);
 
   // 7. Essayer AICompany.BuildCompanyHQ(t) en s'arretant au premier succes, borne a 64 essais.
   local tries = 0;
@@ -1675,7 +1768,7 @@ function OpexAI::_v292TryBuildHq(year)
       builtTile = cand.tile;
       break;
     }
-    if (tries >= V292_HQ_MAX_TRIES) break;
+    if (tries >= HQ_BUILD_MAX_TRIES) break;
   }
 
   if (built) {
@@ -1690,7 +1783,7 @@ function OpexAI::_v292TryBuildHq(year)
   }
 }
 
-function OpexReviewTriggerScrapLine(line, criterion)
+function OpexOpcodeTriggerScrapReviewed(line, criterion)
 {
   if (("scrapping" in line) && line.scrapping) return;
   // Publier la flotte complete avant que le premier envoi puisse suspendre le script.
@@ -1710,5 +1803,5 @@ function OpexReviewTriggerScrapLine(line, criterion)
   }
   line.scrapVehicles = ids;
   OpexDropFleetProjection(this, line);
-  this._originalTriggerScrapLine(line, criterion);
+  this._opcodeTriggerScrapBeforeReviewed(line, criterion);
 }

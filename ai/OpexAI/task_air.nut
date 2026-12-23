@@ -29,6 +29,29 @@ function OpexAirBatchHubHasCapacity(anchor, plane, lines)
   local maxRoutes = OpexAirAirportMaxRoutes(airportType);
   return routes < maxRoutes;
 }
+/* Deux ouvertures ordinaires. Une origine sur A ou B interdit deja la
+ * ligne, donc aussi la paire dans les deux sens. Garder la priorite de A :
+ * si seul B est desservi, le memo de couverture de A doit encore etre lu.
+ * lines=null demande uniquement cette couverture, apres le parcours commun. */
+function OpexAirUnservedPair(a, b, lines)
+{
+  local x = a.tile, y = b.tile, servedB = false;
+  foreach (line in lines) {
+    if (!("mode" in line) || line.mode != "air") continue;
+    if ("originA" in line) {
+      local first = line.originA;
+      if (first == x) return false;
+      if (first == y) servedB = true;
+    }
+    if ("originB" in line) {
+      local last = line.originB;
+      if (last == x) return false;
+      if (last == y) servedB = true;
+    }
+  }
+  return !OpexAirTownServed(a, null) && !servedB && !OpexAirTownServed(b, null);
+}
+
 /* La paire O/D et les bouts nouveaux etaient valides lors de la generation. Avant toute tentative,
  * revalider l'etat vivant : une autre construction ou le monde peut avoir rendu le plan caduc. */
 function OpexAirBatchPlanStillLive(plan, lines)
@@ -38,10 +61,13 @@ function OpexAirBatchPlanStillLive(plan, lines)
   local reuseB = ("reuseB" in plan) && plan.reuseB;
   local c83OwnSecondA = ("c83OwnSecondSlotA" in plan) && plan.c83OwnSecondSlotA;
   local c83OwnSecondB = ("c83OwnSecondSlotB" in plan) && plan.c83OwnSecondSlotB;
+  if ((OPS_LEAN & 128) && !reuseA && !reuseB && !c83OwnSecondA && !c83OwnSecondB
+      && (!(OPMAGIC_FIX & 524288) || OPEX_AIR_ORIGINS == null))
+    return OpexAirUnservedPair(plan.siteA.town, plan.siteB.town, lines);
   if (!reuseA) {
     local servedA = OpexAirTownServed(plan.siteA.town, lines);
     if (c83OwnSecondA) {
-      if (!servedA || !OpexAirC83SecondSlotOpen(plan.siteA.town)) return false;
+      if (!servedA || !OpexAirSecondSlotOpen(plan.siteA.town)) return false;
     } else if (servedA) {
       return false;
     }
@@ -49,7 +75,7 @@ function OpexAirBatchPlanStillLive(plan, lines)
   if (!reuseB) {
     local servedB = OpexAirTownServed(plan.siteB.town, lines);
     if (c83OwnSecondB) {
-      if (!servedB || !OpexAirC83SecondSlotOpen(plan.siteB.town)) return false;
+      if (!servedB || !OpexAirSecondSlotOpen(plan.siteB.town)) return false;
     } else if (servedB) {
       return false;
     }
@@ -114,7 +140,7 @@ function OpexAirBatchPlanStillLiveIndexed(plan, lines, ctx)
   if (!reuseA) {
     local servedA = OpexAirTownServedIndexed(plan.siteA.town, lines, ctx);
     if (c83OwnSecondA) {
-      if (!servedA || !OpexAirC83SecondSlotOpen(plan.siteA.town)) return false;
+      if (!servedA || !OpexAirSecondSlotOpen(plan.siteA.town)) return false;
     } else if (servedA) {
       return false;
     }
@@ -122,7 +148,7 @@ function OpexAirBatchPlanStillLiveIndexed(plan, lines, ctx)
   if (!reuseB) {
     local servedB = OpexAirTownServedIndexed(plan.siteB.town, lines, ctx);
     if (c83OwnSecondB) {
-      if (!servedB || !OpexAirC83SecondSlotOpen(plan.siteB.town)) return false;
+      if (!servedB || !OpexAirSecondSlotOpen(plan.siteB.town)) return false;
     } else if (servedB) {
       return false;
     }
@@ -134,6 +160,32 @@ function OpexAirBatchPlanStillLiveIndexed(plan, lines, ctx)
   if (pairKey in ctx.airLinePairs) return false;
   return true;
 }
+/* Quotas historiques de lignes AIR (30 nouvelles par an, 250 au total), distincts
+ * du plafond de vehicules du jeu. Aucune calibration citee par la revue du 07/12,
+ * rapport 17, P3-5 ; le controle des slots vehicules reste separe. null sous les quotas,
+ * sinon les deux comptes. */
+/* La reserve des dessertes demande le nombre de lignes encore ouvrables. */
+function OpexAirLineQuota(lines, year, remaining = false)
+{
+  local maxPerYear = 30;
+  local maxTotal = 250;
+  local airLinesThisYear = 0;
+  local totalAirLines = 0;
+  foreach (line in lines) {
+    if (("mode" in line) && line.mode == "air") {
+      totalAirLines++;
+      if (line.year == year) airLinesThisYear++;
+    }
+  }
+  if (remaining) {
+    local annual = maxPerYear - airLinesThisYear, total = maxTotal - totalAirLines;
+    if (annual <= 0 || total <= 0) return 0;
+    return annual < total ? annual : total;
+  }
+  return airLinesThisYear >= maxPerYear || totalAirLines >= maxTotal
+      ? { year = airLinesThisYear, total = totalAirLines } : null;
+}
+
 /* C38 etape 2 : tentative synchrone air, incluant les gardes de site et de flotte. */
 function OpexAI::_tryBuildAirProject(year, project, rank, builtCount, passDiscards, anchor, yy)
 {
@@ -141,58 +193,46 @@ function OpexAI::_tryBuildAirProject(year, project, rank, builtCount, passDiscar
   local i = rank;
       local plan = project.payload;
       if (!OpexAirBatchPlanStillLive(plan, this._lines)) {
-          if (DECISION_LOG || C63_INVEST_PROBE || MONTHLY_FUNNEL || C78_SLOT_INTERCEPT_PROBE
-              || C122_AIR_THREAT_PROBE) passDiscards.append({ rank = i, mode = "air", src = plan.siteA.town.tile, dst = plan.siteB.town.tile, reason = "batch_plan_dead", extra = "" });
+          if (DECISION_LOG || PROBE_INVEST_LEDGER_ENABLED || MONTHLY_FUNNEL || PROBE_AIR_SLOT_INTERCEPT
+              || OPEX_AIR_THREAT_PROBE) passDiscards.append({ rank = i, mode = "air", src = plan.siteA.town.tile, dst = plan.siteB.town.tile, reason = "batch_plan_dead", extra = "" });
           return { outcome = "rejected", discards = passDiscards };
       }
       if (!OpexAirBatchSiteStillBuildable(plan.siteA, plan.airport, plan.plane,
                                              ("reuseA" in plan) && plan.reuseA)) {
-          if (DECISION_LOG || C63_INVEST_PROBE || MONTHLY_FUNNEL || C78_SLOT_INTERCEPT_PROBE
-              || C122_AIR_THREAT_PROBE) passDiscards.append({ rank = i, mode = "air", src = plan.siteA.town.tile, dst = plan.siteB.town.tile, reason = "siteA_unbuildable", extra = "" });
+          if (DECISION_LOG || PROBE_INVEST_LEDGER_ENABLED || MONTHLY_FUNNEL || PROBE_AIR_SLOT_INTERCEPT
+              || OPEX_AIR_THREAT_PROBE) passDiscards.append({ rank = i, mode = "air", src = plan.siteA.town.tile, dst = plan.siteB.town.tile, reason = "siteA_unbuildable", extra = "" });
           return { outcome = "rejected", discards = passDiscards };
         }
       if (!OpexAirBatchSiteStillBuildable(plan.siteB, plan.airport, plan.plane,
                                              ("reuseB" in plan) && plan.reuseB)) {
-          if (DECISION_LOG || C63_INVEST_PROBE || MONTHLY_FUNNEL || C78_SLOT_INTERCEPT_PROBE
-              || C122_AIR_THREAT_PROBE) passDiscards.append({ rank = i, mode = "air", src = plan.siteA.town.tile, dst = plan.siteB.town.tile, reason = "siteB_unbuildable", extra = "" });
+          if (DECISION_LOG || PROBE_INVEST_LEDGER_ENABLED || MONTHLY_FUNNEL || PROBE_AIR_SLOT_INTERCEPT
+              || OPEX_AIR_THREAT_PROBE) passDiscards.append({ rank = i, mode = "air", src = plan.siteA.town.tile, dst = plan.siteB.town.tile, reason = "siteB_unbuildable", extra = "" });
           return { outcome = "rejected", discards = passDiscards };
         }
       local townAId = ("siteA" in plan && "town" in plan.siteA && "id" in plan.siteA.town) ? plan.siteA.town.id : -1;
       local townBId = ("siteB" in plan && "town" in plan.siteB && "id" in plan.siteB.town) ? plan.siteB.town.id : -1;
-      if (C60_TOWN_RATING_PROBE) {
-        if (townAId >= 0) OpexC60ObserveTownRating("air", "build_precheck", townAId);
-        if (townBId >= 0) OpexC60ObserveTownRating("air", "build_precheck", townBId);
+      if (PROBE_TOWN_RATING_EXPOSURE) {
+        if (townAId >= 0) OpexObserveTownRatingExposure("air", "build_precheck", townAId);
+        if (townBId >= 0) OpexObserveTownRatingExposure("air", "build_precheck", townBId);
       }
-      /* Quotas historiques de lignes AIR (30 nouvelles par an, 250 au total), distincts
-       * du plafond de vehicules du jeu. Aucune calibration citee par la revue du 07/12,
-       * rapport 17, P3-5 ; le controle des slots vehicules reste separe. */
-      local maxPerYear = 30;
-      local maxTotal = 250;
-      local airLinesThisYear = 0;
-      local totalAirLines = 0;
-      foreach (line in this._lines) {
-        if (("mode" in line) && line.mode == "air") {
-          totalAirLines++;
-          if (line.year == year) airLinesThisYear++;
-        }
-      }
-      if (airLinesThisYear >= maxPerYear || totalAirLines >= maxTotal) {
-        if (DECISION_LOG || C63_INVEST_PROBE || MONTHLY_FUNNEL || C78_SLOT_INTERCEPT_PROBE
-            || C122_AIR_THREAT_PROBE) passDiscards.append({ rank = i, mode = "air", src = plan.siteA.town.tile, dst = plan.siteB.town.tile, reason = "line_cap_reached", extra = "lines_year=" + airLinesThisYear + " total=" + totalAirLines });
+      local quota = OpexAirLineQuota(this._lines, year);
+      if (quota != null) {
+        if (DECISION_LOG || PROBE_INVEST_LEDGER_ENABLED || MONTHLY_FUNNEL || PROBE_AIR_SLOT_INTERCEPT
+            || OPEX_AIR_THREAT_PROBE) passDiscards.append({ rank = i, mode = "air", src = plan.siteA.town.tile, dst = plan.siteB.town.tile, reason = "line_cap_reached", extra = "lines_year=" + quota.year + " total=" + quota.total });
         return { outcome = "rejected", discards = passDiscards };
       }
       local abandonedKey = OpexAirPairKey(plan.siteA, plan.siteB);
       if (OpexAirPairIsAbandoned(this._abandonedPairs, plan.siteA, plan.siteB)) {
-        if (DECISION_LOG || C63_INVEST_PROBE || MONTHLY_FUNNEL || C78_SLOT_INTERCEPT_PROBE
-            || C122_AIR_THREAT_PROBE) passDiscards.append({ rank = i, mode = "air", src = plan.siteA.town.tile, dst = plan.siteB.town.tile, reason = "abandoned_pair", extra = "" });
+        if (DECISION_LOG || PROBE_INVEST_LEDGER_ENABLED || MONTHLY_FUNNEL || PROBE_AIR_SLOT_INTERCEPT
+            || OPEX_AIR_THREAT_PROBE) passDiscards.append({ rank = i, mode = "air", src = plan.siteA.town.tile, dst = plan.siteB.town.tile, reason = "abandoned_pair", extra = "" });
         return { outcome = "rejected", discards = passDiscards };
       }
 
       /* MODE-PRIORITAIRE : seul point de depense d'une ligne AIR ; un projet deja selectionne
        * avant la decision n'est pas bati pendant que l'air est retenu. */
       if (OpexModePrioHoldsAir()) {
-        if (DECISION_LOG || C63_INVEST_PROBE || MONTHLY_FUNNEL || C78_SLOT_INTERCEPT_PROBE
-            || C122_AIR_THREAT_PROBE) passDiscards.append({ rank = i, mode = "air", src = plan.siteA.town.tile, dst = plan.siteB.town.tile, reason = "mode_prio_hold", extra = "" });
+        if (DECISION_LOG || PROBE_INVEST_LEDGER_ENABLED || MONTHLY_FUNNEL || PROBE_AIR_SLOT_INTERCEPT
+            || OPEX_AIR_THREAT_PROBE) passDiscards.append({ rank = i, mode = "air", src = plan.siteA.town.tile, dst = plan.siteB.town.tile, reason = "mode_prio_hold", extra = "" });
         return { outcome = "rejected", discards = passDiscards };
       }
 
@@ -203,7 +243,7 @@ function OpexAI::_tryBuildAirProject(year, project, rank, builtCount, passDiscar
       local spCash = PROBE_SPAN_TRACE ? OpexSpanBegin("build.air.cash") : null;
       local money = AICompany.GetBankBalance(AICompany.COMPANY_SELF);
       local newAirports = (("reuseA" in plan) && plan.reuseA ? 0 : 1) + (("reuseB" in plan) && plan.reuseB ? 0 : 1);
-      if (EQUIPMENT_ROI_PROBE) OpexM3ProbeAirEquipment(this._catalog, plan, "portfolio_selected");
+      if (EQUIPMENT_ROI_PROBE) OpexProbeAirEquipmentRoi(this._catalog, plan, "portfolio_selected");
       local capital = ("capital" in buildPlan) ? buildPlan.capital
           : (newAirports * buildPlan.airport.price + buildPlan.plane.price);
       local immobilise = ("economics" in buildPlan) && buildPlan.economics != null
@@ -211,9 +251,9 @@ function OpexAI::_tryBuildAirProject(year, project, rank, builtCount, passDiscar
       local need = OpexEstimFinanceCapital("air", capital, plan.distance, false, immobilise);
       if (spCash != null) OpexSpanEnd(spCash);
       if (money < need) {
-        if (C50_CHRONOLOGY_PROBE) this._logC50CashRefusal("air", i, capital, plan.economics.profitAnnual, project.roi, plan.siteA.town.tile, plan.siteB.town.tile, need, money);
-        if (DECISION_LOG || C63_INVEST_PROBE || MONTHLY_FUNNEL || C78_SLOT_INTERCEPT_PROBE
-            || C122_AIR_THREAT_PROBE) passDiscards.append({ rank = i, mode = "air", src = plan.siteA.town.tile, dst = plan.siteB.town.tile, reason = "insufficient_cash", extra = "need=" + need + " cash=" + money });
+        if (PROBE_CHRONOLOGY_ENABLED) this._logDedupedCashRefusal("air", i, capital, plan.economics.profitAnnual, project.roi, plan.siteA.town.tile, plan.siteB.town.tile, need, money);
+        if (DECISION_LOG || PROBE_INVEST_LEDGER_ENABLED || MONTHLY_FUNNEL || PROBE_AIR_SLOT_INTERCEPT
+            || OPEX_AIR_THREAT_PROBE) passDiscards.append({ rank = i, mode = "air", src = plan.siteA.town.tile, dst = plan.siteB.town.tile, reason = "insufficient_cash", extra = "need=" + need + " cash=" + money });
         return { outcome = "rejected", discards = passDiscards };
       }
 
@@ -242,7 +282,7 @@ function OpexAI::_tryBuildAirProject(year, project, rank, builtCount, passDiscar
       }
 
       local planOps = ("planningOpcodes" in project) ? project.planningOpcodes : 0;
-      OpexC121PrepareDemandShadow(this._catalog, buildPlan, this._lines);
+      OpexAirPrepareDemandShadow(this._catalog, buildPlan, this._lines);
       local quotePlanes = ("planes" in buildPlan) ? buildPlan.planes : 1;
       local result = OpexBuildAirRoute(this._catalog, this._budget, buildPlan);
       if (DECISION_LOG && OpexEstimDTraceActive()) {
@@ -258,7 +298,7 @@ function OpexAI::_tryBuildAirProject(year, project, rank, builtCount, passDiscar
         if (result.ok) OpexSpanEvent("line_built", "mode=air towns=" + evtTowns + " capital=" + evtCap + " planes=" + evtPlanes);
         else OpexSpanEvent("build_fail", "mode=air towns=" + evtTowns + " capital=" + evtCap + " planes=" + evtPlanes + " reason=" + result.reason);
       }
-      if (C63_INVEST_PROBE) OpexC63RecordSpendResult("air", result, buildPlan.capital);
+      if (PROBE_INVEST_LEDGER_ENABLED) OpexInvestLedgerRecordResult("air", result, buildPlan.capital);
       OpexSign(anchor, "OA|" + year + "|" + plan.distance + "|" + planOps + "|" + result.reason);
       if (result.error != 0) OpexSign(anchor, "OE|A|" + result.error);
       if (AIR_COST_PROBE) {
@@ -278,13 +318,13 @@ function OpexAI::_tryBuildAirProject(year, project, rank, builtCount, passDiscar
             ? AITile.GetClosestTown(errorAnchor) : -1;
         local errorOwnAirports = -1;
         if (result.error == AIStation.ERR_STATION_TOO_MANY_STATIONS_IN_TOWN && errorTown >= 0
-            && (C49_SCARCITY_LEDGER || C63_INVEST_PROBE || MONTHLY_FUNNEL || C78_SLOT_INTERCEPT_PROBE)) {
+            && (LEDGER_SCARCITY_ENABLED || PROBE_INVEST_LEDGER_ENABLED || MONTHLY_FUNNEL || PROBE_AIR_SLOT_INTERCEPT)) {
           local ownAirports = AIStationList(AIStation.STATION_AIRPORT);
           ownAirports.Valuate(AIStation.GetNearestTown);
           ownAirports.KeepValue(errorTown);
           errorOwnAirports = ownAirports.Count();
         }
-        if (C49_SCARCITY_LEDGER || C63_INVEST_PROBE || MONTHLY_FUNNEL || C78_SLOT_INTERCEPT_PROBE || C122_AIR_THREAT_PROBE) passDiscards.append({
+        if (LEDGER_SCARCITY_ENABLED || PROBE_INVEST_LEDGER_ENABLED || MONTHLY_FUNNEL || PROBE_AIR_SLOT_INTERCEPT || OPEX_AIR_THREAT_PROBE) passDiscards.append({
           rank = i, mode = "air", src = plan.siteA.town.tile, dst = plan.siteB.town.tile,
           reason = "build_failed", detail = result.reason, error = result.error,
           error_anchor = errorAnchor, error_town = errorTown,
@@ -297,7 +337,7 @@ function OpexAI::_tryBuildAirProject(year, project, rank, builtCount, passDiscar
           this._markPairAbandoned(abandonedKey);
         }
         local ret = { outcome = "rejected", discards = passDiscards };
-        if (C69_BOTTLENECK_PROBE) ret.reason <- result.reason;
+        if (PROBE_BOTTLENECK_ENABLED) ret.reason <- result.reason;
         return ret;
       }
       if (result.ok) {
@@ -310,18 +350,18 @@ function OpexAI::_tryBuildAirProject(year, project, rank, builtCount, passDiscar
           OpexDecide("PROJECT_CHOSEN", "rank=" + i + " mode=air cargo=" + cargoStr + " src=" + plan.siteA.town.tile + " dst=" + plan.siteB.town.tile + " dist=" + plan.distance + " cost=" + plan.capital + " profit=" + plan.economics.profitAnnual + " roi=" + project.roi);
           OpexDecide("AIR_BUILD", "arm=" + plan.arm + " line=" + this._nextLineId + " src=" + plan.siteA.town.tile + " dst=" + plan.siteB.town.tile + " src_town=" + plan.siteA.town.id + " dst_town=" + plan.siteB.town.id + " dist=" + plan.distance + " profit=" + buildPlan.economics.profitAnnual + " cost=" + buildPlan.capital + " planes=" + result.vehicles.len() + " engine=" + buildPlan.plane.id);
         }
-        if (C56_TASK_TRACE) OpexC56TaskLog("AIR_BUILT", ("arm" in plan) ? plan.arm : "unknown", "-",
+        if (PROBE_TASK_DISPATCH_TRACE) OpexLogTaskDispatchTrace("AIR_BUILT", ("arm" in plan) ? plan.arm : "unknown", "-",
             "line=" + this._nextLineId + " profit=" + buildPlan.economics.profitAnnual + " cost=" + buildPlan.capital
             + " stA=" + AIStation.GetStationID(result.stationA) + " stB=" + AIStation.GetStationID(result.stationB));
         this._airBuilt = true;
         /* Avec ROUTE, conserver la priorite C121 jusqu'a la fin de l'annee.
          * Sinon le stock RAIL publie peut concurrencer les prochains achats. */
-        if (!MODE_ROAD) C121_CATALOG_FIRST_YEAR_ACTIVE = false;
+        if (!MODE_ROAD) OPEX_AIR_CAT_FIRST_YEAR_ACTIVE = false;
         if (this._projects != null) {
           if ("selectionStale" in this._projects) this._projects.selectionStale = true;
           else this._projects.selectionStale <- true;
         }
-        OpexAir0310InvalidateSiteValidity();
+        OpexAirInvalidateSiteValidity();
         this._lines.append({
           stationA = result.stationA, stationB = result.stationB,
           originA = plan.siteA.town.tile, originB = plan.siteB.town.tile,
@@ -348,8 +388,8 @@ function OpexAI::_tryBuildAirProject(year, project, rank, builtCount, passDiscar
           isLowRatio = false, opcodeRatio = -1,   /* plan, pas de candidat : sans objet */
           lineId = this._nextLineId,
         });
-        if (V279_LARGE_MAP) OPEX_LINES_REVISION++;
-        OpexC121AttachLineShadow(this._lines[this._lines.len() - 1], this._nextLineId, buildPlan, result);
+        if (LARGE_MAP_SITE_CACHE) OPEX_LINES_REVISION++;
+        OpexAirAttachLineEconShadow(this._lines[this._lines.len() - 1], this._nextLineId, buildPlan, result);
         local builtLine = this._lines[this._lines.len() - 1];
         OpexAirPickupSet(this, builtLine, result.vehicle, buildPlan);
         builtLine.targetAirPlanes <- ("c121TargetPlanes" in builtLine)
@@ -380,7 +420,7 @@ function OpexAI::_tryBuildAirProject(year, project, rank, builtCount, passDiscar
           }
         }
         this._nextLineId++;
-        this._c76BumpLayer("lines", false);
+        this._bumpLayerRevision("lines", false);
         return { outcome = "built", discards = passDiscards };
       }
 
@@ -399,21 +439,21 @@ function OpexAI::_tryBuildAirProject(year, project, rank, builtCount, passDiscar
  * F remplissage mesure insuffisant (croissance seulement). */
 function OpexAirFleetRefusal(line, year, code)
 {
-  if (C50_CHRONOLOGY_PROBE) {
+  if (PROBE_CHRONOLOGY_ENABLED) {
     if (code == "M") {
       local money = AICompany.GetBankBalance(AICompany.COMPANY_SELF);
       local stA = ("stationA" in line) ? line.stationA : 0;
       local stB = ("stationB" in line) ? line.stationB : 0;
-      OpexC50LogCashRefusal("air_fleet", line.lineId, 30000, 0, 0, stA, stB, 30000, money);
+      OpexLogChronoCashRefusal("air_fleet", line.lineId, 30000, 0, 0, stA, stB, 30000, money);
     }
-    if (C50_NON_EXPANSION_LEDGER != null && ("air" in C50_NON_EXPANSION_LEDGER)) {
+    if (CHRONO_NON_EXPANSION_LEDGER != null && ("air" in CHRONO_NON_EXPANSION_LEDGER)) {
       local ym = year * 12 + AIDate.GetMonth(AIDate.GetCurrentDate());
       local dedupKey = "c50_ref_" + code;
       if (!(dedupKey in line) || line[dedupKey] != ym) {
         line[dedupKey] <- ym;
         local k = "ref_" + code;
-        if (k in C50_NON_EXPANSION_LEDGER.air) C50_NON_EXPANSION_LEDGER.air[k]++;
-        else C50_NON_EXPANSION_LEDGER.air[k] <- 1;
+        if (k in CHRONO_NON_EXPANSION_LEDGER.air) CHRONO_NON_EXPANSION_LEDGER.air[k]++;
+        else CHRONO_NON_EXPANSION_LEDGER.air[k] <- 1;
       }
     }
   }
@@ -434,7 +474,27 @@ function OpexAirFleetRefusal(line, year, code)
     local yieldVal = OpexAirFleetYield(line);
     local have = ("vehCount" in line) ? line.vehCount : (("vehicles" in line) ? line.vehicles.len() : 0);
     local reasonStr = code;
-    if (code == "Y") reasonStr = "already_grown_this_year";
+    local detail = "";
+    if (code == "Y") {
+      local last = ("lastAirFleetDate" in line) ? line.lastAirFleetDate
+          : (("buildDate" in line) ? line.buildDate : 0);
+      local days = AIDate.GetCurrentDate() - last;
+      local target = ("targetAirPlanes" in line) ? line.targetAirPlanes : -1;
+      local gap = target > have ? target - have : 0;
+      local price = -1;
+      if ("vehicles" in line && line.vehicles != null) foreach (v in line.vehicles) {
+        if (!AIVehicle.IsValidVehicle(v) || AIVehicle.GetVehicleType(v) != AIVehicle.VT_AIR) continue;
+        local engine = AIVehicle.GetEngineType(v);
+        if (AIEngine.IsValidEngine(engine) && AIEngine.IsBuildable(engine)) price = AIEngine.GetPrice(engine);
+        break;
+      }
+      reasonStr = "already_grown_this_year";
+      // Intention sous cible avant les gardes suivantes. Hors cible, le stock n'a pas ete lu.
+      detail = " gate="
+          + (last > 0 && days < AIR_FLEET_CADENCE_DAYS ? "days" : "observation")
+          + " days=" + days + " lastYear=" + (("lastAirFleetYear" in line) ? line.lastAirFleetYear : -1)
+          + " target=" + target + " gap=" + gap + " want=" + (gap > 0 ? 1 : -1) + " price=" + price;
+    }
     else if (code == "V") reasonStr = "no_live_aircraft";
     else if (code == "D") reasonStr = "dead_line";
     else if (code == "L") reasonStr = "negative_profit";
@@ -444,7 +504,7 @@ function OpexAirFleetRefusal(line, year, code)
     else if (code == "K") reasonStr = "scrapping";
     else if (code == "M") reasonStr = "insufficient_cash";
     else if (code == "X") reasonStr = "purchase_failed";
-    OpexDecide("AIR_FLEET", "action=refuse line=" + line.lineId + " reason=" + reasonStr + " planes=" + have + " yield=" + yieldVal);
+    OpexDecide("AIR_FLEET", "action=refuse line=" + line.lineId + " reason=" + reasonStr + " planes=" + have + " yield=" + yieldVal + detail);
   }
 }
 /* Indicateur de tri seulement : jamais remplacer un delta n -> n+1 manquant
@@ -480,7 +540,8 @@ function OpexAI::_resizeAirFleets(year, plan = null)
      * Keep the pre-cadence priority paths in the list: scrapping must
      * reject before refleet, and a crash refleet bypasses the growth cadence. */
     local priorityPath = (("scrapping" in line) && line.scrapping)
-        || (("needsRefleet" in line) && line.needsRefleet);
+        || (("needsRefleet" in line) && line.needsRefleet)
+        || (("airCrash" in line) && line.airCrash.missing > 0);
     if (!priorityPath) {
       local lastDate = ("lastAirFleetDate" in line) ? line.lastAirFleetDate
           : (("buildDate" in line) ? line.buildDate : 0);
@@ -490,8 +551,8 @@ function OpexAI::_resizeAirFleets(year, plan = null)
         local spRef = PROBE_SPAN_TRACE ? OpexOpsMeasureBegin() : null;
         OpexAirFleetRefusal(line, year, "Y");
         if (spRef != null) OpexSpanAgg("fleet.refusal", spRef);
-        if (plan != null && C69_BOTTLENECK_PROBE)
-          OpexC73RecordRejection("fleet", "already_grown_this_year", 1);
+        if (plan != null && PROBE_BOTTLENECK_ENABLED)
+          OpexPoolPipelineRecordReject("fleet", "already_grown_this_year", 1);
         continue;
       }
     }
@@ -506,7 +567,7 @@ function OpexAI::_resizeAirFleets(year, plan = null)
   local routesIndex = null;
 
   foreach (line in airLines) {
-    if (plan != null && C69_BOTTLENECK_PROBE) OpexC73RecordExamined("fleet", 1);
+    if (plan != null && PROBE_BOTTLENECK_ENABLED) OpexPoolPipelineRecordExamined("fleet", 1);
     /* B8 / G10 : une ligne en liquidation ne peut recevoir aucun appareil neuf, y compris une
      * reconstitution de crash. Ce garde doit preceder needsRefleet : pendant la fenetre de vente,
      * les avions encore vivants peuvent redevenir profitables et remettre deadStreak a zero. */
@@ -514,32 +575,30 @@ function OpexAI::_resizeAirFleets(year, plan = null)
       local spRef = PROBE_SPAN_TRACE ? OpexOpsMeasureBegin() : null;
       OpexAirFleetRefusal(line, year, "K");
       if (spRef != null) OpexSpanAgg("fleet.refusal", spRef);
-      if (plan != null && C69_BOTTLENECK_PROBE) OpexC73RecordRejection("fleet", "scrapping", 1);
+      if (plan != null && PROBE_BOTTLENECK_ENABLED) OpexPoolPipelineRecordReject("fleet", "scrapping", 1);
       continue;
     }
     /* Reconstitution de crash : elle passe avant les gardes de croissance
      * (have=0, profit ancien negatif, cadence), sinon le dernier avion ne peut
-     * jamais redevenir un template. OpexAirRefleetCrashedPlane reconstruit les
+     * jamais redevenir un template. OpexAirBuyReplacement reconstruit les
      * ordres depuis les metadonnees durables de la ligne. */
+    if (plan != null && ("airCrash" in line) && line.airCrash.missing > 0) {
+      local quote = OpexAirCrashQuote(line, this._catalog);
+      if (quote != null) { plan.append(quote); continue; }
+    }
     if (("needsRefleet" in line) && line.needsRefleet) {
-      local recovered = OpexAirRefleetCrashedPlane(line, this._catalog);
+      local recovered = OpexAirLegacyReplacement(line, this._catalog);
       routesIndex = null;
       if (recovered.added > 0) {
-        local afterCrash = (("vehCount" in line) ? line.vehCount : 0) + recovered.added;
-        if ("vehCount" in line) line.vehCount = afterCrash;
-        else line.vehCount <- afterCrash;
-        if ("trains" in line) line.trains = afterCrash;
-        else line.trains <- afterCrash;
-        line.needsRefleet = false;
-        if (DECISION_LOG || C52_CRASH_LOG) {
+        if (DECISION_LOG || PROBE_VEHICLE_CRASH_LOG) {
           OpexDecide("CRASH_REFLEET", "mode=air line=" + line.lineId + " vehicle=" + line.vehicle);
         }
-        if (plan != null && C69_BOTTLENECK_PROBE) OpexC73RecordRejection("fleet", "crash_refleeted", 1);
+        if (plan != null && PROBE_BOTTLENECK_ENABLED) OpexPoolPipelineRecordReject("fleet", "crash_refleeted", 1);
       } else {
         local spRef = PROBE_SPAN_TRACE ? OpexOpsMeasureBegin() : null;
         OpexAirFleetRefusal(line, year, "R");
         if (spRef != null) OpexSpanAgg("fleet.refusal", spRef);
-        if (plan != null && C69_BOTTLENECK_PROBE) OpexC73RecordRejection("fleet", "refleet_failed", 1);
+        if (plan != null && PROBE_BOTTLENECK_ENABLED) OpexPoolPipelineRecordReject("fleet", "refleet_failed", 1);
       }
       continue;
     }
@@ -549,7 +608,7 @@ function OpexAI::_resizeAirFleets(year, plan = null)
       local spRef = PROBE_SPAN_TRACE ? OpexOpsMeasureBegin() : null;
       OpexAirFleetRefusal(line, year, "Y");
       if (spRef != null) OpexSpanAgg("fleet.refusal", spRef);
-      if (plan != null && C69_BOTTLENECK_PROBE) OpexC73RecordRejection("fleet", "already_grown_this_year", 1);
+      if (plan != null && PROBE_BOTTLENECK_ENABLED) OpexPoolPipelineRecordReject("fleet", "already_grown_this_year", 1);
       continue;
     }
     local have = ("vehCount" in line) ? line.vehCount : (("vehicles" in line) ? line.vehicles.len() : 0);
@@ -557,14 +616,14 @@ function OpexAI::_resizeAirFleets(year, plan = null)
       local spRef = PROBE_SPAN_TRACE ? OpexOpsMeasureBegin() : null;
       OpexAirFleetRefusal(line, year, "V");
       if (spRef != null) OpexSpanAgg("fleet.refusal", spRef);
-      if (plan != null && C69_BOTTLENECK_PROBE) OpexC73RecordRejection("fleet", "no_live_aircraft", 1);
+      if (plan != null && PROBE_BOTTLENECK_ENABLED) OpexPoolPipelineRecordReject("fleet", "no_live_aircraft", 1);
       continue;
     }
     local c121BelowTarget = ("targetAirPlanes" in line)
         && line.targetAirPlanes > have;
     local c121FirstLiveEntry = false;
-    if (c121BelowTarget && (C121_AIR_FIRST_LIVE_GROWTH_PHASE_YEARS <= 0
-            || year - OPEX_START_YEAR < C121_AIR_FIRST_LIVE_GROWTH_PHASE_YEARS) && have == 1 && !("lastAirFleetYear" in line)) {
+    if (c121BelowTarget && (OPEX_AIR_FIRST_LIVE_GROWTH_YRS <= 0
+            || year - OPEX_START_YEAR < OPEX_AIR_FIRST_LIVE_GROWTH_YRS) && have == 1 && !("lastAirFleetYear" in line)) {
       /* C121 cadence live : seul 1->2 est avance, sur preuve d'exploitation
        * recente deja agregee passivement par C117. Le projet reste un +1 normal
        * et passe ensuite par exactement le meme portefeuille/financement.
@@ -572,7 +631,7 @@ function OpexAI::_resizeAirFleets(year, plan = null)
        * pret, la garde C121 historique reprend la main a deux ans ; cette
        * experience ne doit jamais retarder un 1->2 que le baseline accepterait. */
       local spFirstLive = PROBE_SPAN_TRACE ? OpexOpsMeasureBegin() : null;
-      local firstLiveOk = OpexC121FirstLiveBalanced90(line);
+      local firstLiveOk = OpexAirFirstLiveBalanced(line);
       if (spFirstLive != null) OpexSpanAgg("fleet.first_live", spFirstLive);
       if (!firstLiveOk) {
         local c121Age = ("year" in line) ? year - line.year : -1;
@@ -580,8 +639,8 @@ function OpexAI::_resizeAirFleets(year, plan = null)
           local spRef = PROBE_SPAN_TRACE ? OpexOpsMeasureBegin() : null;
           OpexAirFleetRefusal(line, year, "O");
           if (spRef != null) OpexSpanAgg("fleet.refusal", spRef);
-          if (plan != null && C69_BOTTLENECK_PROBE)
-            OpexC73RecordRejection("fleet", "c121_first_live_not_ready", 1);
+          if (plan != null && PROBE_BOTTLENECK_ENABLED)
+            OpexPoolPipelineRecordReject("fleet", "c121_first_live_not_ready", 1);
           continue;
         }
       }
@@ -595,14 +654,14 @@ function OpexAI::_resizeAirFleets(year, plan = null)
         local spRef = PROBE_SPAN_TRACE ? OpexOpsMeasureBegin() : null;
         OpexAirFleetRefusal(line, year, "O");
         if (spRef != null) OpexSpanAgg("fleet.refusal", spRef);
-        if (plan != null && C69_BOTTLENECK_PROBE) OpexC73RecordRejection("fleet", "c121_no_full_year_observation", 1);
+        if (plan != null && PROBE_BOTTLENECK_ENABLED) OpexPoolPipelineRecordReject("fleet", "c121_no_full_year_observation", 1);
         continue;
       }
       if (("lastAirFleetYear" in line) && (year - line.lastAirFleetYear) < 2) {
         local spRef = PROBE_SPAN_TRACE ? OpexOpsMeasureBegin() : null;
         OpexAirFleetRefusal(line, year, "Y");
         if (spRef != null) OpexSpanAgg("fleet.refusal", spRef);
-        if (plan != null && C69_BOTTLENECK_PROBE) OpexC73RecordRejection("fleet", "c121_wait_full_year_after_growth", 1);
+        if (plan != null && PROBE_BOTTLENECK_ENABLED) OpexPoolPipelineRecordReject("fleet", "c121_wait_full_year_after_growth", 1);
         continue;
       }
     }
@@ -610,7 +669,7 @@ function OpexAI::_resizeAirFleets(year, plan = null)
       local spRef = PROBE_SPAN_TRACE ? OpexOpsMeasureBegin() : null;
       OpexAirFleetRefusal(line, year, "D");
       if (spRef != null) OpexSpanAgg("fleet.refusal", spRef);
-      if (plan != null && C69_BOTTLENECK_PROBE) OpexC73RecordRejection("fleet", "dead_line", 1);
+      if (plan != null && PROBE_BOTTLENECK_ENABLED) OpexPoolPipelineRecordReject("fleet", "dead_line", 1);
       continue;
     }
 
@@ -619,24 +678,15 @@ function OpexAI::_resizeAirFleets(year, plan = null)
       local spRef = PROBE_SPAN_TRACE ? OpexOpsMeasureBegin() : null;
       OpexAirFleetRefusal(line, year, "L");
       if (spRef != null) OpexSpanAgg("fleet.refusal", spRef);
-      if (plan != null && C69_BOTTLENECK_PROBE) OpexC73RecordRejection("fleet", "negative_profit", 1);
+      if (plan != null && PROBE_BOTTLENECK_ENABLED) OpexPoolPipelineRecordReject("fleet", "negative_profit", 1);
       continue;
     }
 
-    local isSmallAirport = false;
-    if ((AIAirport.IsAirportTile(line.stationA) && AIAirport.GetAirportType(line.stationA) == AIAirport.AT_SMALL) ||
-        (AIAirport.IsAirportTile(line.stationB) && AIAirport.GetAirportType(line.stationB) == AIAirport.AT_SMALL)) {
-      isSmallAirport = true;
-    }
-    local physicalMaxPlanes = isSmallAirport ? 4 : AIR_MAX_PLANES_PER_ROUTE;
-    {
-      local spCap = PROBE_SPAN_TRACE ? OpexOpsMeasureBegin() : null;
-      {
-        if (routesIndex == null) routesIndex = OpexAirBuildRoutesIndex(this._lines);
-        physicalMaxPlanes = OpexAirCadenceCapIndexed(line, this._catalog, this._lines, routesIndex);
-      }
-      if (spCap != null) OpexSpanAgg("fleet.cadence_cap", spCap);
-    }
+    // La cadence tient deja compte du type des deux aeroports.
+    local spCap = PROBE_SPAN_TRACE ? OpexOpsMeasureBegin() : null;
+    if (routesIndex == null) routesIndex = OpexAirBuildRoutesIndex(this._lines);
+    local physicalMaxPlanes = OpexAirCadenceCapIndexed(line, this._catalog, this._lines, routesIndex);
+    if (spCap != null) OpexSpanAgg("fleet.cadence_cap", spCap);
     /* Les avions postaux occupent les memes creneaux. */
     if (have + OpexAirMailCount(line) >= physicalMaxPlanes) {
       /* Un postal tient le creneau que la regle pax reclame. */
@@ -644,7 +694,7 @@ function OpexAI::_resizeAirFleets(year, plan = null)
       local spRef = PROBE_SPAN_TRACE ? OpexOpsMeasureBegin() : null;
       OpexAirFleetRefusal(line, year, "C");
       if (spRef != null) OpexSpanAgg("fleet.refusal", spRef);
-      if (plan != null && C69_BOTTLENECK_PROBE) OpexC73RecordRejection("fleet", "airport_capacity_reached", 1);
+      if (plan != null && PROBE_BOTTLENECK_ENABLED) OpexPoolPipelineRecordReject("fleet", "airport_capacity_reached", 1);
       continue;
     }
     /* AIR-CADENCE-SUM : un avion de plus doit tenir dans le creneau de piste des deux aeroports,
@@ -652,7 +702,7 @@ function OpexAI::_resizeAirFleets(year, plan = null)
     if (!OpexAirCadenceSumAllows("" + line.lineId, line.stationA, line.stationB,
         OpexAirCadenceSumLineEngine(line), this._lines)) {
       OpexAirFleetRefusal(line, year, "Q");
-      if (plan != null && C69_BOTTLENECK_PROBE) OpexC73RecordRejection("fleet", "cadence_sum", 1);
+      if (plan != null && PROBE_BOTTLENECK_ENABLED) OpexPoolPipelineRecordReject("fleet", "cadence_sum", 1);
       continue;
     }
     local maxPlanesForAirport = physicalMaxPlanes;
@@ -660,14 +710,14 @@ function OpexAI::_resizeAirFleets(year, plan = null)
       local spRef = PROBE_SPAN_TRACE ? OpexOpsMeasureBegin() : null;
       OpexAirFleetRefusal(line, year, "S");
       if (spRef != null) OpexSpanAgg("fleet.refusal", spRef);
-      if (plan != null && C69_BOTTLENECK_PROBE) OpexC73RecordRejection("fleet", "poor_health_streak", 1);
+      if (plan != null && PROBE_BOTTLENECK_ENABLED) OpexPoolPipelineRecordReject("fleet", "poor_health_streak", 1);
       continue;
     }
     if (!c121BelowTarget && ("lastProfit" in line) && line.lastProfit < 0) {
       local spRef = PROBE_SPAN_TRACE ? OpexOpsMeasureBegin() : null;
       OpexAirFleetRefusal(line, year, "L");
       if (spRef != null) OpexSpanAgg("fleet.refusal", spRef);
-      if (plan != null && C69_BOTTLENECK_PROBE) OpexC73RecordRejection("fleet", "negative_profit", 1);
+      if (plan != null && PROBE_BOTTLENECK_ENABLED) OpexPoolPipelineRecordReject("fleet", "negative_profit", 1);
       continue;
     }
 
@@ -710,7 +760,7 @@ function OpexAI::_resizeAirFleets(year, plan = null)
         local spRef = PROBE_SPAN_TRACE ? OpexOpsMeasureBegin() : null;
         OpexAirFleetRefusal(line, year, "W");
         if (spRef != null) OpexSpanAgg("fleet.refusal", spRef);
-        if (plan != null && C69_BOTTLENECK_PROBE) OpexC73RecordRejection("fleet", "low_stock_buffer", 1);
+        if (plan != null && PROBE_BOTTLENECK_ENABLED) OpexPoolPipelineRecordReject("fleet", "low_stock_buffer", 1);
         continue;
       }
       maxAddedPerPass = (buildNum < 4) ? buildNum : 4;
@@ -728,11 +778,11 @@ function OpexAI::_resizeAirFleets(year, plan = null)
         /* Le prochain avion modifie le remplissage : ne jamais extrapoler
          * une marge n -> n+1 sur un lot de plusieurs appareils. */
         if (routesIndex == null) routesIndex = OpexAirBuildRoutesIndex(this._lines);
-        local neighbours = OpexV161NeighbourCount(line, routesIndex);
-        local nextMargin = OpexV161NextMarginal(line, this._catalog, have, neighbours);
+        local neighbours = OpexAirHubNeighbourCount(line, routesIndex);
+        local nextMargin = OpexAirMarginalNextPlane(line, this._catalog, have, neighbours);
         if (nextMargin == null) {
-          if (C69_BOTTLENECK_PROBE)
-            OpexC73RecordRejection("fleet", "marginal_unavailable_or_negative", 1);
+          if (PROBE_BOTTLENECK_ENABLED)
+            OpexPoolPipelineRecordReject("fleet", "marginal_unavailable_or_negative", 1);
           continue;
         }
         local fleetEntry = {
@@ -745,25 +795,25 @@ function OpexAI::_resizeAirFleets(year, plan = null)
         if (c121FirstLiveEntry) fleetEntry.c121FirstLive <- true;
         fleetEntry.v161Neighbours <- neighbours;
         plan.append(fleetEntry);
-        if (C50_CHRONOLOGY_PROBE && C50_NON_EXPANSION_LEDGER != null) {
+        if (PROBE_CHRONOLOGY_ENABLED && CHRONO_NON_EXPANSION_LEDGER != null) {
           local ym = year * 12 + AIDate.GetMonth(AIDate.GetCurrentDate());
           if (!("c50_want_ym" in line) || line.c50_want_ym != ym) {
             line.c50_want_ym <- ym;
-            C50_NON_EXPANSION_LEDGER.air.want_sum += fleetEntry.want;
+            CHRONO_NON_EXPANSION_LEDGER.air.want_sum += fleetEntry.want;
           }
         }
-      } else if (C69_BOTTLENECK_PROBE) {
-        OpexC73RecordRejection("fleet", "no_room", 1);
+      } else if (PROBE_BOTTLENECK_ENABLED) {
+        OpexPoolPipelineRecordReject("fleet", "no_room", 1);
       }
       continue;
     }
     while (have < maxPlanesForAirport && addedThisPass < maxAddedPerPass) {
       if (routesIndex == null) routesIndex = OpexAirBuildRoutesIndex(this._lines);
-      local nextMargin = OpexV161NextMarginal(line, this._catalog, have,
-          OpexV161NeighbourCount(line, routesIndex));
+      local nextMargin = OpexAirMarginalNextPlane(line, this._catalog, have,
+          OpexAirHubNeighbourCount(line, routesIndex));
       if (nextMargin == null) {
-        if (C69_BOTTLENECK_PROBE)
-          OpexC73RecordRejection("fleet", "marginal_unavailable_or_negative", 1);
+        if (PROBE_BOTTLENECK_ENABLED)
+          OpexPoolPipelineRecordReject("fleet", "marginal_unavailable_or_negative", 1);
         break;
       }
       local need;

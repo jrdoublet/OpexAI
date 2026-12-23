@@ -7,7 +7,7 @@
 function OpexHubAirTowns(lines)
 {
   local air = {};
-  if (V275_RAIL_PAX_MM & 1) foreach (line in lines) {
+  if (RAIL_PAX_ARBITRAGE_MASK & 1) foreach (line in lines) {
     if (!("mode" in line) || line.mode != "air" || (("scrapping" in line) && line.scrapping)) continue;
     air.rawset(line.originA, true);
     air.rawset(line.originB, true);
@@ -82,7 +82,7 @@ function OpexHubCheck(service, cargo)
 function OpexHubRoom(catalog, c, service)
 {
   local len = service.platform.length;
-  local wagons = c.wagons + OpexV163Wagons2(c);
+  local wagons = c.wagons + OpexRailSecondaryWagons(c);
   if (c.trains < 1 || c.trains > OpexEstimRailPhysicalTrainCap() || c.wagons < 1) return "consist";
   if (len > catalog.platformLength || OpexRailPlatformLengthForWagons(wagons) > len) return "length";
   local need = OpexRailPlatformLengthForWagons(wagons + RAIL_PLATFORM_GROWTH_WAGONS);
@@ -104,7 +104,7 @@ function OpexHubReject(src, dst, why)
 
 function OpexHubContext(diagnostics)
 {
-  local cover = V216_COVER;
+  local cover = CATCHMENT_COVER_STATE;
   return { used = false, now = AIDate.GetCurrentDate(), diagnostics = diagnostics, cover = {
       ownMonth = cover.ownMonth, advQuarter = cover.advQuarter,
       own = cover.own, adv = clone cover.adv, cache = clone cover.cache } };
@@ -115,7 +115,7 @@ function OpexHubContext(diagnostics)
  * private V216 cache), distance bands, abandoned pairs and target filters.
  * The synchronous caller drains the iterator without PO01C checkpoints. */
 function OpexHubScan(catalog, lines, out, stats, abandoned, profile, candidateProfile, cruiseCache,
-                     band, targetKind, targetId, diagnostics, unit)
+                     band, targetKind, targetId, diagnostics, unit, batch = null)
 {
   local cargo = catalog.paxCargo;
   if (cargo < 0 || (catalog.locoByCargoWagons != null && !(cargo in catalog.locoByCargoWagons))) return;
@@ -124,18 +124,20 @@ function OpexHubScan(catalog, lines, out, stats, abandoned, profile, candidatePr
   local mark = profile != null ? OpexOpsMeasureBegin() : null;
   local air = OpexHubAirTowns(lines);
   local towns = catalog.towns, served = [], produced = [], mails = [];
-  local mail = V207_RAIL_MAIL && catalog.mailCargo >= 0 && (catalog.mailCargo in catalog.wagonByCargo);
+  local mail = RAIL_PAX_WITH_MAIL && catalog.mailCargo >= 0 && (catalog.mailCargo in catalog.wagonByCargo);
   local rate = (MAGIC_FIX & 1) != 0 ? OpexBinomialTownPaxRate() : null;
-  local rivals = (!sliced || RIVAL_FIX_PO01C);
+  local rivals = (!sliced || ASYNC_SUBTRACT_RIVAL_CARGO);
   foreach (town in towns) {
-    if (sliced && OpexOpsMeasureEnd(PO01C_WORK_MARK) >= PO01C_WORK_OPS) yield null;
-    local service = OpexOriginService(lines, town.tile);
+    if (sliced && OpexOpsMeasureEnd(ASYNC_REGEN_WORK_MARK) >= ASYNC_REGEN_WORK_OPS) yield null;
+    // Les numeros de gare restent lus dans le jeu, dans le meme ordre.
+    local nearby = batch == null ? lines : OpexRailBatchLines(batch, lines, town.tile);
+    local service = OpexOriginService(nearby, town.tile);
     served.append(service);
     // EB14 shares its stats across bands and never counts towns per band.
     if (unit == null) {
       if (service != null) stats.townsServed++; else stats.townsUnserved++;
     }
-    local rival = rivals && service == null && !OpexOriginServed(lines, town.tile, true);
+    local rival = rivals && service == null && !OpexOriginServed(nearby, town.tile, true);
     produced.append(OpexHubProduction(town, cargo, service, rival, rate, true));
     if (mail) mails.append(OpexHubProduction(town, catalog.mailCargo, service, rival, rate, false));
   }
@@ -146,11 +148,11 @@ function OpexHubScan(catalog, lines, out, stats, abandoned, profile, candidatePr
     cache = clone ::OpexSitableCache;
     context = OpexHubContext(diagnostics);
   }
-  local part = V207_RAIL_PAX_SHARE_PCT > 0 ? V207_RAIL_PAX_SHARE_PCT : TOWN_CATCHMENT_SHARE_PCT;
+  local part = RAIL_PAX_CATCHMENT_PCT > 0 ? RAIL_PAX_CATCHMENT_PCT : TOWN_CATCHMENT_SHARE_PCT;
   foreach (a, town in towns) {
-    if (sliced && OpexOpsMeasureEnd(PO01C_WORK_MARK) >= PO01C_WORK_OPS) yield null;
+    if (sliced && OpexOpsMeasureEnd(ASYNC_REGEN_WORK_MARK) >= ASYNC_REGEN_WORK_OPS) yield null;
     foreach (b in grid.GetCandidatesFor(a)) {
-      if (sliced && OpexOpsMeasureEnd(PO01C_WORK_MARK) >= PO01C_WORK_OPS) yield null;
+      if (sliced && OpexOpsMeasureEnd(ASYNC_REGEN_WORK_MARK) >= ASYNC_REGEN_WORK_OPS) yield null;
       local ta = town.id, tb = towns[b].id;
       if (targetKind == "town" && targetId >= 0 && ta != targetId && tb != targetId) continue;
       local src = town.tile, dst = towns[b].tile;
@@ -161,9 +163,9 @@ function OpexHubScan(catalog, lines, out, stats, abandoned, profile, candidatePr
         unit.inBand++;
       } else {
         if (!OpexRailPaxPairInBand(bounds, distance, band)) continue;
-        if (C60_TOWN_RATING_PROBE) {
-          OpexC60ObserveTownRating("rail", "candidate_gen", ta);
-          OpexC60ObserveTownRating("rail", "candidate_gen", tb);
+        if (PROBE_TOWN_RATING_EXPOSURE) {
+          OpexObserveTownRatingExposure("rail", "candidate_gen", ta);
+          OpexObserveTownRatingExposure("rail", "candidate_gen", tb);
         }
       }
       // EB14 counts served pairs before checking the abandonment key.
@@ -190,7 +192,7 @@ function OpexHubScan(catalog, lines, out, stats, abandoned, profile, candidatePr
       if (sliced) {
         unit.evaluated++;
         local box = { value = null };
-        local child = OpexPO01CMakePaxCandidate(box, cache, context, catalog, "pax", cargo,
+        local child = OpexAsyncMakeRailPaxCandidate(box, cache, context, catalog, "pax", cargo,
             src, dst, monthly, hub != null, stats, false, candidateProfile, cruiseCache, secondary);
         while (child.getstatus() != "dead") {
           resume child;
@@ -210,7 +212,7 @@ function OpexHubScan(catalog, lines, out, stats, abandoned, profile, candidatePr
         continue;
       }
       if (hub != null) {
-        if (sliced && OpexOpsMeasureEnd(PO01C_WORK_MARK) >= PO01C_WORK_OPS) yield null;
+        if (sliced && OpexOpsMeasureEnd(ASYNC_REGEN_WORK_MARK) >= ASYNC_REGEN_WORK_OPS) yield null;
         why = OpexHubRoom(catalog, c, hub);
         if (why != null) {
           stats.accepted--;
@@ -234,11 +236,11 @@ function OpexHubScan(catalog, lines, out, stats, abandoned, profile, candidatePr
   if (profile != null) profile.paxPairTotalOps += OpexOpsMeasureEnd(mark);
   if (sliced) {
     ::OpexSitableCache = cache;
-    if (context.used && V216_PROBE) V216_COVER = context.cover;
+    if (context.used && ESTIMATOR_SCORES_PROBE) CATCHMENT_COVER_STATE = context.cover;
   }
 }
 
-function OpexHubPax(catalog, lines, out, stats, abandoned = null, profile = null, cp = null,
+function OpexPaxCandidatesHub(catalog, lines, out, stats, abandoned = null, profile = null, cp = null,
                     cruise = null, band = PAX_BAND_ALL, target = null, id = -1)
 {
   local scan = OpexHubScan(catalog, lines, out, stats, abandoned, profile, cp, cruise, band,
@@ -246,11 +248,13 @@ function OpexHubPax(catalog, lines, out, stats, abandoned = null, profile = null
   while (scan.getstatus() != "dead") resume scan;
 }
 
-function OpexHubEB14(s, unit, out, stats)
+function OpexAsyncScanRailBandHub(s, unit, out, stats)
 {
-  if (unit.kind != "pax") return OpexHubOriginalScan(s, unit, out, stats);
-  return OpexHubScan(s.eb14Catalog, s.lines, out, stats, s.abandoned, null, null, null,
-      PAX_BAND_ALL, null, -1, s.paxDiagnostics, unit);
+  if (unit.kind != "pax") return OpexAsyncScanRailBandBeforeHub(s, unit, out, stats);
+  local batch = OpexRailBatch(s);
+  return OpexHubScan(s.eb14Catalog, s.lines, out, stats, s.abandoned, null, null,
+      OpexRailBatchSpeeds(batch, s.eb14Catalog.paxCargo),
+      PAX_BAND_ALL, null, -1, s.paxDiagnostics, unit, batch);
 }
 
 function OpexHubJoined(c)
@@ -261,20 +265,20 @@ function OpexHubJoined(c)
 
 /* Use the strict sibling planner on a private view. No railOpen, hence no
  * fallback to an unrelated station on either end. No freight economics. */
-function OpexHubPlans(catalog, c)
+function OpexRailPlatformPlansHub(catalog, c)
 {
-  if (!OpexHubJoined(c)) return OpexHubOriginalPlans(catalog, c);
+  if (!OpexHubJoined(c)) return OpexRailPlatformPlansBeforeHub(catalog, c);
   local view = clone c;
   view.sibling_src <- 1;
-  return OpexHubOriginalPlans(catalog, view);
+  return OpexRailPlatformPlansBeforeHub(catalog, view);
 }
 
 /* Only the joined endpoint is exempt. Reuse the V264 test with the free
  * endpoint in A, including against BOTH ends of the original line. Never
  * set joinLineId, which would skip that entire line. */
-function OpexHubTooClose(c)
+function OpexTooCloseHub(c)
 {
-  if (!OpexHubJoined(c)) return this._hubOriginalClose(c);
+  if (!OpexHubJoined(c)) return this._tooCloseBeforeHub(c);
   local joinB = c.joinEnd == "B";
   local joined = joinB ? c.dst : c.src, free = joinB ? c.src : c.dst;
   local live = OpexOriginService(this._lines, joined);
@@ -283,7 +287,7 @@ function OpexHubTooClose(c)
     OpexHubReject(c.src, c.dst, "stale");
     return { hard = 0, blocking = -1 };
   }
-  local close = this._hubOriginalClose({ kind = "pax", cargo = c.cargo, src = free, dst = joined,
+  local close = this._tooCloseBeforeHub({ kind = "pax", cargo = c.cargo, src = free, dst = joined,
       convergent_dest = 1 });
   if (close.blocking >= 0) OpexHubReject(c.src, c.dst, "free_end");
   return close;
@@ -292,7 +296,7 @@ function OpexHubTooClose(c)
 /* Stock C121 is keyed by town pair, not by station. The old plan may
  * predate the hub. Check the actual command again after a resumable A*
  * and after any site repair, before the first demolition or payment. */
-function OpexHubExecute(catalog, budget, c, plan)
+function OpexExecuteRailPlanHub(catalog, budget, c, plan)
 {
   if (c.kind == "pax") {
     local a = ("stationId" in plan.planA) ? plan.planA.stationId : AIStation.STATION_NEW;
@@ -317,10 +321,10 @@ function OpexHubExecute(catalog, budget, c, plan)
   return OpexHubOriginalExecute(catalog, budget, c, plan);
 }
 
-function OpexHubRecord(c, result, posPacked, year, railPlan = null)
+function OpexRecordRailAttemptHub(c, result, posPacked, year, railPlan = null)
 {
   local id = this._nextLineId;
-  local built = this._hubOriginalRecord(c, result, posPacked, year, railPlan);
+  local built = this._recordRailAttemptBeforeHub(c, result, posPacked, year, railPlan);
   if (DECISION_LOG && OpexHubJoined(c)) {
     if (!result.ok) OpexHubReject(c.src, c.dst, result.reason);
     else {
@@ -336,21 +340,21 @@ function OpexHubRecord(c, result, posPacked, year, railPlan = null)
 
 /* Bind to the running instance before EB6 and V275 capture the executor.
  * The line array itself may be replaced during reconciliation. */
-function OpexHubSettings()
+function OpexLoadSettingsHub()
 {
-  ::OpexExecuteRailPlan = OpexHubExecute.bindenv(this);
-  OpexHubOriginalSettings();
+  ::OpexExecuteRailPlan = OpexExecuteRailPlanHub.bindenv(this);
+  OpexLoadSettingsBeforeHub();
 }
 
-OpexHubOriginalScan <- OpexEB14RailScan;
-OpexHubOriginalPlans <- OpexRailPlatformPlans;
+OpexAsyncScanRailBandBeforeHub <- OpexAsyncScanRailBand;
+OpexRailPlatformPlansBeforeHub <- OpexRailPlatformPlans;
 OpexHubOriginalExecute <- OpexExecuteRailPlan;
-OpexHubOriginalSettings <- OpexLoadSettings;
-OpexPaxCandidates = OpexHubPax;
-OpexEB14RailScan = OpexHubEB14;
-OpexRailPlatformPlans = OpexHubPlans;
-OpexLoadSettings = OpexHubSettings;
-OpexAI._hubOriginalClose <- OpexAI._tooClose;
-OpexAI._tooClose <- OpexHubTooClose;
-OpexAI._hubOriginalRecord <- OpexAI._recordRailAttempt;
-OpexAI._recordRailAttempt <- OpexHubRecord;
+OpexLoadSettingsBeforeHub <- OpexLoadSettings;
+OpexPaxCandidates = OpexPaxCandidatesHub;
+OpexAsyncScanRailBand = OpexAsyncScanRailBandHub;
+OpexRailPlatformPlans = OpexRailPlatformPlansHub;
+OpexLoadSettings = OpexLoadSettingsHub;
+OpexAI._tooCloseBeforeHub <- OpexAI._tooClose;
+OpexAI._tooClose <- OpexTooCloseHub;
+OpexAI._recordRailAttemptBeforeHub <- OpexAI._recordRailAttempt;
+OpexAI._recordRailAttempt <- OpexRecordRailAttemptHub;

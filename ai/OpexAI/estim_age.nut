@@ -11,13 +11,13 @@
  * La prevision de vie garde la fraction de point, comme le ramassage C121. */
 function OpexAgeVehicleOffset(plane)
 {
-  local speed = OpexC121SpeedRatingPoints(plane);
+  local speed = OpexAirSpeedRatingPoints(plane);
   if (plane == null || !("id" in plane)) return speed;
-  if ("observedAgePoints" in plane) return speed + plane.observedAgePoints - C121_NEW_AGE_POINTS;
+  if ("observedAgePoints" in plane) return speed + plane.observedAgePoints - OPEX_AIR_FRESH_AGE_POINTS;
   local years = ("ageYears" in plane) && plane.ageYears > 0
       ? plane.ageYears : AIEngine.GetMaxAge(plane.id) / 365;
   if (years < 3) years = 3;
-  return speed + AGE_AIR_TOTAL / years - C121_NEW_AGE_POINTS;
+  return speed + AGE_AIR_TOTAL / years - OPEX_AIR_FRESH_AGE_POINTS;
 }
 
 /* Le plan (captage, concurrence, pistes et voisinage) disparait apres
@@ -31,8 +31,8 @@ function OpexAgeMeasure(catalog, plan, result)
   local plane = clone plan.plane;
   local forecasts = [];
   for (local years = 0; years <= 3; years++) {
-    plane.observedAgePoints <- OpexRsrAgePoints(years);
-    local econ = OpexC121AirEconomics(catalog, plan, plane, result.c121PaxCapacity,
+    plane.observedAgePoints <- OpexRailServiceRatingAgePoints(years);
+    local econ = OpexAirPhysicalEconomics(catalog, plan, plane, result.c121PaxCapacity,
         result.c121MailCapacity, result.c121ActualEconomics.planes);
     if (econ == null) return;
     forecasts.append(econ.rawRevenueAnnual.tointeger());
@@ -60,10 +60,10 @@ function OpexAgeRailRatio(headway, speed, years)
 {
   if (years <= 0 || headway <= 0 || speed <= 0) return 1.0;
   // Meme precision que le champ de ligne recharge par OpexSaveProjectLine.
-  local period = (headway.tointeger() / RSR_STEP_DAYS + 0.5).tointeger().tofloat();
-  local fixed = OpexRsrSpeedPoints(speed) + OpexRsrStockPoints(0);
-  local young = OpexRsrCycle(fixed + OpexRsrAgePoints(0), 0.0, period);
-  local aged = OpexRsrCycle(fixed + OpexRsrAgePoints(years), 0.0, period);
+  local period = (headway.tointeger() / RAIL_SERVICE_RATING_STEP_DAYS + 0.5).tointeger().tofloat();
+  local fixed = OpexRailServiceRatingSpeedPoints(speed) + OpexRailServiceRatingStockPoints(0);
+  local young = OpexRailServiceRatingCycle(fixed + OpexRailServiceRatingAgePoints(0), 0.0, period);
+  local aged = OpexRailServiceRatingCycle(fixed + OpexRailServiceRatingAgePoints(years), 0.0, period);
   return aged / young;
 }
 
@@ -106,7 +106,7 @@ function OpexAgeAccumulate(line, year, vehCount, currentRevenue, sums)
       local young = OpexAgeYoungest(line, AIVehicle.VT_RAIL, year);
       if (young != null) {
         sample = clone line;
-        local ratio = OpexAgeRailRatio(line.headwayDays, OpexRsrTrainSpeed(young[1]), young[0]);
+        local ratio = OpexAgeRailRatio(line.headwayDays, OpexRailServiceRatingTrainSpeed(young[1]), young[0]);
         sample.predRevenue = (line.predRevenue * ratio).tointeger();
       }
     }
@@ -125,12 +125,12 @@ function OpexAgeInstall(mask)
   ::AGE_RAIL_ENABLED <- (mask & 2) && (RAIL_ESTIM_VIVIER & 1);
   if (!AGE_RAIL_ENABLED && !(mask & 1)) return;
   if (mask & 1) {
-    ::AGE_AIR_TOTAL <- OpexRsrAgePoints(0).tofloat() + OpexRsrAgePoints(1) + OpexRsrAgePoints(2);
-    ::OpexC121VehicleOffset = OpexAgeVehicleOffset;
-    ::OpexAgeBaseMeasure <- OpexC121MeasureBuiltEconomics;
-    ::OpexC121MeasureBuiltEconomics = OpexAgeMeasure;
-    ::OpexAgeBaseAttach <- OpexC121AttachLineShadow;
-    ::OpexC121AttachLineShadow = OpexAgeAttach;
+    ::AGE_AIR_TOTAL <- OpexRailServiceRatingAgePoints(0).tofloat() + OpexRailServiceRatingAgePoints(1) + OpexRailServiceRatingAgePoints(2);
+    ::OpexAirVehicleRatingOffset = OpexAgeVehicleOffset;
+    ::OpexAgeBaseMeasure <- OpexAirMeasureBuiltEconomics;
+    ::OpexAirMeasureBuiltEconomics = OpexAgeMeasure;
+    ::OpexAgeBaseAttach <- OpexAirAttachLineEconShadow;
+    ::OpexAirAttachLineEconShadow = OpexAgeAttach;
   }
   ::OpexAgeBaseAccumulate <- OpexEstimAccumulateLine;
   ::OpexEstimAccumulateLine = OpexAgeAccumulate;

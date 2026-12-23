@@ -33,20 +33,20 @@ require("spatial.nut");
 require("terrain_map.nut");
 require("water_graph.nut");
 require("candidates.nut");
-require("v233_long_good.nut");
-require("candidates_v276.nut");
+require("rail_long_goods.nut");
+require("candidates_sliced.nut");
 require("tension.nut");
 require("projects.nut");
 require("rail_path/min_queue.nut");
 require("rail_path/rail_path.nut");
 require("builder_rail.nut");
-require("v190_fix_directional.nut");
+require("rail_directional_build.nut");
 require("builder_air.nut");
 require("builder_water.nut");
 require("builder_road.nut");
-require("road1y_astar.nut");
-require("road1y_spread.nut");
-require("road1y_truck_fleet.nut");
+require("road_bus_astar.nut");
+require("road_distributed_catchment.nut");
+require("road_freight_fleet.nut");
 require("opcode_exact.nut");
 require("globals_post.nut");
 
@@ -121,6 +121,7 @@ class OpexAI extends AIController {
    * travail inutile a un tour futur ; le calendrier du jeu ne reordonne jamais la file. */
   _taskQueue = null;
   _failedTasks = null; // Task names quarantined after a dispatch error.
+  _opcodeScrapIdle = null; // Inconnu au chargement, invalide avant rapport ou retrait.
   _guardActiveTask = null; // Transient dispatch frame observed by Save.
   _rebuildCatalogProjects = null;
   Save = null;
@@ -481,8 +482,7 @@ class OpexAI extends AIController {
       { name = "town_growth", dueCycle = 2147483647, enabled = false },
       { name = "repay", dueCycle = 0, enabled = true },
     ];
-    OpexLoadRoadPaxNoteSettings();
-    OpexLoadC77AirRegenSettings();
+    OpexLoadCatalogRegenSettings();
   }
 
   Start = null;
@@ -492,33 +492,33 @@ class OpexAI extends AIController {
   function _tryBuildProjects(year);
   function _ensureSelection();
   function _logAirLazySelect(year);
-  function _c39StampFinanceable(capital = null, isProjectsTurn = false);
+  function _stampProjectsFinanceable(capital = null, isProjectsTurn = false);
   function _markTownGrowthRejected(townId);
   function _runNextTask();
-  function _runNextTaskWithSlackLedger();
-  function _logC41SlackLedger(year);
-  function _recordC41StaleOpportunity(slackLeft);
-  function _logC41OpportunityLedger(year);
-  function _logC41AdmissionLedger(year);
-  function _recordC41RailSliceLedger(netOps, taskOps, iterDelta, done);
-  function _logC41RailSliceLedger(year);
-  function _recordC39PassClockLedger(key, days, ticks, ops, sliceDays, sliceTicks, sliceOps);
-  function _logC39PassClockLedger(year);
+  _runNextTaskWithSlackLedger = null;
+  function _logAnnualSlackLedger(year);
+  function _recordStaleLayerOpportunity(slackLeft);
+  function _logLayerOpportunityLedger(year);
+  function _logTaskAdmissionLedger(year);
+  function _recordRailSliceOpsLedger(netOps, taskOps, iterDelta, done);
+  function _logRailSliceOpsLedger(year);
+  function _recordPassClockLedger(key, days, ticks, ops, sliceDays, sliceTicks, sliceOps);
+  function _logPassClockLedger(year);
   function _schedIdleEnsure();
   function _schedIdlePreDispatch();
   function _schedIdlePostDispatch(taskName, ran, ops, days, ticks);
-  function _p5OnRailSearchStart(kind, cand, budget);
-  function _p5OnRailSearchEnd(state, outcome, result);
-  function _recordC49ScarcityPass(best, builtRanks, attemptedRanks, passDiscards);
-  function _logC49ScarcityLedger(year);
-  function _logC54VehicleOrders(year);
-  function _recordC69BuildingPass(year, projects, builtProjects);
+  function _probeOnRailSearchStart(kind, cand, budget);
+  function _probeOnRailSearchEnd(state, outcome, result);
+  function _recordCapitalScarcityPass(best, builtRanks, attemptedRanks, passDiscards);
+  function _logCapitalScarcityLedger(year);
+  function _logAnnualVehicleOrders(year);
+  function _recordDiscountBuildPass(year, projects, builtProjects);
   function _reportYear(year, ranked);
   function _reportLines(year);
-  function _reportC78Candidates(year);
+  function _reportAirPoolCandidates(year);
   _scrapDeadLines = null;
   function _scrapRetiredVehicles(year);
-  function _v292TryBuildHq(year);
+  function _tryBuildCompanyHq(year);
   function _purgeUnprofitableStreaks();
   _triggerScrapLine = null;
   function _refleetRoadLines(year);
@@ -532,7 +532,7 @@ class OpexAI extends AIController {
   function _recordRailAttempt(candidate, result, posPacked, year, railPlan = null);
   function _startRailUpgradeSearch(line, prep);
   function _consumeRailUpgrade();
-  function _v184InitRailSlots();
+  function _initRailSearchSlots();
   function _findLineById(lineId);
   function _processEvents();
   function _markDirty(reason, catalogLayers = null, candidateLayers = null,
@@ -555,13 +555,13 @@ class OpexAI extends AIController {
   function _onTownFounded(event);
   function _onEngineAvailable(event);
   function _onStationFirstVehicle(event);
-  function _c78SlotOnProjectsPass();
+  function _probeAirSlotOnPass();
   function _dispatchCatalog(task, year);
   function _handleTaskError(task, error);
   function _continueAirCatalogPhase(task, year);
   function _dispatchAirCatalogPhase(task, year);
-  function _dispatchC41RailSignals(task, year);
-  function _dispatchC41RailJunction(task, year);
+  function _dispatchLostRailSignalRepair(task, year);
+  function _dispatchLostRailJunctionHeal(task, year);
   function _dispatchReport(task, year);
   function _dispatchScrap(task, year);
   function _dispatchAir(task, year);
@@ -570,73 +570,73 @@ class OpexAI extends AIController {
   function _dispatchExpand(task, year);
   function _dispatchRefleet(task, year);
   function _dispatchRepay(task, year);
-  function _dispatchV249Statue(task, year);
-  _dispatchV252AirEngineRefresh = null;
-  function _v257ReactiveStep();
-  function _v257Review(line, state, date, force);
-  function _v257ReplaceStep();
-  function _dispatchV250Rights(task, year);
+  function _dispatchTownStatue(task, year);
+  _dispatchAirFleetRenew = null;
+  function _locoReplaceReactiveStep();
+  function _locoReplaceReviewLine(line, state, date, force);
+  function _locoReplaceStep();
+  function _dispatchExclusiveRights(task, year);
   function _dispatchPubCampaign(task, year);
-  function _v259CheckNewBridges();
-  function _v259PrepareBridgeQueue();
-  function _v259StepBridgeRenew();
-  function _v259EvaluateAndRenew(item);
-  function _c76RecordRegen(kind, ops, days, year, reason = "unknown");
-  function _c76RecordAvoided(year);
-  function _c76BumpLayer(layer, isEvent = false);
-  function _c76GetLayerRevision(layer);
-  function _c76GetModeDeps(mode);
-  function _c76ModeNeedsRegen(mode);
-  function _c76AnyLayerChanged();
-  function _c76AcknowledgeAllLayers();
-  function _c76DoFullRegen(reason, year);
-  function _c80ModeRegenModes();
-  function _c80DoModeRegen(modes, reason, year);
-  function _c76SaveRevisions();
-  function _c76LoadRevisions(data);
-  function _c76RunSelfTest();
+  function _bridgeRenewScanTypes();
+  function _bridgeRenewPrepareQueue();
+  function _bridgeRenewStepQueue();
+  function _bridgeRenewEvalAndBuild(item);
+  function _recordLayerRegenMetric(kind, ops, days, year, reason = "unknown");
+  function _recordAvoidedLayerRegen(year);
+  function _bumpLayerRevision(layer, isEvent = false);
+  function _getLayerRevision(layer);
+  function _getModeLayerDeps(mode);
+  function _modeNeedsRegen(mode);
+  function _anyLayerChanged();
+  function _acknowledgeAllLayers();
+  function _doFullLayerRegen(reason, year);
+  function _modeRegenTargets();
+  function _doTargetedModeRegen(modes, reason, year);
+  function _saveLayerRevisions();
+  function _loadLayerRevisions(data);
+  function _runLayerRegenSelfTest();
   function _runOrchestratorTick();
-  function _c67SlackHook();
-  function _c67WaterLogYear();
-  function _c67WaterNextQuery(job);
-  function _c67WaterFinish(job, result, reason, cdist);
-  function _c67WaterExposureStep();
+  function _stepWaterExposureSlack();
+  function _logWaterExposureYear();
+  function _nextWaterExposureQuery(job);
+  function _finishWaterExposureQuery(job, result, reason, cdist);
+  function _stepWaterExposure();
   function _runBackgroundQueue();
   function _dispatchReactiveIntention(intention);
   function _enqueueReactive(key, kind, payload);
   function _popReactive();
   function _hasReactiveIntentions();
   function _clearReactiveQueue();
-  function _c80RunSelfTest();
+  function _runReactiveQueueSelfTest();
   function _advanceRailSearchSliceWithLedgers();
-  function _c77EnqueueEntity(modes, entityKind = null, entityId = -1, buildAfter = false,
+  function _enqueueEntityRefresh(modes, entityKind = null, entityId = -1, buildAfter = false,
                              reason = "event");
-  function _v217RailRefill();
-  function _c77RefreshModeCatalog(mode);
-  function _c77InjectSubsidy(subId);
-  function _c77RemoveSubsidy(subId);
-  function _c83WatchAirSlotTransitions();
+  function _refillRailFromAirHubs();
+  function _refreshModeCatalogNow(mode);
+  function _injectSubsidyCandidate(subId);
+  function _removeExpiredSubsidy(subId);
+  function _watchAirSlotTransitions();
   function enqueue(key, kind, payload);
   function pop();
   function _advanceRailSearchThroughput(maxSlices = -1);
-  function _v89TrackSearchDays(now);
-  function _logC89AnnualRail(year);
+  function _trackRailSearchDays(now);
+  function _logAnnualRailSearchOps(year);
   function _startRailStockSearch(candidate, isRepair = false, repairReason = null, coarseScore = null);
   function _handleRailStockSearchTimeout();
   function _handleRailStockSearchCompleted();
   function _revalidateRailStockPlan(candidate, plan);
-  function _c121CheapestLivingAirCap();
-  function _c121RailPrepAirFundable();
-  function _c121RailPrepAirFundableCheap();
-  function _c121RailPrepCashBelowAir();
-  function _c121RailSearchIsPrep();
-  function _c121RailPrepTrigger();
-  function _c121RailPrepRememberStock();
-  function _c121RailPrepDropStock(candidate, reason, ops, ticks);
-  function _c121RailPrepOnPassStart();
-  function _c121RailPrepAfterProjectsPass();
-  function _c121RailPrepMaybeCatalog();
-  function _tryStartC121RailPrepSearch();
+  function _cheapestLivingAirCap();
+  function _airYearPrepAirFundable();
+  function _airYearPrepCheapFundable();
+  function _airYearPrepCashBelowAir();
+  function _railSearchIsAirYearPrep();
+  function _airYearPrepTrigger();
+  function _airYearPrepRememberStock();
+  function _airYearPrepDropStock(candidate, reason, ops, ticks);
+  function _airYearPrepOnPassStart();
+  function _airYearPrepAfterPass();
+  function _airYearPrepMaybeCatalog();
+  function _tryStartAirYearRailPrep();
 }
 
 /* C65 : modules extraits de main.nut, requis APRES la classe OpexAI. */
@@ -646,13 +646,13 @@ require("event_handlers.nut");
 require("ledgers.nut");
 require("lines.nut");
 require("orchestrator.nut");
-require("po01c_generators.nut");
-require("po01c_regen.nut");
+require("candidates_async.nut");
+require("async_regen.nut");
 require("persist.nut");
 require("probes.nut");
-require("probe_v216.nut");
-require("rivals_v211.nut");
-require("probe_v262_orphans.nut");
+require("probe_estimator_scores.nut");
+require("rivals_observer.nut");
+require("probe_orphan_assets.nut");
 require("scheduler.nut");
 require("scheduler_tasks.nut");
 require("settings.nut");
@@ -664,39 +664,40 @@ require("rail_sidings_geometry.nut");
 require("rail_siding_shape.nut");
 require("rail_sidings_runtime.nut");
 require("rail_sidings_expand.nut");
-require("rail_prep_c121.nut");
+require("rail_air_year_prep.nut");
 require("task_report.nut");
 require("rail_line_health.nut");
 require("task_road.nut");
 require("task_terrain.nut");
 require("task_water.nut");
-require("task_v249.nut");
-require("task_v252.nut");
-require("task_v257.nut");
+require("task_town_statue.nut");
+require("task_air_fleet_renew.nut");
+require("task_rail_loco_replace.nut");
 require("rail_coach_review.nut");
 require("rail_loco_swap.nut");
 require("mode_prio.nut");
 require("air_mail_planes.nut");
-require("task_v284.nut");
+require("task_rail_freight_grow.nut");
 require("rail_net_probe.nut");
-require("task_rail_long_v2.nut");
-require("task_rail_long_v2_fleet.nut");
+require("task_rail_long_extension.nut");
+require("task_rail_long_fleet.nut");
 require("double_grow_geometry.nut");
 require("rail_loop.nut");
 require("rail_double_link.nut");
 require("rail_fill.nut");
 require("rail_densify.nut");
-require("task_v250.nut");
+require("task_exclusive_rights.nut");
 require("task_pub_campaign.nut");
-require("task_v259.nut");
-require("air_replace_generated.nut");
+require("task_bridge_renew.nut");
 require("air_replacement.nut");
-require("probe_v307.nut");
-require("probe_v308.nut");
+require("probe_rail_abandon_autopsy.nut");
+require("probe_terrain_blocks.nut");
 require("selftests.nut");
 
 function OpexAI::Start()
 {
+  OpexAirSelectReplacement(this);
+  if (this._loadedFromSave) OpexAirRestoreDates(this);
   /* PUB-27: set company name once at Start() with bounded fallback OpexAI #2..#20;
    * skip renaming on reload when the company is already named OpexAI*. */
   local companyName = AICompany.GetName(AICompany.COMPANY_SELF);
@@ -712,12 +713,12 @@ function OpexAI::Start()
 
   OpexLoadSettings();
   if (OpexLevelAllows("v250_rights")) this._v250Targets = {};
-  OpexV147ExtendQueue(this);
-  V233L_STATE = OpexV233LLoad(this._v233LReload);
+  OpexAirPhaseInitQueue(this);
+  LONG_GOODS_STATE = OpexLongGoodsLoadState(this._v233LReload);
   this._v233LReload = null;
-  if (V309_IDLE_PROBE) V309_IDLE_STATE = null;
-  if (V276_CAND_SLICES > 0) V276_CATALOG_TASK = this._taskQueue[0];
-  this._v184InitRailSlots();
+  if (SCHED_IDLE_PROBE_ENABLED) SCHED_IDLE_PROBE_STATE = null;
+  if (CANDIDATE_SLICES_MODE > 0) CANDIDATE_SLICE_TASK = this._taskQueue[0];
+  this._initRailSearchSlots();
   /* Apres les phases V147 : un index insere avant elles decalerait taskCursor. */
   if (this._taskQueue != null) {
     this._taskQueue.append({ name = "v249_statue", dueCycle = 0, enabled = true });
@@ -731,39 +732,42 @@ function OpexAI::Start()
   this._generationStage = OPEX_STAGE_COMPLETE;
 
   if (TENSION_PROBE) OpexTensionEnable(this._budget);
-  if (C49_SCARCITY_LEDGER) {
+  if (LEDGER_SCARCITY_ENABLED) {
     this._c49ScarcityLedger = { passes = 0, cash = 0, vehicles = 0, site = 0,
         decision_attempted = 0, decision_unattempted = 0, none = 0,
         stop_k_pass = 0, stop_cash = 0, stop_rail_search = 0, stop_list_end = 0, stop_other = 0 };
     this._c49ScarcityRegime = "cash";
   }
-  if (C50_CHRONOLOGY_PROBE) {
+  if (PROBE_CHRONOLOGY_ENABLED) {
     this._c50RefuseCache = {};
     this._c50LastTreasuryMonth = -1;
   }
   {
-    C69_BUILD_DATES = [];
-    C69_PENDING_FOLLOWUPS = [];
-    C69_BUILD_PASS_COUNT = 0;
-    C69_LAST_AFFORDABLE = null;
-    C69_LAST_KDEC_DATA = null;
-    C69_CACHED_KDEC_DATE = -1;
-    C69_CACHED_KDEC_VALUE = 0;
-    C69_PLANE_CHOICE_CALLS = 0;
-    C69_PLANE_CHOICE_DIFFER_ROI = 0;
-    C69_PLANE_CHOICE_DIFFER_C69 = 0;
+    DISCOUNT_BUILD_DATES = [];
+    BOTTLENECK_PENDING_FOLLOWUPS = [];
+    DISCOUNT_BUILD_PASS_COUNT = 0;
+    BOTTLENECK_LAST_AFFORDABLE = null;
+    DISCOUNT_LAST_COMPUTED_DATA = null;
+    DISCOUNT_CACHED_DATE = -1;
+    DISCOUNT_CACHED_VALUE = 0;
+    OPEX_AIR_DISCOUNT_CHOICE_CALLS = 0;
+    OPEX_AIR_DISCOUNT_DIFFER_ROI = 0;
+    OPEX_AIR_DISCOUNT_DIFFER_COUNT = 0;
   }
   {
-    C75_PASS_DATES = [];
-    OpexC75ResetYearLedger();
+    CHAIN_BUILD_PASS_DATES = [];
+    OpexChainBuildResetLedger();
   }
+  if (this._loadedFromSave && this._airSaveBase != null) OpexAirRecoverReplacements(this);
   if (this._loadedFromSave) this._reconcileAfterLoad();
   if (DECISION_LOG) {
     OpexDecide("SETTINGS", "road_pax_voirie=" + true
                + " road_pax_overlap=" + true);
     OpexRailBillInstall();
+    if (AIR_SCAN_FIX & 4) require("air_scan_log.nut");
+    if ("_idleBaseOutcome" in OpexAI) require("idle_cash_log.nut");
   }
-  OpexV251LogIndustryTypes();
+  OpexLogIndustryTypesOnce();
   OpexAirResetSiteCache();
 
   /* [!] RENOUVELLEMENT AUTOMATIQUE (2026-08-29). Mesure : campagne 20 ans, graine 42 -- trois des
@@ -801,31 +805,31 @@ function OpexAI::Start()
   }
 
   local spSelf = PROBE_SPAN_TRACE ? OpexSpanBegin("start.selftest") : null;
-  this._c80RunSelfTest();
+  this._runReactiveQueueSelfTest();
   {
-    this._c76RunSelfTest();
+    this._runLayerRegenSelfTest();
   }
   if (spSelf != null) OpexSpanEnd(spSelf);
 
   if (PROBE_LOOP_OPS) this._mainLoopProfiled();
   while (true) {
     if (RAIL_NET_PROBE) OpexRailNetProbeStep(this);
-    if (V309_IDLE_PROBE) OpexV309IdleBegin();
-    if (PO01C_REGEN_SPLIT && (this._po01cPending || this._po01cJob != null || OpexPO02AnyDeferDue())) OpexPO01CStep(this);
+    if (SCHED_IDLE_PROBE_ENABLED) OpexIdleProbeLoopBegin();
+    if (ASYNC_REGEN_ENABLED && (this._po01cPending || this._po01cJob != null || OpexAsyncHasDeferredModeDue())) OpexAsyncRegenStep(this);
     if (PROBE_SPAN_TRACE) {
       OpexSpanRescueOrphans();
       OpexSpanYearRoll();
     }
-    if (C56_TASK_TRACE) {
+    if (PROBE_TASK_DISPATCH_TRACE) {
       /* C56 : une trace tous les 200 tours pour ne pas noyer le journal. */
-      C56_LOOP_TICK_COUNT++;
-      if (C56_LOOP_TICK_COUNT % 200 == 0) {
-        OpexC56TaskLog("LOOP_TICK", "-", this._taskCycle);
+      TASK_TRACE_LOOP_TICK_COUNT++;
+      if (TASK_TRACE_LOOP_TICK_COUNT % 200 == 0) {
+        OpexLogTaskDispatchTrace("LOOP_TICK", "-", this._taskCycle);
       }
     }
     local spEvents = PROBE_SPAN_TRACE ? OpexSpanBegin("loop.events") : null;
     this._processEvents();
-    if (V308_CARTO_PROBE > 0) OpexV308MaybeRun(this._loadedFromSave);
+    if (TERRAIN_BLOCKS_PROBE_MASK > 0) OpexTerrainProbeRunOnce(this._loadedFromSave);
     if (spEvents != null) OpexSpanEnd(spEvents);
     if (this._lines != null && this._lines.len() >= SAVE_PROJECTION_MIN_LINES) {
       local spSave = PROBE_SPAN_TRACE ? OpexSpanBegin("loop.save_projection") : null;
@@ -833,27 +837,27 @@ function OpexAI::Start()
       if (spSave != null) OpexSpanEnd(spSave);
     } else if (this._saveProjection != null) this._saveProjection = null;
     local spC117 = PROBE_SPAN_TRACE ? OpexSpanBegin("loop.c117") : null;
-    OpexC117AirThroughputStep(this._lines, this._catalog);
+    OpexAirThroughputStep(this._lines, this._catalog);
     if (spC117 != null) OpexSpanEnd(spC117);
     if (MODE_AIR) OpexAirMailStep(this);
-    if (V286_FLOW_PROBE) OpexV286FlowSample(this._lines);
-    if (C56_TASK_TRACE) this._v89TrackSearchDays(AIDate.GetCurrentDate());
+    if (RAIL_FLOW_PROBE_ENABLED) OpexSampleRailFlowSnapshots(this._lines);
+    if (PROBE_TASK_DISPATCH_TRACE) this._trackRailSearchDays(AIDate.GetCurrentDate());
     local spOrch = PROBE_SPAN_TRACE ? OpexSpanBegin("loop.orch") : null;
     this._runOrchestratorTick();
     if (spOrch != null) OpexSpanEnd(spOrch);
     /* V276d : place immediatement apres l'orchestrateur et avant la reprise
      * AIR (qui consomme jusqu'a 2 000 opcodes restants alors qu'OpexV276Tick
      * en exige > 3 000, privant V276 de passages utiles). */
-    if (V276_CAND_SLICES > 0) {
+    if (CANDIDATE_SLICES_MODE > 0) {
       local spV276 = PROBE_SPAN_TRACE ? OpexSpanBegin("loop.v276") : null;
-      OpexV276Tick(this);
+      OpexStepCandidateSlices(this);
       if (spV276 != null) OpexSpanEnd(spV276);
     }
     {
       local spResume = null;
       local catalogPending = true;
       local continuationTick = AIController.GetTick();
-      while (catalogPending && OpexC121CatalogCanContinue(this, continuationTick)) {
+      while (catalogPending && OpexAirCatalogCanContinue(this, continuationTick)) {
         catalogPending = false;
         foreach (queuedTask in this._taskQueue) {
           if (queuedTask.name == "catalog" && ("c78AirRebuild" in queuedTask)
@@ -862,7 +866,7 @@ function OpexAI::Start()
             catalogPending = true;
             local spCat = PROBE_SPAN_TRACE ? OpexSpanBegin("task.catalog") : null;
             {
-              local phaseTask = OpexV147PhaseTask(this);
+              local phaseTask = OpexAirPhaseActiveTask(this);
               if (phaseTask != null) this._continueAirCatalogPhase(phaseTask, AIDate.GetYear(AIDate.GetCurrentDate()));
             }
             if (spCat != null) OpexSpanEnd(spCat);
@@ -878,13 +882,13 @@ function OpexAI::Start()
     local spAstar = PROBE_SPAN_TRACE ? OpexSpanBegin("loop.astar_v89") : null;
     this._advanceRailSearchThroughput();
     if (spAstar != null) OpexSpanEnd(spAstar);
-    if (C67_SLACK_HOOK) {
+    if (WATER_EXPOSURE_SLACK_HOOK) {
       local spC67 = PROBE_SPAN_TRACE ? OpexSpanBegin("loop.c67") : null;
-      this._c67SlackHook();
+      this._stepWaterExposureSlack();
       if (spC67 != null) OpexSpanEnd(spC67);
     }
-    if (V309_IDLE_PROBE) OpexV309IdleTick(this);
-    this._idle1SlackStep();
+    if (SCHED_IDLE_PROBE_ENABLED) OpexIdleProbeLoopEnd(this);
+    this._refreshTownPopulationDuringSlack();
     local spSleep = PROBE_SPAN_TRACE ? OpexSpanBegin("loop.sleep") : null;
     AIController.Sleep(1);
     if (spSleep != null) OpexSpanEnd(spSleep);
@@ -892,9 +896,7 @@ function OpexAI::Start()
 }
 
 // Install optional methods before OpenTTD instantiates OpexAI.
-// Installer AIR avant les enveloppes bus et Save/Load, avant toute instance.
-OpexAirConfigureReplacement();
-require("v275_auto.nut");
+require("air_rail_arbitrage.nut");
 require("rail_second_depot.nut");
 require("invest_queue.nut");
 OpexLoadModePrioAbsorb();
@@ -902,14 +904,20 @@ OpexLoadRailPaxHub();
 require("rail_pax_marginal_first.nut");
 OpexLoadRailServiceRating();
 require("rail_pax_site.nut");
-OpexRpsInstall();
 OpexLoadRailSidingFull();
+OpexLoadRailPaxCrowd();
 OpexLoadRailTraceStructure();
 OpexLoadRailTracePrice();
 OpexLoadAirEstimLigne();
 OpexLoadRailEstimVivier();
 OpexLoadEstimAge();
+OpexLoadAirScanFix();
+OpexLoadOpsLean();
 OpexLoadBusDistrictSettings();
+OpexLoadScaleFix();
+OpexLoadAirMailLean();
+OpexLoadAirTownShuttle();
+OpexLoadAirHangarOrders();
 if (LOAN_GATE_OFF) require("loan_gate_off.nut");
 OpexLoadReviewOpcode();
 // En dernier : ses enveloppes reprennent les fonctions liees par les modules precedents.

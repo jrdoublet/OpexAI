@@ -4,7 +4,7 @@ This document is an overview of the public OpexAI source code. It describes the 
 
 ## Runtime and entry point
 
-OpexAI is a Squirrel AI for OpenTTD 15 and NoAI API 15, tested with OpenTTD 15.3. The game's AI framework enters through `main.nut`. `info.nut` declares the public settings; `settings.nut` loads them. `globals_pre.nut` declares shared values before the implementation modules are loaded and `globals_post.nut` completes shared setup. The order of the `require` statements and function definitions matters; consult the `require` statements in `main.nut` for the authoritative load order.
+OpexAI is a Squirrel AI for OpenTTD 15 and NoAI API 15, tested with OpenTTD 15.3 and also run on OpenTTD 16.0. The game's AI framework enters through `main.nut`. `info.nut` declares the public settings; `settings.nut` loads them. `globals_pre.nut` declares shared values before the implementation modules are loaded and `globals_post.nut` completes shared setup. The order of the `require` statements and function definitions matters; consult the `require` statements in `main.nut` for the authoritative load order.
 
 The AI runs under a bounded opcode budget per game tick. It divides work among resumable tasks instead of blocking the game while it searches for routes or builds a network. The task queue and scheduling logic live in `scheduler.nut`, `scheduler_tasks.nut`, `orchestrator.nut` and the `task_*.nut` modules.
 
@@ -22,8 +22,8 @@ The AI runs under a bounded opcode budget per game tick. It divides work among r
 |---|---|
 | Rail | Station and platform geometry, track pathfinding, train formation, signaling and service capacity. The current dedicated rail pathfinding code lives under `rail_path/`. |
 | Road | Road connectivity, bus and truck stops, town demand, access to industries, and road vehicle fleets. |
-| Air | Airport suitability, model and range choice, airport throughput, and recovery from failed airport construction. |
-| Water | Dock selection, navigable connections, and ship operations (experimental in 1.0.0: no ships were built in test games). |
+| Air | Airport suitability, model and range choice, airport throughput, recovery from failed airport construction, aircraft renewal and airport replacement paid from spare cash, and town-centre feeder buses to airports. |
+| Water | Dock selection, navigable connections, and ship operations (experimental: at most one ship per game was built in test games). |
 
 The modes share a candidate portfolio and company budget. Disabling a mode in the public settings prevents OpexAI from planning new services in that mode.
 

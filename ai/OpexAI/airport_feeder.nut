@@ -209,7 +209,7 @@ function OpexAirportFeederRoadReachable(from, to, roadType, maxNodes)
  * map_func.h:385-388). Le filtre historique exclut les lignes et colonnes
  * extremes : un debordement horizontal aboutit toujours a une colonne
  * extreme, donc aucune fausse connexion entre deux lignes de la carte. */
-function OpexAirportFeederRoadIndexed(from, to, roadType, maxNodes)
+function OpexAirportFeederRoadReachableIndexed(from, to, roadType, maxNodes)
 {
   if (from == to || !AIMap.IsValidTile(from)) return false;
   local width = AIMap.GetMapSizeX();

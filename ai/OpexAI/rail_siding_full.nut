@@ -12,28 +12,31 @@ function OpexSidingFullApplies(line)
   return line != null && ("kind" in line) && line.kind == "pax";
 }
 
-function OpexSidingFullPlan(owner, line, trainLength)
+function OpexRailDensifySidingPlan(owner, line, trainLength)
 {
   if (!OpexSidingFullApplies(line))
-    return OpexSidingFullBase(owner, line, trainLength);
+    return OpexRailFindSidingForLength(owner, line, trainLength);
 
-  // GetLength compte en seiziemes de case, comme dans OpexRailDensifySidingPlan.
-  local currentTiles = (trainLength + 15) / 16;
-  local maxTiles = OpexV284Limit(line);
+  // AIVehicle.GetLength compte en seiziemes de case. Pour arrondir au
+  // dessus par division entiere, ajouter une case moins une unite.
+  const TRAIN_LENGTH_UNITS_PER_TILE = 16;
+  const TRAIN_LENGTH_CEILING_OFFSET = 15;
+  local currentTiles = (trainLength + TRAIN_LENGTH_CEILING_OFFSET) / TRAIN_LENGTH_UNITS_PER_TILE;
+  local maxTiles = OpexRailGrowMaxTrainLength(line);
   local id = line.lineId;
   local plan = null;
   local fallback = false;
   if (maxTiles <= currentTiles) {
     if (id in SIDING_FULL_TRY) delete SIDING_FULL_TRY[id];
     if (id in SIDING_FULL_FALLBACK) delete SIDING_FULL_FALLBACK[id];
-    plan = OpexSidingFullBase(owner, line, trainLength);
+    plan = OpexRailFindSidingForLength(owner, line, trainLength);
   } else if (id in SIDING_FULL_FALLBACK) {
     fallback = true;
   } else {
     // Apres Load, un curseur sans temoin peut viser une rame plus courte.
     if (("railDensifyShapeCursor" in line) && !(id in SIDING_FULL_TRY))
       line.rawdelete("railDensifyShapeCursor");
-    plan = OpexSidingFullBase(owner, line, maxTiles * 16);
+    plan = OpexRailFindSidingForLength(owner, line, maxTiles * TRAIN_LENGTH_UNITS_PER_TILE);
     if ("railDensifyShapeCursor" in line) {
       SIDING_FULL_TRY[id] <- true;
     } else {
@@ -43,7 +46,7 @@ function OpexSidingFullPlan(owner, line, trainLength)
   }
   // Un echec definitif consomme le curseur. Le repli commence au rang zero.
   if (fallback) {
-    plan = OpexSidingFullBase(owner, line, trainLength);
+    plan = OpexRailFindSidingForLength(owner, line, trainLength);
     if ("railDensifyShapeCursor" in line) SIDING_FULL_FALLBACK[id] <- true;
     else if (id in SIDING_FULL_FALLBACK) delete SIDING_FULL_FALLBACK[id];
   }
@@ -53,10 +56,4 @@ function OpexSidingFullPlan(owner, line, trainLength)
     OpexRailDensifyLog(line, "siding_full", "full=" + maxTiles + " current=" + currentTiles + " result=" + result);
   }
   return plan;
-}
-
-function OpexSidingFullInstall()
-{
-  ::OpexSidingFullBase <- OpexRailDensifySidingPlan;
-  ::OpexRailDensifySidingPlan = OpexSidingFullPlan;
 }

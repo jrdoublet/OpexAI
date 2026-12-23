@@ -43,8 +43,8 @@ function OpexInvestStallLineCapacity(line)
         || AIVehicle.GetNumWagons(train) < 2) continue;
     local wagonId = AIVehicle.GetWagonEngineType(train, 1);
     if (!AIEngine.IsWagon(wagonId)) continue;
-    local wagon = OpexV257Engine(wagonId, line.cargo, true);
-    local loco = OpexV257Engine(AIVehicle.GetEngineType(train), line.cargo, false);
+    local wagon = OpexLocoReplaceBuildSpec(wagonId, line.cargo, true);
+    local loco = OpexLocoReplaceBuildSpec(AIVehicle.GetEngineType(train), line.cargo, false);
     if (wagon == null || loco == null || wagon.capacity <= 0) continue;
     local speed = OpexRailEffectiveSpeed(loco, wagon,
         AIVehicle.GetNumWagons(train) - 1, dist);
@@ -74,7 +74,7 @@ function OpexRailGrowIndustry(line)
    * garde sur la ligne et revalide a chaque lecture. */
   if (("railGrowIndustry" in line) && AIIndustry.IsValidIndustry(line.railGrowIndustry)
       && AIIndustry.GetLocation(line.railGrowIndustry) == line.originA) return line.railGrowIndustry;
-  local industry = OpexRSOriginIndustry(line);
+  local industry = OpexSidingOriginIndustry(line);
   if (AIIndustry.IsValidIndustry(industry)) line.rawset("railGrowIndustry", industry);
   return industry;
 }
@@ -86,7 +86,7 @@ function OpexRailGrowProduction(line)
   return AIIndustry.GetLastMonthProduction(industry, line.cargo);
 }
 
-function OpexRailGrowMonthly(line)
+function OpexRailGrowMonthlyBase(line)
 {
   local production = OpexRailGrowProduction(line);
   if (production <= 0) return 0.0;
@@ -112,7 +112,7 @@ function OpexRailGrowWants(line, vehicle, wagon, number, waiting, capacity)
  * OpexRailGrowWants et RAIL-PLATFORM-EXTEND (journal des grandeurs comparees). */
 function OpexRailGrowUnits(line, vehicle, wagon, number)
 {
-  local current = OpexV257Engine(AIVehicle.GetEngineType(vehicle), line.cargo, false);
+  local current = OpexLocoReplaceBuildSpec(AIVehicle.GetEngineType(vehicle), line.cargo, false);
   if (current == null || wagon == null || wagon.capacity <= 0) return -1;
   local distance = ("routeDistance" in line) ? line.routeDistance : line.distance;
   local speed = OpexRailEffectiveSpeed(current, wagon, number, distance);
@@ -136,8 +136,8 @@ function OpexRailGrowWantsFields(line, vehicle, wagon, number, waiting, capacity
 function OpexRailGrowEquipment(line, vehicle, wagon, number, n, waiting, kDec)
 {
   if (n == number + 1)
-    return OpexV284Equipment(line, vehicle, wagon, n, false, waiting, kDec);
-  return OpexV284Equipment(line, vehicle, wagon, n);
+    return OpexRailGrowSelectEquipment(line, vehicle, wagon, n, false, waiting, kDec);
+  return OpexRailGrowSelectEquipment(line, vehicle, wagon, n);
 }
 
 /* RAIL-PLATFORM-EXTEND >= 2 : date (line.railGrowWant, sauvegardee avec la
@@ -158,7 +158,7 @@ function OpexRailGrowNoteWant(line, date)
   if (!AIStation.IsValidStation(station)) return;
   local waiting = AIStation.GetCargoWaiting(station, line.cargo);
   local capacity = AIVehicle.GetCapacity(vehicle, line.cargo);
-  local wagon = OpexV257Engine(wagonId, line.cargo, true);
+  local wagon = OpexLocoReplaceBuildSpec(wagonId, line.cargo, true);
   if (wagon == null || capacity <= 0 || wagon.capacity <= 0 || waiting < wagon.capacity) return;
   if (OpexRailGrowWants(line, vehicle, wagon, number, waiting, capacity)) line.rawset("railGrowWant", date);
 }
@@ -191,8 +191,8 @@ function OpexRailGrowDiag(owner, state, date, kDec)
     if (!AIEngine.IsWagon(wagonId) || !AIStation.IsValidStation(station)) { counts.other++; continue; }
     local waiting = AIStation.GetCargoWaiting(station, line.cargo);
     local capacity = AIVehicle.GetCapacity(vehicle, line.cargo);
-    local wagon = OpexV257Engine(wagonId, line.cargo, true);
-    local maxWagons = OpexRailNominalMaxWagons(OpexV284Limit(line));
+    local wagon = OpexLocoReplaceBuildSpec(wagonId, line.cargo, true);
+    local maxWagons = OpexRailNominalMaxWagons(OpexRailGrowMaxTrainLength(line));
     local tag = "";
     if (wagon == null || capacity <= 0 || waiting < wagon.capacity) { counts.no_wait++; tag = "no_wait"; }
     else if (number >= maxWagons) { counts.at_limit++; continue; }
@@ -224,7 +224,7 @@ function OpexRailGrowCanFill(line)
       || !("platformLength" in line) || !("wagons" in line)
       || !("vehicles" in line) || line.vehicles == null || line.vehicles.len() != 1) return false;
   if (("railGrowStop" in line) && AIDate.GetCurrentDate() < line.railGrowStop) return false;
-  return line.wagons < OpexRailNominalMaxWagons(OpexV284Limit(line));
+  return line.wagons < OpexRailNominalMaxWagons(OpexRailGrowMaxTrainLength(line));
 }
 
 /* Wagons vises : fret capte a la note cible pendant 1,5 cycle aller-retour,
@@ -250,12 +250,12 @@ function OpexRailFillTarget(line, wagon, number, maxWagons, speed)
  * Entretien de la rame visee sur le delai de retour de la rame en service. */
 function OpexRailFillPlan(line, vehicle, wagon, number, maxWagons, waiting = 0, kDec = -1)
 {
-  local current = OpexV257Engine(AIVehicle.GetEngineType(vehicle), line.cargo, false);
+  local current = OpexLocoReplaceBuildSpec(AIVehicle.GetEngineType(vehicle), line.cargo, false);
   if (current == null) return null;
   local distance = ("routeDistance" in line) ? line.routeDistance : line.distance;
   local speed = OpexRailEffectiveSpeed(current, wagon, number, distance);
   local target = OpexRailFillTarget(line, wagon, number, maxWagons, speed);
-  local leadDays = OpexV284ReturnDays(line, vehicle, wagon, number);
+  local leadDays = OpexRailGrowReturnDays(line, vehicle, wagon, number);
   local highest = number;
   /* Only the wagon bill is guaranteed monotone: V284 can change engine
    * or reject a project on throughput/score. Bisect the necessary cash
@@ -270,10 +270,10 @@ function OpexRailFillPlan(line, vehicle, wagon, number, maxWagons, waiting = 0, 
   for (local n = highest; n > number; n--) {
     local equipment = OpexRailGrowEquipment(line, vehicle, wagon, number, n, waiting, kDec);
     if (equipment == null) continue;
-    local loco = OpexV257Engine(equipment.engine, line.cargo, false);
+    local loco = OpexLocoReplaceBuildSpec(equipment.engine, line.cargo, false);
     if (loco == null) continue;
-    local price = OpexV284GrossPrice(loco, wagon, n);
-    local reserve = OpexV284RunningReserve(OpexV284ConsistAnnual(loco, wagon, n, line, false), leadDays);
+    local price = OpexRailGrowConsistPrice(loco, wagon, n);
+    local reserve = OpexRailGrowRunningReserve(OpexRailGrowConsistAnnualCost(loco, wagon, n, line, false), leadDays);
     if (OpexAvailableCapital() < price + reserve) continue;
     OpexRailFillLog(line, "action=plan old_wagons=" + number + " target=" + target
         + " chosen=" + n + " max=" + maxWagons
@@ -315,7 +315,7 @@ function OpexRailGrowStoreSample(owner, line, sample)
 
 /* Le second train peut disparaitre avant le prochain releve. Purger des
  * l'adoption, avant que V284 ne bascule la projection en copie de secours. */
-function OpexRailGrowAdopt(owner, line, pending)
+function OpexRailGrowAdoptTrain(owner, line, pending)
 {
   if ("railGrowSample" in line) OpexRailGrowStoreSample(owner, line, null);
   OpexRailGrowAdoptBase(owner, line, pending);
@@ -353,7 +353,7 @@ function OpexRailGrowSampleArrivals(owner, line, date)
       onboard = onboard, rate = rate, until = expiry});
 }
 
-function OpexRailGrowMonthlyObserved(line)
+function OpexRailGrowMonthly(line)
 {
   local production = OpexRailGrowProduction(line);
   if (production <= 0) return 0.0;
@@ -377,7 +377,7 @@ function OpexRailGrowMonthlyObserved(line)
  * La reservation de RAIL-DENSIFY garde la priorite. */
 function OpexRailGrowLineReserved(line)
 {
-  if (::OpexV284LineReserved(line)) return true;
+  if (::OpexIsRailGrowLineReserved(line)) return true;
   OpexRailGrowSampleArrivals(this.growOwner, line, this.growDate);
   return false;
 }
@@ -386,14 +386,14 @@ function OpexRailGrowLineReserved(line)
  * uniquement ce balayage, sans changer les globales en cours d'execution.
  * V233 garde l'offre de base jusque dans OpexEstimV284Project et ne fait
  * aucun releve dans sa tranche V233L_SLICE_OPS. */
-function OpexRailGrowSelect(owner, year, v233Input = false)
+function OpexRailGrowSelectLine(owner, year, v233Input = false)
 {
   local scan = { select = OpexRailGrowSelectBase };
   if (v233Input) scan.OpexRailGrowMonthly <- OpexRailGrowMonthlyBase;
   else {
     scan.growOwner <- owner;
     scan.growDate <- AIDate.GetCurrentDate();
-    scan.OpexV284LineReserved <- OpexRailGrowLineReserved;
+    scan.OpexIsRailGrowLineReserved <- OpexRailGrowLineReserved;
   }
   return scan.select(owner, year, v233Input);
 }

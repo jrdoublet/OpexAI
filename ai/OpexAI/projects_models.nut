@@ -41,7 +41,7 @@ function OpexProjectPairKey(kind, cargo, src, dst)
 /* C70 : facteurs par mode recalcules depuis les cumuls par ligne (sauvegardes avec les lignes).
  * Meme formule que le rapport annuel (task_report.nut) : pseudo-ligne a 1. Appele au chargement
  * pour ne pas repartir de k = 1 jusqu'au rapport suivant. */
-function OpexC70RecomputeFactors(lines)
+function OpexRealizationRecomputeAll(lines)
 {
   local sums = { rail = [0.0, 0], road = [0.0, 0], air = [0.0, 0], water = [0.0, 0] };
   if (lines != null) {
@@ -53,43 +53,43 @@ function OpexC70RecomputeFactors(lines)
     }
   }
   foreach (m, acc in sums) {
-    C70_MODE_FACTOR[m] = (acc[0] + 1.0) / (acc[1] + 1).tofloat();
-    OpexC69Log("phase=c70_reload mode=" + m + " lines=" + acc[1] + " k=" + C70_MODE_FACTOR[m]);
+    MODE_REALIZATION_FACTOR[m] = (acc[0] + 1.0) / (acc[1] + 1).tofloat();
+    OpexLogBottleneckProbe("phase=c70_reload mode=" + m + " lines=" + acc[1] + " k=" + MODE_REALIZATION_FACTOR[m]);
   }
 }
 
 /* C121 emploie le meme facteur de recette AIR pour toutes les liaisons. */
-function OpexC121RealizationFactor(plan)
+function OpexAirRealizationArmFactor(plan)
 {
   return ESTIM_K_R.air;
 }
 
-function OpexC121RealizationSums()
+function OpexAirInitRealizationSums()
 {
   return { newpair = [0, 0], hubsite = [0, 0], hubhub = [0, 0] };
 }
 
-function OpexC121ApplyRealizationSums(sums, year, phase)
+function OpexAirApplyRealizationSums(sums, year, phase)
 {
-  AIR_P0_DIRECT_REALIZATION_ACTIVE = false;
+  OPEX_AIR_DIRECT_REAL_ACTIVE = false;
   foreach (arm, acc in sums) {
     local n = acc[1];
     local factor = 1.0;
-    if (n >= C121_AIR_REALIZATION_MIN_LINES) {
+    if (n >= OPEX_AIR_REALIZATION_MIN_LINES) {
       factor = (acc[0].tofloat() + 1000.0) / ((n + 1).tofloat() * 1000.0);
     }
-    local oldFactor = C121_AIR_REALIZATION_FACTOR[arm];
-    C121_AIR_REALIZATION_FACTOR[arm] = factor;
+    local oldFactor = OPEX_AIR_REALIZATION_FACTOR[arm];
+    OPEX_AIR_REALIZATION_FACTOR[arm] = factor;
     local directChanged = false;
     if ((arm == "hubsite" || arm == "hubhub")) {
       local direct = n > 0 ? acc[0].tofloat() / (n.tofloat() * 1000.0) : 1.0;
-      directChanged = C121_AIR_P0_DIRECT_FACTOR[arm] != direct;
-      C121_AIR_P0_DIRECT_FACTOR[arm] = direct;
-      if (direct != 1.0) AIR_P0_DIRECT_REALIZATION_ACTIVE = true;
+      directChanged = OPEX_AIR_DIRECT_REAL_FACTOR[arm] != direct;
+      OPEX_AIR_DIRECT_REAL_FACTOR[arm] = direct;
+      if (direct != 1.0) OPEX_AIR_DIRECT_REAL_ACTIVE = true;
     }
     if ((oldFactor != factor || directChanged))
-      C121_CATALOG_ARM_LEARN_REV.rawset(arm,
-        (arm in C121_CATALOG_ARM_LEARN_REV ? C121_CATALOG_ARM_LEARN_REV[arm] : 0) + 1);
+      OPEX_AIR_CAT_ARM_LEARN_REV.rawset(arm,
+        (arm in OPEX_AIR_CAT_ARM_LEARN_REV ? OPEX_AIR_CAT_ARM_LEARN_REV[arm] : 0) + 1);
     if (OpexProbeText()) {
       OpexDiagLog("C121_REALIZATION phase=" + phase + " year=" + year
           + " arm=" + arm + " lines=" + n + " factor=" + factor);
@@ -97,9 +97,9 @@ function OpexC121ApplyRealizationSums(sums, year, phase)
   }
 }
 
-function OpexC121RecomputeRealizationFactors(lines)
+function OpexAirRecomputeRealization(lines)
 {
-  local sums = OpexC121RealizationSums();
+  local sums = OpexAirInitRealizationSums();
   local year = AIDate.GetYear(AIDate.GetCurrentDate());
   if (lines != null) {
     foreach (line in lines) {
@@ -111,10 +111,10 @@ function OpexC121RecomputeRealizationFactors(lines)
       sums[line.c121Arm][1]++;
     }
   }
-  OpexC121ApplyRealizationSums(sums, year, "reload");
+  OpexAirApplyRealizationSums(sums, year, "reload");
 }
 
-function OpexC121ProjectHasRealization(project)
+function OpexAirProjectUsesRealization(project)
 {
   if (project == null || !("mode" in project)
       || !("payload" in project) || project.payload == null) return false;
@@ -131,17 +131,17 @@ function OpexC121ProjectHasRealization(project)
 }
 
 /* C70 : facteur du mode d'un projet. Un projet de flotte ajoute des avions a une ligne aerienne. */
-function OpexC70Factor(project)
+function OpexRealizationModeFactor(project)
 {
   local mode = ("mode" in project) ? project.mode : "unknown";
   if (mode == "fleet") {
     mode = "air";
   }
-  return (mode in C70_MODE_FACTOR) ? C70_MODE_FACTOR[mode] : 1.0;
+  return (mode in MODE_REALIZATION_FACTOR) ? MODE_REALIZATION_FACTOR[mode] : 1.0;
 }
 
 /* Repli pour les observations, la flotte et les projets sans recette. */
-function OpexC70Profit(project)
+function OpexRealizationAdjustedProfit(project)
 {
   /* V161 : la recette marginale est deja calibree (C121 ou ESTIM), la perte
    * des voisines et les couts sont decomptes ; ne pas recalibrer le profit. */
@@ -155,17 +155,17 @@ function OpexC70Profit(project)
   if (project != null && ("profitIsObserved" in project) && project.profitIsObserved)
     return project.profitAnnual;
   /* Eviter une seconde calibration C70 apres une correction C121 non neutre. */
-  if (AIR_P0_DIRECT_REALIZATION_ACTIVE && project != null && ("mode" in project)
-      && project.mode == "air" && OpexC121ProjectHasRealization(project)
+  if (OPEX_AIR_DIRECT_REAL_ACTIVE && project != null && ("mode" in project)
+      && project.mode == "air" && OpexAirProjectUsesRealization(project)
       && ("realizationFactor" in project.payload.economics)
       && project.payload.economics.realizationFactor != 1.0)
     return project.profitAnnual;
   /* Dans ce chemin C70, une flotte portant deja sa realisation C121 conserve sa marge.
    * Les autres projets qui atteignent le retour final recoivent le facteur de leur mode. */
   if (project != null && ("mode" in project) && project.mode == "fleet"
-      && OpexC121ProjectHasRealization(project)) return project.profitAnnual;
+      && OpexAirProjectUsesRealization(project)) return project.profitAnnual;
 
-  return project.profitAnnual * OpexC70Factor(project);
+  return project.profitAnnual * OpexRealizationModeFactor(project);
 }
 
 /* ESTIM-1 : multiplier le profil fixe de distance par le niveau rail
@@ -219,8 +219,8 @@ function OpexEstimProfit(project)
   if (project == null || !("mode" in project) || !(project.mode in ESTIM_K_R)
       || (("profitIsObserved" in project) && project.profitIsObserved)
       || !("revenueAnnual" in project) || project.revenueAnnual <= 0)
-    return OpexC70Profit(project);
-  if (project.mode == "air" && OpexC121ProjectHasRealization(project))
+    return OpexRealizationAdjustedProfit(project);
+  if (project.mode == "air" && OpexAirProjectUsesRealization(project))
     return project.profitAnnual;
   local kR = (project.mode == "rail") ? OpexEstimRailRevenueFactor(
       ("distance" in project) ? project.distance : 0) : ESTIM_K_R[project.mode];
@@ -242,7 +242,9 @@ function OpexEstimAccumulateLine(line, year, vehCount, currentRevenue, sums)
   local n0 = ("trains0" in line) ? line.trains0 : 0;
   local pred = mode == "air" ? line.c121RawRevenueAnnual
       : (("predRevenue" in line) ? line.predRevenue : 0);
-  if (age >= 2 && n0 > 0 && vehCount == n0 && pred > 0) {
+  if (age >= 2 && n0 > 0 && vehCount == n0 && pred > 0
+      && (!("initialRailWagons" in line) || (RAIL_BUILD_OPTIONS_MASK & 128) == 0
+          || line.wagons + (("wagons2" in line) ? line.wagons2 : 0) <= line.initialRailWagons)) {
     if (!("estimRevPred" in line)) { line.estimRevReal <- 0; line.estimRevPred <- 0; line.estimRevN <- 0; }
     line.estimRevReal += currentRevenue > 0 ? currentRevenue.tointeger() : 0;
     line.estimRevPred += pred.tointeger();
@@ -291,8 +293,8 @@ function OpexEstimPublishRevenueFactors(sums, year, phase)
     /* Le catalogue C121 met en cache l'economie par bras : invalider quand k_R AIR change. */
     if (m == "air" && changed) {
       foreach (arm in ["newpair", "hubsite", "hubhub"])
-        C121_CATALOG_ARM_LEARN_REV.rawset(arm,
-          (arm in C121_CATALOG_ARM_LEARN_REV ? C121_CATALOG_ARM_LEARN_REV[arm] : 0) + 1);
+        OPEX_AIR_CAT_ARM_LEARN_REV.rawset(arm,
+          (arm in OPEX_AIR_CAT_ARM_LEARN_REV ? OPEX_AIR_CAT_ARM_LEARN_REV[arm] : 0) + 1);
     }
     if (OpexProbeText()) {
       OpexDiagLog("ESTIM_KR phase=" + phase + " year=" + year + " mode=" + m

@@ -34,7 +34,7 @@ function OpexAirPlaneInRange(plane, distance)
 
 /* M3/G12 : comparaison PASSIVE du plan air deja elu contre les autres appareils compatibles avec
  * le meme type d'aeroport, sur la meme distance/demande et avec le meme nombre initial d'avions. */
-function OpexM3ProbeAirEquipment(catalog, plan, phase)
+function OpexProbeAirEquipmentRoi(catalog, plan, phase)
 {
   if (!EQUIPMENT_ROI_PROBE || plan == null || !("airport" in plan) || !("plane" in plan) ||
       !(plan.airport.type in catalog.airPlaneChoicesByAirport)) return;
@@ -74,7 +74,7 @@ function OpexM3ProbeAirEquipment(catalog, plan, phase)
       bestNativeRoi = economics; bestNativeRoiId = plane.id;
     }
   }
-  OpexM3EquipmentLog("mode=air phase=" + phase + " airport_type=" + plan.airport.type
+  OpexProbeEquipmentLog("mode=air phase=" + phase + " airport_type=" + plan.airport.type
       + " choices=" + alternatives.len() + " viable=" + viable + " native_choices=" + nativeChoices
       + " refit_proxy_choices=" + refitProxyChoices + " selected=" + plan.plane.id
       + " selected_refit=" + (plan.plane.defaultCargo != catalog.paxCargo ? 1 : 0)
@@ -88,7 +88,7 @@ function OpexM3ProbeAirEquipment(catalog, plan, phase)
       + " best_native_roi=" + (bestNativeRoi != null ? bestNativeRoi.roi : -1));
 }
 
-function OpexM3ProbeAirPreAdmission(catalog, airport, selectedPlane, distance, monthlyPax,
+function OpexProbeAirPreAdmissionRoi(catalog, airport, selectedPlane, distance, monthlyPax,
                                     infrastructureMaintenance, maxCapital, newAirportCount,
                                     opcodePadding, selectedEconomics, phase)
 {
@@ -129,7 +129,7 @@ function OpexM3ProbeAirPreAdmission(catalog, airport, selectedPlane, distance, m
   local selectedProfit = selectedEconomics != null ? selectedEconomics.profitAnnual : -999999999;
   local selectedRoi = selectedEconomics != null ? selectedEconomics.roi : -1;
   local selectedPositive = selectedEconomics != null && selectedEconomics.profitAnnual > 0;
-  OpexM3EquipmentLog("mode=air phase=" + phase + " airport_type=" + airport.type
+  OpexProbeEquipmentLog("mode=air phase=" + phase + " airport_type=" + airport.type
       + " choices=" + alternatives.len() + " viable=" + viable + " native_choices=" + nativeChoices
       + " refit_proxy_choices=" + refitProxyChoices + " selected=" + selectedPlane.id
       + " selected_refit=" + (selectedPlane.defaultCargo != catalog.paxCargo ? 1 : 0)

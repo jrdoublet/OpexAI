@@ -4,6 +4,13 @@
 /* Ajoute un avion a une liaison existante en partageant ses ordres, sans recherche de
  * sites ni nouvelle infrastructure. L'admission et le financement passent par les taches
  * de portefeuille ; les gardes d'observation dependent du chemin de croissance C121. */
+/* The same forecast gates model selection and the idle cash quote. */
+function OpexAirRenewForecast(line)
+{
+  return ("airMonthlyPax" in line && line.airMonthlyPax > 0) ? line.airMonthlyPax
+      : (("monthlyPax" in line) ? line.monthlyPax : 0);
+}
+
 /* V252 Mode 1 : determine le meilleur modele d'avion actuellement constructible
  * pour une ligne donnee selon le critere causal du catalogue AIR (C68 / OpexAirEconomics).
  * Retourne l'EngineID retenu, ou null si choix indisponible ou impossible. */
@@ -17,7 +24,7 @@ function OpexAirBestEngineForLine(line, catalog)
 
   local typeA = AIAirport.GetAirportType(line.stationA);
   local typeB = AIAirport.GetAirportType(line.stationB);
-  if (!AIAirport.IsValidAirportType(typeA) || !AIAirport.IsValidAirportType(typeB)) return null;
+  if (!OpexAirTypeKnown(typeA) || !OpexAirTypeKnown(typeB)) return null;
 
   local isSmall = (typeA == AIAirport.AT_SMALL || typeA == AIAirport.AT_COMMUTER ||
                    typeB == AIAirport.AT_SMALL || typeB == AIAirport.AT_COMMUTER);
@@ -33,9 +40,7 @@ function OpexAirBestEngineForLine(line, catalog)
   }
   local cargo = ("cargo" in line) ? line.cargo : catalog.paxCargo;
   /* Demande inconnue : pas de choix, le renfort clone comme avant. */
-  local monthlyPax = ("airMonthlyPax" in line && line.airMonthlyPax > 0)
-      ? line.airMonthlyPax
-      : (("monthlyPax" in line && line.monthlyPax > 0) ? line.monthlyPax : 0);
+  local monthlyPax = OpexAirRenewForecast(line);
   if (monthlyPax <= 0) return null;
 
   local airportTile = ("originA" in line) && AIAirport.IsAirportTile(line.originA)
@@ -97,6 +102,7 @@ function OpexAirAddPlane(line, catalog = null, lines = null, forcedEngine = null
   local template = null;
   foreach (v in line.vehicles) {
     if (AIVehicle.IsValidVehicle(v) && AIVehicle.GetVehicleType(v) == AIVehicle.VT_AIR) {
+      if (("airMailAction" in line) && line.airMailAction.vehicle == v) continue;
       template = v;
       break;
     }
@@ -175,6 +181,13 @@ function OpexAirAddPlane(line, catalog = null, lines = null, forcedEngine = null
     result.reason = "CADENCE_SUM"; return result;
   }
   /* AIVehicle.IsValidVehicle attend un VehicleID entier, jamais null. */
+  if (("airCrash" in line) && line.airCrash.missing > 0) {
+    local shared = targetEngine == oldEngine
+        && !(line in AIR_PICKUP_ARMED) && AIR_PICKUP_RELEASE.len() == 0;
+    local replacement = OpexAirBuyReplacement(line, hangar, targetEngine, shared ? template : null);
+    if (replacement.added > 0) OpexAirCadenceSumNote(line, targetEngine, lines);
+    return replacement;
+  }
   local extra = -1;
   if ((AIR_PICKUP_ARMED.len() > 0 && (line in AIR_PICKUP_ARMED)) || AIR_PICKUP_RELEASE.len() > 0) {
     // Even an unshared clone would copy the founder's full-load flag.
@@ -192,7 +205,8 @@ function OpexAirAddPlane(line, catalog = null, lines = null, forcedEngine = null
       extra = AIVehicle.BuildVehicleWithRefit(hangar, engine, cargo);
       if (extra != null && AIVehicle.IsValidVehicle(extra)) {
         if (!AIOrder.ShareOrders(extra, template)) {
-          if (AIVehicle.IsStoppedInDepot(extra)) AIVehicle.SellVehicle(extra);
+          if (AIR_GROW_IDLE) OpexAirRollback(null, null, [extra]);
+          else if (AIVehicle.IsStoppedInDepot(extra)) AIVehicle.SellVehicle(extra);
           result.reason = "ORDER"; return result;
         }
       }
@@ -202,7 +216,8 @@ function OpexAirAddPlane(line, catalog = null, lines = null, forcedEngine = null
     extra = AIVehicle.BuildVehicleWithRefit(hangar, targetEngine, cargo);
     if (extra != null && AIVehicle.IsValidVehicle(extra)) {
       if (!AIOrder.ShareOrders(extra, template) && !AIOrder.CopyOrders(extra, template)) {
-        if (AIVehicle.IsStoppedInDepot(extra)) AIVehicle.SellVehicle(extra);
+        if (AIR_GROW_IDLE) OpexAirRollback(null, null, [extra]);
+        else if (AIVehicle.IsStoppedInDepot(extra)) AIVehicle.SellVehicle(extra);
         /* L'avion a ete revendu : repli sur le clonage de l'ancien modele. */
         extra = -1;
       }
@@ -219,22 +234,23 @@ function OpexAirAddPlane(line, catalog = null, lines = null, forcedEngine = null
     return result;
   }
   if (!AIVehicle.StartStopVehicle(extra)) {
-    if (AIVehicle.IsStoppedInDepot(extra)) AIVehicle.SellVehicle(extra);
+    if (AIR_GROW_IDLE) OpexAirRollback(null, null, [extra]);
+    else if (AIVehicle.IsStoppedInDepot(extra)) AIVehicle.SellVehicle(extra);
     result.reason = "START"; return result;
   }
   line.vehicles.append(extra);
   OpexAirCadenceSumNote(line, targetEngine, lines);
   if (catalog != null && ("paxCargo" in catalog) && catalog.paxCargo >= 0
-      && !(targetEngine in C121_AIR_ENGINE_CAPACITY_OBS)) {
+      && !(targetEngine in OPEX_AIR_ENGINE_CAP_OBSERVED)) {
     local obsPax = AIVehicle.GetCapacity(extra, catalog.paxCargo);
     local obsMail = (("mailCargo" in catalog) && catalog.mailCargo >= 0)
         ? AIVehicle.GetCapacity(extra, catalog.mailCargo) : 0;
     if (obsPax > 0 && obsMail >= 0) {
-      C121_AIR_ENGINE_CAPACITY_OBS.rawset(targetEngine, { pax = obsPax, mail = obsMail });
+      OPEX_AIR_ENGINE_CAP_OBSERVED.rawset(targetEngine, { pax = obsPax, mail = obsMail });
       if ("airport" in line) {
-        local rev = (line.airport in C121_CATALOG_AIRPORT_LEARN_REV)
-            ? C121_CATALOG_AIRPORT_LEARN_REV[line.airport] : 0;
-        C121_CATALOG_AIRPORT_LEARN_REV.rawset(line.airport, rev + 1);
+        local rev = (line.airport in OPEX_AIR_CAT_AIRPORT_LEARN_REV)
+            ? OPEX_AIR_CAT_AIRPORT_LEARN_REV[line.airport] : 0;
+        OPEX_AIR_CAT_AIRPORT_LEARN_REV.rawset(line.airport, rev + 1);
       }
     }
   }
@@ -249,84 +265,13 @@ function OpexAirAddPlane(line, catalog = null, lines = null, forcedEngine = null
   return result;
 }
 
-/* Reconstitue un avion perdu sans dependre d'un appareil encore vivant. Le moteur
- * est memorise dans la ligne a sa construction; les deux aeroports sont des
- * destinations durables, donc les ordres peuvent etre recrees sans clonage. */
-function OpexAirRefleetCrashedPlane(line, catalog = null)
-{
-  local result = { added = 0, reason = "" };
-  if (!(("refleetEngine" in line) && line.refleetEngine >= 0)) {
-    result.reason = "NOENGINE"; return result;
-  }
-  if (!AIAirport.IsAirportTile(line.stationA) || !AIAirport.IsAirportTile(line.stationB)) {
-    result.reason = "NOAIRPORT"; return result;
-  }
-  local hangar = AIAirport.GetHangarOfAirport(line.stationA);
-  if (!AIMap.IsValidTile(hangar) || !AIAirport.IsHangarTile(hangar)) {
-    result.reason = "HANGAR"; return result;
-  }
-
-  local oldEngine = line.refleetEngine;
-  local targetEngine = oldEngine;
-  if (catalog != null) {
-    local candidate = OpexAirBestEngineForLine(line, catalog);
-    if (candidate != null && candidate != oldEngine && AIEngine.IsBuildable(candidate)) {
-      targetEngine = candidate;
-    }
-  }
-
-  if (AIVehicle.GetBuildWithRefitCapacity(hangar, targetEngine, line.cargo) <= 0) {
-    if (targetEngine != oldEngine && AIVehicle.GetBuildWithRefitCapacity(hangar, oldEngine, line.cargo) > 0) {
-      targetEngine = oldEngine;
-    } else {
-      result.reason = "REFIT"; return result;
-    }
-  }
-  local price = AIEngine.GetPrice(targetEngine);
-  if (price <= 0 || AICompany.GetBankBalance(AICompany.COMPANY_SELF) < price) {
-    result.reason = "CASH"; return result;
-  }
-  local plane = AIVehicle.BuildVehicleWithRefit(hangar, targetEngine, line.cargo);
-  if (!AIVehicle.IsValidVehicle(plane)) {
-    if (targetEngine != oldEngine) {
-      targetEngine = oldEngine;
-      price = AIEngine.GetPrice(oldEngine);
-      plane = AIVehicle.BuildVehicleWithRefit(hangar, oldEngine, line.cargo);
-    }
-  }
-  if (!AIVehicle.IsValidVehicle(plane)) { result.reason = "BUILD"; return result; }
-  local flagsA = AIOrder.OF_NONE;
-  local flagsB = AIOrder.OF_NONE;
-  if (!AIOrder.AppendOrder(plane, line.stationA, flagsA) ||
-      !AIOrder.AppendOrder(plane, line.stationB, flagsB) || AIOrder.GetOrderCount(plane) != 2) {
-    AIVehicle.SellVehicle(plane); result.reason = "ORDER"; return result;
-  }
-  if (!AIVehicle.StartStopVehicle(plane)) {
-    if (AIVehicle.IsStoppedInDepot(plane)) AIVehicle.SellVehicle(plane);
-    result.reason = "START"; return result;
-  }
-  if (!("vehicles" in line)) line.vehicles <- [];
-  else if (line.vehicles == null) line.vehicles = [];
-  line.vehicles.append(plane);
-  if ("vehicle" in line) line.vehicle = plane;
-  else line.vehicle <- plane;
-  if (targetEngine != oldEngine) {
-    line.refleetEngine = targetEngine;
-    if (DECISION_LOG) OpexDecide("V252_ENGINE", "action=crash line=" + (("lineId" in line) ? line.lineId : -1)
-                 + " old_engine=" + oldEngine + " new_engine=" + targetEngine + " price=" + price
-                 + " reason=crash_refleet");
-  }
-  result.added = 1; result.reason = "OK";
-  return result;
-}
-
 /* V161 : valeur NETTE du prochain avion, en GBP/an, pour UN achat.
  * C121 chiffre la cannibalisation du reseau pour un palier n -> n+1 exact.
  * Une marge observee sur un palier precedent n'est pas celle du prochain.
  * Sur une ligne isolee, le modele physique permet une nouvelle comparaison.
  * Sur un hub sans estimation C121 actuelle, refuser : le modele simplifie
  * ne connait pas le manque a gagner des autres lignes de ce hub. */
-function OpexV161NextMarginal(line, catalog, have, neighbours)
+function OpexAirMarginalNextPlane(line, catalog, have, neighbours)
 {
   if (line == null || catalog == null || have <= 0 || !("vehicles" in line)
       || line.vehicles == null || !("cargo" in line)) return null;
@@ -377,7 +322,7 @@ function OpexV161NextMarginal(line, catalog, have, neighbours)
       || !AIAirport.IsAirportTile(line.stationA) || !AIAirport.IsAirportTile(line.stationB)) return null;
   local typeA = AIAirport.GetAirportType(line.stationA);
   local typeB = AIAirport.GetAirportType(line.stationB);
-  if (!AIAirport.IsValidAirportType(typeA) || !AIAirport.IsValidAirportType(typeB)) return null;
+  if (!OpexAirTypeKnown(typeA) || !OpexAirTypeKnown(typeB)) return null;
   local airportType = (typeA == AIAirport.AT_SMALL || typeA == AIAirport.AT_COMMUTER)
       ? typeA : ((typeB == AIAirport.AT_SMALL || typeB == AIAirport.AT_COMMUTER)
           ? typeB : typeA);
@@ -407,7 +352,7 @@ function OpexV161NextMarginal(line, catalog, have, neighbours)
            price = price, engine = engineId, baseVehicles = have, source = "physical" };
 }
 
-function OpexV161NeighbourCount(line, routesIndex)
+function OpexAirHubNeighbourCount(line, routesIndex)
 {
   if (line == null || routesIndex == null) return 0;
   local a = OpexAirLineStationId(line, 0);
@@ -425,9 +370,9 @@ function OpexAirPickupTargetPct(station, cargo, plane, now)
 {
   local age = AIDate.GetYear(now) - AIDate.GetYear(now - AIVehicle.GetAge(plane));
   local agePoints = age < 1 ? 33 : (age < 2 ? 20 : (age < 3 ? 10 : 0));
-  local points = 130 + agePoints + OpexC121SpeedRatingPoints({ id = AIVehicle.GetEngineType(plane) })
-      + OpexC121StockRatingPoints(AIStation.GetCargoWaiting(station, cargo) / 2)
-      + OpexC121StatueRatingPoints({ id = AIStation.GetNearestTown(station) });
+  local points = 130 + agePoints + OpexAirSpeedRatingPoints({ id = AIVehicle.GetEngineType(plane) })
+      + OpexAirStockRatingPoints(AIStation.GetCargoWaiting(station, cargo) / 2)
+      + OpexAirStatueRatingPoints({ id = AIStation.GetNearestTown(station) });
   return (min(255, points) * 101) >> 8; // ToPercent8, the unit of GetCargoRating.
 }
 
@@ -506,7 +451,8 @@ function OpexAirPickupBuildOrdinary(line, hangar, engine)
   local plane = AIVehicle.BuildVehicleWithRefit(hangar, engine, line.cargo);
   if (plane == null || !AIVehicle.IsValidVehicle(plane)) return -1;
   if (OpexAirPickupOrdinaryOrders(plane, line)) return plane;
-  AIVehicle.SellVehicle(plane);
+  if (AIR_GROW_IDLE) OpexAirRollback(null, null, [plane]);
+  else AIVehicle.SellVehicle(plane);
   return -1;
 }
 
@@ -585,7 +531,7 @@ function OpexAirPickupSet(owner, line, plane, buildPlan)
   // The same flags select STATION_NEW in OpexBuildAirRoute.
   local reused = [("reuseA" in buildPlan) && buildPlan.reuseA, ("reuseB" in buildPlan) && buildPlan.reuseB];
   local now = AIDate.GetCurrentDate();
-  local oneWay = OpexC121ProbePhysicalOneWay(line, AIVehicle.GetEngineType(plane));
+  local oneWay = OpexAirProbePhysicalOneWay(line, AIVehicle.GetEngineType(plane));
   if (oneWay <= 0.0) return;
   foreach (order, st in stations) {
     if (reused[order] || !AIStation.IsValidStation(st) || AIStation.GetCargoRating(st, line.cargo) != -1
@@ -719,4 +665,48 @@ function OpexAirCrashQuote(line, catalog)
   if (profit <= 0) return null;
   return { line = line, want = 1, baseVehicles = line.vehCount, crashEngine = engine,
       planePrice = price, profit = profit, revenue = line.airCrash.revenue };
+}
+
+/* Bit 8. Le premier janvier apres ouverture ne couvre qu'une fraction
+ * d'annee. Le rapport suivant ecrase normalement la prevision, meme a perte.
+ * _lastReportYear et year survivent au chargement. */
+function OpexAirRecordCrashChecked(owner, line, vehicle)
+{
+  if (("year" in line) && owner._lastReportYear < line.year + 2
+      && ("predTrains" in line) && line.predTrains > 0
+      && ("predRevenue" in line) && ("predicted" in line)
+      && ("vehicles" in line) && line.vehicles != null
+      && !(("scrapping" in line) && line.scrapping)
+      && (!AIVehicle.IsValidVehicle(vehicle) || AIVehicle.GetState(vehicle) == AIVehicle.VS_CRASHED)) {
+    foreach (id in line.vehicles) {
+      if (id != vehicle) continue;
+      OpexAirObserveCrashEarnings(owner, line, line.predicted, line.predRevenue, line.predTrains);
+      break;
+    }
+  }
+  OpexAirRecordCrashBeforeChecked(owner, line, vehicle);
+}
+
+/* Garder le devis et sa revalidation avant achat. Ne pas memoriser le
+ * moteur de repli avant la livraison, ni modifier la ligne dans le devis. */
+function OpexAirCrashQuoteChecked(line, catalog)
+{
+  if (!("airCrash" in line) || line.airCrash.missing <= 0
+      || (("scrapping" in line) && line.scrapping)) return null;
+  local offer = line, engine = ("refleetEngine" in line) ? line.refleetEngine : -1;
+  foreach (tile in [line.stationA, line.stationB]) {
+    if (!AIAirport.IsAirportTile(tile) || AIStation.IsAirportClosed(AIStation.GetStationID(tile))) {
+      if (DECISION_LOG) OpexDecide("CRASH_REFUSE", "line=" + line.lineId + " reason=airport");
+      return null;
+    }
+    if (offer == line && AIEngine.IsBuildable(engine)
+        && !OpexAirAirportAcceptsPlane(AIAirport.GetAirportType(tile), AIEngine.GetPlaneType(engine))) {
+      offer = clone line;
+      offer.refleetEngine = -1;
+    }
+  }
+  local quote = OpexAirCrashQuoteBeforeChecked(offer, catalog);
+  if (quote != null) quote.line = line;
+  else if (DECISION_LOG) OpexDecide("CRASH_REFUSE", "line=" + line.lineId + " reason=quote");
+  return quote;
 }

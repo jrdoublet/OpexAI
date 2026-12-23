@@ -100,7 +100,7 @@ function OpexArbCandidate(project, budget, kDec)
   if (project.mode == "air" && ("decisionFinanceCapital" in project)
       && project.decisionFinanceCapital > 0)
     denom = project.decisionFinanceCapital;
-  local exempt = fleet && !OpexC121ProjectHasRealization(project)
+  local exempt = fleet && !OpexAirProjectUsesRealization(project)
       && !(("v161NetMarginalModeled" in project) && project.v161NetMarginalModeled);
   if (kDec > denom && !exempt) denom = kDec;
   return { project = project, cost = cost, gain = gain, score = OpexProjectScore(gain, denom),
@@ -193,7 +193,7 @@ function OpexArbSelect(alternatives, capitalBudget, limit, realSelection = true,
   local affordable = OpexArbBaseSelect(alternatives, capitalBudget, limit, realSelection, abandonedPairs);
   if (!realSelection) return affordable;
   local now = AIDate.GetCurrentDate();
-  local kDecData = OpexC69ComputeKDec();
+  local kDecData = OpexComputeDiscountFactor();
   local flow = kDecData.F;
   local best = flow > 0.0 ? OpexArbBest(alternatives, capitalBudget, kDecData.K_dec, now) : null;
   OpexArbTrack(best, affordable, alternatives, capitalBudget, flow, now);
@@ -361,10 +361,10 @@ function OpexArbLoad(version, data)
 ::OpexPubEvaluateTown = OpexArbPubTown;
 OpexAI._arbBasePubMonth <- OpexAI._dispatchPubCampaign;
 OpexAI._dispatchPubCampaign <- OpexArbPubMonth;
-OpexAI._arbBaseStatue <- OpexAI._dispatchV249Statue;
-OpexAI._dispatchV249Statue <- OpexArbStatue;
-OpexAI._arbBaseRefresh <- OpexAI._dispatchV252AirEngineRefresh;
-OpexAI._dispatchV252AirEngineRefresh <- OpexArbRefresh;
+OpexAI._arbBaseStatue <- OpexAI._dispatchTownStatue;
+OpexAI._dispatchTownStatue <- OpexArbStatue;
+OpexAI._arbBaseRefresh <- OpexAI._dispatchAirFleetRenew;
+OpexAI._dispatchAirFleetRenew <- OpexArbRefresh;
 OpexAI._arbBaseSave <- OpexAI.Save;
 OpexAI._arbBaseLoad <- OpexAI.Load;
 OpexAI.Save <- OpexArbSave;

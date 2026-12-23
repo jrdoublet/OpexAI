@@ -13,15 +13,14 @@ else:
     import leak_scan
 
 
-OPTIONAL_ROOT_FILES = ("license.txt", "readme.txt", "changelog.txt")
-# BaNaNaS only recognises license.txt, readme.txt and changelog.txt beside the
-# .nut files, so the repository LICENSE is shipped as the package license.txt.
-# A license.txt found in the AI tree itself (e.g. a third-party library's) is
-# never shipped: the package license always comes from the repository root.
-ROOT_FILE_SOURCES = {"license.txt": "LICENSE"}
+OPTIONAL_ROOT_FILES = ("readme.txt", "changelog.txt")
 # ASCII C0 controls precede SPACE (U+0020); preserve the existing path policy.
 ASCII_C0_CONTROL_LIMIT = ord(" ")
-FORBIDDEN_NAMES_LOWER = frozenset({"claude.md", "license.md"})
+# No license file in the package: with a standard license (GPL v3), BaNaNaS
+# refuses an upload holding license.txt or license.md and adds its own
+# license.txt (bananas-api, session_validation.py and session_publish.py).
+# readme.txt states the license; GitHub releases attach the repository LICENSE.
+FORBIDDEN_NAMES_LOWER = frozenset({"claude.md", "license.md", "license.txt"})
 EXCLUDED_DIR_NAMES = (
     frozenset({"tests", "test", "journaux", "logs", "__pycache__"})
     | leak_scan.SKIP_DIR_NAMES

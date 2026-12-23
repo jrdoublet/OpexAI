@@ -135,16 +135,6 @@ function OpexRailDensifyLazySurplus(owner, now)
   return OpexRailDensifySurplus(owner);
 }
 
-/* Financement d'un acte. Une seconde rame voyageurs se paie sur le capital
- * disponible, au-dessus de la reserve de flotte de RAIL-GROW, comme un
- * allongement de rame. Sinon : excedent durable. */
-function OpexRailDensifyFunds(owner, line, cost)
-{
-  if (line != null && ("kind" in line) && line.kind == "pax")
-    return cost >= 0 && OpexAvailableCapital() >= cost + RAIL_FILL_RESERVE;
-  return OpexRailDensifyCanSpend(owner, cost);
-}
-
 /* The native station count includes catchments that never collect this cargo.
  * A positive net queue increase over a dated interval is a LOWER bound on
  * arrivals. Count pickups still on the observed trains when queues are sampled.
@@ -281,9 +271,9 @@ function OpexRailDensifyEval(line, live, kind, waiting, station, arrivals, retur
     if (returnRatio != null) back = returnRatio;
     else if (kind == "loop" && ("railDensifyReturn" in line)) back = line.railDensifyReturn / 1000.0;
     else if (kind == "loop" && ("railLoopTrack2" in line) && line.railLoopTrack2 != null)
-      back = OpexRSRouteTiles(line.railLoopTrack2).tofloat() / distance;
+      back = OpexSidingRouteTiles(line.railLoopTrack2).tofloat() / distance;
   }
-  local wagon = OpexV257Engine(wagonId, line.cargo, true);
+  local wagon = OpexLocoReplaceBuildSpec(wagonId, line.cargo, true);
   local dwell = OpexRailStationDwellDays(wagon);
   local cycleNow = (kind == "loop" ? oneWay * (1.0 + back) : 2.0 * oneWay) + dwell;
   ev.cycle = oneWay * (1.0 + back) + dwell;
@@ -373,13 +363,13 @@ function OpexRailDensifyBackFree(line)
     local far = platform.anchor + platform.step * (platform.length - 1);
     if (platform.station_exit != far && platform.station_exit != platform.anchor) return false;
     local lead = platform.station_exit == far ? platform.anchor - platform.step : far + platform.step;
-    if (!OpexRSRailSite(lead)) return false;
+    if (!OpexSidingRailSite(lead)) return false;
   }
   return true;
 }
 
 /* Gardes bon marche, puis voie de capacite. Rend { reason, kind, live, waiting, station }. */
-function OpexRailDensifyScreen(owner, line, now, pax = false)
+function OpexRailServiceRatingScreenDirect(owner, line, now, pax = false)
 {
   local out = { reason = "", kind = "", live = null, waiting = 0, station = -1 };
   if (("railDensifyLockUntil" in line) && now < line.railDensifyLockUntil) { out.reason = "growth_reserved"; return out; }
@@ -393,7 +383,7 @@ function OpexRailDensifyScreen(owner, line, now, pax = false)
   if (!("lastProfit" in line) || line.lastProfit <= 0) { out.reason = "no_profit"; return out; }
   if (("railLoopDate" in line) && now < line.railLoopDate + RAIL_DENSIFY_COOLDOWN) { out.reason = "cooldown"; return out; }
   /* Une transaction en cours sur la ligne decide seule. */
-  local busy = OpexV284Busy(owner);
+  local busy = OpexRailGrowBusy(owner);
   if ((busy && owner._v284State.pending.lineId == line.lineId)
       || (owner._v257Pending != null && owner._v257Pending.lineId == line.lineId)
       || (("railLoop" in line) && line.railLoop == 1)) { out.reason = "pending"; return out; }
@@ -425,13 +415,13 @@ function OpexRailDensifyScreen(owner, line, now, pax = false)
       local model = out.live[0];
       local number = AIVehicle.GetNumWagons(model) - 1;
       local wagonId = number >= 1 ? AIVehicle.GetWagonEngineType(model, 1) : -1;
-      local wagon = AIEngine.IsWagon(wagonId) ? OpexV257Engine(wagonId, line.cargo, true) : null;
+      local wagon = AIEngine.IsWagon(wagonId) ? OpexLocoReplaceBuildSpec(wagonId, line.cargo, true) : null;
       if (wagon != null && OpexRailGrowWants(line, model, wagon, number, out.waiting,
           AIVehicle.GetCapacity(model, line.cargo))) { out.reason = "grow_first"; return out; }
     }
   }
   if (!OpexRailVehicleSlotAvailable()) { out.reason = "slot"; return out; }
-  if (OpexV233LInputTarget(line) || OpexV233LIs(line)
+  if (OpexLongGoodsCheckInputTarget(line) || OpexIsLongGoodsCandidate(line)
       || (owner._v284State != null && (line.lineId in owner._v284State.dates)
           && now < owner._v284State.dates[line.lineId])) { out.reason = "growth_reserved"; return out; }
   /* Voie de capacite. */
@@ -485,7 +475,7 @@ function OpexRailDensifyCooldown(line, ev, now)
 }
 
 /* true seulement si de l'argent a ete engage (clone, ou transaction V284). */
-function OpexRailDensifyApply(owner, pick, surplus, now)
+function OpexRailServiceRatingApplyDirect(owner, pick, surplus, now)
 {
   local line = pick.line;
   local ev = pick.ev;
@@ -524,7 +514,7 @@ function OpexRailDensifyApply(owner, pick, surplus, now)
   }
   /* rail_densify_pax_extend : meme transaction, drapeau et journal propres. */
   local extend = ("extend" in ev) && ev.extend;
-  local why = OpexV284DensifyBegin(owner, line, pick.model, pick.waiting, ev);
+  local why = OpexRailDensifyBegin(owner, line, pick.model, pick.waiting, ev);
   /* geometry_resume (rail_siding_shape = 2) : recherche coupee par la garde,
    * reprise au curseur ; ni essai consomme ni delai propre. La garde borne
    * une tranche, pas la recherche : la passe voyageurs suivante a lieu au
@@ -563,7 +553,7 @@ function OpexRailDensifyReconcile(owner)
     if (("scrapVehicles" in line) && line.scrapVehicles != null) foreach (v in line.scrapVehicles) known.rawset(v, true);
   }
   if (owner._vehiclesToRetire != null) foreach (v, _ in owner._vehiclesToRetire) known.rawset(v, true);
-  if (OpexV284Busy(owner)) {
+  if (OpexRailGrowBusy(owner)) {
     known.rawset(owner._v284State.pending.vehicle, true);
     known.rawset(owner._v284State.pending.newVehicle, true);
   }
@@ -575,7 +565,7 @@ function OpexRailDensifyReconcile(owner)
     if (line == null || !("mode" in line) || line.mode != "rail"
         || !(("railDensifyN" in line) || (("railLoop" in line) && line.railLoop == 2))) continue;
     if ((owner._v257Pending != null && owner._v257Pending.lineId == line.lineId)
-        || (OpexV284Busy(owner) && owner._v284State.pending.lineId == line.lineId)
+        || (OpexRailGrowBusy(owner) && owner._v284State.pending.lineId == line.lineId)
         || (("scrapping" in line) && line.scrapping)) continue;
     local live = OpexRailLoopLiveVehicles(line);
     if (live.len() == 0) continue;
@@ -650,7 +640,7 @@ function OpexRailDensifySelect(owner, year)
       /* The longer full return track can fail the throughput gate while a
        * shorter passing place pays. Price both permitted topologies. */
       if (ev.reason != "" && screen.kind == "admit" && (RAIL_DENSIFY & 2) != 0
-          && !OpexV284Busy(owner) && !("railDensifySidingTried" in line))
+          && !OpexRailGrowBusy(owner) && !("railDensifySidingTried" in line))
         ev = OpexRailDensifyOffer(owner, line, screen.live, "siding", screen.waiting, screen.station, arrivals);
       reason = ev.reason;
       /* Industrie introuvable ou fermee : la recherche par emplacement coute cher, pas avant un an. */
@@ -694,6 +684,14 @@ function OpexRailDensifyPaxGain(line, ev, gain)
   ev.carriedNext = ev.capNext;
   ev.extra = ev.capNext - ev.capNow;
   ev.revenue = line.lastRevenue * gain;
+  // lastRevenue porte sur l annee civile precedente, y compris si elle est bissextile.
+  if ((RAIL_BUILD_OPTIONS_MASK & 64) != 0 && ("buildDate" in line)) {
+    local year = AIDate.GetYear(AIDate.GetCurrentDate());
+    local first = AIDate.GetDate(year - 1, 1, 1);
+    local end = AIDate.GetDate(year, 1, 1);
+    if (line.buildDate > first && line.buildDate < end)
+      ev.revenue *= (end - first).tofloat() / (end - line.buildDate);
+  }
 }
 
 /* rail_densify_pax_extend : la rame n+1 ne rend que ce que le goulot laisse
@@ -703,7 +701,7 @@ function OpexRailDensifyPaxGain(line, ev, gain)
  * gain = apres x E(n+1) / (avant x E(n)) - 1. nBefore et nAfter sont des
  * flottants, que la sauvegarde refuse : ils quittent le plan ici, avant que
  * le plan entre dans _v284State. */
-function OpexRailDensifyExtendGain(line, ev, plan)
+function OpexRailServiceRatingExtendDirect(line, ev, plan)
 {
   if (!("nBefore" in plan) || !("nAfter" in plan)) return;
   local nBefore = plan.nBefore, nAfter = plan.nAfter;
@@ -732,7 +730,7 @@ function OpexRailDensifyExtendGain(line, ev, plan)
  *    (doublement historique) gagnent +27 a +30 k GBP/an pour 45 k avant,
  *    temoins a une rame -1 k ;
  *  - retour <= 3 ans sur l'evitement + demi-rame (OpexRailDensifyPays). */
-function OpexRailDensifyPaxEval(line, live, waitingA)
+function OpexRailServiceRatingPaxEvalDirect(line, live, waitingA)
 {
   /* Cycle de repli 60 jours et sejour 10 jours plus bas : approximations
    * historiques du journal, sans calibration citee en revue 28 P3-6. */
@@ -810,14 +808,14 @@ function OpexRailDensifyPaxResume(owner, now, limit)
 
 /* Appele par _expandRailLines avant V284. Independant de rail_densify : le
  * fret garde son selecteur. true si une transaction V284 a ete ouverte. */
-function OpexRailDensifyPaxSelect(owner, year)
+function OpexPaxFirstScan(owner, year)
 {
   if (!MODE_RAIL || owner == null
       || owner._lines == null || owner._lines.len() == 0) return false;
   local now = AIDate.GetCurrentDate();
   if (now < RAIL_DENSIFY_PAX_NEXT) return false;
   RAIL_DENSIFY_PAX_NEXT = now + RAIL_DENSIFY_PERIOD;
-  if (OpexV284Busy(owner) || !SAVE_FULL_STATE || owner._v257Pending != null || owner._railExpansion != null
+  if (OpexRailGrowBusy(owner) || !SAVE_FULL_STATE || owner._v257Pending != null || owner._railExpansion != null
       || (owner._railSearch != null && ("kind" in owner._railSearch) && owner._railSearch.kind == "upgrade"))
     return false;
   /* Plafond d'un acte : capital au-dessus de la reserve de flotte. */
@@ -886,7 +884,7 @@ function OpexRailDensifyPaxSelect(owner, year)
  * enfin l'evitement termine de l'evitement annule. rail_densify_opts bit 4 :
  * une cause passagere (rame jamais rentree au depot, caisse au depot) rend
  * l'evitement a nouveau eligible, au plus deux fois (90 puis 180 jours). */
-function OpexRailDensifyV284End(owner, pending, reason)
+function OpexRailServiceRatingDirectDensifyEnd(owner, pending, reason)
 {
   local line = owner._findLineById(pending.lineId);
   OpexRailDensifyLog(line, reason == "" ? "siding_done" : "siding_cancel",
@@ -908,17 +906,17 @@ function OpexRailDensifyV284End(owner, pending, reason)
  * restores an interrupted loop before making any new fleet decision. */
 OpexRailLoopSelectOriginal <- OpexRailLoopSelect;
 OpexRailLoopFailOriginal <- OpexRailLoopFail;
-OpexRailLoopBuildOriginal <- OpexRailLoopBuildTrack2;
+OpexRailLoopBuildOriginal <- OpexRailLoopBuildSecondTrack;
 OpexRailLoopPrecheckOriginal <- OpexRailLoopArmPrecheck;
 OpexRailFleetBackPlan <- OpexRailLoopBackPlan;
 OpexRailFleetCommitClone <- OpexRailLoopClone;
-OpexV284AdoptOriginal <- OpexV284Adopt;
+OpexRailGrowDirectAdopt <- OpexRailGrowAdoptBase;
 function OpexRailLineNotReserved(line)
 {
   return false;
 }
-OpexV284LineReserved <- OpexRailLineNotReserved;
-OpexRSFleetReserved <- OpexRailLineNotReserved;
+OpexIsRailGrowLineReserved <- OpexRailLineNotReserved;
+OpexSidingFleetReserved <- OpexRailLineNotReserved;
 
 function OpexRailDensifyDispatch(owner, year)
 {
@@ -951,7 +949,7 @@ function OpexRailDensifyDepotPrecheck(route, depot, k, flow)
     local beyond = (j >= 0 && j < route.len()) ? route[j] : neighbor + (neighbor - front);
     if ((j < 0 || j >= route.len()) && (!AIRail.IsRailStationTile(beyond)
         || AIStation.GetStationID(beyond) != AIStation.GetStationID(neighbor))) return why;
-    if (!OpexRSNo90([depot, front, neighbor, beyond])) return why;
+    if (!OpexSidingPathHasNoSharpTurn([depot, front, neighbor, beyond])) return why;
   }
   local exit = route[k + flow];
   if (AIRail.AreTilesConnected(depot, front, exit)) return "";
@@ -970,7 +968,7 @@ function OpexRailDensifyTrackQuote(owner, state, tiles, trackCost)
   if (!AIStation.IsValidStation(station) || live.len() != 1 || trackCost < 0) return "quote_input";
   local waiting = AIStation.GetCargoWaiting(station, line.cargo);
   local arrivals = OpexRailDensifyArrivals(owner, line, live, waiting, AIDate.GetCurrentDate());
-  local ratio = OpexRSRouteTiles(tiles).tofloat() / OpexRSRouteTiles(state.route);
+  local ratio = OpexSidingRouteTiles(tiles).tofloat() / OpexSidingRouteTiles(state.route);
   local spacing = OpexRailLoopSpacing(line);
   local signals = 3 + state.route.len() / spacing + tiles.len() / spacing;
   local cost = trackCost + signals * AIRail.GetBuildCost(state.railType, AIRail.BT_SIGNAL)
@@ -1012,7 +1010,7 @@ function OpexRailDensifyLoopFail(owner, line, reason, keptTrack2)
     OpexRailDensifyDeferQuote(owner, line, true, reason);
 }
 
-function OpexRailDensifyBuildTrack2(owner, state, search)
+function OpexRailDensifyBuildSecondTrack(owner, state, search)
 {
   if ("reverseSearch" in state) {
     local tiles = OpexResolveSearchTiles(search);
@@ -1024,9 +1022,9 @@ function OpexRailDensifyBuildTrack2(owner, state, search)
 
 /* Common adoption point, including a Load between launch and adoption.
  * Keep V284's own (possibly longer) selection cooldown in state.dates. */
-function OpexRailDensifyV284Adopt(owner, line, pending)
+function OpexRailDensifyGrowAdopt(owner, line, pending)
 {
-  OpexV284AdoptOriginal(owner, line, pending);
+  OpexRailGrowDirectAdopt(owner, line, pending);
   line.rawset("railDensifyLockUntil", AIDate.GetCurrentDate() + 31);
   OpexSaveProjectionDrop(owner, line);
 }
@@ -1037,13 +1035,13 @@ function OpexRailDensifyReserved(line)
       || ("railDensifyLockUntil" in line) && AIDate.GetCurrentDate() < line.railDensifyLockUntil);
 }
 
-function OpexRailDensifyV284Reserved(line)
+function OpexRailDensifyGrowReserved(line)
 {
   if (OpexRailDensifyReserved(line)) return true;
-  if (OpexV233LInputTarget(line)) return false;
+  if (OpexLongGoodsCheckInputTarget(line)) return false;
   local v = line.vehicles[0];
   if (!AIVehicle.IsValidVehicle(v)) return true;
-  local length = OpexV284Limit(line);
+  local length = OpexRailGrowMaxTrainLength(line);
   /* Marge fixe de 8 unites GetLength (une demi-tuile), sans dimensionnement
    * mesure cite en revue du 07/12, etape 28 P3-6. */
   return AIVehicle.GetNumWagons(v) - 1 >= OpexRailNominalMaxWagons(length)
@@ -1072,7 +1070,7 @@ function OpexRailDensifyBackPlan(platform)
   if (back != null) return back;
   if (!AIMap.IsValidTile(lead) || AIMap.DistanceManhattan(exit, lead) != 1
       || !AIRail.IsRailStationTile(exit) || AIStation.GetStationID(exit) != AIStation.GetStationID(platform.station_exit)
-      || !OpexRSRailSite(lead)) return null;
+      || !OpexSidingRailSite(lead)) return null;
   local side = abs(dir) == 1 ? AIMap.GetMapSizeX() : 1;
   local shield = AIAccounting();
   local test = AITestMode();
@@ -1090,7 +1088,7 @@ function OpexRailDensifyBackPlan(platform)
 /* Keep V284's persisted before-images and depot transaction. Trace the
  * actual platform exits (stationA/B may be a joined station's order tile).
  * SIDINGS' native geometry permits bends between private, straight switches. */
-function OpexRailDensifySidingPlan(owner, line, trainLength)
+function OpexRailFindSidingForLength(owner, line, trainLength)
 {
   /* Curseur de reprise lu puis retire tout de suite ; seul un nouvel arret de
    * la garde le repose (fin des deux passes, plan trouve ou route refusee :
@@ -1101,11 +1099,11 @@ function OpexRailDensifySidingPlan(owner, line, trainLength)
     line.rawdelete("railDensifyShapeCursor");
   }
   local a = line.platformA, b = line.platformB;
-  local route = OpexV271TraceTrackTiles(a.station_exit, a.lead, b.station_exit, true);
+  local route = OpexRailTraceLineTrackTiles(a.station_exit, a.lead, b.station_exit, true);
   if (route == null || !OpexDoubleGrowVerifyRoute(route, a, b)
       || !OpexRailLoopPlatformsExclusive(owner, line)
-      || !OpexRSCorridorExclusive(owner, line, route)
-      || !OpexRSDepotReachable(line.depot, route)) {
+      || !OpexSidingCorridorExclusive(owner, line, route)
+      || !OpexSidingDepotReachable(line.depot, route)) {
     OpexRailDensifyLog(line, "geometry", "reason=route_or_exclusivity");
     return null;
   }
@@ -1119,7 +1117,7 @@ function OpexRailDensifySidingPlan(owner, line, trainLength)
   local rejects = { depotProof = true };
   stats.cursor <- cursor;
   local budget = { nodes = 0, tests = 0, tested = {}, mark = OpexOpsMeasureBegin() };
-  local window = OpexRSShapeResume(line, route, length, 2, 2 + count - 1, rejects, budget, stats);
+  local window = OpexSidingShapeResume(line, route, length, 2, 2 + count - 1, rejects, budget, stats);
   if (window != null) {
     /* Cout de la recherche qui a trouve (journal de decision seul), memes
      * champs que la ligne geometry d'un echec, et rang de depart de la tranche. */
@@ -1220,7 +1218,7 @@ function OpexRailDensifyExtendPlan(owner, line, trainLength16, trains, oneWayDay
   /* rail_siding_shape : pieces d'embranchement connues, pour garder la voie
    * principale a une aiguille qui n'est pas dans l'axe. */
   if ("branches" in oldPlan) trace.branches <- oldPlan.branches;
-  local route = OpexV284Trace(trace, true);
+  local route = OpexRailGrowTraceTrack(trace, true);
   if (route == null || route[route.len() - 1] != b.station_exit) {
     /* sub=null : le traceur s'est arrete (issue, tile) ; sub=end : route
      * rendue qui ne finit pas sur la sortie du quai B. */
@@ -1231,8 +1229,8 @@ function OpexRailDensifyExtendPlan(owner, line, trainLength16, trains, oneWayDay
   }
   if (!OpexDoubleGrowVerifyRoute(route, a, b)
       || !OpexRailLoopPlatformsExclusive(owner, line)
-      || !OpexRSCorridorExclusive(owner, line, route)
-      || !OpexRSDepotReachable(line.depot, route)) {
+      || !OpexSidingCorridorExclusive(owner, line, route)
+      || !OpexSidingDepotReachable(line.depot, route)) {
     OpexRailDensifyLog(line, "extend_geometry", "reason=route_or_exclusivity");
     return null;
   }
@@ -1290,7 +1288,7 @@ function OpexRailDensifyExtendPlan(owner, line, trainLength16, trains, oneWayDay
     local window = null, tier = "ideal";
     if (maxFirst >= minFirst) {
       local budget = { nodes = 0, tests = 0, tested = {}, mark = OpexOpsMeasureBegin() };
-      window = OpexRSShapeWindow(line, route, length, minFirst, maxFirst, rejects, budget, stats);
+      window = OpexSidingShapeWindow(line, route, length, minFirst, maxFirst, rejects, budget, stats);
       tests += budget.tests;
       ops += OpexOpsMeasureEnd(budget.mark);
     }
@@ -1299,7 +1297,7 @@ function OpexRailDensifyExtendPlan(owner, line, trainLength16, trains, oneWayDay
         && (maxFirst < minFirst || wideMin != minFirst || wideMax != maxFirst)) {
       tier = "wide";
       local budget = { nodes = 0, tests = 0, tested = {}, mark = OpexOpsMeasureBegin() };
-      window = OpexRSShapeWindow(line, route, length, wideMin, wideMax, rejects, budget, stats);
+      window = OpexSidingShapeWindow(line, route, length, wideMin, wideMax, rejects, budget, stats);
       tests += budget.tests;
       ops += OpexOpsMeasureEnd(budget.mark);
     }

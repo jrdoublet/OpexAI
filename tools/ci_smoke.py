@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""PUB-42 headless smoke: one short OpenTTD 15.3 game, OpexAI alone.
+"""PUB-42 headless smoke: one short OpenTTD game, OpexAI alone.
 
 Downloads the official linux generic build and OpenGFX from the CDN, then
 runs a 256x256 map (map log2 8) for one year by default. The content
@@ -47,18 +47,17 @@ else:
 
 CDN = "https://cdn.openttd.org/"
 USER_AGENT = "opexai-public-ci"
+# Engine version: engine digest, OpenGFX version, OpenGFX digest (official CDN manifests).
+RELEASES = {
+    "15.3": ("f49eb25d61b00f8f4d332fee02b530ad75552d1efb8f2bb01e7ca5e6540fe059",
+             "7.1", "928fcf34efd0719a3560cbab6821d71ce686b6315e8825360fba87a7a94d7846"),
+    "16.0": ("a9d5e76a4fd202b1674640cba185dc42cb4032865e8c21da5d1ec931bc629edb",
+             "8.0", "43a0c1dabf39cb865394f3a6cc36d4da5c10ecfaaf55652043104806810903be"),
+}
 OPENTTD_VERSION = "15.3"
-OPENGFX_VERSION = "7.1"
-OPENTTD_NAME = "openttd-15.3-linux-generic-amd64.tar.xz"
-OPENGFX_NAME = "opengfx-7.1-all.zip"
-OPENGFX_TAR_NAME = "opengfx-7.1.tar"
-OPENTTD_URL = CDN + "openttd-releases/15.3/" + OPENTTD_NAME
-OPENGFX_URL = CDN + "opengfx-releases/7.1/" + OPENGFX_NAME
-OPENTTD_SHA256 = "f49eb25d61b00f8f4d332fee02b530ad75552d1efb8f2bb01e7ca5e6540fe059"
-OPENGFX_SHA256 = "928fcf34efd0719a3560cbab6821d71ce686b6315e8825360fba87a7a94d7846"
 TICKS_PER_DAY = 74
 DAYS_PER_YEAR = 365
-# OpenTTD 15.3 src/script/api/script_log_types.hpp: LOG_INFO is debug level 4.
+# OpenTTD 15.3 and 16.0 src/script/api/script_log_types.hpp: LOG_INFO is debug level 4.
 SCRIPT_INFO_DEBUG_LEVEL = 4
 STARTUP_MARKER = re.compile(
     r"(?:^|[ \t])\[[0-9]+\] \[I\] OPEX [0-9]+-[0-9]+-[0-9]+ SETTINGS "
@@ -170,7 +169,7 @@ def ensure_archive(url: str, filename: str, expected: str, cache: Path) -> Path:
 
 def openttd_binary(archive: Path, cache: Path) -> Path:
     """Extract the generic build once next to the cached archive."""
-    binary = cache / "openttd-15.3-linux-generic-amd64" / "openttd"
+    binary = cache / archive.name.removesuffix(".tar.xz") / "openttd"
     if not binary.is_file():
         with tarfile.open(archive, "r:xz") as archive_handle:
             archive_handle.extractall(cache)
@@ -183,13 +182,25 @@ def openttd_binary(archive: Path, cache: Path) -> Path:
 def install_opengfx(archive: Path, baseset: Path) -> None:
     """OpenGFX ships as a tar inside the zip. The engine reads that tar."""
     baseset.mkdir(parents=True, exist_ok=True)
+    tar_name = archive.name.removesuffix("-all.zip") + ".tar"
     with zipfile.ZipFile(archive) as bundle:
-        members = [name for name in bundle.namelist() if Path(name).name == OPENGFX_TAR_NAME]
+        members = [name for name in bundle.namelist() if Path(name).name == tar_name]
         if len(members) != 1:
-            raise CiSmokeError(f"Expected one {OPENGFX_TAR_NAME} in the graphics archive")
-        target = baseset / OPENGFX_TAR_NAME
+            raise CiSmokeError(f"Expected one {tar_name} in the graphics archive")
+        target = baseset / tar_name
         with bundle.open(members[0]) as src, target.open("wb") as dst:
             shutil.copyfileobj(src, dst)
+
+
+def install_engine(version: str, cache: Path, baseset: Path) -> Path:
+    """Check both archives of this version, install its graphics, return the engine."""
+    engine_sha256, opengfx, opengfx_sha256 = RELEASES[version]
+    engine_name = f"openttd-{version}-linux-generic-amd64.tar.xz"
+    opengfx_name = f"opengfx-{opengfx}-all.zip"
+    engine = ensure_archive(f"{CDN}openttd-releases/{version}/{engine_name}", engine_name, engine_sha256, cache)
+    graphics = ensure_archive(f"{CDN}opengfx-releases/{opengfx}/{opengfx_name}", opengfx_name, opengfx_sha256, cache)
+    install_opengfx(graphics, baseset)
+    return openttd_binary(engine, cache)
 
 
 def _tail(text: str, limit: int = 80) -> str:
@@ -206,6 +217,7 @@ def run_game(
     seed: int,
     year: int,
     timeout: int,
+    openttd: str = OPENTTD_VERSION,
 ) -> int:
     if sys.platform != "linux" or os.uname().machine not in {"x86_64", "amd64"}:
         raise CiSmokeError("This smoke expects the linux generic amd64 build")
@@ -222,10 +234,7 @@ def run_game(
         except (OSError, ValueError, RuntimeError) as exc:
             message = ci_validate.leak_scan.redact_path(str(exc))
             raise CiSmokeError(f"Package validation failed: {message}") from exc
-        openttd_archive = ensure_archive(OPENTTD_URL, OPENTTD_NAME, OPENTTD_SHA256, cache)
-        opengfx_archive = ensure_archive(OPENGFX_URL, OPENGFX_NAME, OPENGFX_SHA256, cache)
-        binary = openttd_binary(openttd_archive, cache)
-        install_opengfx(opengfx_archive, run_dir / "baseset")
+        binary = install_engine(openttd, cache, run_dir / "baseset")
         (run_dir / "ai").mkdir()
         (run_dir / "scripts").mkdir()
         shutil.copyfile(package["tar_path"], run_dir / "ai" / "OpexAI.tar")
@@ -277,7 +286,7 @@ def run_game(
             print(f"Smoke failed: {reason}", file=sys.stderr)
             print(_tail(output), file=sys.stderr)
             return 1
-    print(f"Smoke ok ticks={ticks} seed={seed} map_log2={map_log2} year={year}")
+    print(f"Smoke ok openttd={openttd} ticks={ticks} seed={seed} map_log2={map_log2} year={year}")
     return 0
 
 
@@ -289,6 +298,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--map-log2", type=int, default=8)
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--year", type=int, default=1970)
+    parser.add_argument("--openttd", choices=RELEASES, default=OPENTTD_VERSION)
     parser.add_argument("--ai-dir", type=Path, default=None)
     parser.add_argument("--cache", type=Path, default=None)
     parser.add_argument("--timeout", type=int, default=1800)
@@ -315,6 +325,7 @@ def main(argv: list[str] | None = None) -> int:
             seed=args.seed,
             year=args.year,
             timeout=args.timeout,
+            openttd=args.openttd,
         )
     except CiSmokeError as exc:
         print(f"ERROR: {exc}", file=sys.stderr)

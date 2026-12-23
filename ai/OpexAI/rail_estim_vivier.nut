@@ -29,31 +29,31 @@
 
 /* ------------------------------------------------------------------ bit 1 */
 
-REV_OBS <- [];          // [distance, recette reelle, recette predite, lineId] par ligne voyageurs mure
-REV_PENDING <- [];      // meme forme, cumul du rapport annuel ou du rechargement en cours
-REV_PENDING_AT <- {};   // lineId -> rang dans REV_PENDING (une ligne compte une fois)
-REV_MEMO <- {};         // distance -> facteur, vide a chaque publication
+RAIL_POOL_ESTIMATE_OBS <- [];          // [distance, recette reelle, recette predite, lineId] par ligne voyageurs mure
+RAIL_POOL_ESTIMATE_PENDING <- [];      // meme forme, cumul du rapport annuel ou du rechargement en cours
+RAIL_POOL_ESTIMATE_PENDING_AT <- {};   // lineId -> rang dans REV_PENDING (une ligne compte une fois)
+RAIL_POOL_ESTIMATE_MEMO <- {};         // distance -> facteur, vide a chaque publication
 /* Poids de l'a priori : une ligne, l'unite de comptage des bandes (a priori
  * d'information unitaire, comme OpexEstimNeutralPriors). Les annees d'une
  * meme ligne sont correlees : l'unite independante est la ligne. */
-REV_PRIOR_LINES <- 1.0;
+RAIL_POOL_ESTIMATE_PRIOR_LINES <- 1.0;
 
-REV_REVENUE_MASK <- 0;
-REV_FREIGHT <- { obs = [], memo = {}, pending = [], at = {} };
+RAIL_POOL_ESTIMATE_REVENUE_MASK <- 0;
+RAIL_POOL_ESTIMATE_FREIGHT <- { obs = [], memo = {}, pending = [], at = {} };
 
-function OpexRevEnabled(line)
+function OpexRailPoolEstimateEnabled(line)
 {
   if (!("mode" in line) || line.mode != "rail" || !("kind" in line)) return false;
-  return (line.kind == "pax" && (REV_REVENUE_MASK & 1))
-      || (line.kind == "freight" && (REV_REVENUE_MASK & 32));
+  return (line.kind == "pax" && (RAIL_POOL_ESTIMATE_REVENUE_MASK & 1))
+      || (line.kind == "freight" && (RAIL_POOL_ESTIMATE_REVENUE_MASK & 32));
 }
 
 /* Memes delegations qu'OpexEstimProfit : flotte marginale, observation et
  * recette nulle gardent le chemin d'origine. Les cinq composantes d'ESTIM
  * (ancien estim_unifie=31) sont inconditionnelles depuis 4012c97d. */
-function OpexRevPriced(project)
+function OpexRailPoolEstimatePriced(project)
 {
-  return project != null && OpexRevEnabled(project)
+  return project != null && OpexRailPoolEstimateEnabled(project)
       && !(("v161NetMarginalModeled" in project) && project.v161NetMarginalModeled)
       && !(("estimMarginalModeled" in project) && project.estimMarginalModeled)
       && !(("profitIsObserved" in project) && project.profitIsObserved)
@@ -68,7 +68,7 @@ function OpexRevPriced(project)
  * la recette, droite historique pour le capital). Une bande doit isoler au
  * moins deux lignes (une seule ne separe pas la distance de la ligne) et
  * moins de lignes que sa mere (sinon elle n'apprend rien de plus). */
-function OpexRevBandFactor(distance, obs, k)
+function OpexRailPoolEstimateBandFactor(distance, obs, k)
 {
   local lo = 0, hi = OpexMapManhattanSpan();
   local measured = -1;
@@ -83,7 +83,7 @@ function OpexRevBandFactor(distance, obs, k)
     local m = inside.len();
     if (m == 0 || pred <= 0) break;
     if (measured < 0 || (m >= 2 && m < measured)) {
-      k = (m * real / pred + REV_PRIOR_LINES * k) / (m + REV_PRIOR_LINES);
+      k = (m * real / pred + RAIL_POOL_ESTIMATE_PRIOR_LINES * k) / (m + RAIL_POOL_ESTIMATE_PRIOR_LINES);
       measured = m;
     }
     if (m < 2 || hi - lo < 2) break;
@@ -101,59 +101,59 @@ function OpexRevBandFactor(distance, obs, k)
  * porte cette pente : OpexEstimRailRevenueFactor le rend multiplie par le niveau
  * global ESTIM_K_R.rail et divise par son centre, que l'on retire ici pour ne
  * garder que la droite mesuree et sa plage de distances. */
-function OpexRevFreightPrior(distance)
+function OpexRailPoolEstimateFreightPrior(distance)
 {
   if (ESTIM_K_R.rail <= 0) return 1.0;
   return OpexEstimRailRevenueFactor(distance) * ESTIM_RAIL_KR_PROFILE_CENTER / ESTIM_K_R.rail;
 }
 
-function OpexRevFactor(distance, kind = "pax")
+function OpexRailPoolEstimateFactor(distance, kind = "pax")
 {
   local freight = kind == "freight";
-  local memo = freight ? REV_FREIGHT.memo : REV_MEMO;
+  local memo = freight ? RAIL_POOL_ESTIMATE_FREIGHT.memo : RAIL_POOL_ESTIMATE_MEMO;
   if (distance in memo) return memo[distance];
-  local k = OpexRevBandFactor(distance, freight ? REV_FREIGHT.obs : REV_OBS, 1.0);
+  local k = OpexRailPoolEstimateBandFactor(distance, freight ? RAIL_POOL_ESTIMATE_FREIGHT.obs : RAIL_POOL_ESTIMATE_OBS, 1.0);
   /* Les observations du fret sont deja rapportees au profil (OpexRevObserve). */
-  if (freight && (REV_REVENUE_MASK & 64)) k *= OpexRevFreightPrior(distance);
+  if (freight && (RAIL_POOL_ESTIMATE_REVENUE_MASK & 64)) k *= OpexRailPoolEstimateFreightPrior(distance);
   memo.rawset(distance, k);
   return k;
 }
 
-function OpexRevProfit(project)
+function OpexCalibratedProfitPool(project)
 {
-  if (!OpexRevPriced(project)) return OpexRevBaseProfit(project);
-  return (project.profitAnnual - (1.0 - OpexRevFactor(project.distance, project.kind)) * project.revenueAnnual).tointeger();
+  if (!OpexRailPoolEstimatePriced(project)) return OpexEstimProfitBeforePool(project);
+  return (project.profitAnnual - (1.0 - OpexRailPoolEstimateFactor(project.distance, project.kind)) * project.revenueAnnual).tointeger();
 }
 
-function OpexRevAttach(project, revenue, running, amort)
+function OpexEstimAttachProjectComponentsPool(project, revenue, running, amort)
 {
-  OpexRevBaseAttach(project, revenue, running, amort);
-  if (project == null || !OpexRevEnabled(project) || !("distance" in project)) return;
-  local dR = (revenue.tofloat() * OpexRevFactor(project.distance, project.kind)).tointeger();
+  OpexEstimAttachProjectComponentsPrePool(project, revenue, running, amort);
+  if (project == null || !OpexRailPoolEstimateEnabled(project) || !("distance" in project)) return;
+  local dR = (revenue.tofloat() * OpexRailPoolEstimateFactor(project.distance, project.kind)).tointeger();
   project.deltaR = dR;
   project.deltaP = dR - running - amort;
 }
 
-function OpexRevResetPending()
+function OpexRailPoolEstimateResetPending()
 {
-  REV_FREIGHT.pending = [];
-  REV_FREIGHT.at = {};
-  REV_PENDING = [];
-  REV_PENDING_AT = {};
+  RAIL_POOL_ESTIMATE_FREIGHT.pending = [];
+  RAIL_POOL_ESTIMATE_FREIGHT.at = {};
+  RAIL_POOL_ESTIMATE_PENDING = [];
+  RAIL_POOL_ESTIMATE_PENDING_AT = {};
 }
 
 /* Lire les cumuls ESTIM-1 de la ligne (annees pleines, flotte de
  * construction). Sous estim_age bit 2, la prevision de chaque exercice
  * est normalisee avant son ajout. Ne jamais vieillir le cumul a la relecture. */
-function OpexRevObserve(line)
+function OpexRailPoolEstimateObserve(line)
 {
   if (!("estimRevPred" in line) || line.estimRevPred <= 0 || !("distance" in line)) return;
   local freight = line.kind == "freight";
-  local pending = freight ? REV_FREIGHT.pending : REV_PENDING;
-  local index = freight ? REV_FREIGHT.at : REV_PENDING_AT;
+  local pending = freight ? RAIL_POOL_ESTIMATE_FREIGHT.pending : RAIL_POOL_ESTIMATE_PENDING;
+  local index = freight ? RAIL_POOL_ESTIMATE_FREIGHT.at : RAIL_POOL_ESTIMATE_PENDING_AT;
   local id = ("lineId" in line) ? line.lineId : -1 - pending.len();
   local o = [line.distance, line.estimRevReal.tofloat(), line.estimRevPred.tofloat(), id];
-  if (freight && (REV_REVENUE_MASK & 64)) o[2] *= OpexRevFreightPrior(line.distance);
+  if (freight && (RAIL_POOL_ESTIMATE_REVENUE_MASK & 64)) o[2] *= OpexRailPoolEstimateFreightPrior(line.distance);
   if (id in index) pending[index[id]] = o;
   else {
     index.rawset(id, pending.len());
@@ -163,42 +163,42 @@ function OpexRevObserve(line)
 
 /* Le facteur appris remplace tout le produit ESTIM_K_R.rail * profil DUEL
  * normalise. Seules les classes non activees alimentent le cumul global. */
-function OpexRevAccumulate(line, year, vehCount, currentRevenue, sums)
+function OpexEstimAccumulateLinePool(line, year, vehCount, currentRevenue, sums)
 {
-  if (!OpexRevEnabled(line)) return OpexRevBaseAccumulate(line, year, vehCount, currentRevenue, sums);
-  OpexRevBaseAccumulate(line, year, vehCount, currentRevenue, OpexEstimRevenueSums());
-  OpexRevObserve(line);
+  if (!OpexRailPoolEstimateEnabled(line)) return OpexEstimAccumulateLineBeforePool(line, year, vehCount, currentRevenue, sums);
+  OpexEstimAccumulateLineBeforePool(line, year, vehCount, currentRevenue, OpexEstimRevenueSums());
+  OpexRailPoolEstimateObserve(line);
 }
 
-function OpexRevPublish(sums, year, phase)
+function OpexEstimPublishRevenueFactorsPool(sums, year, phase)
 {
-  REV_FREIGHT.obs = REV_FREIGHT.pending;
-  REV_FREIGHT.memo = {};
-  REV_OBS = REV_PENDING;
-  OpexRevResetPending();
-  REV_MEMO = {};
+  RAIL_POOL_ESTIMATE_FREIGHT.obs = RAIL_POOL_ESTIMATE_FREIGHT.pending;
+  RAIL_POOL_ESTIMATE_FREIGHT.memo = {};
+  RAIL_POOL_ESTIMATE_OBS = RAIL_POOL_ESTIMATE_PENDING;
+  OpexRailPoolEstimateResetPending();
+  RAIL_POOL_ESTIMATE_MEMO = {};
   if (OpexProbeText()) {
     local real = 0.0, pred = 0.0;
-    foreach (o in REV_OBS) { real += o[1]; pred += o[2]; }
-    OpexDiagLog("REV_KR phase=" + phase + " year=" + year + " lines=" + REV_OBS.len()
+    foreach (o in RAIL_POOL_ESTIMATE_OBS) { real += o[1]; pred += o[2]; }
+    OpexDiagLog("REV_KR phase=" + phase + " year=" + year + " lines=" + RAIL_POOL_ESTIMATE_OBS.len()
         + " real=" + real.tointeger() + " pred=" + pred.tointeger());
   }
-  if (DECISION_LOG) foreach (o in REV_OBS)
+  if (DECISION_LOG) foreach (o in RAIL_POOL_ESTIMATE_OBS)
     OpexDecide("RAIL_ESTIM_VIVIER", "phase=kr year=" + year + " line=" + o[3] + " dist=" + o[0]
-        + " real=" + o[1].tointeger() + " pred=" + o[2].tointeger() + " k=" + OpexRevFactor(o[0]));
-  return OpexRevBasePublish(sums, year, phase);
+        + " real=" + o[1].tointeger() + " pred=" + o[2].tointeger() + " k=" + OpexRailPoolEstimateFactor(o[0]));
+  return OpexEstimPublishRevenueFactorsBeforePool(sums, year, phase);
 }
 
 /* Rechargement : memes cumuls par ligne que le rapport annuel. */
-function OpexRevRecompute(lines)
+function OpexEstimRecomputeRevenueFactorsPool(lines)
 {
-  OpexRevResetPending();
+  OpexRailPoolEstimateResetPending();
   local others = [];
   if (lines != null) foreach (line in lines) {
-    if (line != null && OpexRevEnabled(line)) OpexRevObserve(line);
+    if (line != null && OpexRailPoolEstimateEnabled(line)) OpexRailPoolEstimateObserve(line);
     else others.append(line);
   }
-  OpexRevBaseRecompute(others);
+  OpexEstimRecomputeRevenueFactorsPrePool(others);
 }
 
 /* ------------------------------------------------------------------ bit 8 */
@@ -207,21 +207,21 @@ function OpexRevRecompute(lines)
  * OpexApplyRailActualCapital le remplacent encore. Conserver le premier
  * devis papier, comme RAIL_ATTEMPT.pre, y compris sans journal et pour les
  * traces prepares en avance. Une reprise ne doit pas ecraser ce devis. */
-function OpexRevPrepare(catalog, budget, candidate, alternativeRatio, hardCap = null)
+function OpexPrepareRailRoutePool(catalog, budget, candidate, alternativeRatio, hardCap = null)
 {
   if (!("preCapital" in candidate) && !(("capitalIsActual" in candidate) && candidate.capitalIsActual))
     candidate.preCapital <- candidate.capital;
-  if (hardCap == null) return OpexRevBasePrepare(catalog, budget, candidate, alternativeRatio);
-  return OpexRevBasePrepare(catalog, budget, candidate, alternativeRatio, hardCap);
+  if (hardCap == null) return OpexPrepareRailRouteBeforePool(catalog, budget, candidate, alternativeRatio);
+  return OpexPrepareRailRouteBeforePool(catalog, budget, candidate, alternativeRatio, hardCap);
 }
 
-function OpexRevCapitalObserve(line)
+function OpexRailPoolEstimateCapitalObserve(line)
 {
   if (line == null || !("estimCostPaid" in line) || line.estimCostPaid <= 0
       || !("estimCostQuote" in line) || line.estimCostQuote <= 0
       || !("distance" in line) || line.distance <= 0 || !("mode" in line) || line.mode != "rail"
-      || !("kind" in line) || !(line.kind in REV_CAPITAL)) return;
-  local group = REV_CAPITAL[line.kind];
+      || !("kind" in line) || !(line.kind in RAIL_POOL_ESTIMATE_CAPITAL)) return;
+  local group = RAIL_POOL_ESTIMATE_CAPITAL[line.kind];
   group.obs.append([line.distance, line.estimCostPaid.tofloat(), line.estimCostQuote.tofloat()]);
   group.memo.clear();
 }
@@ -231,16 +231,16 @@ function OpexRevCapitalObserve(line)
  * result.actualCost est le cumul AIAccounting du builder (voies, gares et
  * materiel initial, hors arrets joints ulterieurs), aussi publie en RAIL_BUILD.
  * _c76BumpLayer a pu projeter la ligne avant l'ajout des deux entiers. */
-function OpexRevRecord(candidate, result, posPacked, year, railPlan = null)
+function OpexArbitrageRecordAttemptPool(candidate, result, posPacked, year, railPlan = null)
 {
-  local built = this._revBaseRecord(candidate, result, posPacked, year, railPlan);
+  local built = this._arbitrageRecordAttemptBeforePool(candidate, result, posPacked, year, railPlan);
   if (built && ("preCapital" in candidate) && candidate.preCapital > 0
       && ("actualCost" in result) && result.actualCost > 0) {
     local line = this._lines.top();
     line.estimCostQuote <- candidate.preCapital.tointeger();
     line.estimCostPaid <- result.actualCost.tointeger();
     OpexDropFleetProjection(this, line);
-    OpexRevCapitalObserve(line);
+    OpexRailPoolEstimateCapitalObserve(line);
   }
   return built;
 }
@@ -248,35 +248,35 @@ function OpexRevRecord(candidate, result, posPacked, year, railPlan = null)
 /* Une observation par ligne en service. Les anciennes sauvegardes sans
  * devis ne contribuent pas. Apres retrait ou rechargement, repartir du
  * meme ensemble de lignes vivantes et du meme ordre de sommation. */
-function OpexRevCapitalRebuild(lines)
+function OpexRailPoolEstimateCapitalRebuild(lines)
 {
-  ::REV_CAPITAL <- { pax = { obs = [], memo = {} }, freight = { obs = [], memo = {} } };
-  if (lines != null) foreach (line in lines) OpexRevCapitalObserve(line);
+  ::RAIL_POOL_ESTIMATE_CAPITAL <- { pax = { obs = [], memo = {} }, freight = { obs = [], memo = {} } };
+  if (lines != null) foreach (line in lines) OpexRailPoolEstimateCapitalObserve(line);
 }
 
-function OpexRevScrap(year)
+function OpexOpcodeScrapLinesPool(year)
 {
   local count = this._lines.len();
-  this._revBaseScrap(year);
-  if (count != this._lines.len()) OpexRevCapitalRebuild(this._lines);
+  this._opcodeScrapLinesBeforePool(year);
+  if (count != this._lines.len()) OpexRailPoolEstimateCapitalRebuild(this._lines);
 }
 
-function OpexRevCapitalReload(lines)
+function OpexEstimRecomputeRevenueFactorsCapital(lines)
 {
-  OpexRevCapitalRebuild(lines);
-  return OpexRevBaseReload(lines);
+  OpexRailPoolEstimateCapitalRebuild(lines);
+  return OpexEstimRecomputeFactorsPreCapital(lines);
 }
 
 /* Droite et bornes du corpus DUEL 15..250, OpexEstimRailScoreCapital.
  * La distance reste non bornee pour le choix de la bande. */
-function OpexRevCapitalPrior(distance)
+function OpexRailPoolEstimateCapitalPrior(distance)
 {
   if (distance < 15) distance = 15;
   if (distance > 250) distance = 250;
   return ESTIM_RAIL_KC_A + ESTIM_RAIL_KC_B * distance;
 }
 
-function OpexRevScoreCapital(project, decisionFinanceCapital)
+function OpexEstimRailScoreCapitalPool(project, decisionFinanceCapital)
 {
   if (project == null || !("mode" in project) || project.mode != "rail"
       || !("distance" in project) || project.distance <= 0
@@ -285,11 +285,11 @@ function OpexRevScoreCapital(project, decisionFinanceCapital)
       || (("payload" in project) && project.payload != null
           && ("capitalIsActual" in project.payload) && project.payload.capitalIsActual))
     return decisionFinanceCapital;
-  if (!("kind" in project) || !(project.kind in REV_CAPITAL))
-    return OpexRevBaseCapital(project, decisionFinanceCapital);
-  local group = REV_CAPITAL[project.kind], d = project.distance;
+  if (!("kind" in project) || !(project.kind in RAIL_POOL_ESTIMATE_CAPITAL))
+    return OpexEstimRailScoreCapitalBeforePool(project, decisionFinanceCapital);
+  local group = RAIL_POOL_ESTIMATE_CAPITAL[project.kind], d = project.distance;
   if (!(d in group.memo))
-    group.memo.rawset(d, OpexRevBandFactor(d, group.obs, OpexRevCapitalPrior(d)));
+    group.memo.rawset(d, OpexRailPoolEstimateBandFactor(d, group.obs, OpexRailPoolEstimateCapitalPrior(d)));
   /* Comme dans OpexEstimRailScoreCapital, arrondir a la livre et laisser
    * hors du multiplicateur le supplement de financement (immobilise). */
   local extra = decisionFinanceCapital - project.capital;
@@ -298,8 +298,8 @@ function OpexRevScoreCapital(project, decisionFinanceCapital)
 
 /* ------------------------------------------------------------------ bit 2 */
 
-REV_OPEN <- {};                            // tuile de ville -> gain net en %, balayage en cours
-REV_AIR_MONTH <- { ym = -1, towns = {} };  // memo du mois : tuile -> gain net en %, 0 = fermee
+RAIL_POOL_ESTIMATE_OPEN <- {};                            // tuile de ville -> gain net en %, balayage en cours
+RAIL_POOL_ESTIMATE_AIR_MONTH <- { ym = -1, towns = {} };  // memo du mois : tuile -> gain net en %, 0 = fermee
 
 /* Une ville aerienne est rouverte au rail si une gare a son centre ajoute
  * du volume net a la compagnie selon le partage de MoveGoodsToStation
@@ -309,14 +309,14 @@ REV_AIR_MONTH <- { ym = -1, towns = {} };  // memo du mois : tuile -> gain net e
  * fermee comme sous V275 : le rail n'y prendrait que ce que nos avions et
  * leurs bus transportent deja. Lu une fois par ville et par mois, la cadence
  * a laquelle V216 relit la couverture de nos gares (V216_COVER.ownMonth). */
-function OpexRevAirGain(tile, line)
+function OpexRailPoolEstimateAirGain(tile, line)
 {
   local station = OpexLineStationId(line, line.originA == tile ? "A" : "B");
   local cargo = ("cargo" in line) ? line.cargo : -1;
   local rated = AICargo.IsValidCargo(cargo) && AIStation.IsValidStation(station)
       && AIStation.HasCargoRating(station, cargo);
-  local gain = rated ? OpexV216aEndPct(tile, cargo, AIStation.GetCoverageRadius(AIStation.STATION_TRAIN)) : 0;
-  REV_AIR_MONTH.towns.rawset(tile, gain);
+  local gain = rated ? OpexCatchmentEndPct(tile, cargo, AIStation.GetCoverageRadius(AIStation.STATION_TRAIN)) : 0;
+  RAIL_POOL_ESTIMATE_AIR_MONTH.towns.rawset(tile, gain);
   if (DECISION_LOG) {
     local town = AITile.GetClosestTown(tile);
     OpexDecide("RAIL_ESTIM_VIVIER", "phase=air_town tile=" + tile + " town=" + town + " station=" + station
@@ -329,30 +329,30 @@ function OpexRevAirGain(tile, line)
 /* Meme perimetre que V275 : tuiles des villes de nos lignes aeriennes en
  * service. Rend toutes les villes (tuile -> gain net, 0 = fermee) et leur
  * partage en fermees et rouvertes. */
-function OpexRevAirTowns(lines, needed = null)
+function OpexRailPoolEstimateAirTowns(lines, needed = null)
 {
   local split = { all = {}, closed = {}, open = {} };
-  if (!(V275_RAIL_PAX_MM & 1)) return split;
+  if (!(RAIL_PAX_ARBITRAGE_MASK & 1)) return split;
   local now = AIDate.GetCurrentDate();
   local ym = AIDate.GetYear(now) * 12 + AIDate.GetMonth(now) - 1;
-  if (REV_AIR_MONTH.ym != ym) {
-    REV_AIR_MONTH.ym = ym;
-    REV_AIR_MONTH.towns = {};
+  if (RAIL_POOL_ESTIMATE_AIR_MONTH.ym != ym) {
+    RAIL_POOL_ESTIMATE_AIR_MONTH.ym = ym;
+    RAIL_POOL_ESTIMATE_AIR_MONTH.towns = {};
   }
-  local known = REV_AIR_MONTH.towns, all = split.all;
+  local known = RAIL_POOL_ESTIMATE_AIR_MONTH.towns, all = split.all;
   foreach (line in lines) {
     if (line == null || !("mode" in line) || line.mode != "air"
         || (("scrapping" in line) && line.scrapping)) continue;
     local tile = line.originA;
     if ((needed == null || (tile in needed)) && !(tile in all)) {
-      local gain = (tile in known) ? known[tile] : OpexRevAirGain(tile, line);
+      local gain = (tile in known) ? known[tile] : OpexRailPoolEstimateAirGain(tile, line);
       all.rawset(tile, gain);
       if (gain > 0) split.open.rawset(tile, gain);
       else split.closed.rawset(tile, true);
     }
     tile = line.originB;
     if ((needed == null || (tile in needed)) && !(tile in all)) {
-      local gain = (tile in known) ? known[tile] : OpexRevAirGain(tile, line);
+      local gain = (tile in known) ? known[tile] : OpexRailPoolEstimateAirGain(tile, line);
       all.rawset(tile, gain);
       if (gain > 0) split.open.rawset(tile, gain);
       else split.closed.rawset(tile, true);
@@ -368,7 +368,7 @@ function OpexRevAirTowns(lines, needed = null)
  * rouverte, chaque extremite pese sa production (AITown, mois precedent) :
  * la demande creditee est le volume net de la compagnie, extremite par
  * extremite. Sans gain net a l'extremite rouverte, pas de candidat. */
-function OpexRevNet(src, dst, cargo, monthly, open, ga, gb)
+function OpexRailPoolEstimateNet(src, dst, cargo, monthly, open, ga, gb)
 {
   if (((src in open) && ga <= 0) || ((dst in open) && gb <= 0)) return 0;
   local pa = AITown.GetLastMonthProduction(AITile.GetClosestTown(src), cargo);
@@ -380,51 +380,51 @@ function OpexRevNet(src, dst, cargo, monthly, open, ga, gb)
 }
 
 /* Remplace OpexV216aScaleDemand. */
-function OpexRevScale(src, dst, cargo, monthly)
+function OpexCatchmentScaleDemandPool(src, dst, cargo, monthly)
 {
-  local open = REV_OPEN;
-  if (!(src in open) && !(dst in open)) return OpexRevBaseScale(src, dst, cargo, monthly);
+  local open = RAIL_POOL_ESTIMATE_OPEN;
+  if (!(src in open) && !(dst in open)) return OpexCatchmentScaleDemandBeforePool(src, dst, cargo, monthly);
   local radius = AIStation.GetCoverageRadius(AIStation.STATION_TRAIN);
-  return OpexRevNet(src, dst, cargo, monthly, open,
-      OpexV216aEndPct(src, cargo, radius), OpexV216aEndPct(dst, cargo, radius));
+  return OpexRailPoolEstimateNet(src, dst, cargo, monthly, open,
+      OpexCatchmentEndPct(src, cargo, radius), OpexCatchmentEndPct(dst, cargo, radius));
 }
 
-function OpexRevScaleOpen(box, context, src, dst, cargo, monthly, open)
+function OpexRailPoolEstimateScaleOpen(box, context, src, dst, cargo, monthly, open)
 {
   local radius = AIStation.GetCoverageRadius(AIStation.STATION_TRAIN);
   local a = { value = null }, b = { value = null };
-  local child = OpexPO01CV216aEndPct(a, context, src, cargo, radius);
+  local child = OpexAsyncCatchmentEndPct(a, context, src, cargo, radius);
   while (child.getstatus() != "dead") {
     resume child;
     if (child.getstatus() != "dead") yield null;
   }
-  child = OpexPO01CV216aEndPct(b, context, dst, cargo, radius);
+  child = OpexAsyncCatchmentEndPct(b, context, dst, cargo, radius);
   while (child.getstatus() != "dead") {
     resume child;
     if (child.getstatus() != "dead") yield null;
   }
-  box.value = OpexRevNet(src, dst, cargo, monthly, open, a.value, b.value);
+  box.value = OpexRailPoolEstimateNet(src, dst, cargo, monthly, open, a.value, b.value);
 }
 
 /* Remplace OpexPO01CV216aScaleDemand : rend le generateur d'origine pour
  * une paire sans ville rouverte, sans couche supplementaire. */
-function OpexRevScaleSliced(box, context, src, dst, cargo, monthly)
+function OpexAsyncCatchmentScaleDemandPool(box, context, src, dst, cargo, monthly)
 {
-  local open = REV_OPEN;
-  if (!(src in open) && !(dst in open)) return OpexRevBaseScaleSliced(box, context, src, dst, cargo, monthly);
-  return OpexRevScaleOpen(box, context, src, dst, cargo, monthly, open);
+  local open = RAIL_POOL_ESTIMATE_OPEN;
+  if (!(src in open) && !(dst in open)) return OpexAsyncCatchmentScaleDemandBeforePool(box, context, src, dst, cargo, monthly);
+  return OpexRailPoolEstimateScaleOpen(box, context, src, dst, cargo, monthly, open);
 }
 
 /* Remplace OpexHubAirTowns : seules les villes fermees excluent la paire. */
-function OpexRevClosedTowns(lines)
+function OpexHubAirTownsPool(lines)
 {
-  local split = OpexRevAirTowns(lines);
-  REV_OPEN = split.open;
+  local split = OpexRailPoolEstimateAirTowns(lines);
+  RAIL_POOL_ESTIMATE_OPEN = split.open;
   return split.closed;
 }
 
 /* Only the estimator arm installs this merge, before V275 binds it. */
-function OpexRevMerge(alternatives, stock)
+function OpexArbitrageMergeStockPool(alternatives, stock)
 {
   if (alternatives == null) return null;
   local needed = {};
@@ -439,39 +439,39 @@ function OpexRevMerge(alternatives, stock)
     needed.rawset(entry.project.src, true);
     needed.rawset(entry.project.dst, true);
   }
-  if (needed.len() == 0) return OpexV275OriginalMerge(alternatives, stock);
-  local towns = OpexRevAirTowns(this._lines, needed).all;
-  if (towns.len() == 0) return OpexV275OriginalMerge(alternatives, stock);
+  if (needed.len() == 0) return OpexArbitrageDirectMerge(alternatives, stock);
+  local towns = OpexRailPoolEstimateAirTowns(this._lines, needed).all;
+  if (towns.len() == 0) return OpexArbitrageDirectMerge(alternatives, stock);
   if (stock != null) foreach (key, entry in clone stock) {
     if (entry != null && ("project" in entry) && entry.project != null
-        && entry.project.kind == "pax" && OpexRevTouches(entry.project, towns))
+        && entry.project.kind == "pax" && OpexArbitrageTouchesAirTownPool(entry.project, towns))
       delete stock[key];
   }
   for (local i = alternatives.len() - 1; i >= 0; i--) {
     local p = alternatives[i];
-    if (p != null && p.mode == "rail" && p.kind == "pax" && OpexRevTouches(p, towns))
+    if (p != null && p.mode == "rail" && p.kind == "pax" && OpexArbitrageTouchesAirTownPool(p, towns))
       alternatives.remove(i);
   }
-  return OpexV275OriginalMerge(alternatives, stock);
+  return OpexArbitrageDirectMerge(alternatives, stock);
 }
 
 /* Remplace OpexV275AirTowns : tuile -> gain net, 0 pour une ville fermee. */
-function OpexRevAllTowns(lines)
+function OpexArbitrageAirTownsPool(lines)
 {
-  return OpexRevAirTowns(lines).all;
+  return OpexRailPoolEstimateAirTowns(lines).all;
 }
 
 /* Remplace OpexV275Touches. Une paire vers une ville rouverte n'est admise
  * que si son candidat a ete chiffre sur le volume net de cette ville : un
  * candidat anterieur a l'aeroport est perime, comme sous V275. */
-function OpexRevTouches(p, towns)
+function OpexArbitrageTouchesAirTownPool(p, towns)
 {
   local c = ("payload" in p) && p.payload != null ? p.payload : p;
   return ((p.src in towns) && (towns[p.src] <= 0 || !("revAirA" in c)))
       || ((p.dst in towns) && (towns[p.dst] <= 0 || !("revAirB" in c)));
 }
 
-function OpexRevTag(out, first, open)
+function OpexRailPoolEstimateTag(out, first, open)
 {
   for (local i = first; i < out.len(); i++) {
     local c = out[i];
@@ -489,46 +489,46 @@ function OpexRevTag(out, first, open)
 /* Sonde, sous journal de decision seulement (sans lui, ni substitution ni
  * cout) : motif du rejet d'une paire touchant une ville rouverte, lu sur le
  * compteur de rejet qui a avance, une ligne par paire et par motif. */
-REV_DIAG <- null;       // null = sonde non installee ; sinon "src|dst" -> dernier motif journalise
-REV_DIAG_WHY <- ["noMonthly", "distanceShort", "distanceLong", "unsitable", "economicsUnavailable",
+RAIL_POOL_ESTIMATE_DIAG <- null;       // null = sonde non installee ; sinon "src|dst" -> dernier motif journalise
+RAIL_POOL_ESTIMATE_DIAG_WHY <- ["noMonthly", "distanceShort", "distanceLong", "unsitable", "economicsUnavailable",
                  "profitNonPositive", "ratioTooLow"];
 
-function OpexRevDiagCounts(stats)
+function OpexRailPoolEstimateDiagCounts(stats)
 {
   local counts = [];
-  foreach (name in REV_DIAG_WHY) counts.append((name in stats) ? stats[name] : 0);
+  foreach (name in RAIL_POOL_ESTIMATE_DIAG_WHY) counts.append((name in stats) ? stats[name] : 0);
   return counts;
 }
 
-function OpexRevDiagNote(src, dst, monthly, open, before, stats, catalog = null, cargo = -1, secondary = null)
+function OpexRailPoolEstimateDiagNote(src, dst, monthly, open, before, stats, catalog = null, cargo = -1, secondary = null)
 {
   local why = "other";
-  foreach (i, name in REV_DIAG_WHY) {
+  foreach (i, name in RAIL_POOL_ESTIMATE_DIAG_WHY) {
     if ((name in stats) && stats[name] > before[i]) { why = name; break; }
   }
   local key = src + "|" + dst;
-  if ((key in REV_DIAG) && REV_DIAG[key] == why) return;
-  REV_DIAG.rawset(key, why);
+  if ((key in RAIL_POOL_ESTIMATE_DIAG) && RAIL_POOL_ESTIMATE_DIAG[key] == why) return;
+  RAIL_POOL_ESTIMATE_DIAG.rawset(key, why);
   OpexDecide("RAIL_ESTIM_VIVIER", "phase=air_pair src=" + src + " dst=" + dst
       + " gain_a=" + ((src in open) ? open[src] : -1) + " gain_b=" + ((dst in open) ? open[dst] : -1)
       + " monthly=" + monthly + " dist=" + AIMap.DistanceManhattan(src, dst) + " reason=" + why
-      + OpexRevDiagEconomics(catalog, cargo, src, dst, monthly, secondary));
+      + OpexRailPoolEstimateDiagEconomics(catalog, cargo, src, dst, monthly, secondary));
 }
 
 /* Sonde seulement : demande nette de la paire rejetee et son economie au
  * quai voulu, recalculees comme OpexMakeCandidate les calcule. La demande
  * passe par OpexRevScale, la fonction que le bit 2 a mise en place : la
  * correction V216a garde son seul site d'appel dans candidates.nut. */
-function OpexRevDiagEconomics(catalog, cargo, src, dst, monthly, secondary)
+function OpexRailPoolEstimateDiagEconomics(catalog, cargo, src, dst, monthly, secondary)
 {
   if (catalog == null || !AICargo.IsValidCargo(cargo)) return "";
-  local net = OpexRevScale(src, dst, cargo, monthly);
+  local net = OpexCatchmentScaleDemandPool(src, dst, cargo, monthly);
   local text = " net=" + net;
   if (net <= 0) return text;
   local second = null;
   if (secondary != null && ("cargo" in secondary) && ("monthly" in secondary))
     second = { cargo = secondary.cargo,
-               monthly = OpexRevScale(src, dst, secondary.cargo, secondary.monthly) };
+               monthly = OpexCatchmentScaleDemandPool(src, dst, secondary.cargo, secondary.monthly) };
   local e = OpexLineEconomics(catalog, cargo, AIMap.DistanceManhattan(src, dst), net, "pax", 0,
       null, null, null, null, null, second);
   if (e == null) return text + " econ=0";
@@ -536,88 +536,88 @@ function OpexRevDiagEconomics(catalog, cargo, src, dst, monthly, secondary)
       + " capital=" + e.capital + " roi=" + e.roi + " trains=" + e.trains + " wagons=" + e.wagons;
 }
 
-function OpexRevDiagMake(catalog, kind, cargo, src, dst, monthly, served, stats, isTransformer = false,
+function OpexRailPoolEstimateDiagMake(catalog, kind, cargo, src, dst, monthly, served, stats, isTransformer = false,
                          profile = null, cruise = null, secondary = null, longGood = false)
 {
-  local open = REV_OPEN;
+  local open = RAIL_POOL_ESTIMATE_OPEN;
   if (kind != "pax" || !((src in open) || (dst in open)))
-    return OpexRevBaseMake(catalog, kind, cargo, src, dst, monthly, served, stats, isTransformer,
+    return OpexRailPoolEstimateDirectMake(catalog, kind, cargo, src, dst, monthly, served, stats, isTransformer,
         profile, cruise, secondary, longGood);
-  local before = OpexRevDiagCounts(stats);
-  local c = OpexRevBaseMake(catalog, kind, cargo, src, dst, monthly, served, stats, isTransformer,
+  local before = OpexRailPoolEstimateDiagCounts(stats);
+  local c = OpexRailPoolEstimateDirectMake(catalog, kind, cargo, src, dst, monthly, served, stats, isTransformer,
       profile, cruise, secondary, longGood);
-  if (c == null) OpexRevDiagNote(src, dst, monthly, open, before, stats, catalog, cargo, secondary);
+  if (c == null) OpexRailPoolEstimateDiagNote(src, dst, monthly, open, before, stats, catalog, cargo, secondary);
   return c;
 }
 
-function OpexRevDiagWatch(box, cache, context, catalog, kind, cargo, src, dst, monthly, served, stats,
+function OpexRailPoolEstimateDiagWatch(box, cache, context, catalog, kind, cargo, src, dst, monthly, served, stats,
                           isTransformer, profile, cruise, secondary, longGood, open)
 {
-  local before = OpexRevDiagCounts(stats);
-  local child = OpexRevBaseSliced(box, cache, context, catalog, kind, cargo, src, dst, monthly, served,
+  local before = OpexRailPoolEstimateDiagCounts(stats);
+  local child = OpexRailPoolEstimateDirectSliced(box, cache, context, catalog, kind, cargo, src, dst, monthly, served,
       stats, isTransformer, profile, cruise, secondary, longGood);
   while (child.getstatus() != "dead") {
     resume child;
     if (child.getstatus() != "dead") yield null;
   }
-  if (box.value == null) OpexRevDiagNote(src, dst, monthly, open, before, stats, catalog, cargo, secondary);
+  if (box.value == null) OpexRailPoolEstimateDiagNote(src, dst, monthly, open, before, stats, catalog, cargo, secondary);
 }
 
-function OpexRevDiagSliced(box, cache, context, catalog, kind, cargo, src, dst, monthly, served, stats,
+function OpexRailPoolEstimateDiagSliced(box, cache, context, catalog, kind, cargo, src, dst, monthly, served, stats,
                            isTransformer = false, profile = null, cruise = null, secondary = null,
                            longGood = false)
 {
-  local open = REV_OPEN;
+  local open = RAIL_POOL_ESTIMATE_OPEN;
   if (!(src in open) && !(dst in open))
-    return OpexRevBaseSliced(box, cache, context, catalog, kind, cargo, src, dst, monthly, served,
+    return OpexRailPoolEstimateDirectSliced(box, cache, context, catalog, kind, cargo, src, dst, monthly, served,
         stats, isTransformer, profile, cruise, secondary, longGood);
-  return OpexRevDiagWatch(box, cache, context, catalog, kind, cargo, src, dst, monthly, served,
+  return OpexRailPoolEstimateDiagWatch(box, cache, context, catalog, kind, cargo, src, dst, monthly, served,
       stats, isTransformer, profile, cruise, secondary, longGood, open);
 }
 
 /* Au premier balayage : DECISION_LOG n'est connu qu'apres OpexLoadSettings,
  * donc apres OpexRevInstall. */
-function OpexRevDiagInstall()
+function OpexRailPoolEstimateDiagInstall()
 {
-  REV_DIAG = {};
-  ::OpexRevBaseMake <- OpexMakeCandidate;
-  ::OpexRevBaseSliced <- OpexPO01CMakePaxCandidate;
-  ::OpexMakeCandidate = OpexRevDiagMake;
-  ::OpexPO01CMakePaxCandidate = OpexRevDiagSliced;
+  RAIL_POOL_ESTIMATE_DIAG = {};
+  ::OpexRailPoolEstimateDirectMake <- OpexMakeCandidate;
+  ::OpexRailPoolEstimateDirectSliced <- OpexAsyncMakeRailPaxCandidate;
+  ::OpexMakeCandidate = OpexRailPoolEstimateDiagMake;
+  ::OpexAsyncMakeRailPaxCandidate = OpexRailPoolEstimateDiagSliced;
 }
 
-function OpexRevPax(catalog, lines, out, stats, abandoned = null, profile = null, cp = null,
+function OpexPaxCandidatesPool(catalog, lines, out, stats, abandoned = null, profile = null, cp = null,
                     cruise = null, band = PAX_BAND_ALL, target = null, id = -1)
 {
-  if (DECISION_LOG && REV_DIAG == null) OpexRevDiagInstall();
+  if (DECISION_LOG && RAIL_POOL_ESTIMATE_DIAG == null) OpexRailPoolEstimateDiagInstall();
   local first = out.len();
-  REV_OPEN = {};
-  OpexRevBasePax(catalog, lines, out, stats, abandoned, profile, cp, cruise, band, target, id);
-  OpexRevTag(out, first, REV_OPEN);
+  RAIL_POOL_ESTIMATE_OPEN = {};
+  OpexPaxCandidatesBeforePool(catalog, lines, out, stats, abandoned, profile, cp, cruise, band, target, id);
+  OpexRailPoolEstimateTag(out, first, RAIL_POOL_ESTIMATE_OPEN);
 }
 
 /* Le balayage par tranches lit REV_OPEN a chaque reprise : lui rendre
  * l'instantane de SON premier pas, qu'un autre balayage ou une verification
  * de construction a pu remplacer entre deux tranches. */
-function OpexRevDrain(scan, out, first)
+function OpexRailPoolEstimateDrain(scan, out, first)
 {
   local open = null;
   while (scan.getstatus() != "dead") {
-    REV_OPEN = open != null ? open : {};
+    RAIL_POOL_ESTIMATE_OPEN = open != null ? open : {};
     resume scan;
-    if (open == null) open = REV_OPEN;
+    if (open == null) open = RAIL_POOL_ESTIMATE_OPEN;
     if (scan.getstatus() != "dead") yield null;
   }
-  if (open != null) OpexRevTag(out, first, open);
+  if (open != null) OpexRailPoolEstimateTag(out, first, open);
 }
 
 /* EB14 est le seul balayage progressif. Seules ses bandes voyageurs
  * passent par OpexHubScan et ont un instantane de villes a conserver. */
-function OpexRevEB14(s, unit, out, stats)
+function OpexAsyncScanRailBandPool(s, unit, out, stats)
 {
-  if (unit.kind != "pax") return OpexRevBaseEB14(s, unit, out, stats);
-  if (DECISION_LOG && REV_DIAG == null) OpexRevDiagInstall();
-  return OpexRevDrain(OpexRevBaseEB14(s, unit, out, stats), out, out.len());
+  if (unit.kind != "pax") return OpexAsyncScanRailBandBeforePool(s, unit, out, stats);
+  if (DECISION_LOG && RAIL_POOL_ESTIMATE_DIAG == null) OpexRailPoolEstimateDiagInstall();
+  return OpexRailPoolEstimateDrain(OpexAsyncScanRailBandBeforePool(s, unit, out, stats), out, out.len());
 }
 
 /* ------------------------------------------------------------------ bit 4 */
@@ -627,7 +627,7 @@ function OpexRevEB14(s, unit, out, stats)
  * (union de carres, comme Station::RecomputeCatchment). Rend [quai seul,
  * gare entiere]. AITile.GetCargoProduction compte une tuile par maison
  * peuplee, l'unite d'AITown.GetHouseCount. */
-function OpexRevSiteCover(station, cargo)
+function OpexRailPoolEstimateSiteCover(station, cargo)
 {
   local seen = {};
   local counts = [0, 0];
@@ -657,22 +657,22 @@ function OpexRevSiteCover(station, cargo)
 
 /* Part de la ville que le modele credite a une ligne voyageurs
  * (candidates.nut, generation des paires). */
-function OpexRevCreditedPct()
+function OpexRailPoolEstimateCreditedPct()
 {
-  return V207_RAIL_PAX_SHARE_PCT > 0 ? V207_RAIL_PAX_SHARE_PCT : TOWN_CATCHMENT_SHARE_PCT;
+  return RAIL_PAX_CATCHMENT_PCT > 0 ? RAIL_PAX_CATCHMENT_PCT : TOWN_CATCHMENT_SHARE_PCT;
 }
 
 /* Bout faible : la gare couvre moins de maisons que la part creditee. */
-function OpexRevWeakEnd(cover, houses)
+function OpexRailPoolEstimateWeakEnd(cover, houses)
 {
-  return houses > 0 && cover * 100 < OpexRevCreditedPct() * houses;
+  return houses > 0 && cover * 100 < OpexRailPoolEstimateCreditedPct() * houses;
 }
 
 /* La mairie refuse toute gare quand la note brute de la compagnie est au
  * plus RATING_VERYPOOR (station_cmd.cpp, CheckIfAuthorityAllowsNewStation ;
  * town.h : -200) : les echelons APPALLING et VERY_POOR de l'API
  * (script_town.cpp). Une ville sans note (NONE) ne refuse pas. */
-function OpexRevAuthorityRefuses(town)
+function OpexRailPoolEstimateAuthorityRefuses(town)
 {
   local rating = AITown.GetRating(town, AICompany.COMPANY_SELF);
   return rating == AITown.TOWN_RATING_APPALLING || rating == AITown.TOWN_RATING_VERY_POOR;
@@ -680,19 +680,19 @@ function OpexRevAuthorityRefuses(town)
 
 /* Arbres par appel : l'argument du recours de OpexV207RailBuildJoinedStops
  * (builder_rail.nut), repris tel quel. */
-REV_TREES <- 40;
+RAIL_POOL_ESTIMATE_TREES <- 40;
 
 /* Recours du constructeur : replanter jusqu'a ce que la mairie accepte.
  * Borne par la regle du jeu : un arbre rend RATING_TREE_UP_STEP = 7
  * (tree_cmd.cpp), la note part au pire de RATING_MINIMUM = -1000 et le refus
  * cesse au-dessus de -200, soit (1000 - 200) / 7 arbres au plus. Rend le
  * nombre d'appels. */
-function OpexRevRestoreRating(town)
+function OpexRailPoolEstimateRestoreRating(town)
 {
   local calls = 0;
-  local most = (1000 - 200) / 7 / REV_TREES + 1;
-  while (calls < most && OpexRevAuthorityRefuses(town)) {
-    OpexBoostTownRating(town, 800, REV_TREES);
+  local most = (1000 - 200) / 7 / RAIL_POOL_ESTIMATE_TREES + 1;
+  while (calls < most && OpexRailPoolEstimateAuthorityRefuses(town)) {
+    OpexBoostTownRating(town, 800, RAIL_POOL_ESTIMATE_TREES);
     calls++;
   }
   return calls;
@@ -703,38 +703,38 @@ function OpexRevRestoreRating(town)
  * bout faible que la mairie refuse retrouve sa note, puis les arrets
  * manquants sont reposes par le constructeur d'origine. Sous journal de
  * decision, une ligne par bout, avec ou sans bit 4. */
-function OpexRevStops(platform, station, town, cargo, limit)
+function OpexArbitrageDirectJoinedStopsPool(platform, station, town, cargo, limit)
 {
-  local built = OpexRevBaseStops(platform, station, town, cargo, limit);
+  local built = OpexArbitrageDirectJoinedStopsBeforePool(platform, station, town, cargo, limit);
   /* Sans journal ni bit 4, rien n'est lu : la mesure du site ne coute rien aux masques 1 a 3. */
   if (!DECISION_LOG && (RAIL_ESTIM_VIVIER & 4) == 0) return built;
   if (platform == null || !("anchor" in platform)) return built;
   if (!AIStation.IsValidStation(station)) station = AIStation.GetStationID(platform.anchor);
   if (!AIStation.IsValidStation(station) || !AITown.IsValidTown(town)) return built;
-  local refused = OpexRevAuthorityRefuses(town);
+  local refused = OpexRailPoolEstimateAuthorityRefuses(town);
   /* Sans journal, le captage n'est mesure que la ou le bit 4 peut agir. */
   if (!DECISION_LOG && !(refused && built < limit)) return built;
-  local cover = OpexRevSiteCover(station, cargo);
+  local cover = OpexRailPoolEstimateSiteCover(station, cargo);
   local houses = AITown.GetHouseCount(town);
-  local weak = OpexRevWeakEnd(cover[1], houses);
+  local weak = OpexRailPoolEstimateWeakEnd(cover[1], houses);
   local first = cover[1];
   local boosts = 0;
   local again = 0;
   if (weak && refused && built < limit && (RAIL_ESTIM_VIVIER & 4) != 0) {
-    boosts = OpexRevRestoreRating(town);
-    if (!OpexRevAuthorityRefuses(town)) {
-      again = OpexRevBaseStops(platform, station, town, cargo, limit - built);
+    boosts = OpexRailPoolEstimateRestoreRating(town);
+    if (!OpexRailPoolEstimateAuthorityRefuses(town)) {
+      again = OpexArbitrageDirectJoinedStopsBeforePool(platform, station, town, cargo, limit - built);
       if (again > 0) {
         built += again;
-        cover = OpexRevSiteCover(station, cargo);
-        weak = OpexRevWeakEnd(cover[1], houses);
+        cover = OpexRailPoolEstimateSiteCover(station, cargo);
+        weak = OpexRailPoolEstimateWeakEnd(cover[1], houses);
       }
     }
   }
   if (DECISION_LOG) OpexDecide("RAIL_ESTIM_VIVIER", "phase=site station=" + station + " town=" + town
       + " town_tile=" + AITown.GetLocation(town) + " anchor=" + platform.anchor
       + " cover=" + cover[1] + " platform=" + cover[0] + " houses=" + houses
-      + " credited_pct=" + OpexRevCreditedPct()
+      + " credited_pct=" + OpexRailPoolEstimateCreditedPct()
       + " joined=" + (AIStation.HasStationType(station, AIStation.STATION_BUS_STOP) ? 1 : 0)
       + " production=" + AITown.GetLastMonthProduction(town, cargo)
       + " weak=" + (weak ? 1 : 0) + " refused=" + (refused ? 1 : 0) + " first_cover=" + first
@@ -761,58 +761,58 @@ function OpexRevStops(platform, station, town, cargo, limit)
  * Charge apres air_estim_ligne : OpexAelPublishRevenueFactors appelle sa base
  * deux fois (autres modes, puis air) et OpexRevPublish vide sa file a chaque
  * appel ; c'est donc ce module qui doit envelopper l'estimateur air. */
-function OpexRevInstall(mask)
+function OpexRailPoolEstimateInstall(mask)
 {
-  REV_REVENUE_MASK = mask & (1 | 32);
-  if (REV_REVENUE_MASK & 32) REV_REVENUE_MASK = mask & (1 | 32 | 64);
-  if (REV_REVENUE_MASK) {
-    ::OpexRevBaseProfit <- OpexEstimProfit;
-    ::OpexRevBaseAttach <- OpexEstimAttachProjectComponents;
-    ::OpexRevBaseAccumulate <- OpexEstimAccumulateLine;
-    ::OpexRevBasePublish <- OpexEstimPublishRevenueFactors;
-    ::OpexRevBaseRecompute <- OpexEstimRecomputeRevenueFactors;
-    ::OpexEstimProfit = OpexRevProfit;
+  RAIL_POOL_ESTIMATE_REVENUE_MASK = mask & (1 | 32);
+  if (RAIL_POOL_ESTIMATE_REVENUE_MASK & 32) RAIL_POOL_ESTIMATE_REVENUE_MASK = mask & (1 | 32 | 64);
+  if (RAIL_POOL_ESTIMATE_REVENUE_MASK) {
+    ::OpexEstimProfitBeforePool <- OpexEstimProfit;
+    ::OpexEstimAttachProjectComponentsPrePool <- OpexEstimAttachProjectComponents;
+    ::OpexEstimAccumulateLineBeforePool <- OpexEstimAccumulateLine;
+    ::OpexEstimPublishRevenueFactorsBeforePool <- OpexEstimPublishRevenueFactors;
+    ::OpexEstimRecomputeRevenueFactorsPrePool <- OpexEstimRecomputeRevenueFactors;
+    ::OpexEstimProfit = OpexCalibratedProfitPool;
     /* Depuis 4012c97d, projects_models lie le classement avant les chargeurs. */
-    ::OpexCalibratedProfit = OpexRevProfit;
-    ::OpexEstimAttachProjectComponents = OpexRevAttach;
-    ::OpexEstimAccumulateLine = OpexRevAccumulate;
-    ::OpexEstimPublishRevenueFactors = OpexRevPublish;
-    ::OpexEstimRecomputeRevenueFactors = OpexRevRecompute;
+    ::OpexCalibratedProfit = OpexCalibratedProfitPool;
+    ::OpexEstimAttachProjectComponents = OpexEstimAttachProjectComponentsPool;
+    ::OpexEstimAccumulateLine = OpexEstimAccumulateLinePool;
+    ::OpexEstimPublishRevenueFactors = OpexEstimPublishRevenueFactorsPool;
+    ::OpexEstimRecomputeRevenueFactors = OpexEstimRecomputeRevenueFactorsPool;
   }
   if (mask & 2) {
-    ::OpexRevBaseScale <- OpexV216aScaleDemand;
-    ::OpexRevBaseScaleSliced <- OpexPO01CV216aScaleDemand;
-    ::OpexRevBasePax <- OpexPaxCandidates;
-    ::OpexRevBaseEB14 <- OpexEB14RailScan;
-    ::OpexV216aScaleDemand = OpexRevScale;
-    ::OpexPO01CV216aScaleDemand = OpexRevScaleSliced;
-    ::OpexHubAirTowns = OpexRevClosedTowns;
-    ::OpexPaxCandidates = OpexRevPax;
-    ::OpexEB14RailScan = OpexRevEB14;
+    ::OpexCatchmentScaleDemandBeforePool <- OpexCatchmentScaleDemand;
+    ::OpexAsyncCatchmentScaleDemandBeforePool <- OpexAsyncCatchmentScaleDemand;
+    ::OpexPaxCandidatesBeforePool <- OpexPaxCandidates;
+    ::OpexAsyncScanRailBandBeforePool <- OpexAsyncScanRailBand;
+    ::OpexCatchmentScaleDemand = OpexCatchmentScaleDemandPool;
+    ::OpexAsyncCatchmentScaleDemand = OpexAsyncCatchmentScaleDemandPool;
+    ::OpexHubAirTowns = OpexHubAirTownsPool;
+    ::OpexPaxCandidates = OpexPaxCandidatesPool;
+    ::OpexAsyncScanRailBand = OpexAsyncScanRailBandPool;
     /* v275_auto est toujours charge depuis le 16/12 : ses deux aides
      * suivent le partage des villes aeriennes. Sans V275 actif
      * (V275_RAIL_PAX_MM bit 1 a zero), OpexRevAirTowns ne rend aucune ville. */
-    if (mask & 16) ::OpexV275Merge = OpexRevMerge;
-    ::OpexV275AirTowns = OpexRevAllTowns;
-    ::OpexV275Touches = OpexRevTouches;
+    if (mask & 16) ::OpexArbitrageMergeStock = OpexArbitrageMergeStockPool;
+    ::OpexArbitrageAirTowns = OpexArbitrageAirTownsPool;
+    ::OpexArbitrageTouchesAirTown = OpexArbitrageTouchesAirTownPool;
   }
   if (mask & 8) {
-    OpexRevCapitalRebuild(null);
-    ::OpexRevBaseCapital <- OpexEstimRailScoreCapital;
-    ::OpexRevBasePrepare <- OpexPrepareRailRoute;
-    ::OpexRevBaseReload <- OpexEstimRecomputeRevenueFactors;
-    ::OpexEstimRailScoreCapital = OpexRevScoreCapital;
-    ::OpexPrepareRailRoute = OpexRevPrepare;
-    ::OpexEstimRecomputeRevenueFactors = OpexRevCapitalReload;
-    OpexAI._revBaseRecord <- OpexAI._v275Record;
-    OpexAI._v275Record <- OpexRevRecord;
-    OpexAI._revBaseScrap <- OpexAI._scrapDeadLines;
-    OpexAI._scrapDeadLines <- OpexRevScrap;
+    OpexRailPoolEstimateCapitalRebuild(null);
+    ::OpexEstimRailScoreCapitalBeforePool <- OpexEstimRailScoreCapital;
+    ::OpexPrepareRailRouteBeforePool <- OpexPrepareRailRoute;
+    ::OpexEstimRecomputeFactorsPreCapital <- OpexEstimRecomputeRevenueFactors;
+    ::OpexEstimRailScoreCapital = OpexEstimRailScoreCapitalPool;
+    ::OpexPrepareRailRoute = OpexPrepareRailRoutePool;
+    ::OpexEstimRecomputeRevenueFactors = OpexEstimRecomputeRevenueFactorsCapital;
+    OpexAI._arbitrageRecordAttemptBeforePool <- OpexAI._arbitrageRecordAttempt;
+    OpexAI._arbitrageRecordAttempt <- OpexArbitrageRecordAttemptPool;
+    OpexAI._opcodeScrapLinesBeforePool <- OpexAI._opcodeScrapLines;
+    OpexAI._opcodeScrapLines <- OpexOpcodeScrapLinesPool;
   }
   /* La pose des arrets joints est differee par v275_auto, qui garde le
    * constructeur d'origine dans OpexV275OriginalStops : c'est ce maillon
    * qu'il faut envelopper, apres la pose reelle. Sonde de site sous tout
    * masque non nul (une ligne de journal par bout), action sous le bit 4. */
-  ::OpexRevBaseStops <- OpexV275OriginalStops;
-  ::OpexV275OriginalStops = OpexRevStops;
+  ::OpexArbitrageDirectJoinedStopsBeforePool <- OpexArbitrageDirectJoinedStops;
+  ::OpexArbitrageDirectJoinedStops = OpexArbitrageDirectJoinedStopsPool;
 }

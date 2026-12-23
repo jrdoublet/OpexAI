@@ -40,12 +40,12 @@ function OpexAirSortedTownsBinary(towns)
 /* Origines fixes pendant UN appel synchrone. Ne jamais figer le memo
  * mensuel : il peut expirer entre deux questions. Une recherche interrompue
  * par PO01C n'entre pas dans cette portee. */
-function OpexAirOriginsCatchment(town, lines)
+function OpexAirTownServedCatchmentIndexed(town, lines)
 {
   local scope = OPEX_AIR_ORIGINS;
   if (scope == null || scope.lines != lines || lines == null || town == null
       || !("tile" in town) || town.tile == null)
-    return OpexOriginalCatchment(town, lines);
+    return OpexAirTownServedCatchmentBeforeIndexed(town, lines);
   if (scope.tiles == null) {
     local tiles = {};
     foreach (line in lines) {
@@ -60,12 +60,12 @@ function OpexAirOriginsCatchment(town, lines)
   return (town.tile in memo.tiles) || (("id" in town) && (town.id in memo.towns));
 }
 
-function OpexAirOriginsHubs(ctx, combo, airport, plane)
+function OpexAirPlansDiscoverHubsIndexed(ctx, combo, airport, plane)
 {
   local previous = OPEX_AIR_ORIGINS;
   OPEX_AIR_ORIGINS = { lines = ctx.lines, tiles = null };
   try {
-    OpexOriginalHubs(ctx, combo, airport, plane);
+    OpexAirPlansDiscoverHubsBeforeIndexed(ctx, combo, airport, plane);
   } catch (error) {
     OPEX_AIR_ORIGINS = previous;
     throw error;
@@ -73,15 +73,15 @@ function OpexAirOriginsHubs(ctx, combo, airport, plane)
   OPEX_AIR_ORIGINS = previous;
 }
 
-function OpexAirOriginsSites(ctx, comboIndex, combo, airport, plane, resumingCombo)
+function OpexAirPlansFindSitesIndexed(ctx, comboIndex, combo, airport, plane, resumingCombo)
 {
   // La recherche tranchee peut s'arreter apres une seule ville.
-  if (ctx.sliced) return OpexOriginalSites(ctx, comboIndex, combo, airport, plane, resumingCombo);
+  if (ctx.sliced) return OpexAirPlansFindSitesBeforeIndexed(ctx, comboIndex, combo, airport, plane, resumingCombo);
   local previous = OPEX_AIR_ORIGINS;
   OPEX_AIR_ORIGINS = { lines = ctx.lines, tiles = null };
   local result = null;
   try {
-    result = OpexOriginalSites(ctx, comboIndex, combo, airport, plane, resumingCombo);
+    result = OpexAirPlansFindSitesBeforeIndexed(ctx, comboIndex, combo, airport, plane, resumingCombo);
   } catch (error) {
     OPEX_AIR_ORIGINS = previous;
     throw error;
@@ -93,12 +93,12 @@ function OpexAirOriginsSites(ctx, comboIndex, combo, airport, plane, resumingCom
 function OpexInstallAirOrigins()
 {
   ::OPEX_AIR_ORIGINS <- null;
-  ::OpexOriginalHubs <- OpexAirPlansDiscoverHubs;
-  ::OpexOriginalSites <- OpexAirPlansFindSites;
-  ::OpexOriginalCatchment <- OpexAirTownServedCatchment;
-  ::OpexAirTownServedCatchment = OpexAirOriginsCatchment;
-  ::OpexAirPlansDiscoverHubs = OpexAirOriginsHubs;
-  ::OpexAirPlansFindSites = OpexAirOriginsSites;
+  ::OpexAirPlansDiscoverHubsBeforeIndexed <- OpexAirPlansDiscoverHubs;
+  ::OpexAirPlansFindSitesBeforeIndexed <- OpexAirPlansFindSites;
+  ::OpexAirTownServedCatchmentBeforeIndexed <- OpexAirTownServedCatchment;
+  ::OpexAirTownServedCatchment = OpexAirTownServedCatchmentIndexed;
+  ::OpexAirPlansDiscoverHubs = OpexAirPlansDiscoverHubsIndexed;
+  ::OpexAirPlansFindSites = OpexAirPlansFindSitesIndexed;
   ::OpexAirSortedTowns = OpexAirSortedTownsBinary;
 }
 
@@ -208,7 +208,7 @@ function OpexAirTownServed(town, lines, diag = null)
  * donne directement le nombre de slots restants. Il n'est valable que lorsque
  * la regle de bruit est desactivee et que le conseil municipal n'est pas en
  * mode permissif (qui leve la limite). */
-function OpexAirC83SlotSignalEnabled()
+function OpexAirSlotSignalEnabled()
 {
   return AIGameSettings.IsValid("economy.station_noise_level")
       && AIGameSettings.GetValue("economy.station_noise_level") == 0
@@ -216,11 +216,11 @@ function OpexAirC83SlotSignalEnabled()
       && AIGameSettings.GetValue("difficulty.town_council_tolerance") != 3;
 }
 
-function OpexAirC83SecondSlotOpen(town)
+function OpexAirSecondSlotOpen(town)
 {
   /* Second aeroport dans une ville deja servie : niveau 3 seulement (difficulty.nut). */
   if (!OpexLevelAllows("second_airport_same_town")) return false;
-  if (!OpexAirC83SlotSignalEnabled() || town == null
+  if (!OpexAirSlotSignalEnabled() || town == null
       || !("id" in town) || !AITown.IsValidTown(town.id)) return false;
   if (AITown.GetPopulation(town.id) < AIR_EARLY_SLOT_MIN_POP) return false;
   return AITown.GetAllowedNoise(town.id) == 1;
@@ -260,6 +260,30 @@ function OpexAirPlanOwnTownTaken(plan)
   return -1;
 }
 
+/* Garde de construction des niveaux 0 et 1 : ville d'un aeroport NEUF du bout `end` ("A" ou "B")
+ * que la regle du niveau (OpexTownAirportAllowedByLevel) refuse, -1 sinon. Deux villes quand elles
+ * different : celle du projet (plan.siteX.town, celle de la recherche) et celle que le moteur
+ * donnera a la station (OpexAirSlotTownId). Un aeroport reutilise (hub) n'est pas controle.
+ * La regle est lue sur les populations du jour : une table sans `pop` et aucun catalogue. Le
+ * releve du catalogue peut dater de plusieurs semaines, et une ville a la limite du quart
+ * superieur peut avoir change de rang depuis. `catalog` reste dans la signature pour les
+ * appelants ; il n'est plus lu ici. */
+function OpexAirPlanEndLevelRefusedTown(plan, end, catalog)
+{
+  local reuseKey = "reuse" + end;
+  if ((reuseKey in plan) && plan[reuseKey]) return -1;
+  local siteKey = "site" + end;
+  local site = (siteKey in plan) ? plan[siteKey] : null;
+  if (site == null) return -1;
+  local town = ("town" in site) ? site.town : null;
+  local townId = (town != null && ("id" in town)) ? town.id : -1;
+  if (OPEX_LEVEL_LIMITS && !OpexTownAirportAllowedByLevel({ id = townId })) return townId;
+  local slotTownId = ("anchor" in site) ? OpexAirSlotTownId(site.anchor) : -1;
+  if (slotTownId < 0 || slotTownId == townId) return -1;
+  if (OPEX_LEVEL_LIMITS && !OpexTownAirportAllowedByLevel({ id = slotTownId })) return slotTownId;
+  return -1;
+}
+
 function OpexAirOwnSlotTownCounts()
 {
   local counts = {};
@@ -273,9 +297,9 @@ function OpexAirOwnSlotTownCounts()
   return counts;
 }
 
-function OpexAirC78NoteNoSite(probes, reason)
+function OpexAirNoteNoSiteReason(probes, reason)
 {
-  if (!C69_BOTTLENECK_PROBE || probes == null) return;
+  if (!PROBE_BOTTLENECK_ENABLED || probes == null) return;
   if ("c78NoSite" in probes) probes.c78NoSite = reason;
   else probes.c78NoSite <- reason;
 }
@@ -283,10 +307,10 @@ function OpexAirC78NoteNoSite(probes, reason)
 /* C83.1 : petit ensemble surveille par la course reactive. Contrairement a
  * OpexAirSortedTowns, ce helper ne trie jamais tout le catalogue : il maintient
  * seulement les K plus grandes villes, donc O(n*K) avec K=6 au defaut. */
-function OpexAirC83WatchTowns(towns)
+function OpexAirWatchTownSlots(towns)
 {
   local best = [];
-  if (!OpexAirC83SlotSignalEnabled() || towns == null || AIR_C83_TARGET_TOWNS <= 0) {
+  if (!OpexAirSlotSignalEnabled() || towns == null || OPEX_AIR_SLOT_TARGET_TOWNS <= 0) {
     return best;
   }
   foreach (town in towns) {
@@ -296,9 +320,9 @@ function OpexAirC83WatchTowns(towns)
     local item = { town = town, pop = pop };
     local pos = best.len();
     while (pos > 0 && best[pos - 1].pop < pop) pos--;
-    if (pos >= AIR_C83_TARGET_TOWNS) continue;
+    if (pos >= OPEX_AIR_SLOT_TARGET_TOWNS) continue;
     best.insert(pos, item);
-    if (best.len() > AIR_C83_TARGET_TOWNS) best.pop();
+    if (best.len() > OPEX_AIR_SLOT_TARGET_TOWNS) best.pop();
   }
   local out = [];
   foreach (item in best) out.append(item.town);
@@ -351,7 +375,7 @@ function OpexTownRivalAirports(townId, ownCounts = null)
     local counts = OpexAirOwnSlotTownCounts();
     if (townId in counts) own = counts[townId];
   }
-  if (OpexAirC83SlotSignalEnabled()) {
+  if (OpexAirSlotSignalEnabled()) {
     local noise = AITown.GetAllowedNoise(townId);
     local rivals = 2 - noise - own;
     return rivals > 0 ? rivals : 0;

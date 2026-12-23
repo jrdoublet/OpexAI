@@ -23,13 +23,13 @@ function OpexCashCentreReserve(owner)
   return need;
 }
 
-function OpexCashD3Mail(cand, cash, queue, loan, observed)
+function OpexMailCashCheckWithoutLoan(cand, cash, queue, loan, observed)
 {
-  cand.d3Return <- OpexD3Corrected(OpexD3Return(cand.deltaP, cand.finance), observed);
+  cand.d3Return <- OpexMailQueueCorrectedReturn(OpexMailQueueReturnPerPound(cand.deltaP, cand.finance), observed);
   cand.d3Need <- 0;
   cand.d3Conflict <- null;
   if (cash < cand.finance) return "cash";
-  local reserve = OpexD3Reserve(queue, cand.d3Return);
+  local reserve = OpexMailReserveByScan(queue, cand.d3Return);
   cand.d3Need = reserve.aircraft;
   if (reserve.full || cash - cand.d3Need < cand.finance) {
     cand.d3Conflict = reserve.key;
@@ -81,7 +81,7 @@ function OpexCashPubTown(ai, work, entry)
   if (work.threshold == null) {
     /* Le controle d'admissibilite peut actualiser le cache de cadence AIR.
      * Le financement de la campagne ne reserve aucun capital supplementaire. */
-    OpexV249BestAdmissibleCapital(ai._projects, ai._lines, cash);
+    OpexStatueBestProjectCapital(ai._projects, ai._lines, cash);
     work.threshold = 0;
   }
   if (cash - best.cost < work.threshold) {
@@ -121,10 +121,10 @@ function OpexCashPubMonth(task, year)
   return true;
 }
 
-function OpexCashPendingV252Cost(ai)
+function OpexAirRenewPendingCashCost(ai)
 {
   if (ai == null || ai._lines == null || ai._lines.len() == 0 || ai._catalog == null) return 0;
-  if (V252_CASH_STOP) return 0;
+  if (OPEX_AIR_RENEW_CASH_STOP) return 0;
 
   local candidates = [];
   local rank = 0;
@@ -184,15 +184,15 @@ function OpexCashStatue(task, year)
   if (this._v249StatueMonth == ym) return false;
   this._v249StatueMonth = ym;
 
-  local cashStop = V249_CASH_STOP;
-  ::V249_CASH_STOP = false;
+  local cashStop = STATUE_CASH_STOP_ACTIVE;
+  ::STATUE_CASH_STOP_ACTIVE = false;
   if (cashStop) {
     if (DECISION_LOG) OpexDecide("V249_SKIP", "reason=cash_stop");
     return true;
   }
 
   /* V249 mode 2 (V249a+b+c), seul mode depuis le 18/11 ; le mode 1 est retire. */
-  local res = OpexV249DispatchMode2(this, ym, year);
+  local res = OpexStatueDispatchMarginal(this, ym, year);
   return res;
 }
 
@@ -203,8 +203,8 @@ function OpexCashRefresh(task, year)
   if (this._v252RefreshMonth == ym) return false;
   this._v252RefreshMonth = ym;
 
-  local cashStop = V252_CASH_STOP;
-  ::V252_CASH_STOP = false;
+  local cashStop = OPEX_AIR_RENEW_CASH_STOP;
+  ::OPEX_AIR_RENEW_CASH_STOP = false;
   if (cashStop) {
     if (DECISION_LOG) OpexDecide("V252_SKIP", "reason=cash_stop");
     return true;
@@ -226,7 +226,7 @@ function OpexCashRefresh(task, year)
   local candidates = [];
   local rank = 0;
   local bestProject = null;
-  local kDec = OpexC69ComputeKDec().K_dec;
+  local kDec = OpexComputeDiscountFactor().K_dec;
 
   foreach (line in this._lines) {
     if (line == null) continue;
@@ -275,7 +275,7 @@ function OpexCashRefresh(task, year)
         ? cand.line.originA : cand.line.stationA;
     local hangar = AIAirport.GetHangarOfAirport(airportTile);
     if (!AIMap.IsValidTile(hangar) || !AIAirport.IsHangarTile(hangar)) continue;
-    local project = OpexEstimV252Project(cand.line, cand.veh, targetEngine, this._catalog, hangar, kDec);
+    local project = OpexEstimAirRenewProject(cand.line, cand.veh, targetEngine, this._catalog, hangar, kDec);
     if (project == null || project.deltaP <= 0 || project.score <= 0) continue;
     if (bestProject != null && project.score <= bestProject.score) continue;
     bestProject = project;
@@ -313,13 +313,13 @@ function OpexCashRefresh(task, year)
   local cargo = ("cargo" in bestLine) ? bestLine.cargo : this._catalog.paxCargo;
   /* AIR-FLOTTE-1 : cette trace recoit le profit historique de l'ancien appareil.
    * Il est distinct du delta marginal evalue dans bestProject. */
-  local airF1Event = AIR_FLOTTE1_SHADOW
-      ? OpexAirF1Before(this, "renewal", bestLine.lineId, price,
+  local airF1Event = OPEX_AIR_FLEET_SHADOW_PROBE
+      ? OpexAirFleetShadowBefore(this, "renewal", bestLine.lineId, price,
                         null, -1, curEngine, bestNewEngine, null, threshold, bestProfit) : null;
-  if (airF1Event != null) OpexAirF1Ready(airF1Event);
+  if (airF1Event != null) OpexAirFleetShadowReady(airF1Event);
   local newPlane = AIVehicle.BuildVehicleWithRefit(hangar, bestNewEngine, cargo);
   if (!AIVehicle.IsValidVehicle(newPlane)) {
-    if (airF1Event != null) OpexAirF1After(airF1Event, "build_failed");
+    if (airF1Event != null) OpexAirFleetShadowAfter(airF1Event, "build_failed");
     if (DECISION_LOG) OpexDecide("V252_SKIP", "reason=build_failed line=" + bestLine.lineId + " engine=" + bestNewEngine);
     return true;
   }
@@ -330,14 +330,14 @@ function OpexCashRefresh(task, year)
       : (AIOrder.ShareOrders(newPlane, bestVeh) || AIOrder.CopyOrders(newPlane, bestVeh));
   if (!ordersOk) {
     if (AIVehicle.IsStoppedInDepot(newPlane)) AIVehicle.SellVehicle(newPlane);
-    if (airF1Event != null) OpexAirF1After(airF1Event, "order_failed");
+    if (airF1Event != null) OpexAirFleetShadowAfter(airF1Event, "order_failed");
     if (DECISION_LOG) OpexDecide("V252_SKIP", "reason=order_failed line=" + bestLine.lineId);
     return true;
   }
 
   if (!AIVehicle.StartStopVehicle(newPlane)) {
     if (AIVehicle.IsStoppedInDepot(newPlane)) AIVehicle.SellVehicle(newPlane);
-    if (airF1Event != null) OpexAirF1After(airF1Event, "start_failed");
+    if (airF1Event != null) OpexAirFleetShadowAfter(airF1Event, "start_failed");
     if (DECISION_LOG) OpexDecide("V252_SKIP", "reason=start_failed line=" + bestLine.lineId);
     return true;
   }
@@ -353,7 +353,7 @@ function OpexCashRefresh(task, year)
     bestLine.vehicle = newPlane;
   }
   bestLine.refleetEngine = bestNewEngine;
-  if (airF1Event != null) OpexAirF1After(airF1Event, "built", 0, 1);
+  if (airF1Event != null) OpexAirFleetShadowAfter(airF1Event, "built", 0, 1);
 
   /* Retraite et mise a la casse de l'ancien appareil via le mecanisme existant */
   if (this._vehiclesToRetire == null) this._vehiclesToRetire = {};
@@ -385,11 +385,11 @@ function OpexCashCadenceAllows(who, tileA, tileB, engine, lines)
 
 // Install once, before instantiation. Do not mask the real loan in AICompany.
 ::OpexCityFeederCentreReserve = OpexCashCentreReserve;
-::OpexD3MailCash = OpexCashD3Mail;
+::OpexMailCashCheckWithLoan = OpexMailCashCheckWithoutLoan;
 ::OpexPubEvaluateTown = OpexCashPubTown;
 OpexAI._dispatchPubCampaign <- OpexCashPubMonth;
-::OpexV249GetPendingV252Cost = OpexCashPendingV252Cost;
-OpexAI._dispatchV249Statue <- OpexCashStatue;
-OpexAI._dispatchV252AirEngineRefresh <- OpexCashRefresh;
+::OpexStatueGetPendingRenewCost = OpexAirRenewPendingCashCost;
+OpexAI._dispatchTownStatue <- OpexCashStatue;
+OpexAI._dispatchAirFleetRenew <- OpexCashRefresh;
 ::OpexRailDensifyNetCash = OpexCashDensify;
 ::OpexAirCadenceSumAllows = OpexCashCadenceAllows;

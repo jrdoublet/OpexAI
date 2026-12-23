@@ -2,8 +2,8 @@
 
 OpexAI is an artificial intelligence (AI) company for [OpenTTD](https://www.openttd.org).
 It plays as a computer-controlled transport company using railways, road vehicles
-(buses and trucks) and aircraft. Ship support is experimental: the code for docks
-and ships is included, but OpexAI did not build any ships in our test games.
+(buses and trucks) and aircraft. Ship support is experimental: in our test games
+OpexAI built at most one ship per game, and only on some maps.
 
 ## What it does
 
@@ -12,6 +12,8 @@ and ships is included, but OpexAI did not build any ships in our test games.
 - Builds stations, tracks, roads, airports and depots, then buys vehicles.
 - Grows the fleets of existing lines while keeping spending within the money
   available to the company.
+- Uses spare cash to switch aircraft to better-suited models and to replace
+  airports with larger ones.
 - Stores its state in the savegame, so a saved game can be loaded and continued.
 
 Each transport mode can be switched off in the AI settings. See the

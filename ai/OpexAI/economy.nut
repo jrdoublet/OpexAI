@@ -39,7 +39,7 @@ RAIL_TERRAIN_FACTOR <- 100;
  * rappel de cargaison NewGRF (uint16) ; 65535 x 255 reste sous 2^32 (entier moteur non signe). */
 function OpexCargoIncomeUnit(cargo, distance, days)
 {
-  if ((REVUE_P2_FIX & 1) == 0 || typeof distance != "integer" || distance <= 0)
+  if ((ECON_DISTANCE_AND_ROAD_MASK & 1) == 0 || typeof distance != "integer" || distance <= 0)
     return AICargo.GetCargoIncome(cargo, distance, days);
   local k = 65535 / distance;
   if (k <= 1) return AICargo.GetCargoIncome(cargo, distance, days);
@@ -206,13 +206,13 @@ function OpexLineEconomics(catalog, cargo, distance, monthlyUnits, kind, fixedPl
 {
   local longModel = longGood;
   local setupMark = profile != null ? OpexOpsMeasureBegin() : null;
-  local freightDetail = profile != null && kind == "freight" && C41_RAIL_FREIGHT_ECONOMICS_DETAIL_PROFILE;
-  local freightSetupDetail = profile != null && kind == "freight" && C41_RAIL_FREIGHT_ECONOMICS_SETUP_PROFILE;
-  local freightConsistDetail = profile != null && kind == "freight" && C41_RAIL_FREIGHT_ECONOMICS_CONSIST_PROFILE;
-  local freightCruiseProfile = profile != null && kind == "freight" && C41_RAIL_FREIGHT_CRUISE_PROFILE;
-  local freightSpeedDetailProfile = profile != null && kind == "freight" && C41_RAIL_FREIGHT_SPEED_DETAIL_PROFILE;
+  local freightDetail = profile != null && kind == "freight" && PROFILE_RAIL_FREIGHT_ECON_DETAIL;
+  local freightSetupDetail = profile != null && kind == "freight" && PROFILE_RAIL_FREIGHT_ECON_SETUP;
+  local freightConsistDetail = profile != null && kind == "freight" && PROFILE_RAIL_FREIGHT_CONSIST;
+  local freightCruiseProfile = profile != null && kind == "freight" && PROFILE_RAIL_FREIGHT_CRUISE;
+  local freightSpeedDetailProfile = profile != null && kind == "freight" && PROFILE_RAIL_FREIGHT_SPEED_DET;
   local freightAccelerationCache = kind == "freight";
-  local freightEffectiveSpeedProfile = profile != null && kind == "freight" && C41_RAIL_FREIGHT_EFFECTIVE_SPEED_PROFILE;
+  local freightEffectiveSpeedProfile = profile != null && kind == "freight" && PROFILE_RAIL_FREIGHT_EFF_SPEED;
   local travelDist = (routeDistance != null && routeDistance > 0) ? routeDistance : distance;
   if (wagonOverride == null && !(cargo in catalog.wagonByCargo)) return null;
   if (locoChoicesOverride == null && !(cargo in catalog.locoByCargoWagons)) return null;
@@ -247,7 +247,7 @@ function OpexLineEconomics(catalog, cargo, distance, monthlyUnits, kind, fixedPl
   /* V207 : une rame passagers (+ courrier) plus longue que vehicle.max_train_length ne quitte
    * jamais le depot (MoveWagon : ERR_VEHICLE_TOO_LONG, voir V206). Borne limitee aux rames pax
    * V207 : le quai, le fret et les defauts restent inchanges. */
-  if ((longModel || (kind == "pax" && OpexV207Active()) || kind != "pax")
+  if ((longModel || (kind == "pax" && OpexRailPaxMailEnabled()) || kind != "pax")
       && catalog.maxTrainLength > 0) {
     local trainMaxWagons = OpexRailNominalMaxWagons(catalog.maxTrainLength);
     if (trainMaxWagons < maxWagons) maxWagons = trainMaxWagons;
@@ -529,7 +529,7 @@ function OpexLineEconomics(catalog, cargo, distance, monthlyUnits, kind, fixedPl
    * applique APRES le choix du nombre de trains pour ne deplacer que le classement et le
    * budget, jamais la rame ni la double voie. Le devis remplace ensuite le capital
    * (OpexApplyRailActualCapital) : la garde de tresorerie reste sur le cout reel. */
-  if (kind == "pax" && (V275_RAIL_PAX_MM & 2)) {
+  if (kind == "pax" && (RAIL_PAX_ARBITRAGE_MASK & 2)) {
     /* Le recalage porte sur le revenu ; le profit en decoule comme dans
      * OpexApplyRailActualCapital, pour rester coherent apres le devis. */
     result.revenueAnnual = (result.revenueAnnual * 150) / 100;
@@ -596,9 +596,9 @@ function OpexApplyRailEconomics(candidate, economics)
 
 /* V163 : second cargo memorise sur un candidat rail, a repasser a OpexLineEconomics quand le
  * quai ou le trace reels sont connus. Conserve pour V207 courrier ; null hors pax V207. */
-function OpexV163CandidateSecondary(candidate)
+function OpexRailCandidateSecondary(candidate)
 {
-  if (!(V207_RAIL_MAIL && (("kind" in candidate) && candidate.kind == "pax"))) return null;
+  if (!(RAIL_PAX_WITH_MAIL && (("kind" in candidate) && candidate.kind == "pax"))) return null;
   if (!("cargo2" in candidate) || !("monthly2" in candidate)) return null;
   return { cargo = candidate.cargo2, monthly = candidate.monthly2 };
 }
@@ -714,9 +714,7 @@ function OpexRoadLineEconomics(catalog, cargo, distance, monthlyUnits, engine, k
   local oneWayDays = transitDays + dwellDays;
   local roundTripDays = 2 * oneWayDays;
 
-  /* Ce `offered` sert au DIMENSIONNEMENT, comme `calibrationOffered` au rail : la note a plat de
-   * calibrage, avant de connaitre la frequence reelle. La demande effective est recalculee plus
-   * bas sous pricing_fix, une fois le nombre de vehicules connu. */
+  /* Pour dimensionner la flotte, estimer l'offre avec la frequence au plafond de vehicules. */
   local paxRatingCap = OpexRoadPhysicalVehicleCap(1, 1);
   if (fleetCapOverride > 0 && fleetCapOverride > paxRatingCap) paxRatingCap = fleetCapOverride;
   local volumeRating = OpexStationRatingForHeadway(roundTripDays.tofloat() / paxRatingCap);
@@ -754,15 +752,24 @@ function OpexRoadLineEconomics(catalog, cargo, distance, monthlyUnits, engine, k
   local monthlyCapacity = vehicles * engine.capacity * tripsPerMonth;
   local carried = offered < monthlyCapacity ? offered : monthlyCapacity;
   if (kind == "pax" && vehicles > 0 && roundTripDays > 0) {
-    /* Flux par rotation : a chaque visite, seulement ce qui s'est accumule pendant le headway,
-     * plafonne a la capacite. Deux bus ne doublent pas la demande, ils se partagent le quai. */
-    local headwayDays = roundTripDays.tofloat() / vehicles;
-    local monthDays = OpexEstimDaysPerMonth();
-    local waitingOneEnd = (monthlyUnits.tofloat() / 2.0) * headwayDays / monthDays;
-    local pickup = waitingOneEnd < engine.capacity ? waitingOneEnd : engine.capacity.tofloat();
-    local visitsOneEnd = vehicles.tofloat() * monthDays / roundTripDays;
-    local flowCarried = (2.0 * visitsOneEnd * pickup).tointeger();
-    if (flowCarried < carried) carried = flowCarried;
+    /* La note de dimensionnement est deja correcte si la flotte la rejoint.
+     * Recalculer seulement l'offre PAX dont la frequence differe.
+     * Le fret saute ce bloc entier par sa garde historique, sans travail ajoute. */
+    if (vehicles != paxRatingCap) {
+      local rating = OpexStationRatingForHeadway(roundTripDays.tofloat() / vehicles);
+      offered = (monthlyUnits * rating) / 100;
+      carried = offered < monthlyCapacity ? offered : monthlyCapacity;
+    } else {
+      /* Flux par rotation : a chaque visite, seulement ce qui s'est accumule pendant le headway,
+       * plafonne a la capacite. Deux bus ne doublent pas la demande, ils se partagent le quai. */
+      local headwayDays = roundTripDays.tofloat() / vehicles;
+      local monthDays = OpexEstimDaysPerMonth();
+      local waitingOneEnd = (monthlyUnits.tofloat() / 2.0) * headwayDays / monthDays;
+      local pickup = waitingOneEnd < engine.capacity ? waitingOneEnd : engine.capacity.tofloat();
+      local visitsOneEnd = vehicles.tofloat() * monthDays / roundTripDays;
+      local flowCarried = (2.0 * visitsOneEnd * pickup).tointeger();
+      if (flowCarried < carried) carried = flowCarried;
+    }
   }
   /* OpexLoadedTripsPerMonth est aussi partage par la route. Sa capacite moyenne peut etre
    * fractionnaire depuis la suppression du ceil favorable ; les cargaisons et les panneaux restent
@@ -791,7 +798,7 @@ function OpexRoadLineEconomics(catalog, cargo, distance, monthlyUnits, engine, k
   }
   /* Revue 08 P2-3 (revue_p2_fix bit 2) : BT_ROAD est le prix d'UNE piece (demi-tuile) ; une tuile
    * neuve en porte deux, comme le comptent les feeders (airport_feeder_siting.nut, city_feeder.nut). */
-  local roadPieces = (REVUE_P2_FIX & 2) != 0 ? 2 : 1;
+  local roadPieces = (ECON_DISTANCE_AND_ROAD_MASK & 2) != 0 ? 2 : 1;
   local infraCost = infraDist * roadPieces * catalog.costRoadPerTile + 2 * stopCost + catalog.costRoadDepot;
 
   /* Repli historique de 12 ans, distinct du repli rail ; ce n'est pas une valeur
@@ -830,13 +837,13 @@ function OpexRoadLineEconomics(catalog, cargo, distance, monthlyUnits, engine, k
  * une route qui a deja franchi le site/pathfinding. `native` signifie seulement que la capacite
  * catalogue porte deja sur le cargo cible ; une alternative refittable reste un PROXY tant qu'un
  * vehicule n'a pas ete construit/refitte dans un depot. */
-function OpexM3EquipmentLog(text)
+function OpexProbeEquipmentLog(text)
 {
   if (!EQUIPMENT_ROI_PROBE) return;
   OpexDiagLog("M3_EQUIP date=" + AIDate.GetCurrentDate() + " " + text);
 }
 
-function OpexM3ProbeRailEquipment(catalog, candidate, fixedPlatformLength, routeDistance,
+function OpexProbeRailEquipmentRoi(catalog, candidate, fixedPlatformLength, routeDistance,
                                   selectedEconomics, phase = "post_route")
 {
   if (!EQUIPMENT_ROI_PROBE || candidate == null ||
@@ -868,7 +875,7 @@ function OpexM3ProbeRailEquipment(catalog, candidate, fixedPlatformLength, route
   }
   local selectedProfit = selectedEconomics != null ? selectedEconomics.profitAnnual : -999999999;
   local selectedRoi = selectedEconomics != null ? selectedEconomics.roi : -1;
-  OpexM3EquipmentLog("mode=rail phase=" + phase + " cargo=" + candidate.cargo
+  OpexProbeEquipmentLog("mode=rail phase=" + phase + " cargo=" + candidate.cargo
       + " choices=" + alternatives.len() + " viable=" + viable + " selected=" + selectedId
       + " selected_ok=" + (selectedEconomics != null ? 1 : 0)
       + " selected_profit=" + selectedProfit + " selected_roi=" + selectedRoi
@@ -882,7 +889,7 @@ function OpexM3ProbeRailEquipment(catalog, candidate, fixedPlatformLength, route
           && bestProfit != null && bestProfit.profitAnnual > 0 ? 1 : 0));
 }
 
-function OpexM3ProbeRoadEquipment(catalog, candidate, distance, routeDistance, selectedEconomics, phase)
+function OpexProbeRoadEquipmentRoi(catalog, candidate, distance, routeDistance, selectedEconomics, phase)
 {
   if (!EQUIPMENT_ROI_PROBE || candidate == null ||
       !(candidate.cargo in catalog.roadEngineChoicesByCargo)) return;
@@ -920,7 +927,7 @@ function OpexM3ProbeRoadEquipment(catalog, candidate, distance, routeDistance, s
   }
   local selectedProfit = selectedEconomics != null ? selectedEconomics.profitAnnual : -999999999;
   local selectedRoi = selectedEconomics != null ? selectedEconomics.roi : -1;
-  OpexM3EquipmentLog("mode=road phase=" + phase + " cargo=" + candidate.cargo
+  OpexProbeEquipmentLog("mode=road phase=" + phase + " cargo=" + candidate.cargo
       + " choices=" + alternatives.len() + " viable=" + viable + " native_choices=" + nativeChoices
       + " refit_proxy_choices=" + refitProxyChoices + " selected=" + selectedId
       + " selected_refit=" + (candidate.engine != null && candidate.engine.defaultCargo != candidate.cargo ? 1 : 0)

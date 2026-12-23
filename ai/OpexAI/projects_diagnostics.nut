@@ -3,7 +3,7 @@
 /* Extrait de projects.nut (R14) : Sondes passives B6 (causalite, fraicheur, reprix fret). Requis depuis projects.nut. */
 
 /* B6 passive portfolio causality probe. It never changes sorting or admission. */
-function OpexB6LogSelectionCausality(path, alternatives, funded, snapshotBudget, snapshotDate,
+function OpexLogPoolSelectionCausality(path, alternatives, funded, snapshotBudget, snapshotDate,
                                     recycledKeys = null)
 {
   if (!DECISION_LOG) return;
@@ -21,23 +21,23 @@ function OpexB6LogSelectionCausality(path, alternatives, funded, snapshotBudget,
      * Le catalogue est partage avec le classement des villes C121 ; conserver
      * aussi l'absence du champ. Plusieurs variantes peuvent partager l'entree. */
     if (p.mode == "air" && ("payload" in p) && p.payload != null
-        && ("c121CatalogKey" in p.payload) && p.payload.c121CatalogKey in C121_CATALOG_CACHE) {
-      local entry = C121_CATALOG_CACHE[p.payload.c121CatalogKey];
+        && ("c121CatalogKey" in p.payload) && p.payload.c121CatalogKey in OPEX_AIR_CATALOG_CACHE) {
+      local entry = OPEX_AIR_CATALOG_CACHE[p.payload.c121CatalogKey];
       local hadScore = "lastScore" in entry;
       savedCatalogScores.append({ entry = entry, hadScore = hadScore,
         score = hadScore ? entry.lastScore : null });
     }
   }
-  local savedC69 = C69_BOTTLENECK_PROBE;
+  local savedC69 = PROBE_BOTTLENECK_ENABLED;
   /* Autres ecritures comportementales du rejeu : stamp de bissection, purge
    * C69_BUILD_DATES et cumul/cloture annuels C121. Les champs projet restent
    * sur les clones ; FitFleetToBudget clone aussi le payload qu'il reduit.
    * Isoler le cumul ET sa table towns avant l'appel pour garder leurs alias. */
   local savedSelection = {
-    stamp = SELECT_BISECT_STAMP, buildDates = C69_BUILD_DATES,
-    pressureAccum = C121_AIR_PRESSURE_ACCUM, pressurePrev = C121_AIR_PRESSURE_PREV,
-    pressureYears = C121_AIR_PROJECT_REALIZATION_YEARS_OBSERVED,
-    pressureRegime = C121_AIR_PROJECT_REALIZATION_REGIME,
+    stamp = SELECT_BISECT_STAMP, buildDates = DISCOUNT_BUILD_DATES,
+    pressureAccum = OPEX_AIR_PRESSURE_ACCUM, pressurePrev = OPEX_AIR_PRESSURE_PREV,
+    pressureYears = OPEX_AIR_REAL_YEARS_OBSERVED,
+    pressureRegime = OPEX_AIR_REAL_REGIME,
   };
   local replayPressure = null;
   if (savedSelection.pressureAccum != null) {
@@ -49,17 +49,17 @@ function OpexB6LogSelectionCausality(path, alternatives, funded, snapshotBudget,
    * seul son emetteur est remplace jusqu'au retour (ou a l'exception). */
   local savedTrace = {
     decisionLog = DECISION_LOG, reject = PROBE_SELECT_REJECT,
-    railScore = ESTIM16_RAIL_SCORE_TRACES, spans = PROBE_SPAN_TRACE,
-    slotIntercept = C78_SLOT_INTERCEPT_PROBE, shadowLog = OpexC122TraceShadow,
+    railScore = RAIL_SCORE_TRACE_COUNT, spans = PROBE_SPAN_TRACE,
+    slotIntercept = PROBE_AIR_SLOT_INTERCEPT, shadowLog = OpexAirTraceRegimeShadow,
   };
   local replayWithoutShadowTrace = function(...) {};
   ::DECISION_LOG = false;
   ::PROBE_SELECT_REJECT = false;
   ::PROBE_SPAN_TRACE = false;
-  ::C78_SLOT_INTERCEPT_PROBE = false;
-  ::OpexC122TraceShadow = replayWithoutShadowTrace;
-  ::C121_AIR_PRESSURE_ACCUM = replayPressure;
-  ::C69_BOTTLENECK_PROBE = false;
+  ::PROBE_AIR_SLOT_INTERCEPT = false;
+  ::OpexAirTraceRegimeShadow = replayWithoutShadowTrace;
+  ::OPEX_AIR_PRESSURE_ACCUM = replayPressure;
+  ::PROBE_BOTTLENECK_ENABLED = false;
   local liveFunded = null;
   local replayFailed = false;
   local replayError = null;
@@ -72,17 +72,17 @@ function OpexB6LogSelectionCausality(path, alternatives, funded, snapshotBudget,
   }
   ::DECISION_LOG = savedTrace.decisionLog;
   ::PROBE_SELECT_REJECT = savedTrace.reject;
-  ::ESTIM16_RAIL_SCORE_TRACES = savedTrace.railScore;
+  ::RAIL_SCORE_TRACE_COUNT = savedTrace.railScore;
   ::PROBE_SPAN_TRACE = savedTrace.spans;
-  ::C78_SLOT_INTERCEPT_PROBE = savedTrace.slotIntercept;
-  ::OpexC122TraceShadow = savedTrace.shadowLog;
-  ::C69_BOTTLENECK_PROBE = savedC69;
+  ::PROBE_AIR_SLOT_INTERCEPT = savedTrace.slotIntercept;
+  ::OpexAirTraceRegimeShadow = savedTrace.shadowLog;
+  ::PROBE_BOTTLENECK_ENABLED = savedC69;
   ::SELECT_BISECT_STAMP = savedSelection.stamp;
-  ::C69_BUILD_DATES = savedSelection.buildDates;
-  ::C121_AIR_PRESSURE_ACCUM = savedSelection.pressureAccum;
-  ::C121_AIR_PRESSURE_PREV = savedSelection.pressurePrev;
-  ::C121_AIR_PROJECT_REALIZATION_YEARS_OBSERVED = savedSelection.pressureYears;
-  ::C121_AIR_PROJECT_REALIZATION_REGIME = savedSelection.pressureRegime;
+  ::DISCOUNT_BUILD_DATES = savedSelection.buildDates;
+  ::OPEX_AIR_PRESSURE_ACCUM = savedSelection.pressureAccum;
+  ::OPEX_AIR_PRESSURE_PREV = savedSelection.pressurePrev;
+  ::OPEX_AIR_REAL_YEARS_OBSERVED = savedSelection.pressureYears;
+  ::OPEX_AIR_REAL_REGIME = savedSelection.pressureRegime;
   foreach (saved in savedCatalogScores) {
     if (saved.hadScore) saved.entry.lastScore <- saved.score;
     else if ("lastScore" in saved.entry) delete saved.entry.lastScore;
@@ -169,7 +169,7 @@ function OpexB6LogSelectionCausality(path, alternatives, funded, snapshotBudget,
  * appelle ce helper avec le vivier fraichement produit. Les deux cotes passent
  * donc par les generateurs reels du jeu. Une cle absente ou non unique est
  * mesuree mais jamais forcee ni interpretee comme equivalente. */
-function OpexB6FreshClass(p)
+function OpexClassifyFreshPoolGap(p)
 {
   if (p == null) return "unknown";
   if (("payload" in p) && p.payload != null) {
@@ -184,7 +184,7 @@ function OpexB6FreshClass(p)
   return mode;
 }
 
-function OpexB6FreshBucket(groups, recycledOnly = false)
+function OpexGroupProjectsByMode(groups, recycledOnly = false)
 {
   local buckets = {};
   if (groups == null) return buckets;
@@ -201,7 +201,7 @@ function OpexB6FreshBucket(groups, recycledOnly = false)
   return buckets;
 }
 
-function OpexB6FreshStats(stats, scope)
+function OpexGetFreshCheckStats(stats, scope)
 {
   if (!(scope in stats)) {
     stats.rawset(scope, {
@@ -216,14 +216,14 @@ function OpexB6FreshStats(stats, scope)
   return stats[scope];
 }
 
-function OpexB6FreshAbs(v)
+function OpexFloatAbsValue(v)
 {
   return v < 0 ? -v : v;
 }
 
-function OpexB6FreshObserve(stats, scope, stale, fresh, now)
+function OpexComparePoolBucket(stats, scope, stale, fresh, now)
 {
-  local s = OpexB6FreshStats(stats, scope);
+  local s = OpexGetFreshCheckStats(stats, scope);
   s.matched++;
   local age = ("economicsDate" in stale) ? now - stale.economicsDate : -1;
   if (age >= 0) {
@@ -235,10 +235,10 @@ function OpexB6FreshObserve(stats, scope, stale, fresh, now)
   local dc = fresh.capital - stale.capital;
   local df = OpexProjectFinanceCapital(fresh) - OpexProjectFinanceCapital(stale);
   local dr = fresh.roi - stale.roi;
-  local ap = OpexB6FreshAbs(dp);
-  local ac = OpexB6FreshAbs(dc);
-  local af = OpexB6FreshAbs(df);
-  local ar = OpexB6FreshAbs(dr);
+  local ap = OpexFloatAbsValue(dp);
+  local ac = OpexFloatAbsValue(dc);
+  local af = OpexFloatAbsValue(df);
+  local ar = OpexFloatAbsValue(dr);
   if (dp != 0) s.profitChanged++;
   s.profitDeltaSum += dp; s.profitAbsSum += ap; if (ap > s.profitAbsMax) s.profitAbsMax = ap;
   s.capitalDeltaSum += dc; s.capitalAbsSum += ac; if (ac > s.capitalAbsMax) s.capitalAbsMax = ac;
@@ -246,7 +246,7 @@ function OpexB6FreshObserve(stats, scope, stale, fresh, now)
   s.roiDeltaSum += dr; s.roiAbsSum += ar; if (ar > s.roiAbsMax) s.roiAbsMax = ar;
 }
 
-function OpexB6LogFreshEquivalence(staleProjects, freshProjects, snapshotDate)
+function OpexLogFreshPoolEquivalence(staleProjects, freshProjects, snapshotDate)
 {
   if (!DECISION_LOG || staleProjects == null || freshProjects == null) return;
   if (!("candidateGroups" in staleProjects) || staleProjects.candidateGroups == null) return;
@@ -254,8 +254,8 @@ function OpexB6LogFreshEquivalence(staleProjects, freshProjects, snapshotDate)
 
   /* 06.11 porte sur le replay incremental : ignorer les projets simplement
    * presents avant le rebuild mais jamais recycles depuis leur generation. */
-  local staleBuckets = OpexB6FreshBucket(staleProjects.candidateGroups, true);
-  local freshBuckets = OpexB6FreshBucket(freshProjects.candidateGroups, false);
+  local staleBuckets = OpexGroupProjectsByMode(staleProjects.candidateGroups, true);
+  local freshBuckets = OpexGroupProjectsByMode(freshProjects.candidateGroups, false);
   local stats = {};
   local now = AIDate.GetCurrentDate();
   local topKey = null;
@@ -266,14 +266,14 @@ function OpexB6LogFreshEquivalence(staleProjects, freshProjects, snapshotDate)
 
   foreach (key, oldList in staleBuckets) {
     local oldProject = oldList.len() > 0 ? oldList[0] : null;
-    local scope = OpexB6FreshClass(oldProject);
-    foreach (label in ["all", scope]) OpexB6FreshStats(stats, label).stale++;
+    local scope = OpexClassifyFreshPoolGap(oldProject);
+    foreach (label in ["all", scope]) OpexGetFreshCheckStats(stats, label).stale++;
     if (oldList.len() != 1) {
-      foreach (label in ["all", scope]) OpexB6FreshStats(stats, label).ambiguous++;
+      foreach (label in ["all", scope]) OpexGetFreshCheckStats(stats, label).ambiguous++;
       continue;
     }
     if (!(key in freshBuckets)) {
-      foreach (label in ["all", scope]) OpexB6FreshStats(stats, label).missing++;
+      foreach (label in ["all", scope]) OpexGetFreshCheckStats(stats, label).missing++;
       if (topKey != null && key == topKey) {
         OpexDecide("B6_FRESH_TOP", "status=missing scope=" + scope
                    + " age_days=" + (("economicsDate" in oldProject) ? now - oldProject.economicsDate : -1));
@@ -282,7 +282,7 @@ function OpexB6LogFreshEquivalence(staleProjects, freshProjects, snapshotDate)
     }
     local freshList = freshBuckets[key];
     if (freshList.len() != 1) {
-      foreach (label in ["all", scope]) OpexB6FreshStats(stats, label).ambiguous++;
+      foreach (label in ["all", scope]) OpexGetFreshCheckStats(stats, label).ambiguous++;
       if (topKey != null && key == topKey) {
         OpexDecide("B6_FRESH_TOP", "status=ambiguous scope=" + scope
                    + " old_n=1 fresh_n=" + freshList.len());
@@ -290,7 +290,7 @@ function OpexB6LogFreshEquivalence(staleProjects, freshProjects, snapshotDate)
       continue;
     }
     local freshProject = freshList[0];
-    foreach (label in ["all", scope]) OpexB6FreshObserve(stats, label, oldProject, freshProject, now);
+    foreach (label in ["all", scope]) OpexComparePoolBucket(stats, label, oldProject, freshProject, now);
     if (topKey != null && key == topKey) {
       local age = ("economicsDate" in oldProject) ? now - oldProject.economicsDate : -1;
       OpexDecide("B6_FRESH_TOP", "status=matched scope=" + scope + " age_days=" + age
@@ -320,7 +320,7 @@ function OpexB6LogFreshEquivalence(staleProjects, freshProjects, snapshotDate)
   }
 }
 
-function OpexB6RepriceFreightTop(catalog, lines, project)
+function OpexRepriceRecycledFreight(catalog, lines, project)
 {
   if (project == null || !("payload" in project) || project.payload == null) return { status = "unsupported", monthly = 0 };
   if (!("kind" in project) || project.kind != "freight"
@@ -358,7 +358,7 @@ function OpexB6RepriceFreightTop(catalog, lines, project)
     freshFinance = OpexProjectFinanceCapital(freshProject), freshRoi = freshRoi };
 }
 
-function OpexB6LogRepricedFreightTop(catalog, lines, funded, recycledKeys, capitalBudget)
+function OpexLogRepricedFreightTop(catalog, lines, funded, recycledKeys, capitalBudget)
 {
   if (!DECISION_LOG || funded == null || funded.len() == 0 || recycledKeys == null) return;
   local project = funded[0];
@@ -367,7 +367,7 @@ function OpexB6LogRepricedFreightTop(catalog, lines, funded, recycledKeys, capit
   if (!(key in recycledKeys)) return;
   if (!("kind" in project) || project.kind != "freight") return;
   if (!("mode" in project) || (project.mode != "rail" && project.mode != "road")) return;
-  local fresh = OpexB6RepriceFreightTop(catalog, lines, project);
+  local fresh = OpexRepriceRecycledFreight(catalog, lines, project);
   local age = ("economicsDate" in project) ? AIDate.GetCurrentDate() - project.economicsDate : -1;
   local staleFinance = OpexProjectFinanceCapital(project);
   local freshProfit = ("freshProfit" in fresh) ? fresh.freshProfit : 0;

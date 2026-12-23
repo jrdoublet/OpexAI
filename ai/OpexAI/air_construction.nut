@@ -12,11 +12,11 @@ function OpexAirRollback(airportA, airportB, planes, pairKey = "")
   local traceId = "";
   /* Enregistrer AVANT toute commande susceptible de suspendre / sauvegarder. */
   OPEX_AIR_ROLLBACKS.append(ticket);
-  if (V279_LARGE_MAP) OPEX_AIR_ROLLBACK_REVISION++;
-  OpexAir0310InvalidateSiteValidity();
+  if (LARGE_MAP_SITE_CACHE) OPEX_AIR_ROLLBACK_REVISION++;
+  OpexAirInvalidateSiteValidity();
   if (OpexAirContinueRollback(ticket)) {
     OPEX_AIR_ROLLBACKS.pop();
-    if (V279_LARGE_MAP) OPEX_AIR_ROLLBACK_REVISION++;
+    if (LARGE_MAP_SITE_CACHE) OPEX_AIR_ROLLBACK_REVISION++;
     if (OpexProbeText()) OpexDiagLog("AIR_ROLLBACK_DONE pair=" + pairKey + " immediate=1");
   }
   else AILog.Warning("AIR_ROLLBACK_PENDING pair=" + pairKey
@@ -90,6 +90,27 @@ function OpexBuildAirRoute(catalog, budget, plan)
     }
   }
 
+  /* Garde finale des niveaux 0 et 1, avant toute depense : la regle d'aeroport du niveau tient
+   * quel que soit le chemin du plan (un concurrent a pu s'installer depuis la recherche).
+   * Echec durable comme SAMETOWN : la paire part en refroidissement (ABANDON_COOLDOWN_DAYS),
+   * puis la recherche rejuge la ville. Niveaux 2 et 3 : la seule lecture du drapeau. */
+  if (OPEX_LEVEL_LIMITS) {
+    local levelEnd = "A";
+    local levelTown = OpexAirPlanEndLevelRefusedTown(plan, levelEnd, catalog);
+    if (levelTown < 0) {
+      levelEnd = "B";
+      levelTown = OpexAirPlanEndLevelRefusedTown(plan, levelEnd, catalog);
+    }
+    if (levelTown >= 0) {
+      result.reason = "LEVEL";
+      if (DECISION_LOG) {
+        local feature = OpexLevelAllows("airport_rival_town") ? "preempt_last_airport_slot" : "airport_rival_town";
+        OpexDecide("LEVEL_SKIP", "feature=" + feature + " town=" + levelTown + " stage=build end=" + levelEnd);
+      }
+      return result;
+    }
+  }
+
   local spBuild = null;
   local airportA = null;
   local airportB = null;
@@ -126,7 +147,7 @@ function OpexBuildAirRoute(catalog, budget, plan)
     if (spBuild != null) OpexSpanEnd(spBuild);
   } else {
     spBuild = PROBE_SPAN_TRACE ? OpexSpanBegin("build.air.level_a") : null;
-    OpexAir0310InvalidateSiteValidity();
+    OpexAirInvalidateSiteValidity();
     local levelA = OpexAirLevelFootprint(plan.siteA.anchor, airport, plan.siteA.town.id);
     if (brk != null) OpexAirCostBreakdownMark(costs, brk, "levelA");
     if (spBuild != null) OpexSpanEnd(spBuild);
@@ -166,6 +187,27 @@ function OpexBuildAirRoute(catalog, budget, plan)
     return result;
   }
 
+  /* Niveaux 0 et 1 : les travaux du premier bout ont pris du temps (nivellement, mairie, pose) et
+   * un concurrent a pu s'installer depuis la garde. Le second bout neuf est rejuge juste avant ses
+   * propres travaux. Refus : le premier bout suit la politique d'un echec du second (BFAIL), le
+   * terrain du second n'est pas marque invalide et la paire part en refroidissement comme a la
+   * garde. Niveaux 2 et 3 : la seule lecture du drapeau. */
+  if (OPEX_LEVEL_LIMITS && !reuseA && !reuseB) {
+    local lateTown = OpexAirPlanEndLevelRefusedTown(plan, "B", catalog);
+    if (lateTown >= 0) {
+      result.opcodes += budget.end("build_airports");
+      if (AIGameSettings.GetValue("economy.infrastructure_maintenance") == 0) result.orphanRetained = true;
+      else result.recoveryTraceId = OpexAirRollback(reuseA ? null : airportA, null, []);
+      result.actualCost = costs != null ? costs.GetCosts() : 0;
+      result.reason = "LEVEL";
+      if (DECISION_LOG) {
+        local lateFeature = OpexLevelAllows("airport_rival_town") ? "preempt_last_airport_slot" : "airport_rival_town";
+        OpexDecide("LEVEL_SKIP", "feature=" + lateFeature + " town=" + lateTown + " stage=build_second end=B");
+      }
+      return result;
+    }
+  }
+
   if (reuseB) {
     spBuild = PROBE_SPAN_TRACE ? OpexSpanBegin("build.air.airport_b") : null;
     if (AIAirport.IsAirportTile(plan.siteB.anchor) &&
@@ -176,7 +218,7 @@ function OpexBuildAirRoute(catalog, budget, plan)
     if (spBuild != null) OpexSpanEnd(spBuild);
   } else {
     spBuild = PROBE_SPAN_TRACE ? OpexSpanBegin("build.air.level_b") : null;
-    OpexAir0310InvalidateSiteValidity();
+    OpexAirInvalidateSiteValidity();
     /* Autopsie geometrique passive : les deux photos encadrent seulement le
      * nivellement de B, avant la pose. Aucun releve au defaut OFF ; aucune
      * lecture du shadow par les choix ou la validation du chantier. */
@@ -380,9 +422,9 @@ function OpexBuildAirRoute(catalog, budget, plan)
   result.vehicle = plane;
   result.vehicles = built;
   result.capacity <- AIVehicle.GetCapacity(plane, catalog.paxCargo);
-  OpexC121MeasureBuiltEconomics(catalog, plan, result);
+  OpexAirMeasureBuiltEconomics(catalog, plan, result);
   if (EQUIPMENT_ROI_PROBE) {
-    OpexM3EquipmentLog("mode=air phase=post_refit selected=" + planeChoice.id
+    OpexProbeEquipmentLog("mode=air phase=post_refit selected=" + planeChoice.id
         + " cargo=" + catalog.paxCargo
         + " selected_refit=" + (planeChoice.defaultCargo != catalog.paxCargo ? 1 : 0)
         + " catalog_capacity=" + planeChoice.capacity + " actual_capacity=" + result.capacity

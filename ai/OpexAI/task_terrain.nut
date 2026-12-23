@@ -5,18 +5,18 @@
 
 /* Bornes historiques de sonde, sans derivation mesuree citee en revue du 07/12,
  * etape 21 P3-2. Le plancher 4000 n'est pas une preuve du cout d'une tranche. */
-C67_SLACK_MIN <- 4000;     // plancher de reliquat avant une tranche.
-C67_LINE_MARGIN <- 8;      // tuiles autour de la boite englobante d'une nouvelle ligne.
+WATER_EXPOSURE_SLACK_MIN <- 4000;     // plancher de reliquat avant une tranche.
+WATER_EXPOSURE_LINE_MARGIN <- 8;      // tuiles autour de la boite englobante d'une nouvelle ligne.
 
-function OpexC67LineRect(line)
+function OpexWaterExposureLineRect(line)
 {
   local a = ("stationA" in line) ? line.stationA : null;
   local b = ("stationB" in line) ? line.stationB : null;
   if (a == null || b == null || !AIMap.IsValidTile(a) || !AIMap.IsValidTile(b)) return null;
   local xa = AIMap.GetTileX(a), ya = AIMap.GetTileY(a);
   local xb = AIMap.GetTileX(b), yb = AIMap.GetTileY(b);
-  return { x0 = min(xa, xb) - C67_LINE_MARGIN, y0 = min(ya, yb) - C67_LINE_MARGIN,
-           x1 = max(xa, xb) + C67_LINE_MARGIN + 1, y1 = max(ya, yb) + C67_LINE_MARGIN + 1 };
+  return { x0 = min(xa, xb) - WATER_EXPOSURE_LINE_MARGIN, y0 = min(ya, yb) - WATER_EXPOSURE_LINE_MARGIN,
+           x1 = max(xa, xb) + WATER_EXPOSURE_LINE_MARGIN + 1, y1 = max(ya, yb) + WATER_EXPOSURE_LINE_MARGIN + 1 };
 }
 
 /* ---- C67.6 : sonde d'exposition eau (probes : bit 4194304 ou groupe 64, defaut 0). ----
@@ -24,15 +24,15 @@ function OpexC67LineRect(line)
  * file ; l'oracle C67.5 la reevalue ensuite UNIQUEMENT dans le reliquat de tick. Aucune decision
  * n'est modifiee. Etat non sauvegarde : apres chargement, la sonde repart vide. */
 
-C67_WATER_QUEUE_MAX <- 64;
+WATER_EXPOSURE_QUEUE_MAX <- 64;
 
 /* Appelee au site du BFS d'OpexWaterPlans. Cout minimal : compteurs, deduplication, file. */
-function OpexC67WaterExposureNote(siteA, siteB, navigable, tariff, order, pax)
+function OpexWaterExposureNotePair(siteA, siteB, navigable, tariff, order, pax)
 {
-  local s = C67_WATER_EXPO;
+  local s = WATER_EXPOSURE_STATE;
   if (s == null) {
     s = { queue = [], seen = {}, bfs = 0, rejects = 0, unique = 0, dup = 0, dropped = 0 };
-    ::C67_WATER_EXPO = s;
+    ::WATER_EXPOSURE_STATE = s;
   }
   s.bfs++;
   if (navigable >= 0) return;
@@ -43,26 +43,26 @@ function OpexC67WaterExposureNote(siteA, siteB, navigable, tariff, order, pax)
   if (key in s.seen) { s.dup++; return; }
   s.seen.rawset(key, true);
   s.unique++;
-  if (s.queue.len() >= C67_WATER_QUEUE_MAX) { s.dropped++; return; }
+  if (s.queue.len() >= WATER_EXPOSURE_QUEUE_MAX) { s.dropped++; return; }
   s.queue.append({ a = siteA.waterTiles, b = siteB.waterTiles, dockA = siteA.dock,
                    dockB = siteB.dock, tariff = tariff, order = order, pax = pax,
                    date = AIDate.GetCurrentDate() });
 }
 
-function OpexAI::_c67SlackHook()
+function OpexAI::_stepWaterExposureSlack()
 {
   /* Controle AVANT tout travail : sous le seuil, le crochet ne doit rien consommer, sinon il
    * peut franchir le tick et decaler le Sleep(1) (divergence observee en C67.6). */
-  if (AIController.GetOpsTillSuspend() < C67_SLACK_MIN) return;
-  if (C67_WATER_EXPOSURE) this._c67WaterExposureStep();
+  if (AIController.GetOpsTillSuspend() < WATER_EXPOSURE_SLACK_MIN) return;
+  if (WATER_EXPOSURE_PROBE) this._stepWaterExposure();
 }
 
-function OpexAI::_c67WaterLogYear()
+function OpexAI::_logWaterExposureYear()
 {
   local w = this._c67Water;
   local year = AIDate.GetYear(AIDate.GetCurrentDate());
   if (year == w.year) return;
-  local s = C67_WATER_EXPO;
+  local s = WATER_EXPOSURE_STATE;
   local g = w.graph.Stats();
   OpexDiagLog("C67W_YEAR year=" + w.year + " bfs=" + (s == null ? 0 : s.bfs)
              + " rejects=" + (s == null ? 0 : s.rejects) + " unique=" + (s == null ? 0 : s.unique)
@@ -77,7 +77,7 @@ function OpexAI::_c67WaterLogYear()
 
 /* Paire suivante (tuile d'eau de A, tuile d'eau de B) non encore tranchee par une composante
  * fermee deja enumeree ; null quand toutes le sont. */
-function OpexAI::_c67WaterNextQuery(job)
+function OpexAI::_nextWaterExposureQuery(job)
 {
   local g = this._c67Water.graph;
   while (job.ia < job.item.a.len()) {
@@ -100,7 +100,7 @@ function OpexAI::_c67WaterNextQuery(job)
   return null;
 }
 
-function OpexAI::_c67WaterFinish(job, result, reason, cdist)
+function OpexAI::_finishWaterExposureQuery(job, result, reason, cdist)
 {
   local w = this._c67Water;
   local item = job.item;
@@ -123,29 +123,29 @@ function OpexAI::_c67WaterFinish(job, result, reason, cdist)
   w.job = null;
 }
 
-function OpexAI::_c67WaterExposureStep()
+function OpexAI::_stepWaterExposure()
 {
   if (this._c67Water == null) {
-    if (AIController.GetOpsTillSuspend() < C67_SLACK_MIN) return;
+    if (AIController.GetOpsTillSuspend() < WATER_EXPOSURE_SLACK_MIN) return;
     this._c67Water = { graph = OpexWaterGraph(), job = null, evaluated = 0, connected = 0,
                        disconnected = 0, unknown = 0, profitable = 0,
                        linesSeen = this._lines == null ? 0 : this._lines.len(),
                        year = AIDate.GetYear(AIDate.GetCurrentDate()) };
     return;
   }
-  this._c67WaterLogYear();
+  this._logWaterExposureYear();
   local w = this._c67Water;
   local g = w.graph;
   /* Nos nouvelles lignes (quais, depots) modifient l'eau observee : invalider leur emprise. */
   local n = this._lines.len();
   if (n < w.linesSeen) w.linesSeen = n;
   while (w.linesSeen < n) {
-    local rect = OpexC67LineRect(this._lines[w.linesSeen++]);
+    local rect = OpexWaterExposureLineRect(this._lines[w.linesSeen++]);
     if (rect != null) g.InvalidateRect(rect.x0, rect.y0, rect.x1, rect.y1);
   }
-  if (AIController.GetOpsTillSuspend() < C67_SLACK_MIN) return;
+  if (AIController.GetOpsTillSuspend() < WATER_EXPOSURE_SLACK_MIN) return;
   if (w.job == null) {
-    local s = C67_WATER_EXPO;
+    local s = WATER_EXPOSURE_STATE;
     if (s == null || s.queue.len() == 0) return;
     w.job = { item = s.queue.remove(0), ia = 0, ib = 0, closed = [], anyUnknown = false,
               reason = null, queries = 0, ops = 0, corridor = null, active = false, pair = null };
@@ -158,14 +158,14 @@ function OpexAI::_c67WaterExposureStep()
     c.Step(AIController.GetOpsTillSuspend(), tick + 1);
     job.ops += c.ops_total - before;
     if (c.status != "running")
-      this._c67WaterFinish(job, "connected", c.status == "found" ? null : "corridor_" + c.status,
+      this._finishWaterExposureQuery(job, "connected", c.status == "found" ? null : "corridor_" + c.status,
                            c.distance == null ? -1 : c.distance);
     return;
   }
   if (!job.active) {
-    local pair = this._c67WaterNextQuery(job);
+    local pair = this._nextWaterExposureQuery(job);
     if (pair == null) {
-      this._c67WaterFinish(job, job.anyUnknown ? "unknown" : "disconnected", job.reason, -1);
+      this._finishWaterExposureQuery(job, job.anyUnknown ? "unknown" : "disconnected", job.reason, -1);
       return;
     }
     g.Begin(AIMap.GetTileX(pair[0]), AIMap.GetTileY(pair[0]),

@@ -23,7 +23,7 @@
  * fichier ne fait plus que planifier et batir la paire qu'on lui donne.
  */
 
-ROAD_MAX_TRACE_TILES <- ROAD1Y_DIST_BANDS ? 128 : 48;
+ROAD_MAX_TRACE_TILES <- ROAD_FREIGHT_DIST_BANDS ? 128 : 48;
 ROAD_TOWN_SEARCH_RADIUS <- 16;
 ROAD_INDUSTRY_SEARCH_RADIUS <- 5;
 ROAD_MAX_SITE_PROBES <- 64;
@@ -786,7 +786,7 @@ function OpexRoadPaxVoirieSites(center, townId, cargo, vehType, coverage, otherC
 /* ROAD100-9 : plusieurs gares peuvent servir la meme ville uniquement si
  * leurs aires de couverture ne partagent AUCUNE tuile (distance Chebyshev).
  * Ce filtre a lieu a la generation ET a la construction, via le meme plan. */
-function OpexRoad100CatchmentOverlaps(tile, existingStops, coverage)
+function OpexRoadCatchmentOverlaps(tile, existingStops, coverage)
 {
   if (existingStops == null) return false;
   foreach (other in existingStops) {
@@ -913,6 +913,14 @@ function OpexRoadPlanFor(catalog, candidate)
  * Le rollback ne supprime donc jamais une route de ville preexistante. */
 function OpexRoadRollback(stopA, stopB, depot, vehicles, added, satellites = null)
 {
+  if (added != null) {
+    for (local i = added.len() - 1; i >= 0; i--) {
+      local edge = added[i];
+      if (("bridge" in edge) && edge.bridge) {
+        AIBridge.RemoveBridge(edge.from);
+      }
+    }
+  }
   local allSold = true;
   if (vehicles != null) {
     foreach (v in vehicles) {
@@ -948,20 +956,48 @@ function OpexRoadRollback(stopA, stopB, depot, vehicles, added, satellites = nul
   if (added != null) {
     for (local i = added.len() - 1; i >= 0; i--) AIRoad.RemoveRoad(added[i].from, added[i].to);
   }
-  OpexAir0310InvalidateSiteValidity();
+  OpexAirInvalidateSiteValidity();
 }
 
-/* Un arret de plus, meme facade, tuile cardinale voisine, joint au StationID deja pose.
- * STATION_JOIN_ADJACENT est le piege AAAHogEx (deux gares voisines -> gare neuve) : on passe
- * l'identifiant du primaire et on verifie GetStationID apres pose. Une extra qui n'a pas joint
- * est retiree sur place, la ligne ne meurt pas. */
+/* Pose du trace avec support des ponts ROAD1Y. */
 function OpexRoadBuildTrace(trace, added)
 {
-  foreach (edge in trace) {
+  for (local i = 0; i < trace.len(); i++) {
+    local edge = trace[i];
+    if (("bridge" in edge) && edge.bridge) {
+      if (!AIBridge.IsBridgeTile(edge.from) || AIBridge.GetOtherBridgeEnd(edge.from) != edge.to) {
+        local ok = AIBridge.BuildBridge(AIVehicle.VT_ROAD, edge.id, edge.from, edge.to);
+        if (DECISION_LOG) OpexDecide("ROAD1Y_BRIDGE", "from=" + edge.from + " to=" + edge.to
+            + " len=" + edge.len + " id=" + edge.id + " price=" + edge.price + " ok=" + (ok ? 1 : 0));
+        if (!ok) return false;
+        added.append({ from = edge.from, to = edge.to, bridge = true });
+      }
+      if (i > 0) {
+        local prevEdge = trace[i - 1];
+        if (!("bridge" in prevEdge && prevEdge.bridge) && !AIRoad.AreRoadTilesConnected(prevEdge.from, edge.from)) {
+          local okP = AIRoad.BuildRoad(prevEdge.from, edge.from);
+          if (AIRoad.AreRoadTilesConnected(prevEdge.from, edge.from)) {
+            if (okP) added.append({ from = prevEdge.from, to = edge.from });
+          } else {
+            return false;
+          }
+        }
+      }
+      if (i + 1 < trace.len()) {
+        local nextEdge = trace[i + 1];
+        if (!("bridge" in nextEdge && nextEdge.bridge) && !AIRoad.AreRoadTilesConnected(edge.to, nextEdge.to)) {
+          local okN = AIRoad.BuildRoad(edge.to, nextEdge.to);
+          if (AIRoad.AreRoadTilesConnected(edge.to, nextEdge.to)) {
+            if (okN) added.append({ from = edge.to, to = nextEdge.to });
+          } else {
+            return false;
+          }
+        }
+      }
+      continue;
+    }
     if (AIRoad.AreRoadTilesConnected(edge.from, edge.to)) continue;
     local ok = AIRoad.BuildRoad(edge.from, edge.to);
-    /* L'API peut repondre ERR_ALREADY_BUILT alors que l'arete etait deja presente : seul le test
-     * de connectivite decide. Si nous avons vraiment construit, elle est marquee pour rollback. */
     local connected = AIRoad.AreRoadTilesConnected(edge.from, edge.to);
     if (!connected) return false;
     if (ok) added.append(edge);
@@ -1023,7 +1059,7 @@ function OpexBuildRoadRoute(catalog, budget, plan, candidate)
   }
 
   budget.begin();
-  OpexAir0310InvalidateSiteValidity();
+  OpexAirInvalidateSiteValidity();
   if (!OpexRoadBuildTrace(plan.trace, added)) {
     result.error = AIError.GetLastError();
     result.opcodes = budget.end("build_roads");
@@ -1105,10 +1141,10 @@ function OpexBuildRoadRoute(catalog, budget, plan, candidate)
         lineId = ("road1ySpreadLineId" in plan) ? plan.road1ySpreadLineId : -1,
         stationA = stopA, stationB = stopB,
         nStopsA = result.nStopsA, nStopsB = result.nStopsB };
-    OpexRoad1ySpreadStops(catalog, spreadLine, "A");
-    OpexRoad1ySpreadStops(catalog, spreadLine, "B");
-    OpexRoad1ySpreadMark(spreadLine, AIDate.GetCurrentDate());
-    OpexRoad1ySpreadCopy(spreadLine, result);
+    OpexRoadSpreadBuildStops(catalog, spreadLine, "A");
+    OpexRoadSpreadBuildStops(catalog, spreadLine, "B");
+    OpexRoadSpreadMarkDone(spreadLine, AIDate.GetCurrentDate());
+    OpexRoadSpreadCopyFields(spreadLine, result);
     result.nStopsA = spreadLine.nStopsA;
     result.nStopsB = spreadLine.nStopsB;
     foreach (tile in spreadLine.road1ySpreadA)
@@ -1245,7 +1281,7 @@ function OpexBuildRoadRoute(catalog, budget, plan, candidate)
   result.capacity = AIVehicle.GetCapacity(first, cargo);
   if (EQUIPMENT_ROI_PROBE) {
     local selectedRefit = ("defaultCargo" in candidate.engine) && candidate.engine.defaultCargo != cargo;
-    OpexM3EquipmentLog("mode=road phase=post_refit selected=" + candidate.engine.id
+    OpexProbeEquipmentLog("mode=road phase=post_refit selected=" + candidate.engine.id
         + " cargo=" + cargo + " selected_refit=" + (selectedRefit ? 1 : 0)
         + " catalog_capacity=" + candidate.engine.capacity + " actual_capacity=" + result.capacity
         + " capacity_delta=" + (result.capacity - candidate.engine.capacity));

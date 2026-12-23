@@ -156,7 +156,7 @@ function OpexAirRememberTownStationLimit(probes, town, error, anchor = null)
     if (probes != null && ("stationLimitedTowns" in probes)) {
       probes.stationLimitedTowns.rawset(slotTownId, true);
     }
-    OpexAirC78NoteNoSite(probes, "no_site_slot");
+    OpexAirNoteNoSiteReason(probes, "no_site_slot");
     return false;
   }
   if (probes != null && ("retrySlotTowns" in probes)) {
@@ -166,7 +166,7 @@ function OpexAirRememberTownStationLimit(probes, town, error, anchor = null)
   if (probes != null && ("stationLimitedTowns" in probes)) {
     probes.stationLimitedTowns.rawset(town.id, true);
   }
-  OpexAirC78NoteNoSite(probes, "no_site_slot");
+  OpexAirNoteNoSiteReason(probes, "no_site_slot");
   return true;
 }
 
@@ -272,12 +272,12 @@ function OpexAirFindSiteListed(town, airport, probes, requiredSlotTownId, key, u
       }
 
       if (used >= allowance) {
-        OpexAirC78NoteNoSite(probes, "no_site_budget");
+        OpexAirNoteNoSiteReason(probes, "no_site_budget");
         if (useSiteCache && !saw771) AIR_SITE_CACHE[key] <- null;
         return { site = null, saw771 = saw771, used = used, execLevels = execLevels, allowance = allowance };
       }
       if (probes.left <= 0) {
-        OpexAirC78NoteNoSite(probes, "no_site_budget");
+        OpexAirNoteNoSiteReason(probes, "no_site_budget");
         return { site = null, saw771 = saw771, used = used, execLevels = execLevels, allowance = allowance };
       }
 
@@ -328,7 +328,7 @@ function OpexAirFindSiteListed(town, airport, probes, requiredSlotTownId, key, u
 /* C96 : score relatif de placement uniquement. GetCargoProduction est utilise
  * ici comme compte de tuiles productrices dans le catchment physique ; ce
  * score ne devient jamais une demande mensuelle et n'entre pas dans C68. */
-function OpexAirC96SiteCatchmentScore(anchor, airport, paxCargo)
+function OpexAirSiteCatchmentScore(anchor, airport, paxCargo)
 {
   if (paxCargo < 0) return 0;
   return OpexAirAirportCatchmentProduction(anchor, airport.type, paxCargo);
@@ -345,7 +345,7 @@ function OpexAirSiteHasCatchment(anchor, airport, paxCargo)
   return OpexAirAirportCatchmentProduction(anchor, airport.type, paxCargo) > 0;
 }
 
-function OpexAirC96LogChoice(town, airport, firstAnchor, firstScore, best, bestScore,
+function OpexAirLogSiteChoice(town, airport, firstAnchor, firstScore, best, bestScore,
                             valid, firstValidRing, bestRing, used)
 {
   /* Distances et population ne nourrissent que C96_SITE. probes=0 (masque nul)
@@ -370,7 +370,7 @@ function OpexAirC96LogChoice(town, airport, firstAnchor, firstScore, best, bestS
  * station noise is disabled. Wake the search if any blocking town opens. */
 function OpexAirSlotsStillBlocked(towns)
 {
-  if (!OpexAirC83SlotSignalEnabled()) return false;
+  if (!OpexAirSlotSignalEnabled()) return false;
   foreach (slotTownId, _ in towns) {
     if (AITown.GetAllowedNoise(slotTownId) != 0) return false;
   }
@@ -382,8 +382,8 @@ function OpexAirSlotsStillBlocked(towns)
 function OpexAirSearchSite(town, airport, probes, requiredSlotTownId = -1)
 {
   if (OPEX_LEVEL_LIMITS && !OpexTownAirportAllowedByLevel(town)) return null;
-  if (C60_TOWN_RATING_PROBE) {
-    OpexC60ObserveTownRating("air", "find_site", town.id);
+  if (PROBE_TOWN_RATING_EXPOSURE) {
+    OpexObserveTownRatingExposure("air", "find_site", town.id);
   }
   local key = town.id + "_" + airport.type;
   /* C83 cible : le cache historique est indexe par ville commerciale/type.
@@ -391,9 +391,9 @@ function OpexAirSearchSite(town, airport, probes, requiredSlotTownId = -1)
    * reutiliser ni ecrire ce cache dans ce chemin rare. */
   local useSiteCache = AIR_SITE_CACHE_ENABLED && requiredSlotTownId < 0;
   local retryKey = key + "_" + requiredSlotTownId;
-  if (retryKey in AIR_771_WAIT_TOWNS) {
-    if (OpexAirSlotsStillBlocked(AIR_771_WAIT_TOWNS[retryKey])) return null;
-    delete AIR_771_WAIT_TOWNS[retryKey];
+  if (retryKey in OPEX_AIR_SLOT_WAIT_TOWNS) {
+    if (OpexAirSlotsStillBlocked(OPEX_AIR_SLOT_WAIT_TOWNS[retryKey])) return null;
+    delete OPEX_AIR_SLOT_WAIT_TOWNS[retryKey];
   }
   probes.rawset("retrySlotTowns", {});
   local saw771 = false;
@@ -426,7 +426,7 @@ function OpexAirSearchSite(town, airport, probes, requiredSlotTownId = -1)
               local err = AIError.GetLastError();
               saw771 = err == AIStation.ERR_STATION_TOO_MANY_STATIONS_IN_TOWN;
               if (OpexAirRememberTownStationLimit(probes, town, err, cachedAnchor)) {
-                if (probes.left > 0) AIR_771_WAIT_TOWNS[retryKey] <- probes.retrySlotTowns;
+                if (probes.left > 0) OPEX_AIR_SLOT_WAIT_TOWNS[retryKey] <- probes.retrySlotTowns;
                 return null;
               } else if (err == AIError.ERR_LOCAL_AUTHORITY_REFUSES &&
                   OpexAirFootprintIsFlat(cachedAnchor, airport)) {
@@ -456,7 +456,7 @@ function OpexAirSearchSite(town, airport, probes, requiredSlotTownId = -1)
     // At the budget limit, a blocked neighbour alone cannot speak for this town.
     if (budgetRemaining || (town.id in probes.retrySlotTowns
         && result.used > 0 && probes.slotProbes == result.used)) {
-      AIR_771_WAIT_TOWNS[retryKey] <- probes.retrySlotTowns;
+      OPEX_AIR_SLOT_WAIT_TOWNS[retryKey] <- probes.retrySlotTowns;
     }
   }
   delete probes.slotProbes;

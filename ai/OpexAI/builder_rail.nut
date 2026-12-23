@@ -34,7 +34,7 @@ const STATION_SEARCH_RADIUS = 30;
 const MAX_STATION_PLANS = 12;
 /* V307S=3 : complement d'octants plafonne a ce pourcentage des opcodes de la spirale du
  * meme appel (critere pre-enregistre du 22/10 : ops medianes <= 1,5 x la spirale). */
-const V307S3_BUDGET_PCT = 60;
+const SITE_OCTANT_BUDGET_PCT = 60;
 /* v1 reste un parallele dedie, pas l'enveloppe spread. Offset 1 est le colle d'origine ;
  * 2-4 sautent la sortie/voie qui occupe le voisin. 4 x 2 x 2 = 16 sondes, rien a cote d'A*.
  * Mesure 2026-08-30 : 658/692 SITE a nClear=0, 100 % du pax. */
@@ -76,6 +76,8 @@ const RAIL_SEARCH_SLICE = 50;
  * (tache A4, " scalar expected " tuait l'IA au demarrage sur TOUS les bras). */
 const SEGMENTED_SEGMENT_ITERS = 2000;
 const SEGMENTED_RECOVERY_ITERS = 10000;
+/* Une source A* oriente le segment par les deux dernieres cases du precedent. */
+const SEGMENTED_OVERLAP = 2;
 const SEGMENTED_FRONTIER_WIDTH = 3;
 const SEGMENTED_MAX_BACKTRACKS = 4;
 /* Garde-fou historique du prototype (50 000). La tentative ordinaire vaut
@@ -138,8 +140,15 @@ function OpexIterationBudget(profitAnnual, alternativeRatio, hardCap = 10000)
  * moteur. 8 est le seuil documente de l'acceptation complete (en huitiemes), pas un rendement
  * suppose. Ce preflight epargne une voie, un depot et 1 a 8 locomotives a une ligne qui ne pourra
  * jamais charger. */
+/* Premier filtre par rectangle de quai de la spirale (seul appelant : OpexStationPlans).
+ * Un rectangle hors de l'autorite de la ville servie compte comme sans cargo : la spirale passe
+ * au suivant, exactement comme si le filtre etait dans sa boucle. Meme arite (6). */
 function OpexRailPlatformCargoValue(anchor, step, length, cargo, coverage, wantProduction)
 {
+  if (RAIL_PASSENGER_SITE_TOWN != null && AITile.GetTownAuthority(anchor) != RAIL_PASSENGER_SITE_TOWN) {
+    RAIL_PASSENGER_SITE_OUTSIDE++;
+    return 0;
+  }
   local best = 0;
   for (local i = 0; i < length; i++) {
     local tile = anchor + step * i;
@@ -152,7 +161,7 @@ function OpexRailPlatformCargoValue(anchor, step, length, cargo, coverage, wantP
 }
 
 /* V190 : Recherche les quais paralleles candidats pour un plan de quai avant construction de la gare. */
-function OpexV190FindParallelPlatformPlans(platform, allowSlopes = false, maxSide = JOIN_PARALLEL_MAX_SIDE)
+function OpexRailFindParallelPlatforms(platform, allowSlopes = false, maxSide = JOIN_PARALLEL_MAX_SIDE)
 {
   local length = platform.length;
   local plans = [];
@@ -205,7 +214,7 @@ function OpexV190FindParallelPlatformPlans(platform, allowSlopes = false, maxSid
 }
 
 /* V190 : Collecte les tuiles de quai et de sortie (lead) reservees pour la seconde voie. */
-function OpexV190CollectParallelTiles(plansA, plansB)
+function OpexRailCollectParallelTiles(plansA, plansB)
 {
   local reserved = {};
   local allPlans = [];
@@ -217,7 +226,7 @@ function OpexV190CollectParallelTiles(plansA, plansB)
     if (("parallels" in plan) && plan.parallels != null) {
       parallels = plan.parallels;
     } else {
-      parallels = OpexV190FindParallelPlatformPlans(plan);
+      parallels = OpexRailFindParallelPlatforms(plan);
     }
     if (parallels != null) {
       foreach (p2 in parallels) {
@@ -238,9 +247,9 @@ function OpexV190CollectParallelTiles(plansA, plansB)
 }
 
 /* V190 : Fusionne les tuiles interdites d'urbanisme (clearance) et les tuiles reservees pour le quai 2. */
-function OpexV190MergeIgnoredTiles(clearanceTiles, plansA, plansB)
+function OpexRailMergeIgnoredTiles(clearanceTiles, plansA, plansB)
 {
-  local reserved = OpexV190CollectParallelTiles(plansA, plansB);
+  local reserved = OpexRailCollectParallelTiles(plansA, plansB);
   if (clearanceTiles == null || clearanceTiles.len() == 0) {
     local list = [];
     foreach (tile, _ in reserved) list.push(tile);
@@ -256,7 +265,7 @@ function OpexV190MergeIgnoredTiles(clearanceTiles, plansA, plansB)
 
 /* V307S 1.8 : directions E, SE, S, SW, W, NW, N, NE.
  * Le calcul ne depend pas des sondes V307 longue distance. */
-function OpexV307SiteOctant(dx, dy)
+function OpexRailSiteOctantIndex(dx, dy)
 {
   if (dx == 0 && dy == 0) return -1;
   local ax = abs(dx), ay = abs(dy);
@@ -266,14 +275,14 @@ function OpexV307SiteOctant(dx, dy)
   return dy > 0 ? 3 : 5;
 }
 
-function OpexV307SiteOctantCount(counts)
+function OpexRailCountActiveOctants(counts)
 {
   local n = 0;
   for (local i = 0; i < 8; i++) if (counts[i] > 0) n++;
   return n;
 }
 
-function OpexStationPlans(center, otherCenter, radius, length, maxPlans, cargo, coverage,
+function OpexRailPassengerSitePlansDirect(center, otherCenter, radius, length, maxPlans, cargo, coverage,
                           wantProduction, stats = null, requireDouble = false, exactCargo = false, workMark = null)
 {
   if (OPEX_LEVEL_LIMITS && wantProduction) {
@@ -290,7 +299,7 @@ function OpexStationPlans(center, otherCenter, radius, length, maxPlans, cargo, 
   for (local r = 0; r <= radius && plans.len() < maxPlans; r++) {
     for (local dx = -r; dx <= r && plans.len() < maxPlans; dx++) {
       for (local dy = -r; dy <= r && plans.len() < maxPlans; dy++) {
-        if (exactCargo && workMark != null && OpexOpsMeasureEnd(workMark) >= V233L_SLICE_OPS) return plans;
+        if (exactCargo && workMark != null && OpexOpsMeasureEnd(workMark) >= LONG_GOODS_SLICE_OPS) return plans;
         if (abs(dx) != r && abs(dy) != r) continue;
         local base = center + AIMap.GetTileIndex(dx, dy);
         if (!AIMap.IsValidTile(base)) continue;
@@ -315,7 +324,7 @@ function OpexStationPlans(center, otherCenter, radius, length, maxPlans, cargo, 
             if (usable) {
               if (stats != null) stats.nClear++;
               local cargoValue = exactCargo
-                  ? OpexV233LCargoValue(anchor, step, length, cargo, coverage, wantProduction)
+                  ? OpexLongGoodsPlatformCargo(anchor, step, length, cargo, coverage, wantProduction)
                   : OpexRailPlatformCargoValue(anchor, step, length, cargo, coverage, wantProduction);
               if (wantProduction ? (cargoValue <= 0) : (cargoValue < 8)) continue;
               if (stats != null) stats.nCargo++;
@@ -340,7 +349,7 @@ function OpexStationPlans(center, otherCenter, radius, length, maxPlans, cargo, 
               if (stationOk) {
                 local parallels = null;
                 if (requireDouble) {
-                  parallels = OpexV190FindParallelPlatformPlans({
+                  parallels = OpexRailFindParallelPlatforms({
                     anchor = anchor, direction = axis[0], step = step, length = length,
                     station_exit = stationExit, lead = lead
                   });
@@ -366,7 +375,7 @@ function OpexStationPlans(center, otherCenter, radius, length, maxPlans, cargo, 
   if (DECISION_LOG) {
     local usedOctants = [0, 0, 0, 0, 0, 0, 0, 0];
     foreach (p in plans) {
-      local o = OpexV307SiteOctant(AIMap.GetTileX(p.anchor) - AIMap.GetTileX(center),
+      local o = OpexRailSiteOctantIndex(AIMap.GetTileX(p.anchor) - AIMap.GetTileX(center),
                                   AIMap.GetTileY(p.anchor) - AIMap.GetTileY(center));
       if (o >= 0) usedOctants[o]++;
     }
@@ -376,7 +385,7 @@ function OpexStationPlans(center, otherCenter, radius, length, maxPlans, cargo, 
         || AICargo.GetTownEffect(cargo) != AICargo.TE_PASSENGERS;
     OpexDecide("V307S_PLANS", "mode=" + (freight ? "freight" : "pax")
       + " side=" + (wantProduction ? "A" : "B") + " center=" + center
-      + " oct_n=" + OpexV307SiteOctantCount(usedOctants)
+      + " oct_n=" + OpexRailCountActiveOctants(usedOctants)
       + " plans=" + plans.len() + " ops=" + (OpexOpsClock() - v307LogMark) + " v=0");
   }
   return plans;
@@ -451,7 +460,7 @@ function OpexJoinPlatformPlans(platform, stationId, stats = null)
 }
 
 /* V264 : boite inclusive des tuiles train de la gare (AITileList_StationType). */
-function OpexV264StationRailBox(stationId)
+function OpexRailStationTileBox(stationId)
 {
   local tiles = AITileList_StationType(stationId, AIStation.STATION_TRAIN);
   local x0 = -1;
@@ -471,7 +480,7 @@ function OpexV264StationRailBox(stationId)
 }
 
 /* Distance de Tchebychev d'une ancre a un rectangle inclusif. 0 = dans le rectangle. */
-function OpexV264RectDistance(ax, ay, x0, y0, x1, y1)
+function OpexRailChebyshevToRect(ax, ay, x0, y0, x1, y1)
 {
   local dx = 0;
   if (ax < x0) dx = x0 - ax;
@@ -486,7 +495,7 @@ function OpexV264RectDistance(ax, ay, x0, y0, x1, y1)
  * station_cmd.cpp CanExpandRailStation (~1204) et w_org/h_org (~1471).
  * script_rail.cpp:162 : NE_SW = AXIS_X (longueur en X), NW_SE = AXIS_Y.
  * alongX vrai : quai de `length` tuiles en X et 1 en Y. */
-function OpexV264SpreadWindow(box, spread, length, alongX)
+function OpexRailStationSpreadWindow(box, spread, length, alongX)
 {
   local ax0;
   local ax1;
@@ -506,7 +515,7 @@ function OpexV264SpreadWindow(box, spread, length, alongX)
   return { ax0 = ax0, ax1 = ax1, ay0 = ay0, ay1 = ay1 };
 }
 
-function OpexV264AnchorInWindow(win, ax, ay)
+function OpexRailAnchorInSpreadWindow(win, ax, ay)
 {
   return ax >= win.ax0 && ax <= win.ax1 && ay >= win.ay0 && ay <= win.ay1;
 }
@@ -514,7 +523,7 @@ function OpexV264AnchorInWindow(win, ax, ay)
 /* Ancres deja sondees par OpexJoinPlatformPlans : meme axe, offset perpendiculaire
  * 1..JOIN_PARALLEL_MAX_SIDE. NE_SW decale en Y, sinon en X
  * (OpexJoinPlatformPlans, sideways). */
-function OpexV264ParallelAnchor(platform, ax, ay)
+function OpexRailIsParallelJoinAnchor(platform, ax, ay)
 {
   local px = AIMap.GetTileX(platform.anchor);
   local py = AIMap.GetTileY(platform.anchor);
@@ -538,7 +547,7 @@ function OpexV264ParallelAnchor(platform, ax, ay)
 
 /* Un quai, deux sorties, meme contrat que OpexJoinPlatformPlans. Longueur unique :
  * platform.length, celle que OpexBuildTrains lit sur le candidat. */
-function OpexV264TrySpreadAnchor(plans, stationId, stats, length, ax, ay, direction, step)
+function OpexRailTrySpreadJoinAnchor(plans, stationId, stats, length, ax, ay, direction, step)
 {
   if (plans.len() >= MAX_STATION_PLANS) return;
   local anchor = AIMap.GetTileIndex(ax, ay);
@@ -582,21 +591,21 @@ function OpexV264TrySpreadAnchor(plans, stationId, stats, length, ax, ay, direct
   }
 }
 
-function OpexV264SpreadVisit(plans, platform, stationId, stats, length, ax, ay, scan, dist)
+function OpexRailVisitSpreadJoinAnchor(plans, platform, stationId, stats, length, ax, ay, scan, dist)
 {
   if (plans.len() >= MAX_STATION_PLANS) return;
   if (ax < 0 || ay < 0 || ax >= scan.mapX || ay >= scan.mapY) return;
-  if (OpexV264RectDistance(ax, ay, scan.x0, scan.y0, scan.x1, scan.y1) != dist) return;
-  if (OpexV264AnchorInWindow(scan.winX, ax, ay)) {
-    if (platform.direction != AIRail.RAILTRACK_NE_SW || !OpexV264ParallelAnchor(platform, ax, ay)) {
-      OpexV264TrySpreadAnchor(plans, stationId, stats, length, ax, ay,
+  if (OpexRailChebyshevToRect(ax, ay, scan.x0, scan.y0, scan.x1, scan.y1) != dist) return;
+  if (OpexRailAnchorInSpreadWindow(scan.winX, ax, ay)) {
+    if (platform.direction != AIRail.RAILTRACK_NE_SW || !OpexRailIsParallelJoinAnchor(platform, ax, ay)) {
+      OpexRailTrySpreadJoinAnchor(plans, stationId, stats, length, ax, ay,
                               AIRail.RAILTRACK_NE_SW, scan.stepX);
     }
   }
   if (plans.len() >= MAX_STATION_PLANS) return;
-  if (OpexV264AnchorInWindow(scan.winY, ax, ay)) {
-    if (platform.direction != AIRail.RAILTRACK_NW_SE || !OpexV264ParallelAnchor(platform, ax, ay)) {
-      OpexV264TrySpreadAnchor(plans, stationId, stats, length, ax, ay,
+  if (OpexRailAnchorInSpreadWindow(scan.winY, ax, ay)) {
+    if (platform.direction != AIRail.RAILTRACK_NW_SE || !OpexRailIsParallelJoinAnchor(platform, ax, ay)) {
+      OpexRailTrySpreadJoinAnchor(plans, stationId, stats, length, ax, ay,
                               AIRail.RAILTRACK_NW_SE, scan.stepY);
     }
   }
@@ -605,14 +614,14 @@ function OpexV264SpreadVisit(plans, platform, stationId, stats, length, ax, ay, 
 /* Anneau de Tchebychev autour du rectangle existant. Le proche (1..JOIN_PARALLEL_MAX_SIDE)
  * passe avant le reste de la boite, pour qu'un quai perpendiculaire adjacent ne balaie
  * pas toute l'emprise. Plafond MAX_STATION_PLANS. */
-function OpexV264SpreadScan(plans, platform, stationId, stats, box, spread, length, distMin, distMax)
+function OpexRailScanSpreadJoinRing(plans, platform, stationId, stats, box, spread, length, distMin, distMax)
 {
   local scan = {
     mapX = AIMap.GetMapSizeX(),
     mapY = AIMap.GetMapSizeY(),
     x0 = box.x0, y0 = box.y0, x1 = box.x1, y1 = box.y1,
-    winX = OpexV264SpreadWindow(box, spread, length, true),
-    winY = OpexV264SpreadWindow(box, spread, length, false),
+    winX = OpexRailStationSpreadWindow(box, spread, length, true),
+    winY = OpexRailStationSpreadWindow(box, spread, length, false),
     stepX = AIMap.GetTileIndex(1, 0),
     stepY = AIMap.GetTileIndex(0, 1)
   };
@@ -624,18 +633,18 @@ function OpexV264SpreadScan(plans, platform, stationId, stats, box, spread, leng
     local ySouth = box.y1 + dist;
     for (local ax = xLo; ax <= xHi; ax++) {
       if (plans.len() >= MAX_STATION_PLANS) return;
-      OpexV264SpreadVisit(plans, platform, stationId, stats, length, ax, yNorth, scan, dist);
+      OpexRailVisitSpreadJoinAnchor(plans, platform, stationId, stats, length, ax, yNorth, scan, dist);
       if (ySouth != yNorth) {
-        OpexV264SpreadVisit(plans, platform, stationId, stats, length, ax, ySouth, scan, dist);
+        OpexRailVisitSpreadJoinAnchor(plans, platform, stationId, stats, length, ax, ySouth, scan, dist);
       }
     }
     local yLo = box.y0 - dist + 1;
     local yHi = box.y1 + dist - 1;
     for (local ay = yLo; ay <= yHi; ay++) {
       if (plans.len() >= MAX_STATION_PLANS) return;
-      OpexV264SpreadVisit(plans, platform, stationId, stats, length, xLo, ay, scan, dist);
+      OpexRailVisitSpreadJoinAnchor(plans, platform, stationId, stats, length, xLo, ay, scan, dist);
       if (xHi != xLo) {
-        OpexV264SpreadVisit(plans, platform, stationId, stats, length, xHi, ay, scan, dist);
+        OpexRailVisitSpreadJoinAnchor(plans, platform, stationId, stats, length, xHi, ay, scan, dist);
       }
     }
   }
@@ -647,7 +656,7 @@ function OpexV264SpreadScan(plans, platform, stationId, stats, box, spread, leng
  * station.distant_join_stations (game_settings.ini:136, defaut vrai) et
  * station.station_spread (game_settings.ini:108, defaut 12, min 4, max 64).
  * Un spread < 4 est refuse : c'est le minimum moteur, sans repli a 12. */
-function OpexV264SpreadJoinPlans(platform, stationId, stats = null)
+function OpexRailFindSpreadJoinPlans(platform, stationId, stats = null)
 {
   if (platform == null) return [];
   if (!("length" in platform) || !("anchor" in platform)
@@ -660,12 +669,12 @@ function OpexV264SpreadJoinPlans(platform, stationId, stats = null)
   local spread = AIGameSettings.GetValue("station.station_spread");
   if (spread == null || spread < 4) return [];
   if (length > spread) return [];
-  local box = OpexV264StationRailBox(stationId);
+  local box = OpexRailStationTileBox(stationId);
   if (box == null) return [];
   local plans = [];
-  OpexV264SpreadScan(plans, platform, stationId, stats, box, spread, length, 1, JOIN_PARALLEL_MAX_SIDE);
+  OpexRailScanSpreadJoinRing(plans, platform, stationId, stats, box, spread, length, 1, JOIN_PARALLEL_MAX_SIDE);
   if (plans.len() < MAX_STATION_PLANS) {
-    OpexV264SpreadScan(plans, platform, stationId, stats, box, spread, length,
+    OpexRailScanSpreadJoinRing(plans, platform, stationId, stats, box, spread, length,
                        JOIN_PARALLEL_MAX_SIDE + 1, spread);
   }
   return plans;
@@ -735,7 +744,7 @@ function OpexRailOpenRememberJoinFailure(key)
  * part de A, tandis que les tests V264 garantissent parallel->spread pour B. */
 function OpexRailOpenSiblingSpreadPlans(candidate, statsA)
 {
-  return OpexV264SpreadJoinPlans(candidate.joinPlatform, candidate.joinStationId, statsA);
+  return OpexRailFindSpreadJoinPlans(candidate.joinPlatform, candidate.joinStationId, statsA);
 }
 
 /* EB2 a perdu sa porte A : le nouveau fallback n'est permis que par RAIL-OPEN
@@ -807,7 +816,7 @@ function OpexRailNewStationNoContact(plan)
  */
 function OpexRailPlatformPlans(catalog, candidate)
 {
-  if (OpexV233LIs(candidate)) return OpexV233LPlatformPlans(catalog, candidate);
+  if (OpexIsLongGoodsCandidate(candidate)) return OpexLongGoodsPlatformPlans(catalog, candidate);
   local statsA = { nClear = 0, nCargo = 0, nCmd = 0 };
   local statsB = { nClear = 0, nCargo = 0, nCmd = 0 };
 
@@ -873,7 +882,7 @@ function OpexRailPlatformPlans(catalog, candidate)
         local joinMode = "parallel";
         if (jointPlansB.len() == 0) {
           if (!railOpenCooldown) {
-            jointPlansB = OpexV264SpreadJoinPlans(candidate.joinPlatform, candidate.joinStationId, statsB);
+            jointPlansB = OpexRailFindSpreadJoinPlans(candidate.joinPlatform, candidate.joinStationId, statsB);
             joinMode = "spread";
           } else {
             joinMode = "cooldown";
@@ -976,7 +985,7 @@ function OpexAddRailSearchOps(candidate, ops)
  * Les poids V91/V172 selon la distance ne sont plus lus. */
 function OpexRailAstarWeight(dist = null)
 {
-  return V294_RAIL_WEIGHT_PCT;
+  return RAIL_PATH_WEIGHT_PCT;
 }
 
 /* V294j : cache carte montagneuse (>= 30 de hauteur max sur 100 tuiles sonder, aligne sur AAA main.nut:3625). */
@@ -1009,7 +1018,7 @@ function OpexTrainSlopeSteepness()
 
 /* V294j : adaptation des couts de pente et virage si la locomotive est trop faible.
  * Si la locomotive n'est pas connue a la creation (engine == null), rien n'est applique. */
-function OpexV294jApplySlopeEngineCosts(pathfinder, engine)
+function OpexRailApplySlopeEngineCosts(pathfinder, engine)
 {
   if (engine == null) return;
   if (!AIEngine.IsValidEngine(engine)) return;
@@ -1041,10 +1050,10 @@ function OpexRailEngineOf(obj)
 
 /* V294a/d/j : options de l'A* rail, appliquees a la creation du pathfinder et a chaque
  * segment de la recherche segmentee (adoptees le 21/10, figees le 18/11). */
-function OpexV294ApplyRailCosts(pathfinder, engine)
+function OpexRailApplyPathfinderCosts(pathfinder, engine)
 {
-  pathfinder.cost.max_bridge_length = V294_RAIL_BRIDGE_LEN;
-  pathfinder.cost.max_tunnel_length = V294_RAIL_BRIDGE_LEN;
+  pathfinder.cost.max_bridge_length = RAIL_MAX_BRIDGE_TUNNEL_LEN;
+  pathfinder.cost.max_tunnel_length = RAIL_MAX_BRIDGE_TUNNEL_LEN;
   /* Table d'AAAHogEx (pathfinder.nut:102-185) ; surcouts des ouvrages au-dela de 7 et 11 tuiles. */
   pathfinder.cost.diagonal_tile = 67;
   pathfinder.cost.bridge_per_tile = 100;
@@ -1054,7 +1063,7 @@ function OpexV294ApplyRailCosts(pathfinder, engine)
   pathfinder.cost.bridge_per_tile_ex2 = 400;
   pathfinder.cost.tunnel_per_tile_ex = 200;
   pathfinder.cost.tunnel_per_tile_ex2 = 300;
-  if (engine != null) OpexV294jApplySlopeEngineCosts(pathfinder, engine);
+  if (engine != null) OpexRailApplySlopeEngineCosts(pathfinder, engine);
 }
 
 /* Cree le pathfinder. L'objet doit survivre entre les tours (stocke sur this._railSearch) :
@@ -1087,7 +1096,7 @@ function OpexCreateRailPathfinder(plansA, plansB, ignoredTiles = null, weight = 
   if (weight != null) {
     pathfinder.cost.astar_weight_pct = weight;
   }
-  OpexV294ApplyRailCosts(pathfinder, engine);
+  OpexRailApplyPathfinderCosts(pathfinder, engine);
   if (guideTiles != null) pathfinder.SetGuide(guideTiles);
   pathfinder.InitializePath(sources, goals, ignoredTiles == null ? [] : ignoredTiles);
   return pathfinder;
@@ -1101,7 +1110,7 @@ function OpexCreateRailPathfinder(plansA, plansB, ignoredTiles = null, weight = 
  * Aucun site fictif : tous les plans viennent du prefiltre BuildRailStation. */
 /* V294f : sonde inverse bornee a iterationCap iterations (sources = plansB, buts = plansA).
  * Si un chemin est trouve, il est retourne inverse au format attendu par la pose. */
-function OpexV294fReverseProbe(plansA, plansB, clearanceTiles, searchWeight, candidate, iterationCap)
+function OpexRailProbeReverseEndpoint(plansA, plansB, clearanceTiles, searchWeight, candidate, iterationCap)
 {
   local engine = OpexRailEngineOf(candidate);
   local revPf = OpexCreateRailPathfinder(plansB, plansA, clearanceTiles, searchWeight, null, null, engine);
@@ -1421,7 +1430,7 @@ function OpexSegmentedResult(state, path, stop, done)
 
 /* V294c : le but A* est goal[0] (lead), goal[1] etant le voisin de gare
  * ajoute une fois le but atteint. Plusieurs quais B sont possibles. */
-function OpexV294cGoalDistance(state, tile)
+function OpexRailMinDistToGoals(state, tile)
 {
   local nearest = null;
   foreach (goal in state.goals) {
@@ -1431,11 +1440,11 @@ function OpexV294cGoalDistance(state, tile)
   return nearest == null ? 0 : nearest;
 }
 
-function OpexV294cSourceDistance(state)
+function OpexRailMinDistToSources(state)
 {
   local nearest = null;
   foreach (source in state.activeSources) {
-    local dist = OpexV294cGoalDistance(state, source[0]);
+    local dist = OpexRailMinDistToGoals(state, source[0]);
     if (nearest == null || dist < nearest) nearest = dist;
   }
   return nearest == null ? 0 : nearest;
@@ -1445,7 +1454,7 @@ function OpexV294cSourceDistance(state)
  * rapproche du but de moins de 10 % de la distance au depart du segment (lastDist).
  * Partage par le changement de poids et par rail_stall_stop. Source historique :
  * V294c adopte avec sa porte B du 21/10, rappelee en revue du 07/12, etape 22 P3-7. */
-function OpexV294cStalled(lastDist, remaining)
+function OpexRailIsSearchStalled(lastDist, remaining)
 {
   local progress = lastDist - remaining;
   return progress * 10 < lastDist;
@@ -1453,14 +1462,14 @@ function OpexV294cStalled(lastDist, remaining)
 
 /* 0 = poids N, 1 = poids V172 historique, 2 = A* standard a 100 %.
  * Toute progression >= 10 % de la distance au depart du segment remet N. */
-function OpexV294cSwitchWeight(state, stalled, remaining)
+function OpexRailSelectSearchWeightMode(state, stalled, remaining)
 {
   if (stalled) {
     if (state.v294cTier < 2) state.v294cTier++;
   } else {
     state.v294cTier = 0;
   }
-  local nextWeight = V294C_RAIL_WEIGHT_ADAPT;
+  local nextWeight = RAIL_PATH_ADAPT_WEIGHT_PCT;
   if (state.v294cTier == 1) nextWeight = state.weight;
   else if (state.v294cTier == 2) nextWeight = 100;
   if (nextWeight != state.v294cWeight) {
@@ -1477,14 +1486,14 @@ function OpexV294cSwitchWeight(state, stalled, remaining)
 /* NOPA local : une derniere exploration plus large n'est possible que tant
  * qu'il reste du budget et un niveau de repli. Ne jamais remettre les compteurs
  * d'iterations a zero. */
-function OpexV294cRetryNoPath(state, deadlineTick)
+function OpexRailRetrySearchIfStalled(state, deadlineTick)
 {
   if (state.v294cTier >= 2 || state.iterations >= state.iterationBudget ||
       state.iterations >= state.timeSafe || AIController.GetTick() >= deadlineTick) return false;
   /* Un palier de meme poids rejouerait exactement la meme recherche : passer au suivant. */
   local before = state.v294cWeight;
-  local remaining = OpexV294cSourceDistance(state);
-  while (state.v294cTier < 2 && state.v294cWeight == before) OpexV294cSwitchWeight(state, true, remaining);
+  local remaining = OpexRailMinDistToSources(state);
+  while (state.v294cTier < 2 && state.v294cWeight == before) OpexRailSelectSearchWeightMode(state, true, remaining);
   if (state.v294cWeight == before) return false;
   state.pathfinder = null;
   state.segmentPath = false;
@@ -1496,10 +1505,11 @@ function OpexTrySegmentedBacktrack(state)
 {
   if (state.alternatives.len() > 0 && state.backtracks < SEGMENTED_MAX_BACKTRACKS) {
     local alternative = state.alternatives.pop();
-    state.prefix = OpexCopySegmentTiles(alternative.prefix);
-    state.structures = OpexCopySegmentStructures(alternative.structures);
+    /* Chaque push construit ses propres tableaux. Le pop en transfere la propriete. */
+    state.prefix = alternative.prefix;
+    state.structures = alternative.structures;
     state.activeSources = alternative.sources;
-    OpexV294cSwitchWeight(state, true, OpexV294cSourceDistance(state));
+    OpexRailSelectSearchWeightMode(state, true, OpexRailMinDistToSources(state));
     state.backtracks++;
     state.nextSegmentLimit = SEGMENTED_RECOVERY_ITERS;
     state.pathfinder = null;
@@ -1560,12 +1570,12 @@ function OpexCreateSegmentedSearch(plansA, plansB, iterationBudget, ignoredTiles
     bridgeTests = 0,
     tunnelTests = 0,
     weight = weight,
-    bridgeLen = V294_RAIL_BRIDGE_LEN,
+    bridgeLen = RAIL_MAX_BRIDGE_TUNNEL_LEN,
     outwardSide = outwardSide,
     guideTiles = guideTiles,
     engine = engine,
   };
-  state.v294cWeight <- V294C_RAIL_WEIGHT_ADAPT;
+  state.v294cWeight <- RAIL_PATH_ADAPT_WEIGHT_PCT;
   state.v294cTier <- 0;
   /* RAIL_ABND_PROBE : une table pour tous les segments et retours arriere. */
   state.abndProbe <- DECISION_LOG ? OpexRailAbndProbeNew(sources, goals) : null;
@@ -1582,8 +1592,8 @@ function OpexCreateSegmentedSearch(plansA, plansB, iterationBudget, ignoredTiles
     state.abndProbe.endsB <- [];
     foreach (goal in goals) { state.abndProbe.endsB.push(goal[0]); state.abndProbe.endsB.push(goal[1]); }
   }
-  state.v294cLastDist <- OpexV294cSourceDistance(state);
-  state.v294cMin <- V294C_RAIL_WEIGHT_ADAPT;
+  state.v294cLastDist <- OpexRailMinDistToSources(state);
+  state.v294cMin <- RAIL_PATH_ADAPT_WEIGHT_PCT;
   state.v294cSwitches <- 0;
   if (DECISION_LOG && state.v294cWeight != state.weight) {
     OpexDecide("V294C", "event=weight from=" + state.weight + " to=" + state.v294cWeight
@@ -1612,19 +1622,19 @@ function OpexAdvanceSegmentedSearch(state, sliceIters, deadlineTick)
       state.segments++;
       state.currentSegmentLimit = state.nextSegmentLimit;
       state.nextSegmentLimit = SEGMENTED_SEGMENT_ITERS;
-      state.v294cLastDist = OpexV294cSourceDistance(state);
+      state.v294cLastDist = OpexRailMinDistToSources(state);
       local pathfinder;
       pathfinder = OpexNewRailPathfinder();
       /* Table de cout inchangee : seulement max_cost, comme l'A* classique. */
       pathfinder.cost.max_cost = PATHFINDER_MAX_COST;
       pathfinder.cost.astar_weight_pct = state.v294cWeight;
-      OpexV294ApplyRailCosts(pathfinder, ("engine" in state) ? state.engine : null);
+      OpexRailApplyPathfinderCosts(pathfinder, ("engine" in state) ? state.engine : null);
       if (("guideTiles" in state) && state.guideTiles != null) pathfinder.SetGuide(state.guideTiles);
       if (("abndProbe" in state) && state.abndProbe != null) pathfinder._dbg = state.abndProbe;
       /* V214 : le coude serre ramene a 100 sous 40 tuiles se juge sur le trajet complet, pas sur
        * les sources intermediaires d'un segment. */
-      if (V214_RAIL_TIGHT_TURN_COST > 0 && ("_v214RouteDist" in pathfinder)) {
-        if (!("v214RouteDist" in state)) state.v214RouteDist <- OpexV214RouteDistance(state.activeSources, state.goals);
+      if (RAIL_PATH_TIGHT_TURN_COST > 0 && ("_v214RouteDist" in pathfinder)) {
+        if (!("v214RouteDist" in state)) state.v214RouteDist <- OpexRailRouteSpanDistance(state.activeSources, state.goals);
         pathfinder._v214RouteDist = state.v214RouteDist;
       }
       local ignored = OpexSegmentIgnoredTiles(state);
@@ -1671,11 +1681,11 @@ function OpexAdvanceSegmentedSearch(state, sliceIters, deadlineTick)
         state.pathfinder = null;
         state.segmentPath = false;
         if (OpexTrySegmentedBacktrack(state)) continue;
-        if (OpexV294cRetryNoPath(state, deadlineTick)) continue;
+        if (OpexRailRetrySearchIfStalled(state, deadlineTick)) continue;
         return OpexSegmentedResult(state, null, "NOPA", true);
       }
       if (state.prefix == null) state.prefix = tail;
-      else for (local i = 2; i < tail.len(); i++) state.prefix.push(tail[i]);
+      else for (local i = SEGMENTED_OVERLAP; i < tail.len(); i++) state.prefix.push(tail[i]);
       state.pathfinder = null;
       return OpexSegmentedResult(state, path, "OK", true);
     }
@@ -1713,7 +1723,7 @@ function OpexAdvanceSegmentedSearch(state, sliceIters, deadlineTick)
     local usable = [];
     foreach (node in frontier) {
       local candidateTail = OpexSegmentTiles(node);
-      if (candidateTail.len() < 3 || !OpexCanAppendSegment(state.prefix, candidateTail)) continue;
+      if (candidateTail.len() <= SEGMENTED_OVERLAP || !OpexCanAppendSegment(state.prefix, candidateTail)) continue;
       usable.push({ tail = candidateTail });
       if (usable.len() >= SEGMENTED_FRONTIER_WIDTH) break;
     }
@@ -1725,19 +1735,19 @@ function OpexAdvanceSegmentedSearch(state, sliceIters, deadlineTick)
     }
     if (usable.len() == 0) {
       if (OpexTrySegmentedBacktrack(state)) continue;
-      if (OpexV294cRetryNoPath(state, deadlineTick)) continue;
+      if (OpexRailRetrySearchIfStalled(state, deadlineTick)) continue;
       return OpexSegmentedResult(state, null, "NOPA", true);
     }
 
     local tail = usable[0].tail;
-    local remaining = OpexV294cGoalDistance(state, tail[tail.len() - 1]);
+    local remaining = OpexRailMinDistToGoals(state, tail[tail.len() - 1]);
     if (DECISION_LOG) {
       OpexRailBillCut(state, frontier);
       /* RAIL_PATH out=CUT (rail_path.nut) ignore la distance au but : elle n'est connue qu'ici. */
       OpexDecide("V294C", "event=cut seg=" + state.segments + " usable=" + usable.len()
           + " remaining=" + remaining + " last=" + state.v294cLastDist + " iters=" + state.iterations);
     }
-    local stalled = OpexV294cStalled(state.v294cLastDist, remaining);
+    local stalled = OpexRailIsSearchStalled(state.v294cLastDist, remaining);
     /* rail_stall_stop : ce test n'a lieu qu'a une coupure, donc apres au moins une coupure.
      * La recherche rend ABND (meme motif que le budget epuise) au lieu de baisser le poids ;
      * le pathfinder est deja libere et aucune alternative n'est empilee. */
@@ -1749,23 +1759,23 @@ function OpexAdvanceSegmentedSearch(state, sliceIters, deadlineTick)
       }
       return OpexSegmentedResult(state, false, "ABND", true);
     }
-    OpexV294cSwitchWeight(state, stalled, remaining);
+    OpexRailSelectSearchWeightMode(state, stalled, remaining);
     /* Moins bon -> meilleur : Pop() essaie le deuxieme noeud tout de suite. */
     for (local i = usable.len() - 1; i >= 1; i--) {
       local alternativeTail = usable[i].tail;
       local alternativePrefix = state.prefix == null ? OpexCopySegmentTiles(alternativeTail) :
           OpexCopySegmentTiles(state.prefix);
       if (state.prefix != null) {
-        for (local j = 2; j < alternativeTail.len(); j++) alternativePrefix.push(alternativeTail[j]);
+        for (local j = SEGMENTED_OVERLAP; j < alternativeTail.len(); j++) alternativePrefix.push(alternativeTail[j]);
       }
-      if (alternativePrefix.len() < 2) continue;
+      if (alternativePrefix.len() < SEGMENTED_OVERLAP) continue;
       state.alternatives.push({ prefix = alternativePrefix,
           structures = OpexCopySegmentStructures(state.structures),
           sources = [OpexSegmentSource(alternativePrefix)] });
     }
 
     if (state.prefix == null) state.prefix = tail;
-    else for (local i = 2; i < tail.len(); i++) state.prefix.push(tail[i]);
+    else for (local i = SEGMENTED_OVERLAP; i < tail.len(); i++) state.prefix.push(tail[i]);
 
     local front = state.prefix[state.prefix.len() - 1];
     local previous = state.prefix[state.prefix.len() - 2];
@@ -1901,7 +1911,7 @@ function OpexRailSearchBestFields(segmented)
  * fail_from_a / fail_to_b = longueur le long du trace de tiles2[0] a tiles2[idx] et de
  * tiles2[idx] au dernier, idx = indice du premier echec de OpexBuildTrack. -1 quand l'indice
  * est inconnu (echec de raccord CONN_EXIT_A2/B2, sans pose refusee). Sous DECISION_LOG. */
-function OpexRailTrack2FailFields(tiles2, failure)
+function OpexRailSecondTrackFailFields(tiles2, failure)
 {
   if (tiles2 == null) return " len2=-1 run2=-1 fail_from_a=-1 fail_to_b=-1";
   local idx = (failure != null && ("index" in failure)) ? failure.index : -1;
@@ -1972,7 +1982,7 @@ function OpexPathTiles(path)
 }
 
 /* V214 : distance Manhattan minimale entre sources et buts d'une recherche ([tuile, voisine]). */
-function OpexV214RouteDistance(sources, goals)
+function OpexRailRouteSpanDistance(sources, goals)
 {
   local best = -1;
   foreach (s in sources) {
@@ -1987,7 +1997,7 @@ function OpexV214RouteDistance(sources, goals)
 /* V214 : geometrie d'un trace trouve, sur les pas unitaires (un pont ou un tunnel coupe la
  * fenetre). turns = changements de 45 degres (regle historique : 50 chacun), exits = sorties de
  * diagonale (regle AAA), tight = coudes de 90 degres pris sur une seule tuile. */
-function OpexV214PathGeometry(tiles)
+function OpexRailComputePathGeometry(tiles)
 {
   local steps = 0;
   local turns = 0;
@@ -2257,7 +2267,7 @@ function OpexTryDoubleTrack(catalog, planA, planB, tiles, depot, iterationBudget
   }
 
   local costs = AIAccounting();
-  OpexAir0310InvalidateSiteValidity();
+  OpexAirInvalidateSiteValidity();
   RAIL_DEMOLISH_REFUSED = 0;
   for (local i = 0; i < planA2.length; i++) OpexRailDemolish(planA2.anchor + planA2.step * i, "dbl_try_a2");
   local refusedA = RAIL_DEMOLISH_REFUSED;
@@ -2294,9 +2304,9 @@ function OpexTryDoubleTrack(catalog, planA, planB, tiles, depot, iterationBudget
   if ((RAIL_DEPOT_PLACE & 1) != 0) {
     local clear2A = OpexRailDepotThroatClearance(planA2.length, true);
     local clear2B = OpexRailDepotThroatClearance(planB2.length, true);
-    local track1SideA2 = OpexRailDepotResolveTrack2Side(planA2, planA, false, 0);
-    local track1SideB2 = OpexRailDepotResolveTrack2Side(planB2, planB, true, track1SideA2);
-    local corridor2 = OpexRailDepotTrack2CorridorTiles(tiles2, planA2, planB2, planA, planB, tiles, track1SideA2, track1SideB2);
+    local track1SideA2 = OpexRailDepotResolveSecondSide(planA2, planA, false, 0);
+    local track1SideB2 = OpexRailDepotResolveSecondSide(planB2, planB, true, track1SideA2);
+    local corridor2 = OpexRailDepotSecondTrackTiles(tiles2, planA2, planB2, planA, planB, tiles, track1SideA2, track1SideB2);
     forb2 = {};
     foreach (fk, fv in forbidden) forb2[fk] <- fv;
     foreach (ck, cv in corridor2) forb2[ck] <- cv;
@@ -2325,7 +2335,7 @@ function OpexTryDoubleTrack(catalog, planA, planB, tiles, depot, iterationBudget
 }
 
 /* V190 : Calcule une tuile decalee de (px, py) avec validation des bornes de carte. */
-function OpexV190MakeTile(origTile, px, py)
+function OpexRailOffsetTileChecked(origTile, px, py)
 {
   local x = AIMap.GetTileX(origTile) + px;
   local y = AIMap.GetTileY(origTile) + py;
@@ -2336,7 +2346,7 @@ function OpexV190MakeTile(origTile, px, py)
 }
 
 /* V190 : Vecteur perpendiculaire normalise pour la direction (dx, dy) selon le cote side (+1 ou -1). */
-function OpexV190GetPerp(dx, dy, side)
+function OpexRailUnitPerpendicular(dx, dy, side)
 {
   return { x = -side * dy, y = side * dx };
 }
@@ -2344,7 +2354,7 @@ function OpexV190GetPerp(dx, dy, side)
 /* V190 : Trace la seconde voie par decalage parallele adjacent continu de la premiere voie.
  * Gere les virages interieurs (coupe d'angle), virages exterieurs (contournement continu),
  * et les ponts/tunnels paralleles avec verification sous AITestMode. */
-function OpexV190TraceParallelTrack(tiles1, planA, planB, planA2, planB2, side, structures1 = null, v233Context = null)
+function OpexRailTraceParallelTrack(tiles1, planA, planB, planA2, planB2, side, structures1 = null, v233Context = null)
 {
   local n1 = tiles1.len();
   if (n1 < 3) return null;
@@ -2370,9 +2380,9 @@ function OpexV190TraceParallelTrack(tiles1, planA, planB, planA2, planB2, side, 
       local dy = AIMap.GetTileY(next1) - AIMap.GetTileY(cur1);
       local udx = (dx != 0) ? (dx > 0 ? 1 : -1) : 0;
       local udy = (dy != 0) ? (dy > 0 ? 1 : -1) : 0;
-      local perp = OpexV190GetPerp(udx, udy, side);
-      local start2 = OpexV190MakeTile(cur1, perp.x, perp.y);
-      local end2 = OpexV190MakeTile(next1, perp.x, perp.y);
+      local perp = OpexRailUnitPerpendicular(udx, udy, side);
+      local start2 = OpexRailOffsetTileChecked(cur1, perp.x, perp.y);
+      local end2 = OpexRailOffsetTileChecked(next1, perp.x, perp.y);
       if (start2 == null || end2 == null) return null;
 
       if (tiles2.top() != start2) {
@@ -2392,7 +2402,7 @@ function OpexV190TraceParallelTrack(tiles1, planA, planB, planA2, planB2, side, 
         local testMode = AITestMode();
         if (plannedKind == "tunnel" || (plannedKind == null && AITunnel.GetOtherTunnelEnd(start2) == end2)) {
           if (!AITunnel.BuildTunnel(AIVehicle.VT_RAIL, start2)) {
-            if (v233Context != null) OpexV233LDoubleTraceLog(v233Context, "TUNNEL_NATIVE", start2, AIError.GetLastError());
+            if (v233Context != null) OpexLongGoodsLogDoubleTrace(v233Context, "TUNNEL_NATIVE", start2, AIError.GetLastError());
             return null;
           }
           structKind = "tunnel";
@@ -2400,11 +2410,11 @@ function OpexV190TraceParallelTrack(tiles1, planA, planB, planA2, planB2, side, 
           local bridges = AIBridgeList_Length(AIMap.DistanceManhattan(start2, end2) + 1);
           OpexBridgeSortBySpeed(bridges);
           if (bridges.IsEmpty()) {
-            if (v233Context != null) OpexV233LDoubleTraceLog(v233Context, "NO_BRIDGE_TYPE", start2);
+            if (v233Context != null) OpexLongGoodsLogDoubleTrace(v233Context, "NO_BRIDGE_TYPE", start2);
             return null;
           }
           if (!AIBridge.BuildBridge(AIVehicle.VT_RAIL, bridges.Begin(), start2, end2)) {
-            if (v233Context != null) OpexV233LDoubleTraceLog(v233Context, "BRIDGE_NATIVE", start2, AIError.GetLastError());
+            if (v233Context != null) OpexLongGoodsLogDoubleTrace(v233Context, "BRIDGE_NATIVE", start2, AIError.GetLastError());
             return null;
           }
           structKind = "bridge";
@@ -2435,11 +2445,11 @@ function OpexV190TraceParallelTrack(tiles1, planA, planB, planA2, planB2, side, 
     local udx_out = AIMap.GetTileX(next1) - AIMap.GetTileX(cur1);
     local udy_out = AIMap.GetTileY(next1) - AIMap.GetTileY(cur1);
 
-    local perp_in = OpexV190GetPerp(udx_in, udy_in, side);
-    local perp_out = OpexV190GetPerp(udx_out, udy_out, side);
+    local perp_in = OpexRailUnitPerpendicular(udx_in, udy_in, side);
+    local perp_out = OpexRailUnitPerpendicular(udx_out, udy_out, side);
 
     if (udx_in == udx_out && udy_in == udy_out) {
-      local p = OpexV190MakeTile(cur1, perp_in.x, perp_in.y);
+      local p = OpexRailOffsetTileChecked(cur1, perp_in.x, perp_in.y);
       if (p == null) return null;
       if (tiles2.top() != p) {
         if (AIMap.DistanceManhattan(tiles2.top(), p) != 1) return null;
@@ -2450,7 +2460,7 @@ function OpexV190TraceParallelTrack(tiles1, planA, planB, planA2, planB2, side, 
       local cross = udx_in * udy_out - udy_in * udx_out;
       if (cross == side) {
         // Virage interieur : point de coupe d'angle
-        local p = OpexV190MakeTile(cur1, perp_in.x + perp_out.x, perp_in.y + perp_out.y);
+        local p = OpexRailOffsetTileChecked(cur1, perp_in.x + perp_out.x, perp_in.y + perp_out.y);
         if (p == null) return null;
         if (tiles2.top() != p) {
           if (AIMap.DistanceManhattan(tiles2.top(), p) != 1) return null;
@@ -2459,9 +2469,9 @@ function OpexV190TraceParallelTrack(tiles1, planA, planB, planA2, planB2, side, 
         }
       } else {
         // Virage exterieur : contournement continu sans coupure
-        local p1 = OpexV190MakeTile(cur1, perp_in.x, perp_in.y);
-        local p2 = OpexV190MakeTile(cur1, perp_in.x + perp_out.x, perp_in.y + perp_out.y);
-        local p3 = OpexV190MakeTile(cur1, perp_out.x, perp_out.y);
+        local p1 = OpexRailOffsetTileChecked(cur1, perp_in.x, perp_in.y);
+        local p2 = OpexRailOffsetTileChecked(cur1, perp_in.x + perp_out.x, perp_in.y + perp_out.y);
+        local p3 = OpexRailOffsetTileChecked(cur1, perp_out.x, perp_out.y);
         if (p1 == null || p2 == null || p3 == null) return null;
         local pts = [p1, p2, p3];
         foreach (pt in pts) {
@@ -2542,7 +2552,7 @@ function OpexRailBridgeDecks(tiles, structures)
 /* V190 : Planifie la seconde voie d'une ligne neuve SANS modifier la carte.
  * Tente d'abord le trace parallele direct (0 opcode de recherche, alignement garanti).
  * En cas d'obstacle infranchissable en parallele direct, bascule sur recherche A*. */
-function OpexV190PlanDoubleTrack(catalog, planA, planB, tiles, iterationBudget, deadlineTick, structures = null, v233Context = null)
+function OpexRailPlanDoubleTrack(catalog, planA, planB, tiles, iterationBudget, deadlineTick, structures = null, v233Context = null)
 {
   local acc = { ok = false, skip = 2, reason = "NOPARALLEL", step = "NONE", tiles = null, planA = null, planB = null,
                 iterations = 0, structures = null };
@@ -2554,15 +2564,15 @@ function OpexV190PlanDoubleTrack(catalog, planA, planB, tiles, iterationBudget, 
 
   local dualA = [];
   local candsA = (("parallels" in planA) && planA.parallels != null && planA.parallels.len() > 0)
-      ? planA.parallels : OpexV190FindParallelPlatformPlans(planA);
+      ? planA.parallels : OpexRailFindParallelPlatforms(planA);
   foreach (p in candsA) {
-    if ((v233Context != null ? OpexV233LSameEnd(p, planA) : OpexSameStationEnd(p, planA)) && !OpexPlanHitsSet(p, forbidden)) dualA.append(p);
+    if ((v233Context != null ? OpexLongGoodsMatchesPrimaryEnd(p, planA) : OpexSameStationEnd(p, planA)) && !OpexPlanHitsSet(p, forbidden)) dualA.append(p);
   }
   local dualB = [];
   local candsB = (("parallels" in planB) && planB.parallels != null && planB.parallels.len() > 0)
-      ? planB.parallels : OpexV190FindParallelPlatformPlans(planB);
+      ? planB.parallels : OpexRailFindParallelPlatforms(planB);
   foreach (p in candsB) {
-    if ((v233Context != null ? OpexV233LSameEnd(p, planB) : OpexSameStationEnd(p, planB)) && !OpexPlanHitsSet(p, forbidden)) dualB.append(p);
+    if ((v233Context != null ? OpexLongGoodsMatchesPrimaryEnd(p, planB) : OpexSameStationEnd(p, planB)) && !OpexPlanHitsSet(p, forbidden)) dualB.append(p);
   }
   if (dualA.len() == 0 || dualB.len() == 0) {
     acc.skip = 2;
@@ -2603,9 +2613,9 @@ function OpexV190PlanDoubleTrack(catalog, planA, planB, tiles, iterationBudget, 
 
     foreach (pB in dualB) {
       if (v233Context != null) {
-        side = OpexV233LParallelSide(planA, planB, pA, pB);
+        side = OpexLongGoodsComputeParallelSide(planA, planB, pA, pB);
         if (side == 0) {
-          OpexV233LDoubleTraceLog(v233Context, "HEAD_ALIGNMENT");
+          OpexLongGoodsLogDoubleTrace(v233Context, "HEAD_ALIGNMENT");
           continue;
         }
       } else {
@@ -2616,17 +2626,17 @@ function OpexV190PlanDoubleTrack(catalog, planA, planB, tiles, iterationBudget, 
       }
 
       local trace = v233Context != null
-          ? OpexV190TraceParallelTrack(tiles, planA, planB, pA, pB, side, structures, v233Context)
-          : OpexV190TraceParallelTrack(tiles, planA, planB, pA, pB, side, structures);
+          ? OpexRailTraceParallelTrack(tiles, planA, planB, pA, pB, side, structures, v233Context)
+          : OpexRailTraceParallelTrack(tiles, planA, planB, pA, pB, side, structures);
       if (trace == null) {
-        if (v233Context != null) OpexV233LDoubleTraceLog(v233Context, "TRACE_GEOMETRY_OR_STRUCTURE");
+        if (v233Context != null) OpexLongGoodsLogDoubleTrace(v233Context, "TRACE_GEOMETRY_OR_STRUCTURE");
         continue;
       }
 
       if (v233Context != null) {
         /* Part historique de moitie pour la reparation parallele ; aucune mesure
          * de cette repartition n'est citee en revue du 07/12, etape 24 P3-4. */
-        local repaired = OpexV233LRepairParallel(v233Context, trace, forbidden, pA, pB,
+        local repaired = OpexLongGoodsRepairParallelTrack(v233Context, trace, forbidden, pA, pB,
             (iterationBudget / 2) - acc.iterations, deadlineTick);
         acc.iterations += repaired.iterations;
         trace = repaired.trace;
@@ -2635,7 +2645,7 @@ function OpexV190PlanDoubleTrack(catalog, planA, planB, tiles, iterationBudget, 
       local candidateTiles = trace.tiles;
       local candidateStructures = trace.structures;
       if (candidateTiles.len() < 3) continue;
-      if (v233Context != null && !OpexV233LParallelGeometry(v233Context, candidateTiles)) continue;
+      if (v233Context != null && !OpexLongGoodsValidTurnGeometry(v233Context, candidateTiles)) continue;
 
       // Verification collision avec forbidden (voie 1 et quais)
       local hit = false;
@@ -2643,7 +2653,7 @@ function OpexV190PlanDoubleTrack(catalog, planA, planB, tiles, iterationBudget, 
         if (candidateTiles[i] in forbidden) { hit = true; break; }
       }
       if (hit) {
-        if (v233Context != null) OpexV233LDoubleTraceLog(v233Context, "PRIMARY_COLLISION");
+        if (v233Context != null) OpexLongGoodsLogDoubleTrace(v233Context, "PRIMARY_COLLISION");
         continue;
       }
       /* RAIL-TRACK2-DECK-GUARD : un tablier au-dessus d'un quai ou d'un pont de voie 1. */
@@ -2659,7 +2669,7 @@ function OpexV190PlanDoubleTrack(catalog, planA, planB, tiles, iterationBudget, 
       }
 
       if (!OpexJoinPathIsDedicated(candidateTiles)) {
-        if (v233Context != null) OpexV233LDoubleTraceLog(v233Context, "NOT_DEDICATED");
+        if (v233Context != null) OpexLongGoodsLogDoubleTrace(v233Context, "NOT_DEDICATED");
         continue;
       }
 
@@ -2667,7 +2677,7 @@ function OpexV190PlanDoubleTrack(catalog, planA, planB, tiles, iterationBudget, 
       local testFails = OpexTestRailTrack(candidateTiles, candidateStructures);
       local failed = v233Context != null ? testFails.failed : testFails;
       if (failed > 0) {
-        if (v233Context != null) OpexV233LDoubleTraceLog(v233Context, "NATIVE_TRACK", testFails.firstTile);
+        if (v233Context != null) OpexLongGoodsLogDoubleTrace(v233Context, "NATIVE_TRACK", testFails.firstTile);
         continue;
       }
 
@@ -2678,7 +2688,7 @@ function OpexV190PlanDoubleTrack(catalog, planA, planB, tiles, iterationBudget, 
          * ci-dessus ; connectivite reelle toujours obligatoire apres pose. */
         local issue = OpexRailPathGeometryIssue(candidateTiles, pA, pB);
         if (issue != null) {
-          OpexV233LDoubleTraceLog(v233Context, issue.kind, issue.tile);
+          OpexLongGoodsLogDoubleTrace(v233Context, issue.kind, issue.tile);
           continue;
         }
       } else {
@@ -2694,7 +2704,7 @@ function OpexV190PlanDoubleTrack(catalog, planA, planB, tiles, iterationBudget, 
         local testMode = AITestMode();
         for (local i2 = 1; i2 <= 6 && i2 < candidateTiles.len() - 2; i2++) {
           for (local i1 = 1; i1 <= 6 && i1 < tiles.len() - 2; i1++) {
-            if (OpexV181TryBuildSwitch(candidateTiles[i2 - 1], candidateTiles[i2], tiles[i1], tiles[i1 + 1], null, true)) {
+            if (OpexRailTryBuildLoopSwitch(candidateTiles[i2 - 1], candidateTiles[i2], tiles[i1], tiles[i1 + 1], null, true)) {
               swOutA = true; break;
             }
           }
@@ -2706,7 +2716,7 @@ function OpexV190PlanDoubleTrack(catalog, planA, planB, tiles, iterationBudget, 
           for (local d2 = 1; d2 <= 6; d2++) {
             local i2 = candidateTiles.len() - 1 - d2;
             if (i2 <= 1) continue;
-            if (OpexV181TryBuildSwitch(tiles[i1 + 1], tiles[i1], candidateTiles[i2], candidateTiles[i2 - 1], null, true)) {
+            if (OpexRailTryBuildLoopSwitch(tiles[i1 + 1], tiles[i1], candidateTiles[i2], candidateTiles[i2 - 1], null, true)) {
               swOutB = true; break;
             }
           }
@@ -2714,7 +2724,7 @@ function OpexV190PlanDoubleTrack(catalog, planA, planB, tiles, iterationBudget, 
         }
       }
       if (!swOutA || !swOutB) {
-        if (v233Context != null) OpexV233LDoubleTraceLog(v233Context,
+        if (v233Context != null) OpexLongGoodsLogDoubleTrace(v233Context,
             !swOutA && !swOutB ? "SWITCH_AB" : (!swOutA ? "SWITCH_A" : "SWITCH_B"));
         continue;
       }
@@ -2728,7 +2738,7 @@ function OpexV190PlanDoubleTrack(catalog, planA, planB, tiles, iterationBudget, 
   }
 
   if (bestTrace != null) {
-    if (v233Context != null) OpexV233LDoubleTraceLog(v233Context, "OK");
+    if (v233Context != null) OpexLongGoodsLogDoubleTrace(v233Context, "OK");
     acc.ok = true;
     acc.skip = 0;
     acc.reason = "OK";
@@ -2746,34 +2756,34 @@ function OpexV190PlanDoubleTrack(catalog, planA, planB, tiles, iterationBudget, 
   local searchWeight = OpexRailAstarWeight(AIMap.DistanceManhattan(planA.station_exit, planB.station_exit));
   if (v233Context != null) {
     iterationBudget -= acc.iterations;
-    dualA = OpexV233LWithoutEnclosed(dualA, v233Context);
-    dualB = OpexV233LWithoutEnclosed(dualB, v233Context);
+    dualA = OpexLongGoodsPreferOpenExits(dualA, v233Context);
+    dualB = OpexLongGoodsPreferOpenExits(dualB, v233Context);
     if (dualA.len() == 0 || dualB.len() == 0) {
       acc.skip = 3;
       acc.reason = "NOPATH2";
       acc.step = "SEARCH_NOPA";
-      if (DECISION_LOG) OpexV233LLog("DOUBLE", "src=" + v233Context.src + " dst=" + v233Context.dst
+      if (DECISION_LOG) OpexLongGoodsLog("DOUBLE", "src=" + v233Context.src + " dst=" + v233Context.dst
           + " phase=search reason=SKIP_ENCLOSED budget=" + iterationBudget
           + " a=" + dualA.len() + " b=" + dualB.len());
       return acc;
     }
-    foreach (p in dualA) OpexV233LSearchHeadLog(v233Context, p, "A", forbidden);
-    foreach (p in dualB) OpexV233LSearchHeadLog(v233Context, p, "B", forbidden);
+    foreach (p in dualA) OpexLongGoodsLogExitProbe(v233Context, p, "A", forbidden);
+    foreach (p in dualB) OpexLongGoodsLogExitProbe(v233Context, p, "B", forbidden);
     /* Sonde consultative en mode diagnostic : ne retire rien avant l'A*. */
-    if (DECISION_LOG) OpexV233LProbeHeads(v233Context, dualA, dualB, forbidden, deadlineTick);
-    dualA = OpexV233LWithoutEnclosed(dualA, v233Context);
-    dualB = OpexV233LWithoutEnclosed(dualB, v233Context);
+    if (DECISION_LOG) OpexLongGoodsProbeCandidateHeads(v233Context, dualA, dualB, forbidden, deadlineTick);
+    dualA = OpexLongGoodsPreferOpenExits(dualA, v233Context);
+    dualB = OpexLongGoodsPreferOpenExits(dualB, v233Context);
     if (dualA.len() == 0 || dualB.len() == 0) {
       acc.skip = 3;
       acc.reason = "NOPATH2";
       acc.step = "SEARCH_NOPA";
-      if (DECISION_LOG) OpexV233LLog("DOUBLE", "src=" + v233Context.src + " dst=" + v233Context.dst
+      if (DECISION_LOG) OpexLongGoodsLog("DOUBLE", "src=" + v233Context.src + " dst=" + v233Context.dst
           + " phase=search reason=SKIP_POCKET budget=" + iterationBudget
           + " a=" + dualA.len() + " b=" + dualB.len());
       return acc;
     }
   }
-  if (v233Context != null && DECISION_LOG) OpexV233LLog("DOUBLE", "src=" + v233Context.src + " dst=" + v233Context.dst
+  if (v233Context != null && DECISION_LOG) OpexLongGoodsLog("DOUBLE", "src=" + v233Context.src + " dst=" + v233Context.dst
       + " phase=search reason=BEGIN budget=" + iterationBudget + " ticks_left=" + (deadlineTick - AIController.GetTick())
       + " a=" + dualA.len() + " b=" + dualB.len());
   local search = OpexSearchPath(dualA, dualB, iterationBudget, deadlineTick, ignored, searchWeight, null, null);
@@ -2888,7 +2898,7 @@ function OpexRailCaptureTrackFailure(failure, tiles, i, cur, kind, err, manhPrev
  * tiles[i - 1] et tiles[k + 1] (k <= len - 2 : ni la premiere ni la derniere tuile ne sont posees),
  * ou i si aucun alignement de 2 tuiles ou plus. Une tuile deja en rail coupe l'alignement : la pose
  * unitaire y echoue (ALREADY_BUILT) alors que la pose groupee la sauterait. */
-function OpexV296aRunEnd(tiles, i)
+function OpexRailTrackRunLastIndex(tiles, i)
 {
   local n = tiles.len();
   if (i + 1 > n - 2) return i;
@@ -2898,19 +2908,20 @@ function OpexV296aRunEnd(tiles, i)
   if (AIMap.DistanceManhattan(tiles[i - 1], tiles[i]) != 1 ||
       AIMap.DistanceManhattan(tiles[i], tiles[i + 1]) != 1) return i;
   if (AIRail.IsRailTile(tiles[i])) return i;
-  local straight = (s1 == s2);
+  // Chaque paire de pas vaut s1 + s2. Le pas precedent impose donc
+  // le suivant, aussi bien en ligne droite que sur une diagonale.
+  local pair = s1 + s2;
   local last = i;
-  for (local k = i + 1; k <= n - 2; k++) {
-    /* Droit : toujours s1 ; diagonale : s1, s2, s1, s2... depuis tiles[i - 1]. */
-    local expect = (straight || ((k - i) % 2 == 1)) ? s1 : s2;
-    if (tiles[k + 1] - tiles[k] != expect) break;
+  local limit = n - 1;
+  for (local k = i + 1; k < limit; k++) {
+    if (tiles[k + 1] - tiles[k - 1] != pair) break;
     if (AIRail.IsRailTile(tiles[k])) break;
     last = k;
   }
   return last;
 }
 
-function OpexV296aLog(batch)
+function OpexRailLogTrackBatch(batch)
 {
   if (batch == null || !DECISION_LOG || (batch.runs + batch.fallbacks + batch.mismatch) == 0) return;
   OpexDecide("V296A", "runs=" + batch.runs + " tiles=" + batch.tiles + " single=" + batch.single
@@ -2941,7 +2952,7 @@ function OpexRailPoseFailureFields(failure, tiles, planA, planB)
  * (proprietaire self / other / none ; drapeaux S signal, D depot, T gare,
  * B tete de pont, N tunnel, G voie 1 au sol, K sous un tablier de la voie 1,
  * - aucun) ; head_h : hauteurs max des deux tetes. */
-function OpexRailT2PoseFailLog(ctx, tiles, structures, i, err)
+function OpexRailSecondTrackPoseFailLog(ctx, tiles, structures, i, err)
 {
   local candidate = ("candidate" in ctx) ? ctx.candidate : null;
   if (candidate == null) return;
@@ -2958,7 +2969,7 @@ function OpexRailT2PoseFailLog(ctx, tiles, structures, i, err)
   local cells = "";
   local inT1 = 0;
   foreach (t in OpexRailSpanTiles(cur, next)) {
-    local kind = OpexV233LOccupantKind(t);
+    local kind = OpexLongGoodsTileOccupantKind(t);
     kinds += (kinds == "" ? "" : ",") + kind;
     local owner = AITile.GetOwner(t);
     local who = (owner == me) ? "self" : ((owner < 0 || owner == AICompany.COMPANY_INVALID) ? "none" : "other");
@@ -2984,7 +2995,7 @@ function OpexRailT2PoseFailLog(ctx, tiles, structures, i, err)
   }
   local headsInT1 = (((cur in ground) || (cur in decks)) ? 1 : 0) + (((next in ground) || (next in decks)) ? 1 : 0);
   local structKind = OpexRailStructIsTunnel(structures, cur, next) ? "tunnel" : "bridge";
-  OpexV233LLog("DOUBLE", "src=" + candidate.src + " dst=" + candidate.dst
+  OpexLongGoodsLog("DOUBLE", "src=" + candidate.src + " dst=" + candidate.dst
       + " phase=pose_fail idx=" + i + " len2=" + tiles.len() + " from=" + cur + " to=" + next
       + " kind=" + structKind + " error=" + err + " span_kinds=" + (kinds == "" ? "none" : kinds)
       + " span_in_t1=" + inT1 + " heads_in_t1=" + headsInT1
@@ -3022,7 +3033,7 @@ function OpexRailCrossGuardPiece(prev, cur, next)
   if (!AIRail.IsRailTile(cur)) return false;
   local tracks = AIRail.GetRailTracks(cur);
   if (tracks == AIRail.RAILTRACK_INVALID) return false;
-  local want = OpexV190Fix2TrackBit(prev, cur, next);
+  local want = OpexRailDirTrackBit(prev, cur, next);
   if (want == 0 || (tracks & want) != 0) return false;
   return (tracks & ~(want | OpexRailTrackDisjointPartner(want))) != 0;
 }
@@ -3047,7 +3058,7 @@ function OpexRailCrossGuardLog(where, tiles, i)
   local cur = tiles[i];
   OpexDecide("RAIL_CROSS_GUARD", "where=" + where + " action=refuse tile=" + AIMap.GetTileX(cur) + "," + AIMap.GetTileY(cur)
       + " tracks=" + AIRail.GetRailTracks(cur)
-      + " want=" + OpexV190Fix2TrackBit(tiles[i - 1], cur, tiles[i + 1])
+      + " want=" + OpexRailDirTrackBit(tiles[i - 1], cur, tiles[i + 1])
       + " owner=" + AITile.GetOwner(cur) + " index=" + i + " len=" + tiles.len());
 }
 
@@ -3058,13 +3069,14 @@ function OpexBuildTrack(tiles, structures = null, failure = null, options = null
   // Transferer la reference pour que costs = null ferme bien le compteur avant la voie 2.
   local bill = failure != null && ("priceBill" in failure) ? (delete failure.priceBill) : null;
   local isDouble = (options != null && ("isDouble" in options)) ? options.isDouble : false;
-  local batch = (!V296A_MISMATCH)
+  local batch = (!RAIL_BATCH_TRACE_MISMATCH)
       ? { runs = 0, tiles = 0, single = 0, fallbacks = 0, mismatch = 0, skipUntil = 0 } : null;
   /* rail_track_guard bit 1 : ce que la pose trouve deja a nous et ce qu'elle pose. */
   local guard = OpexRailTrackGuardOpen(tiles);
   local own = guard != null ? AICompany.ResolveCompanyID(AICompany.COMPANY_SELF) : null;
 
-  for (local i = 1; i < tiles.len() - 1; i++) {
+  local stop = tiles.len() - 1;
+  for (local i = 1; i < stop; i++) {
     local prev = tiles[i - 1];
     local cur = tiles[i];
     local next = tiles[i + 1];
@@ -3072,7 +3084,7 @@ function OpexBuildTrack(tiles, structures = null, failure = null, options = null
     /* rail_cross_guard : refus sans appel d'API, l'erreur du moteur serait celle d'un appel anterieur. */
     local crossRefused = false;
     if (batch != null && i > batch.skipUntil) {
-      local last = OpexV296aRunEnd(tiles, i);
+      local last = OpexRailTrackRunLastIndex(tiles, i);
       if (last > i) {
         local to = tiles[last + 1];
         local hadRun = [];
@@ -3094,8 +3106,8 @@ function OpexBuildTrack(tiles, structures = null, failure = null, options = null
           /* Trace different du trace prevu : on defait la meme commande et on ne groupe plus. */
           AIRail.RemoveRail(prev, cur, to);
           batch.mismatch++;
-          V296A_MISMATCH = true;
-          OpexV296aLog(batch);
+          RAIL_BATCH_TRACE_MISMATCH = true;
+          OpexRailLogTrackBatch(batch);
           batch = null;
         } else {
           /* Obstacle, argent, pente : la pose unitaire rejoue l'alignement et garde la gestion
@@ -3168,12 +3180,13 @@ function OpexBuildTrack(tiles, structures = null, failure = null, options = null
         errNow = crossRefused ? AIError.ERR_PRECONDITION_FAILED : AIError.GetLastError();
         /* Journal apres la lecture de l'erreur : la reparation recoit la meme erreur. */
         if (DECISION_LOG && prev != next && AIMap.DistanceManhattan(prev, cur) <= 1
-            && AIMap.DistanceManhattan(cur, next) > 1) OpexRailT2PoseFailLog(options.v233Repair, tiles, structures, i, errNow);
-        local repaired = OpexV233LRepairPose(options.v233Repair, tiles, structures, i, cur, errNow);
+            && AIMap.DistanceManhattan(cur, next) > 1) OpexRailSecondTrackPoseFailLog(options.v233Repair, tiles, structures, i, errNow);
+        local repaired = OpexLongGoodsRepairPoseFailure(options.v233Repair, tiles, structures, i, cur, errNow);
         if (repaired != null && ("tiles" in repaired) && repaired.tiles != null) {
           local nextTiles = repaired.tiles;
           tiles.clear();
           foreach (t in nextTiles) tiles.append(t);
+          stop = tiles.len() - 1;
           if (structures != null && ("structures" in repaired) && repaired.structures != null) {
             local nextStructs = repaired.structures;
             structures.clear();
@@ -3205,15 +3218,16 @@ function OpexBuildTrack(tiles, structures = null, failure = null, options = null
         }
         OpexRailCaptureTrackFailure(failure, tiles, i, cur, segmentKind, err, manhPrev, manhNext);
       }
-      if (v233GiveUp) {
-        OpexV296aLog(batch);
+      // Tous les appelants refusent la pose des le premier echec non repare.
+      if (v233GiveUp || (RAIL_BUILD_OPTIONS_MASK & 4) != 0) {
+        OpexRailLogTrackBatch(batch);
         return failed;
       }
     }
   }
 
   if (bill != null && failed == 0) OpexRailPriceRecord(bill);
-  OpexV296aLog(batch);
+  OpexRailLogTrackBatch(batch);
   return failed;
 }
 
@@ -3353,7 +3367,7 @@ function OpexRailDeckPlanIssue(tiles, structures, planA, planB, tiles2, structur
  * pont et tunnel de voie 2 sous AITestMode, meme selection que OpexBuildTrack, puis le controle
  * de plan pour les quais A2/B2 encore virtuels. AIAccounting local : le cout simule ne compte
  * pas. Null si tout passe. */
-function OpexRailTrack2StructuresIssue(tiles, structures, planA, planB, tiles2, structures2, planA2, planB2, depot)
+function OpexRailFindSecondTrackStructureIssue(tiles, structures, planA, planB, tiles2, structures2, planA2, planB2, depot)
 {
   {
     local shield = AIAccounting();
@@ -3396,7 +3410,7 @@ function OpexRailDeckOccupants(from, to, depot)
   local out = "";
   for (local k = 1; k < dist; k++) {
     local t = from + step * k;
-    out += " t" + k + "=" + t + ":" + OpexV233LOccupantKind(t)
+    out += " t" + k + "=" + t + ":" + OpexLongGoodsTileOccupantKind(t)
         + ":dep" + (AIRail.IsRailDepotTile(t) ? 1 : 0)
         + ":stn" + (AIRail.IsRailStationTile(t) ? 1 : 0)
         + ":brg" + (AIBridge.IsBridgeTile(t) ? 1 : 0)
@@ -3480,7 +3494,7 @@ function OpexRailDeckReplan(catalog, candidate, plan, depot)
     p.parallels <- [pair[1]];
     if ("v233PendingOther" in p) p.v233PendingOther = null;
   }
-  local dual = OpexV233LPlanDoubleTrack(catalog, candidate, planA, planB, plan.tiles, remain, deadline, plan.structures);
+  local dual = OpexRailPlanLongDoubleTrack(catalog, candidate, planA, planB, plan.tiles, remain, deadline, plan.structures);
   local k = 0;
   foreach (p in [planA, planB]) {
     local s = saved[k++];
@@ -3505,7 +3519,19 @@ function OpexRailDeckReplan(catalog, candidate, plan, depot)
  * rail de la gare et non la seule tuile visee. Sous le reglage, une tuile de quai a nous n'est
  * jamais demolie : refus journalise, tuile notee dans RAIL_DEMOLISH_KEPT (deja la avant la
  * transaction) pour que le rollback ne la retire pas. */
+/* Bit 2 : OpexRailDemolish ne deboise que des empreintes de gare avant BuildRailStation
+ * (execution, V190, doublement, V233L) ; ses retours arriere ne retirent que nos voies, sans
+ * arbre. Apres le deboisement d'une tuile boisee, si sa ville d'autorite refuse desormais, la
+ * ramener avant la pose. Meme arite (2). */
 function OpexRailDemolish(tile, where)
+{
+  local town = AITile.HasTreeOnTile(tile) ? AITile.GetTownAuthority(tile) : null;
+  local done = OpexRailDemolishGuarded(tile, where);
+  if (town != null && AITown.IsValidTown(town) && OpexRailPassengerSiteRefuses(town)) OpexRailPassengerSiteRestore(town, where);
+  return done;
+}
+
+function OpexRailDemolishGuarded(tile, where)
 {
   if (AIRail.IsRailStationTile(tile)
       && AITile.GetOwner(tile) == AICompany.ResolveCompanyID(AICompany.COMPANY_SELF)) {
@@ -3792,7 +3818,7 @@ function OpexRollback(tiles, planA, planB, depot, vehicles, site = "rollback")
       if (AIRail.IsRailStationTile(t)) OpexRailRollbackStationTile(t, "rollback_a");
       else AITile.DemolishTile(planA.anchor + planA.step * i);
     }
-    OpexV233LRollbackPair(planA);
+    OpexLongGoodsRollbackBuiltPair(planA);
   }
   if (planB != null) {
     for (local i = 0; i < planB.length; i++) {
@@ -3800,9 +3826,9 @@ function OpexRollback(tiles, planA, planB, depot, vehicles, site = "rollback")
       if (AIRail.IsRailStationTile(t)) OpexRailRollbackStationTile(t, "rollback_b");
       else AITile.DemolishTile(planB.anchor + planB.step * i);
     }
-    OpexV233LRollbackPair(planB);
+    OpexLongGoodsRollbackBuiltPair(planB);
   }
-  OpexAir0310InvalidateSiteValidity();
+  OpexAirInvalidateSiteValidity();
   if (tiles == null) return;
   OpexRailTrackGuardUndo(tiles, site);
 }
@@ -3986,7 +4012,7 @@ function OpexRailDepotFindParallels(plan)
   local cands = [];
   {
     local shield = AIAccounting();
-    cands = OpexV190FindParallelPlatformPlans(plan);
+    cands = OpexRailFindParallelPlatforms(plan);
   }
   return cands != null ? cands : [];
 }
@@ -4013,7 +4039,7 @@ function OpexRailDepotParallelSideFromPlan(plan1, plan2, atEndB = false)
 
 /* Deduit le cote de la voie 2 depuis le plan retenu, la reservation V233L
  * (plan1.parallel) ou les quais paralleles candidats. */
-function OpexRailDepotResolveTrack2Side(plan1, plan2 = null, atEndB = false, preferredSide = 0)
+function OpexRailDepotResolveSecondSide(plan1, plan2 = null, atEndB = false, preferredSide = 0)
 {
   if (plan1 == null) return 0;
   if (plan2 != null) {
@@ -4066,8 +4092,8 @@ function OpexRailDepotMarkPlanCorridor(corridor, p2)
       local dx = AIMap.GetTileX(p2.lead) - AIMap.GetTileX(p2.station_exit);
       local dy = AIMap.GetTileY(p2.lead) - AIMap.GetTileY(p2.station_exit);
       if (dx * dx + dy * dy == 1) {
-        local front = OpexV190MakeTile(p2.lead, dx, dy);
-        local after = OpexV190MakeTile(p2.lead, 2 * dx, 2 * dy);
+        local front = OpexRailOffsetTileChecked(p2.lead, dx, dy);
+        local after = OpexRailOffsetTileChecked(p2.lead, 2 * dx, 2 * dy);
         if (front != null) corridor[front] <- true;
         if (after != null) corridor[after] <- true;
       }
@@ -4077,7 +4103,7 @@ function OpexRailDepotMarkPlanCorridor(corridor, p2)
 
 /* Tuiles reservees a la voie 2 (trace existant, quais/lancements et bande
  * parallele de OpexV190TraceParallelTrack) a exclure de tout depot. */
-function OpexRailDepotTrack2CorridorTiles(tiles, planA, planB, planA2 = null, planB2 = null, tiles2 = null, track2SideA = 0, track2SideB = 0)
+function OpexRailDepotSecondTrackTiles(tiles, planA, planB, planA2 = null, planB2 = null, tiles2 = null, track2SideA = 0, track2SideB = 0)
 {
   local corridor = {};
   if (tiles2 != null) {
@@ -4130,7 +4156,7 @@ function OpexRailDepotTrack2CorridorTiles(tiles, planA, planB, planA2 = null, pl
       if (side == 0) continue;
       local dx = AIMap.GetTileX(next) - AIMap.GetTileX(cur);
       local dy = AIMap.GetTileY(next) - AIMap.GetTileY(cur);
-      local laneTile = OpexV190MakeTile(cur, -side * dy, side * dx);
+      local laneTile = OpexRailOffsetTileChecked(cur, -side * dy, side * dx);
       if (laneTile != null) corridor[laneTile] <- true;
     }
   }
@@ -4178,10 +4204,10 @@ function OpexRailDepotOppositeSide(anchor, prev, next, preferredSide, otherTiles
   local dy = AIMap.GetTileY(next) - AIMap.GetTileY(anchor);
   if (dx * dx + dy * dy != 1) return preferredSide;
   if (otherTiles != null && otherTiles.len() > 0) {
-    local pos1 = OpexV190MakeTile(anchor, -dy, dx);
-    local pos2 = OpexV190MakeTile(anchor, -2 * dy, 2 * dx);
-    local neg1 = OpexV190MakeTile(anchor, dy, -dx);
-    local neg2 = OpexV190MakeTile(anchor, 2 * dy, -2 * dx);
+    local pos1 = OpexRailOffsetTileChecked(anchor, -dy, dx);
+    local pos2 = OpexRailOffsetTileChecked(anchor, -2 * dy, 2 * dx);
+    local neg1 = OpexRailOffsetTileChecked(anchor, dy, -dx);
+    local neg2 = OpexRailOffsetTileChecked(anchor, 2 * dy, -2 * dx);
     local nearPos = false;
     local nearNeg = false;
     local bestTile = null;
@@ -4283,8 +4309,8 @@ function OpexRailDepotTryAtAnchor(tiles, index, routeSet, forbidden, requireStra
       } else {
         local dx = AIMap.GetTileX(next) - AIMap.GetTileX(anchor);
         local dy = AIMap.GetTileY(next) - AIMap.GetTileY(anchor);
-        local tilePos = OpexV190MakeTile(anchor, -dy, dx);
-        local tileNeg = OpexV190MakeTile(anchor, dy, -dx);
+        local tilePos = OpexRailOffsetTileChecked(anchor, -dy, dx);
+        local tileNeg = OpexRailOffsetTileChecked(anchor, dy, -dx);
         if (wantSide == 1) {
           candidates.append(tilePos);
           if (!strictSide) candidates.append(tileNeg);
@@ -4305,7 +4331,7 @@ function OpexRailDepotTryAtAnchor(tiles, index, routeSet, forbidden, requireStra
       local preferred = [];
       local other = [];
       foreach (d in dirs) {
-        local cand = OpexV190MakeTile(anchor, d[0], d[1]);
+        local cand = OpexRailOffsetTileChecked(anchor, d[0], d[1]);
         if (cand == null || cand == prev || cand == next) continue;
         local sideScore = (dxIn * d[1] - dyIn * d[0]) + (dxOut * d[1] - dyOut * d[0]);
         if (prefSide != 0 && sideScore * prefSide > 0) preferred.append(cand);
@@ -4332,7 +4358,7 @@ function OpexRailDepotTryAtAnchor(tiles, index, routeSet, forbidden, requireStra
     if (leaveParallelFree && straight && wantSideResolved == 0) {
       local odx = AIMap.GetTileX(candidate) - AIMap.GetTileX(anchor);
       local ody = AIMap.GetTileY(candidate) - AIMap.GetTileY(anchor);
-      local oppTile = OpexV190MakeTile(anchor, -odx, -ody);
+      local oppTile = OpexRailOffsetTileChecked(anchor, -odx, -ody);
       if (oppTile == null || !OpexRailDepotCandidateSafe(oppTile)) continue;
       if (routeSet != null && (oppTile in routeSet)) continue;
       if (forbidden != null && (oppTile in forbidden)) continue;
@@ -4531,7 +4557,7 @@ function OpexRailDepotExitReachesBothEnds(depot, tiles, otherTiles = null)
       if (!AIMap.IsValidTile(next) || AIMap.DistanceManhattan(s.cur, next) != 1 || next == s.prev
           || (!AIRail.IsRailTile(next) && !AIBridge.IsBridgeTile(next) && !AITunnel.IsTunnelTile(next))) continue;
       if (!AIRail.AreTilesConnected(s.prev, s.cur, next)) continue;
-      local bit = OpexRSBit(s.prev, s.cur, next);
+      local bit = OpexSidingBit(s.prev, s.cur, next);
       if (bit == 0 || ((s.prior & 12) != 0 && (bit & 48) != 0) || ((s.prior & 48) != 0 && (bit & 12) != 0)) continue;
       open.append({ prev = s.cur, cur = next, prior = bit });
     }
@@ -5058,7 +5084,7 @@ function OpexRailDepotBuildOnSiding(line, sd)
 }
 
 /* V163 : prix des wagons du second cargo d'une ligne ou d'un candidat (0 sans second cargo). */
-function OpexV163WagonsPrice(catalog, line)
+function OpexRailSecondaryWagonsPrice(catalog, line)
 {
   if (!("wagons2" in line) || line.wagons2 <= 0 || !("cargo2" in line)) return 0;
   if (!(line.cargo2 in catalog.wagonByCargo)) return 0;
@@ -5066,18 +5092,18 @@ function OpexV163WagonsPrice(catalog, line)
 }
 
 /* V163 : (cargo2, wagons2) a passer a OpexBuildTrains pour une ligne ou un candidat. */
-function OpexV163Cargo2(line)
+function OpexRailSecondaryCargo(line)
 {
   return (("wagons2" in line) && line.wagons2 > 0 && ("cargo2" in line)) ? line.cargo2 : -1;
 }
-function OpexV163Wagons2(line)
+function OpexRailSecondaryWagons(line)
 {
   return (("wagons2" in line) && line.wagons2 > 0 && ("cargo2" in line)) ? line.wagons2 : 0;
 }
 
 /* V301 : le wagon `car` (dernier de rollbackVehicles, pas encore attache) ne tient pas ; la rame
  * garde ses `kept` wagons. Le wagon isole est vendu et retire de la liste de rollback. */
-function OpexV301Trim(car, rollbackVehicles, planned, kept, locoLength, limit)
+function OpexRailTrimExcessWagon(car, rollbackVehicles, planned, kept, locoLength, limit)
 {
   local err = AIError.GetLastError();
   if (rollbackVehicles.len() > 0 && rollbackVehicles[rollbackVehicles.len() - 1] == car) rollbackVehicles.pop();
@@ -5171,7 +5197,7 @@ function OpexBuildTrains(catalog, cargo, kind, depotTile, exitA, exitB, wanted, 
          * silencieusement du quai. */
         if (trainLength + carLength > trainLengthLimit) {
           if (w > 0) {
-            OpexV301Trim(car, rollbackVehicles, wagons + wagons2, w, measuredLocoLength, trainLengthLimit);
+            OpexRailTrimExcessWagon(car, rollbackVehicles, wagons + wagons2, w, measuredLocoLength, trainLengthLimit);
             break;
           }
           return { built = built, vehicles = vehicles, rollbackVehicles = rollbackVehicles,
@@ -5180,7 +5206,7 @@ function OpexBuildTrains(catalog, cargo, kind, depotTile, exitA, exitB, wanted, 
         }
         if (!AIVehicle.MoveWagon(car, 0, train, 0)) {
           if (w > 0 && AIError.GetLastError() == AIVehicle.ERR_VEHICLE_TOO_LONG) {
-            OpexV301Trim(car, rollbackVehicles, wagons + wagons2, w, measuredLocoLength, trainLengthLimit);
+            OpexRailTrimExcessWagon(car, rollbackVehicles, wagons + wagons2, w, measuredLocoLength, trainLengthLimit);
             break;
           }
           return { built = built, vehicles = vehicles, rollbackVehicles = rollbackVehicles,
@@ -5190,8 +5216,19 @@ function OpexBuildTrains(catalog, cargo, kind, depotTile, exitA, exitB, wanted, 
         }
         trainLength += carLength;
       } else {
+        local wagonError = AIError.GetLastError();
+        /* RAIL-1999 : sous journal seul. can_run=0 : le wagon du catalogue n'est pas du type de voie
+         * du depot, le moteur refuse l'achat quelle que soit la caisse. */
+        if (DECISION_LOG) {
+          local wagonId = w < wagons ? wagon.id : wagon2.id;
+          local depotRail = AIRail.GetRailType(depotTile);
+          OpexDecide("RAIL_WAGON_FAIL", "wagon=" + wagonId + " cargo=" + AIEngine.GetCargoType(wagonId)
+              + " wagon_rail=" + AIEngine.GetRailType(wagonId) + " depot_rail=" + depotRail
+              + " can_run=" + (AIEngine.CanRunOnRail(wagonId, depotRail) ? 1 : 0) + " err=" + wagonError
+              + " cash=" + AICompany.GetBankBalance(AICompany.COMPANY_SELF));
+        }
         return { built = built, vehicles = vehicles, rollbackVehicles = rollbackVehicles,
-                 failed = true, failure = "WAGON", error = AIError.GetLastError(), diag = diag,
+                 failed = true, failure = "WAGON", error = wagonError, diag = diag,
                  trainLength = trainLength, locoLength = measuredLocoLength,
                  wagonLength = measuredWagonLength };
       }
@@ -5364,13 +5401,13 @@ function OpexPrepareRailRoute(catalog, budget, candidate, alternativeRatio, hard
                  structures = null, structures2 = null,
                  segmentedSegments = 0, segmentedBacktracks = 0, segmentedLocalChoices = 0,
                  budgetInfo = null, iterationBudget = 0, capital = candidate.capital };
-  if (OpexV233LIs(candidate)) plan.v233LongGood <- true;
+  if (OpexIsLongGoodsCandidate(candidate)) plan.v233LongGood <- true;
 
   plan.budgetInfo = OpexIterationBudget(candidate.profitAnnual, alternativeRatio, hardCap);
   plan.iterationBudget = plan.budgetInfo.budget;
 
   budget.begin();
-  local platformPlans = OpexEB6Sites(catalog, candidate, "build");
+  local platformPlans = OpexRailSiteRepairSites(catalog, candidate, "build");
   local plansOps = budget.end("build_plans");
   plan.opcodes += plansOps;
   if (plan.phaseOps.plans < 0) plan.phaseOps.plans = 0;
@@ -5399,13 +5436,13 @@ function OpexPrepareRailRoute(catalog, budget, candidate, alternativeRatio, hard
   plan.plansB = platformPlans.plansB;
   plan.length = platformPlans.length;
   plan.slopeRelaxed = platformPlans.slopeRelaxed ? 1 : 0;
-  if (("eb6Reason" in platformPlans)) OpexEB6Apply(candidate, plan, platformPlans);
+  if (("eb6Reason" in platformPlans)) OpexRailSiteRepairApply(candidate, plan, platformPlans);
 
   local economics = OpexLineEconomics(catalog, candidate.cargo, candidate.distance,
                                       candidate.monthly, candidate.kind, plan.length,
-                                      null, null, null, null, null, OpexV163CandidateSecondary(candidate), OpexV233LIs(candidate));
+                                      null, null, null, null, null, OpexRailCandidateSecondary(candidate), OpexIsLongGoodsCandidate(candidate));
   if (economics == null) { plan.reason = "ECON"; return plan; }
-  if (OpexV233LIs(candidate) && economics.profitAnnual <= 0) { plan.reason = "ECON"; return plan; }
+  if (OpexIsLongGoodsCandidate(candidate) && economics.profitAnnual <= 0) { plan.reason = "ECON"; return plan; }
   plan.capital = economics.capital;
   OpexApplyRailEconomics(candidate, economics);
   plan.budgetInfo = OpexIterationBudget(candidate.profitAnnual, alternativeRatio, hardCap);
@@ -5415,7 +5452,7 @@ function OpexPrepareRailRoute(catalog, budget, candidate, alternativeRatio, hard
 
 /* Assemble le plan une fois l'A* termine. `search.iterations` DOIT etre le cumul de toutes
  * les tranches : c'est le denominateur du classement. */
-function OpexCompleteRailRouteAfterSearch(catalog, candidate, plan, search)
+function OpexAssembleRailRoute(catalog, candidate, plan, search)
 {
   plan.iterations = search.iterations;
   if (("segments" in search)) {
@@ -5450,10 +5487,10 @@ function OpexCompleteRailRouteAfterSearch(catalog, candidate, plan, search)
   plan.structures = OpexResolveSearchStructures(search);
   plan.planA = planA;
   plan.planB = planB;
-  if (OpexV233LIs(candidate)) {
+  if (OpexIsLongGoodsCandidate(candidate)) {
     local sourceTile = ("stationId" in planA) ? AIStation.GetLocation(planA.stationId) : planA.anchor;
-    local tariffDistance = AIMap.DistanceManhattan(sourceTile, OpexV233LTariffTile(planB));
-    if (tariffDistance < V233L_DISTANCE_MIN || tariffDistance > V233L_DISTANCE_MAX) { plan.reason = "DISTANCE"; return plan; }
+    local tariffDistance = AIMap.DistanceManhattan(sourceTile, OpexLongGoodsTariffTile(planB));
+    if (tariffDistance < LONG_GOODS_DISTANCE_MIN || tariffDistance > LONG_GOODS_DISTANCE_MAX) { plan.reason = "DISTANCE"; return plan; }
     candidate.distance = tariffDistance;
   }
 
@@ -5465,7 +5502,7 @@ function OpexCompleteRailRouteAfterSearch(catalog, candidate, plan, search)
   for (local i = 1; i < tiles.len(); i++) {
     routeDistance += AIMap.DistanceManhattan(tiles[i - 1], tiles[i]);
   }
-  if (OpexV233LIs(candidate)) candidate.v233RouteDistance <- routeDistance;
+  if (OpexIsLongGoodsCandidate(candidate)) candidate.v233RouteDistance <- routeDistance;
   /* Journal seulement : longueur du trace pour RAIL_ATTEMPT (detour du poids A*). */
   if (DECISION_LOG) {
     plan.pathScore <- ("pathScore" in search) ? search.pathScore : search.path.GetCost();
@@ -5476,19 +5513,19 @@ function OpexCompleteRailRouteAfterSearch(catalog, candidate, plan, search)
     local economics = OpexLineEconomics(catalog, candidate.cargo, candidate.distance,
                                         candidate.monthly, candidate.kind, plan.length,
                                         routeDistance, null, null, null, null,
-                                        OpexV163CandidateSecondary(candidate), OpexV233LIs(candidate));
+                                        OpexRailCandidateSecondary(candidate), OpexIsLongGoodsCandidate(candidate));
     if (EQUIPMENT_ROI_PROBE) {
-      OpexM3ProbeRailEquipment(catalog, candidate, plan.length, routeDistance, economics);
+      OpexProbeRailEquipmentRoi(catalog, candidate, plan.length, routeDistance, economics);
     }
     if (economics != null) {
-      if (OpexV233LIs(candidate) && economics.profitAnnual <= 0) { plan.reason = "ECON"; return plan; }
+      if (OpexIsLongGoodsCandidate(candidate) && economics.profitAnnual <= 0) { plan.reason = "ECON"; return plan; }
       plan.capital = economics.capital;
       OpexApplyRailEconomics(candidate, economics);
     }
   }
 
 
-  if (OpexV233LIs(candidate) || candidate.trains > 1) {
+  if (OpexIsLongGoodsCandidate(candidate) || candidate.trains > 1) {
     local remain = plan.iterationBudget - plan.iterations;
     if (remain < ATTEMPT_FLOOR) remain = ATTEMPT_FLOOR;
     /* La seconde recherche garde son seul budget d'iterations (OPEX_TICK_NEVER). V233L
@@ -5496,8 +5533,8 @@ function OpexCompleteRailRouteAfterSearch(catalog, candidate, plan, search)
      * pour une ligne neuve dont les gares ne sont pas encore posees. */
     local dualDeadline = OPEX_TICK_NEVER;
     local dual = null;
-    if (OpexV233LIs(candidate)) {
-      dual = OpexV233LPlanDoubleTrack(catalog, candidate, planA, planB, tiles, remain, dualDeadline, plan.structures);
+    if (OpexIsLongGoodsCandidate(candidate)) {
+      dual = OpexRailPlanLongDoubleTrack(catalog, candidate, planA, planB, tiles, remain, dualDeadline, plan.structures);
     } else {
       dual = OpexTryDoubleTrack(catalog, planA, planB, tiles, null,
                                 remain, dualDeadline, []);
@@ -5519,9 +5556,9 @@ function OpexCompleteRailRouteAfterSearch(catalog, candidate, plan, search)
     }
   }
 
-  if (OpexV233LIs(candidate) && plan.doubleTrack != 1) {
+  if (OpexIsLongGoodsCandidate(candidate) && plan.doubleTrack != 1) {
     plan.reason = "NOPLAN2";
-    if (DECISION_LOG) OpexV233LLog("REJECT", "src=" + candidate.src + " dst=" + candidate.dst + " reason=second_track");
+    if (DECISION_LOG) OpexLongGoodsLog("REJECT", "src=" + candidate.src + " dst=" + candidate.dst + " reason=second_track");
     return plan;
   }
   plan.ok = true;
@@ -5529,21 +5566,17 @@ function OpexCompleteRailRouteAfterSearch(catalog, candidate, plan, search)
   return plan;
 }
 
-/* Capture avant le chargement des reglages : OpexLoadSettings installe ensuite
- * OpexCompleteRailRouteRetrySite, qui enveloppe cette fermeture d'origine. */
-OpexCompleteRailRouteOriginal <- OpexCompleteRailRouteAfterSearch;
-
-function OpexCompleteRailRouteRetrySite(catalog, candidate, plan, search)
+function OpexCompleteRailRouteAfterSearch(catalog, candidate, plan, search)
 {
-  local result = OpexCompleteRailRouteOriginal(catalog, candidate, plan, search);
-  if (result.reason == "NOPLAN2" && OpexV233LIs(candidate))
-    OpexV233LAdvanceSourceSite(candidate, result.planA, catalog.railCoverage);
+  local result = OpexAssembleRailRoute(catalog, candidate, plan, search);
+  if (result.reason == "NOPLAN2" && OpexIsLongGoodsCandidate(candidate))
+    OpexLongGoodsAdvanceSrcSite(candidate, result.planA, catalog.railCoverage);
   /* v233l_reserve_fix : NOPA = file vide de l'A* parti des leads A, donc la composante
    * atteignable depuis ce site source est close sans le but : meme avance que NOPLAN2.
    * Les relances restent bornees par les indices du scan (OpexV233LAdvanceSourceSite). */
-  else if (result.reason == "NOPA" && OpexV233LIs(candidate)
+  else if (result.reason == "NOPA" && OpexIsLongGoodsCandidate(candidate)
       && plan != null && ("plansA" in plan) && plan.plansA != null && plan.plansA.len() > 0)
-    OpexV233LAdvanceSourceSite(candidate, plan.plansA[0], catalog.railCoverage);
+    OpexLongGoodsAdvanceSrcSite(candidate, plan.plansA[0], catalog.railCoverage);
   return result;
 }
 
@@ -5559,8 +5592,8 @@ function OpexPlanRailRoute(catalog, budget, candidate, alternativeRatio, hardCap
   budget.begin();
   local deadlineTick = OPEX_TICK_NEVER;
   local clearanceTiles = null;
-  if (OpexV233LIs(candidate)) {
-    clearanceTiles = OpexV233LReserveDouble(candidate, plan.plansA, plan.plansB, clearanceTiles);
+  if (OpexIsLongGoodsCandidate(candidate)) {
+    clearanceTiles = OpexLongGoodsBuildDoubleEnds(candidate, plan.plansA, plan.plansB, clearanceTiles);
   }
   local search = OpexSearchPath(plan.plansA, plan.plansB, plan.iterationBudget, deadlineTick, clearanceTiles, null, null, null);
   local searchOps = budget.end("build_search");
@@ -5657,7 +5690,7 @@ function OpexSimulateRailInfraCost(plan, failure = null)
         return OpexRailQuoteFailure(failure, "TRKFAIL", cur, error);
       }
     }
-    if (OpexV233LIs(plan) && ("doubleTrack" in plan) && plan.doubleTrack == 1
+    if (OpexIsLongGoodsCandidate(plan) && ("doubleTrack" in plan) && plan.doubleTrack == 1
         && ("tiles2" in plan) && plan.tiles2 != null
         && ("planA2" in plan) && plan.planA2 != null
         && ("planB2" in plan) && plan.planB2 != null) {
@@ -5673,7 +5706,7 @@ function OpexSimulateRailInfraCost(plan, failure = null)
       local testIdB = AIStation.GetStationID(planB.anchor);
       /* AITestMode ne pose pas la premiere gare : le devis V233L doit
        * quand meme payer les quais secondaires, jamais passer l'ID invalide. */
-      if (OpexV233LIs(plan)) {
+      if (OpexIsLongGoodsCandidate(plan)) {
         if (!AIStation.IsValidStation(testIdA)) testIdA = AIStation.STATION_NEW;
         if (!AIStation.IsValidStation(testIdB)) testIdB = AIStation.STATION_NEW;
       }
@@ -5715,7 +5748,7 @@ function OpexQuoteRailCapital(catalog, candidate, plan, failure = null)
   if (realInfra == null) return null;
   if (realInfra <= 0) return 0;
   local depotCost = catalog.costRailDepot + 2 * catalog.costTrackPerTile;
-  if (OpexV233LIs(candidate) && ("doubleTrack" in plan) && plan.doubleTrack == 1) {
+  if (OpexIsLongGoodsCandidate(candidate) && ("doubleTrack" in plan) && plan.doubleTrack == 1) {
     depotCost = 2 * depotCost;
   }
   local vehicleCost = ("vehicleCost" in candidate) ? candidate.vehicleCost : 0;
@@ -5723,7 +5756,7 @@ function OpexQuoteRailCapital(catalog, candidate, plan, failure = null)
       (candidate.cargo in catalog.wagonByCargo)) {
     vehicleCost = candidate.trains * (candidate.loco.price
         + candidate.wagons * catalog.wagonByCargo[candidate.cargo].price
-        + OpexV163WagonsPrice(catalog, candidate));
+        + OpexRailSecondaryWagonsPrice(catalog, candidate));
   }
   return realInfra + depotCost + vehicleCost;
 }
@@ -5888,7 +5921,7 @@ function OpexExecuteRailPlan(catalog, budget, candidate, plan)
   local costs = AIAccounting();
 
   budget.begin();
-  OpexAir0310InvalidateSiteValidity();
+  OpexAirInvalidateSiteValidity();
   RAIL_DEMOLISH_REFUSED = 0;
   for (local i = 0; i < planA.length; i++) {
     OpexRailDemolish(planA.anchor + planA.step * i, "exec_pre_a");
@@ -5914,7 +5947,7 @@ function OpexExecuteRailPlan(catalog, budget, candidate, plan)
   if (!okA || !okB) {
     /* Avant rollback : DemolishTile ecraserait GetLastError. decision_log=0 n'entre pas. */
     if (DECISION_LOG) {
-      local err = stnErrors == null ? AIError.GetLastError() : OpexRpsStationError(stnErrors, okA);
+      local err = stnErrors == null ? AIError.GetLastError() : OpexRailPassengerSiteStationError(stnErrors, okA);
       OpexDecide("RAIL_STN_FAIL", "ok_a=" + (okA ? 1 : 0)
           + " ok_b=" + (okB ? 1 : 0)
           + " anchor_a=" + planA.anchor
@@ -6014,9 +6047,9 @@ function OpexExecuteRailPlan(catalog, budget, candidate, plan)
   if ((RAIL_DEPOT_PLACE & 1) != 0) {
     local clear1A = OpexRailDepotThroatClearance(planA.length, plan.doubleTrack == 1);
     local clear1B = OpexRailDepotThroatClearance(planB.length, plan.doubleTrack == 1);
-    local track2SideA = OpexRailDepotResolveTrack2Side(planA, plan.doubleTrack == 1 ? plan.planA2 : null, false, 0);
-    local track2SideB = OpexRailDepotResolveTrack2Side(planB, plan.doubleTrack == 1 ? plan.planB2 : null, true, track2SideA);
-    local corridor1 = OpexRailDepotTrack2CorridorTiles(tiles, planA, planB,
+    local track2SideA = OpexRailDepotResolveSecondSide(planA, plan.doubleTrack == 1 ? plan.planA2 : null, false, 0);
+    local track2SideB = OpexRailDepotResolveSecondSide(planB, plan.doubleTrack == 1 ? plan.planB2 : null, true, track2SideA);
+    local corridor1 = OpexRailDepotSecondTrackTiles(tiles, planA, planB,
         plan.doubleTrack == 1 ? plan.planA2 : null,
         plan.doubleTrack == 1 ? plan.planB2 : null,
         plan.doubleTrack == 1 ? plan.tiles2 : null,
@@ -6094,9 +6127,9 @@ function OpexExecuteRailPlan(catalog, budget, candidate, plan)
           for (local i = 0; i < planB.length; i++) forbidden2[planB.anchor + planB.step * i] <- true;
           local clear2A = OpexRailDepotThroatClearance(planA2.length, true);
           local clear2B = OpexRailDepotThroatClearance(planB2.length, true);
-          local track1SideA2 = OpexRailDepotResolveTrack2Side(planA2, planA, false, 0);
-          local track1SideB2 = OpexRailDepotResolveTrack2Side(planB2, planB, true, track1SideA2);
-          local corridor2 = OpexRailDepotTrack2CorridorTiles(tiles2, planA2, planB2, planA, planB, tiles, track1SideA2, track1SideB2);
+          local track1SideA2 = OpexRailDepotResolveSecondSide(planA2, planA, false, 0);
+          local track1SideB2 = OpexRailDepotResolveSecondSide(planB2, planB, true, track1SideA2);
+          local corridor2 = OpexRailDepotSecondTrackTiles(tiles2, planA2, planB2, planA, planB, tiles, track1SideA2, track1SideB2);
           foreach (ck, cv in corridor2) forbidden2[ck] <- cv;
           OpexRailDepotProtectCrossovers(tiles2, forbidden2, clear2A, clear2B, null);
           depot2 = OpexBuildDepot(tiles2, forbidden2, {
@@ -6128,12 +6161,12 @@ function OpexExecuteRailPlan(catalog, budget, candidate, plan)
   local trains = OpexBuildTrains(catalog, candidate.cargo, candidate.kind, depot,
                                  planA.station_exit, planB.station_exit, 1, candidate.loco,
                                  candidate.wagons, candidate.platformLength, false,
-                                 OpexV163Cargo2(candidate), OpexV163Wagons2(candidate));
+                                 OpexRailSecondaryCargo(candidate), OpexRailSecondaryWagons(candidate));
   if (!trains.failed && trains.built > 0 && want == 2 && depot2 != null) {
     local second = OpexBuildTrains(catalog, candidate.cargo, candidate.kind, depot2,
                                    planA2.station_exit, planB2.station_exit, 1, candidate.loco,
                                    candidate.wagons, candidate.platformLength, false,
-                                   OpexV163Cargo2(candidate), OpexV163Wagons2(candidate));
+                                   OpexRailSecondaryCargo(candidate), OpexRailSecondaryWagons(candidate));
     if (second.failed || second.built == 0) {
       foreach (vehicle in trains.rollbackVehicles) second.rollbackVehicles.append(vehicle);
       trains = second;
@@ -6151,9 +6184,9 @@ function OpexExecuteRailPlan(catalog, budget, candidate, plan)
     local spacing1 = OpexRailDepotSpacing(tiles, candidate.loco.id);
     local clearance1A = OpexRailDepotThroatClearance(planA.length, okD);
     local clearance1B = OpexRailDepotThroatClearance(planB.length, okD);
-    local track2SideA = OpexRailDepotResolveTrack2Side(planA, okD ? planA2 : null, false, 0);
-    local track2SideB = OpexRailDepotResolveTrack2Side(planB, okD ? planB2 : null, true, track2SideA);
-    local corridorB1 = OpexRailDepotTrack2CorridorTiles(tiles, planA, planB,
+    local track2SideA = OpexRailDepotResolveSecondSide(planA, okD ? planA2 : null, false, 0);
+    local track2SideB = OpexRailDepotResolveSecondSide(planB, okD ? planB2 : null, true, track2SideA);
+    local corridorB1 = OpexRailDepotSecondTrackTiles(tiles, planA, planB,
         okD ? planA2 : null, okD ? planB2 : null, okD ? tiles2 : null,
         track2SideA, track2SideB);
     local forbiddenB1 = {};
@@ -6187,9 +6220,9 @@ function OpexExecuteRailPlan(catalog, budget, candidate, plan)
     local idxA2 = 1;
     local resB2 = null;
     if (okD && tiles2 != null && depot2 != null) {
-      track1SideA2 = OpexRailDepotResolveTrack2Side(planA2, planA, false, 0);
-      track1SideB2 = OpexRailDepotResolveTrack2Side(planB2, planB, true, track1SideA2);
-      local corridorB2 = OpexRailDepotTrack2CorridorTiles(tiles2, planA2, planB2, planA, planB, tiles, track1SideA2, track1SideB2);
+      track1SideA2 = OpexRailDepotResolveSecondSide(planA2, planA, false, 0);
+      track1SideB2 = OpexRailDepotResolveSecondSide(planB2, planB, true, track1SideA2);
+      local corridorB2 = OpexRailDepotSecondTrackTiles(tiles2, planA2, planB2, planA, planB, tiles, track1SideA2, track1SideB2);
       forbiddenB2 = {};
       foreach (ck, cv in corridorB2) forbiddenB2[ck] <- cv;
       foreach (t in tiles) forbiddenB2[t] <- true;
@@ -6375,7 +6408,7 @@ function OpexBuildLine(catalog, budget, candidate, alternativeRatio, hardCap = 1
     plan = candidate.railPlan;
   } else {
     plan = OpexPlanRailRoute(catalog, budget, candidate, alternativeRatio, hardCap);
-    if (V259_BRIDGE_RENEW > 0) {
+    if (BRIDGE_RENEW_MODE > 0) {
       if (!("railPlan" in candidate)) candidate.railPlan <- plan;
       else candidate.railPlan = plan;
     }
@@ -6404,14 +6437,16 @@ function OpexBuildLine(catalog, budget, candidate, alternativeRatio, hardCap = 1
     }
     return failRes;
   }
-  if (OpexV233LIs(candidate)) return OpexV190ExecuteRailPlan(catalog, budget, candidate, plan);
+  if (OpexIsLongGoodsCandidate(candidate))
+    return OpexRailSiteRepairAfterExec(catalog, candidate, plan,
+                                 OpexRailExecuteDoublePlan(catalog, budget, candidate, plan));
   return OpexExecuteRailPlan(catalog, budget, candidate, plan);
 }
 
 /* V190 : Verifie l'integrite complete de la voie primaire 1 apres repli.
  * Controle que les deux quais de gare existent et appartiennent a la compagnie,
  * que la voie est connectee de bout en bout et qu'aucun signal a sens unique ne bloque le convoi. */
-function OpexV190VerifyPrimaryTrackIntact(tiles1, planA1, planB1, depot1)
+function OpexRailVerifyPrimaryIntact(tiles1, planA1, planB1, depot1)
 {
   local selfCompany = AICompany.ResolveCompanyID(AICompany.COMPANY_SELF);
 
@@ -6472,7 +6507,7 @@ function OpexV190VerifyPrimaryTrackIntact(tiles1, planA1, planB1, depot1)
  * tourner une rame dans une boucle locale devant B (seed512, rame 131).
  * Avec deux stations jointes par StationID, des ordres independants et une
  * rame par voie suffisent. Verifier les deux parcours AVANT demarrage. */
-function OpexV190VerifyIndependentDouble(line, depot1, depot2)
+function OpexRailVerifyDoubleTrackSplit(line, depot1, depot2)
 {
   if (line == null || line.tiles1 == null || line.tiles2 == null
       || line.tiles1.len() < 3 || line.tiles2.len() < 3
@@ -6499,8 +6534,8 @@ function OpexV190VerifyIndependentDouble(line, depot1, depot2)
       if (tile in firstPlatformTiles) return false;
     }
   }
-  if (!OpexV190VerifyPrimaryTrackIntact(line.tiles1, line.platformA, line.platformB, depot1)
-      || !OpexV190VerifyPrimaryTrackIntact(line.tiles2, line.platformA2, line.platformB2, depot2)) return false;
+  if (!OpexRailVerifyPrimaryIntact(line.tiles1, line.platformA, line.platformB, depot1)
+      || !OpexRailVerifyPrimaryIntact(line.tiles2, line.platformA2, line.platformB2, depot2)) return false;
   return true;
 }
 
@@ -6508,7 +6543,7 @@ function OpexV190VerifyIndependentDouble(line, depot1, depot2)
  * Ne demolit QUE ce qui a ete pose pour la voie 2 (quais 2, tuiles de tiles2, depot 2, convois 2).
  * Ne touche JAMAIS aux tuiles de la voie 1 ni de la gare primaire.
  * Verifie ensuite que la voie 1 est intacte de bout en bout. */
-function OpexV190RollbackDoubleTrack(tiles1, planA1, planB1, depot1, tiles2, planA2, planB2, depot2, secondVehicles = null)
+function OpexRailRollbackDoubleTrack(tiles1, planA1, planB1, depot1, tiles2, planA2, planB2, depot2, secondVehicles = null)
 {
   local selfCompany = AICompany.ResolveCompanyID(AICompany.COMPANY_SELF);
 
@@ -6594,14 +6629,14 @@ function OpexV190RollbackDoubleTrack(tiles1, planA1, planB1, depot1, tiles2, pla
     }
   }
 
-  OpexAir0310InvalidateSiteValidity();
+  OpexAirInvalidateSiteValidity();
 
-  return OpexV190VerifyPrimaryTrackIntact(tiles1, planA1, planB1, depot1);
+  return OpexRailVerifyPrimaryIntact(tiles1, planA1, planB1, depot1);
 }
 
 /* Construction double voie appelee par V233L, avec boucle V181 et PBS.
  * Si la seconde voie manque, V233L annule la construction (DOUBLEFAIL). */
-function OpexV190ExecuteRailPlan(catalog, budget, candidate, plan)
+function OpexRailExecuteDoublePlan(catalog, budget, candidate, plan)
 {
   local result = { ok = false, reason = "", iterations = plan.iterations, opcodes = plan.opcodes,
                    phaseOps = { plans = plan.phaseOps.plans, search = plan.phaseOps.search,
@@ -6628,11 +6663,11 @@ function OpexV190ExecuteRailPlan(catalog, budget, candidate, plan)
   local planA = plan.planA;
   local planB = plan.planB;
   local tiles = plan.tiles;
-  if (OpexV233LIs(candidate) && !OpexV233LRecheck(candidate, plan)) {
+  if (OpexIsLongGoodsCandidate(candidate) && !OpexLongGoodsRecheckBeforeBuild(candidate, plan)) {
     result.reason = "STALE";
     return result;
   }
-  if (OpexV233LIs(candidate) && !OpexVehicleSlotAvailable(AIVehicle.VT_RAIL, 2)) {
+  if (OpexIsLongGoodsCandidate(candidate) && !OpexVehicleSlotAvailable(AIVehicle.VT_RAIL, 2)) {
     result.reason = "NOSLOT";
     return result;
   }
@@ -6721,7 +6756,7 @@ function OpexV190ExecuteRailPlan(catalog, budget, candidate, plan)
   local costs = AIAccounting();
 
   budget.begin();
-  OpexAir0310InvalidateSiteValidity();
+  OpexAirInvalidateSiteValidity();
   RAIL_DEMOLISH_REFUSED = 0;
   for (local i = 0; i < planA.length; i++) {
     OpexRailDemolish(planA.anchor + planA.step * i, "v190_pre_a");
@@ -6741,10 +6776,10 @@ function OpexV190ExecuteRailPlan(catalog, budget, candidate, plan)
   if (!abortA && !abortB) {
     local pairedA = 0;
     local pairedB = 0;
-    if (OpexV233LIs(candidate) && plan.doubleTrack == 1
+    if (OpexIsLongGoodsCandidate(candidate) && plan.doubleTrack == 1
         && plan.planA2 != null && plan.planB2 != null) {
-      pairedA = OpexV233LPoseAdjacent(candidate, planA, plan.planA2, "stn_a2", stnErrors);
-      pairedB = OpexV233LPoseAdjacent(candidate, planB, plan.planB2, "stn_b2", stnErrors);
+      pairedA = OpexLongGoodsBuildAdjacentPair(candidate, planA, plan.planA2, "stn_a2", stnErrors);
+      pairedB = OpexLongGoodsBuildAdjacentPair(candidate, planB, plan.planB2, "stn_b2", stnErrors);
     }
     okA = pairedA != 0 ? pairedA > 0
         : AIRail.BuildRailStation(planA.anchor, planA.direction, 1, planA.length, stIdA);
@@ -6755,7 +6790,7 @@ function OpexV190ExecuteRailPlan(catalog, budget, candidate, plan)
   }
   if (!okA || !okB) {
     if (DECISION_LOG) {
-      local err = stnErrors == null ? AIError.GetLastError() : OpexRpsStationError(stnErrors, okA);
+      local err = stnErrors == null ? AIError.GetLastError() : OpexRailPassengerSiteStationError(stnErrors, okA);
       OpexDecide("RAIL_STN_FAIL", "ok_a=" + (okA ? 1 : 0)
           + " ok_b=" + (okB ? 1 : 0)
           + " anchor_a=" + planA.anchor
@@ -6764,8 +6799,8 @@ function OpexV190ExecuteRailPlan(catalog, budget, candidate, plan)
           + " len_b=" + planB.length
           + " err=" + err);
     }
-    if (!okB && OpexV233LIs(candidate) && ("dstTown" in candidate))
-      OpexV233LFunnelDrop(candidate.dstTown, planB.anchor);
+    if (!okB && OpexIsLongGoodsCandidate(candidate) && ("dstTown" in candidate))
+      OpexLongGoodsFunnelInvalidate(candidate.dstTown, planB.anchor);
     OpexRollback(null, planA, planB, null, null, "OpexV190ExecuteRailPlan.1");
     result.actualCost = costs != null ? costs.GetCosts() : 0;
     local stnOps = budget.end("build_stations");
@@ -6858,9 +6893,9 @@ function OpexV190ExecuteRailPlan(catalog, budget, candidate, plan)
   local depotAInfo = {};
   local depotOpt1 = null;
   if ((RAIL_DEPOT_PLACE & 1) != 0) {
-    local track2SideA = OpexRailDepotResolveTrack2Side(planA, plan.doubleTrack == 1 ? planA2 : null, false, 0);
-    local track2SideB = OpexRailDepotResolveTrack2Side(planB, plan.doubleTrack == 1 ? planB2 : null, true, track2SideA);
-    local corridor1 = OpexRailDepotTrack2CorridorTiles(tiles, planA, planB,
+    local track2SideA = OpexRailDepotResolveSecondSide(planA, plan.doubleTrack == 1 ? planA2 : null, false, 0);
+    local track2SideB = OpexRailDepotResolveSecondSide(planB, plan.doubleTrack == 1 ? planB2 : null, true, track2SideA);
+    local corridor1 = OpexRailDepotSecondTrackTiles(tiles, planA, planB,
         plan.doubleTrack == 1 ? planA2 : null,
         plan.doubleTrack == 1 ? planB2 : null,
         plan.doubleTrack == 1 ? tiles2 : null,
@@ -6891,7 +6926,7 @@ function OpexV190ExecuteRailPlan(catalog, budget, candidate, plan)
    * et depot 1, avant l'achat des trains. Echec : une replanification (V233L), puis simple voie
    * si permise, sinon annulation sans train. */
   if (plan.doubleTrack == 1 && tiles2 != null && planA2 != null && planB2 != null) {
-    local deckCheck = OpexRailTrack2StructuresIssue(tiles, plan.structures, planA, planB,
+    local deckCheck = OpexRailFindSecondTrackStructureIssue(tiles, plan.structures, planA, planB,
         tiles2, plan.structures2, planA2, planB2, depot);
     if (deckCheck != null) {
       local deckFirst = deckCheck;
@@ -6901,11 +6936,11 @@ function OpexV190ExecuteRailPlan(catalog, budget, candidate, plan)
           + " idx=" + deckCheck.index + " from=" + deckCheck.from + " to=" + deckCheck.to
           + " tile=" + deckCheck.tile + " err=" + deckCheck.error
           + OpexRailDeckOccupants(deckCheck.from, deckCheck.to, depot));
-      if (OpexV233LIs(candidate) && OpexRailDeckReplan(catalog, candidate, plan, depot)) {
+      if (OpexIsLongGoodsCandidate(candidate) && OpexRailDeckReplan(catalog, candidate, plan, depot)) {
         tiles2 = plan.tiles2;
         planA2 = plan.planA2;
         planB2 = plan.planB2;
-        deckCheck = OpexRailTrack2StructuresIssue(tiles, plan.structures, planA, planB,
+        deckCheck = OpexRailFindSecondTrackStructureIssue(tiles, plan.structures, planA, planB,
             tiles2, plan.structures2, planA2, planB2, depot);
         if (deckCheck == null) deckOutcome = "replan_ok";
       }
@@ -6922,7 +6957,7 @@ function OpexV190ExecuteRailPlan(catalog, budget, candidate, plan)
         tiles2 = null;
         planA2 = null;
         planB2 = null;
-        deckOutcome = OpexV233LIs(candidate) ? "rollback" : "single";
+        deckOutcome = OpexIsLongGoodsCandidate(candidate) ? "rollback" : "single";
       }
       if (DECISION_LOG) OpexDecide("RAIL_DECK", "phase=check outcome=" + deckOutcome + " src=" + candidate.src
           + " dst=" + candidate.dst + " kind=" + deckFirst.kind + " idx=" + deckFirst.index);
@@ -6935,9 +6970,9 @@ function OpexV190ExecuteRailPlan(catalog, budget, candidate, plan)
         result.doubleStep <- plan.doubleStep;
         result.reason = "DOUBLEFAIL";
         if (DECISION_LOG) {
-          OpexV233LLog("DOUBLE", "src=" + candidate.src + " dst=" + candidate.dst
+          OpexLongGoodsLog("DOUBLE", "src=" + candidate.src + " dst=" + candidate.dst
               + " phase=build reason=DECK2 step=" + plan.doubleStep + " ok=0 trains=0 rollback=1");
-          OpexV233LLog("REJECT", "src=" + candidate.src + " dst=" + candidate.dst + " reason=double_rollback");
+          OpexLongGoodsLog("REJECT", "src=" + candidate.src + " dst=" + candidate.dst + " reason=double_rollback");
         }
         return result;
       }
@@ -6964,7 +6999,7 @@ function OpexV190ExecuteRailPlan(catalog, budget, candidate, plan)
    * dont le premier ordre est A, y naissait perdu. Le train 1 nait donc au
    * depot de voie 2 (sens B->A, sortie garantie cote A), construit apres
    * lui ; s'il n'y a pas de boucle, il nait au depot 1 apres l'echec. */
-  local loopDepot = (OpexV233LIs(candidate)
+  local loopDepot = (OpexIsLongGoodsCandidate(candidate)
       && plan.doubleTrack == 1 && tiles2 != null && planA2 != null && planB2 != null);
   local trains = loopDepot
       ? { built = 0, vehicles = [], rollbackVehicles = [], failed = false, failure = null, error = 0, diag = null }
@@ -6989,14 +7024,14 @@ function OpexV190ExecuteRailPlan(catalog, budget, candidate, plan)
     /* V233L : postPathCosts est encore ouvert. Un second AIAccounting
      * en restaurerait l'instantane et perdrait le cout de la voie 2. */
     local dCosts = null;
-    if (!OpexV233LIs(candidate)) dCosts = AIAccounting();
+    if (!OpexIsLongGoodsCandidate(candidate)) dCosts = AIAccounting();
     local stIdA_exist = AIStation.GetStationID(planA.anchor);
     local stIdB_exist = AIStation.GetStationID(planB.anchor);
     local okA2 = false;
     local okB2 = false;
-    if (OpexV233LIs(candidate)) {
-      okA2 = OpexV233LPoseOne(candidate, planA2, stIdA_exist, "stn_a2");
-      okB2 = OpexV233LPoseOne(candidate, planB2, stIdB_exist, "stn_b2");
+    if (OpexIsLongGoodsCandidate(candidate)) {
+      okA2 = OpexLongGoodsBuildSinglePlatform(candidate, planA2, stIdA_exist, "stn_a2");
+      okB2 = OpexLongGoodsBuildSinglePlatform(candidate, planB2, stIdB_exist, "stn_b2");
     } else {
       RAIL_DEMOLISH_REFUSED = 0;
       for (local i = 0; i < planA2.length; i++) OpexRailDemolish(planA2.anchor + planA2.step * i, "v190_dbl_a2");
@@ -7021,7 +7056,7 @@ function OpexV190ExecuteRailPlan(catalog, budget, candidate, plan)
     local secondRollbackVehicles = null;
     if (okA2 && okB2) {
       local trackOpt2 = { isDouble = true, trainLength = candidate.platformLength, initialBudget = plan.iterationBudget };
-      if (OpexV233LIs(candidate)) trackOpt2.v233Repair <- {
+      if (OpexIsLongGoodsCandidate(candidate)) trackOpt2.v233Repair <- {
         candidate = candidate, primary = tiles, planA = planA, planB = planB,
         depot = depot, repairs = 0, iterations = 0
       };
@@ -7054,9 +7089,9 @@ function OpexV190ExecuteRailPlan(catalog, budget, candidate, plan)
         for (local k = tiles2.len() - 2; k >= tiles2.len() - 1 - clear2B && k >= 1; k--) forbiddenD[tiles2[k]] <- true;
         local depotOpt2 = null;
         if ((RAIL_DEPOT_PLACE & 1) != 0) {
-          local track1SideA2 = OpexRailDepotResolveTrack2Side(planA2, planA, false, 0);
-          local track1SideB2 = OpexRailDepotResolveTrack2Side(planB2, planB, true, track1SideA2);
-          local corridor2 = OpexRailDepotTrack2CorridorTiles(tiles2, planA2, planB2, planA, planB, tiles, track1SideA2, track1SideB2);
+          local track1SideA2 = OpexRailDepotResolveSecondSide(planA2, planA, false, 0);
+          local track1SideB2 = OpexRailDepotResolveSecondSide(planB2, planB, true, track1SideA2);
+          local corridor2 = OpexRailDepotSecondTrackTiles(tiles2, planA2, planB2, planA, planB, tiles, track1SideA2, track1SideB2);
           foreach (ck, cv in corridor2) forbiddenD[ck] <- cv;
           OpexRailDepotProtectCrossovers(tiles2, forbiddenD, clear2A, clear2B, null);
           depotOpt2 = { clearance = clear2A, clearanceB = clear2B, isDouble = true,
@@ -7073,7 +7108,7 @@ function OpexV190ExecuteRailPlan(catalog, budget, candidate, plan)
                                   candidate.wagons, candidate.platformLength, false,
                                   -1, 0);
           if (first.failed || first.built == 0) {
-            OpexV233LLoopDepotLog(candidate, 1, depot2, "track2", "build_fail");
+            OpexLongGoodsLoopDepotLog(candidate, 1, depot2, "track2", "build_fail");
             secondRollbackVehicles = first.rollbackVehicles;
             first = null;
           }
@@ -7112,14 +7147,14 @@ function OpexV190ExecuteRailPlan(catalog, budget, candidate, plan)
               tiles1 = tiles,
               tiles2 = tiles2,
               diag = loopDiag,
-              v233 = OpexV233LIs(candidate) ? 1 : 0
+              v233 = OpexIsLongGoodsCandidate(candidate) ? 1 : 0
             };
             /* V233L conserve sa boucle historique. V190-FIX1 reste en deux
              * voies isolees. */
-            local networkOk = OpexV233LIs(candidate)
+            local networkOk = OpexIsLongGoodsCandidate(candidate)
                 ? OpexConvertDoubleTrackToLoop(loopLine, loopDiag)
-                : OpexV190VerifyIndependentDouble(loopLine, depot, depot2);
-            if (!networkOk && !OpexV233LIs(candidate) && loopDiag != null)
+                : OpexRailVerifyDoubleTrackSplit(loopLine, depot, depot2);
+            if (!networkOk && !OpexIsLongGoodsCandidate(candidate) && loopDiag != null)
               loopDiag.step <- "INDEPENDENT_TRACK_CHECK";
             if (networkOk) {
               if (first != null) {
@@ -7133,14 +7168,14 @@ function OpexV190ExecuteRailPlan(catalog, budget, candidate, plan)
                 trains.wagonLength <- first.wagonLength;
                 trains.error = first.error;
                 trains.diag = first.diag;
-                OpexV233LLoopDepotLog(candidate, 1, depot2, "track2", "first_order_A_with_flow");
-                OpexV233LLoopDepotLog(candidate, 2, depot2, "track2", "first_order_A_with_flow");
+                OpexLongGoodsLoopDepotLog(candidate, 1, depot2, "track2", "first_order_A_with_flow");
+                OpexLongGoodsLoopDepotLog(candidate, 2, depot2, "track2", "first_order_A_with_flow");
               }
               foreach (vehicle in second.vehicles) trains.vehicles.append(vehicle);
               foreach (vehicle in second.rollbackVehicles) trains.rollbackVehicles.append(vehicle);
               trains.built += second.built;
               okD = true;
-              if (!OpexV233LIs(candidate)) result.v190Independent <- true;
+              if (!OpexIsLongGoodsCandidate(candidate)) result.v190Independent <- true;
               if (dCosts != null) doubleCost = dCosts.GetCosts();
             }
           }
@@ -7152,8 +7187,8 @@ function OpexV190ExecuteRailPlan(catalog, budget, candidate, plan)
       local trk2Fields = "";
       if (failReason == "STN2FAIL") {
         failDetail = (!okA2 ? "STN_A2" : "STN_B2");
-        if (!okB2 && OpexV233LIs(candidate) && ("dstTown" in candidate))
-          OpexV233LFunnelDrop(candidate.dstTown, planB.anchor);
+        if (!okB2 && OpexIsLongGoodsCandidate(candidate) && ("dstTown" in candidate))
+          OpexLongGoodsFunnelInvalidate(candidate.dstTown, planB.anchor);
       } else if (failReason == "TRK2FAIL") {
         if (tFail != 0) {
           local err = ("error" in trackFailure2) ? trackFailure2.error : 0;
@@ -7174,14 +7209,14 @@ function OpexV190ExecuteRailPlan(catalog, budget, candidate, plan)
           failDetail = "CONN_EXIT_B2";
         }
         /* RAIL-JOURNAL : avant le retour arriere qui remet tiles2 a null. */
-        if (DECISION_LOG) trk2Fields = OpexRailTrack2FailFields(tiles2, trackFailure2);
+        if (DECISION_LOG) trk2Fields = OpexRailSecondTrackFailFields(tiles2, trackFailure2);
       } else if (failReason == "DEP2FAIL") {
         failDetail = "DEPOT2_BUILD";
       } else if (failReason == "LOOPFAIL") {
         failDetail = ("step" in loopDiag) ? loopDiag.step : "CONVERT_FAIL";
       }
 
-      local primaryIntact = OpexV190RollbackDoubleTrack(tiles, planA, planB, depot,
+      local primaryIntact = OpexRailRollbackDoubleTrack(tiles, planA, planB, depot,
                                                          tiles2, planA2, planB2, depot2,
                                                          secondRollbackVehicles);
       tiles2 = null; planA2 = null; planB2 = null; depot2 = null;
@@ -7220,16 +7255,16 @@ function OpexV190ExecuteRailPlan(catalog, budget, candidate, plan)
     }
   }
 
-  if (OpexV233LIs(candidate) && !okD) {
+  if (OpexIsLongGoodsCandidate(candidate) && !okD) {
     OpexRollback(tiles, planA, planB, depot, trains.rollbackVehicles, "OpexV190ExecuteRailPlan.6");
     result.actualCost = primaryCost + (postPathCosts != null ? postPathCosts.GetCosts() : 0);
     result.reason = "DOUBLEFAIL";
     if (DECISION_LOG) {
-      OpexV233LLog("DOUBLE", "src=" + candidate.src + " dst=" + candidate.dst
+      OpexLongGoodsLog("DOUBLE", "src=" + candidate.src + " dst=" + candidate.dst
           + " phase=build reason=" + result.doubleReason
           + " step=" + (("doubleStep" in result) ? result.doubleStep : "NONE") + " ok=0"
           + " trains=0 rollback=1");
-      OpexV233LLog("REJECT", "src=" + candidate.src + " dst=" + candidate.dst + " reason=double_rollback");
+      OpexLongGoodsLog("REJECT", "src=" + candidate.src + " dst=" + candidate.dst + " reason=double_rollback");
     }
     return result;
   }
@@ -7252,7 +7287,7 @@ function OpexV190ExecuteRailPlan(catalog, budget, candidate, plan)
       result.reason = (trains.failed && trains.failure == "ORDER") ? "ORDFAIL" : "NOTRAIN";
       return result;
     }
-    OpexV233LLoopDepotLog(candidate, 1, depot, "track1", "mono_no_oneway");
+    OpexLongGoodsLoopDepotLog(candidate, 1, depot, "track1", "mono_no_oneway");
   }
   local depotB = null;
   local depotB2 = null;
@@ -7264,12 +7299,12 @@ function OpexV190ExecuteRailPlan(catalog, budget, candidate, plan)
                        links = depot2Info.links, reason = depot2Info.reason });
   }
   if ((RAIL_DEPOT_PLACE & (2 | 8)) != 0) {
-    local spacing1 = OpexRailDepotSpacing(tiles, candidate.loco.id, okD && OpexV233LIs(candidate) ? 1 : 0);
+    local spacing1 = OpexRailDepotSpacing(tiles, candidate.loco.id, okD && OpexIsLongGoodsCandidate(candidate) ? 1 : 0);
     local clearA1 = OpexRailDepotThroatClearance(planA.length, okD);
     local clearB1 = OpexRailDepotThroatClearance(planB.length, okD);
-    local track2SideA = OpexRailDepotResolveTrack2Side(planA, okD ? planA2 : null, false, 0);
-    local track2SideB = OpexRailDepotResolveTrack2Side(planB, okD ? planB2 : null, true, track2SideA);
-    local corridorB1 = OpexRailDepotTrack2CorridorTiles(tiles, planA, planB,
+    local track2SideA = OpexRailDepotResolveSecondSide(planA, okD ? planA2 : null, false, 0);
+    local track2SideB = OpexRailDepotResolveSecondSide(planB, okD ? planB2 : null, true, track2SideA);
+    local corridorB1 = OpexRailDepotSecondTrackTiles(tiles, planA, planB,
         okD ? planA2 : null, okD ? planB2 : null, okD ? tiles2 : null,
         track2SideA, track2SideB);
     local forbB1 = {};
@@ -7298,9 +7333,9 @@ function OpexV190ExecuteRailPlan(catalog, budget, candidate, plan)
       }
     }
     if (okD && tiles2 != null && depot2 != null) {
-      local track1SideA2 = OpexRailDepotResolveTrack2Side(planA2, planA, false, 0);
-      local track1SideB2 = OpexRailDepotResolveTrack2Side(planB2, planB, true, track1SideA2);
-      local corridorB2 = OpexRailDepotTrack2CorridorTiles(tiles2, planA2, planB2, planA, planB, tiles, track1SideA2, track1SideB2);
+      local track1SideA2 = OpexRailDepotResolveSecondSide(planA2, planA, false, 0);
+      local track1SideB2 = OpexRailDepotResolveSecondSide(planB2, planB, true, track1SideA2);
+      local corridorB2 = OpexRailDepotSecondTrackTiles(tiles2, planA2, planB2, planA, planB, tiles, track1SideA2, track1SideB2);
       local forbB2 = {};
       foreach (ck, cv in corridorB2) forbB2[ck] <- cv;
       foreach (t in tiles) forbB2[t] <- true;
@@ -7311,7 +7346,7 @@ function OpexV190ExecuteRailPlan(catalog, budget, candidate, plan)
         local dfB1 = AIRail.GetRailDepotFrontTile(depotB);
         if (AIMap.IsValidTile(dfB1)) forbB2[dfB1] <- true;
       }
-      local spacing2 = OpexRailDepotSpacing(tiles2, candidate.loco.id, OpexV233LIs(candidate) ? -1 : 0);
+      local spacing2 = OpexRailDepotSpacing(tiles2, candidate.loco.id, OpexIsLongGoodsCandidate(candidate) ? -1 : 0);
       local clearA2 = OpexRailDepotThroatClearance(planA2.length, true);
       local clearB2 = OpexRailDepotThroatClearance(planB2.length, true);
       OpexRailDepotProtectCrossovers(tiles2, forbB2, clearA2, clearB2, depot2);
@@ -7327,7 +7362,7 @@ function OpexV190ExecuteRailPlan(catalog, budget, candidate, plan)
       }
       /* Sur une boucle convertie par OpexConvertDoubleTrackToLoop (PBS_ONEWAY poses sur
        * tiles et tiles2), poser les depots intermediaires tous les D tuiles. */
-      if ((RAIL_DEPOT_PLACE & 8) != 0 && OpexV233LIs(candidate)) {
+      if ((RAIL_DEPOT_PLACE & 8) != 0 && OpexIsLongGoodsCandidate(candidate)) {
         if (depotB != null) {
           forbB1[depotB] <- true;
           local dfB1 = AIRail.GetRailDepotFrontTile(depotB);
@@ -7502,7 +7537,7 @@ function OpexV190ExecuteRailPlan(catalog, budget, candidate, plan)
                        length = planB.length, station_exit = planB.station_exit, lead = planB.lead };
   result.doubleTrack = (okD ? 1 : 0);
   if (okD) {
-    if (OpexV233LIs(candidate) && DECISION_LOG) OpexV233LLog("DOUBLE",
+    if (OpexIsLongGoodsCandidate(candidate) && DECISION_LOG) OpexLongGoodsLog("DOUBLE",
         "src=" + candidate.src + " dst=" + candidate.dst + " phase=build reason=OK ok=1 trains=" + result.trains);
     result.v181Loop <- !("v190Independent" in result) || !result.v190Independent;
     if (depot2 != null) {
@@ -7661,7 +7696,7 @@ function OpexRailUpgradeTrackFailLog(line, tiles2, structures2, planA2, planB2, 
       + " a_exit=" + planA2.station_exit + " t0=" + tiles2[0] + " t1=" + tiles2[1]
       + " t2=" + tiles2[2] + " d12=" + AIMap.DistanceManhattan(tiles2[1], tiles2[2])
       + " b_exit=" + planB2.station_exit + " tn=" + tiles2[last] + " tn1=" + tiles2[last - 1]
-      + OpexRailTrack2FailFields(tiles2, idx >= 0 ? { index = idx } : null);
+      + OpexRailSecondTrackFailFields(tiles2, idx >= 0 ? { index = idx } : null);
   if (idx >= 0) {
     local cur = tiles2[idx];
     local owner = AITile.GetOwner(cur);
@@ -7682,6 +7717,25 @@ function OpexRailUpgradeTrackFailLog(line, tiles2, structures2, planA2, planB2, 
 }
 
 function OpexExecuteUpgradeAfterSearch(catalog, budget, line, search, prep)
+{
+  /* Les appels de methode conservent leur receveur pendant les suspensions
+   * NoAI. Les surcharges restent locales a cet achat, sans .call ni echange
+   * temporaire d'une fonction globale. */
+  local request = {
+    execute = OpexBuildUpgradeWithDepot,
+    line = line, prep = prep, reuse = false,
+    OpexBuildDepot = OpexSecondDepotSelect
+  };
+  local result = request.execute(catalog, budget, line, search, prep);
+  if (request.reuse && result.ok) {
+    result.depot2 = null;
+    result.platformA2.reuseFirstDepot <- true;
+    OpexDropFleetProjection(this, line);
+  }
+  return result;
+}
+
+function OpexBuildUpgradeWithDepot(catalog, budget, line, search, prep)
 {
   local result = { ok = false, reason = "", cost = 0, train = null, depot2 = null,
                    stationA2 = null, stationB2 = null, platformA2 = null, platformB2 = null };
@@ -7742,7 +7796,7 @@ function OpexExecuteUpgradeAfterSearch(catalog, budget, line, search, prep)
     }
     trackCost = infra + depotCost;
   }
-  local trainCost = line.loco.price + line.wagons * wagon.price + OpexV163WagonsPrice(catalog, line);
+  local trainCost = line.loco.price + line.wagons * wagon.price + OpexRailSecondaryWagonsPrice(catalog, line);
   local totalNeeded = trackCost + trainCost;
   if (AICompany.GetBankBalance(AICompany.COMPANY_SELF) < totalNeeded) {
     /* rail_upgrade_quote : _expandRailLines ne relance pas l'A* de cette ligne avant que la
@@ -7753,7 +7807,7 @@ function OpexExecuteUpgradeAfterSearch(catalog, budget, line, search, prep)
   }
 
   local costs = AIAccounting();
-  OpexAir0310InvalidateSiteValidity();
+  OpexAirInvalidateSiteValidity();
   RAIL_DEMOLISH_REFUSED = 0;
   for (local i = 0; i < planA2.length; i++) OpexRailDemolish(planA2.anchor + planA2.step * i, "upgrade_a2");
   local refusedA = RAIL_DEMOLISH_REFUSED;
@@ -7809,9 +7863,9 @@ function OpexExecuteUpgradeAfterSearch(catalog, budget, line, search, prep)
   if ((RAIL_DEPOT_PLACE & (1 | 2 | 8)) != 0) {
     clear2A = OpexRailDepotThroatClearance(planA2.length, true);
     clear2B = OpexRailDepotThroatClearance(planB2.length, true);
-    track1SideA2 = OpexRailDepotResolveTrack2Side(planA2, prep.planA, false, 0);
-    track1SideB2 = OpexRailDepotResolveTrack2Side(planB2, prep.planB, true, track1SideA2);
-    corridor2 = OpexRailDepotTrack2CorridorTiles(tiles2, planA2, planB2, prep.planA, prep.planB, null, track1SideA2, track1SideB2);
+    track1SideA2 = OpexRailDepotResolveSecondSide(planA2, prep.planA, false, 0);
+    track1SideB2 = OpexRailDepotResolveSecondSide(planB2, prep.planB, true, track1SideA2);
+    corridor2 = OpexRailDepotSecondTrackTiles(tiles2, planA2, planB2, prep.planA, prep.planB, null, track1SideA2, track1SideB2);
     forb2 = {};
     foreach (fk, fv in prep.forbidden) forb2[fk] <- fv;
     foreach (ck, cv in corridor2) forb2[ck] <- cv;
@@ -7841,7 +7895,7 @@ function OpexExecuteUpgradeAfterSearch(catalog, budget, line, search, prep)
   local newTrains = OpexBuildTrains(catalog, line.cargo, line.kind, depot2,
                                     planA2.station_exit, planB2.station_exit, 1,
                                     line.loco, line.wagons, line.platformLength, true,
-                                    OpexV163Cargo2(line), OpexV163Wagons2(line));
+                                    OpexRailSecondaryCargo(line), OpexRailSecondaryWagons(line));
   if (newTrains.failed || newTrains.built == 0) {
     /* RAIL_UPGRADE_TRAINFAIL : sonde lue avant le retour arriere (qui demolit la voie 2 payee),
      * sous journal seul ; failure et error viennent d'OpexBuildTrains (VEHICLE, WAGON, ORDER,
@@ -7931,7 +7985,7 @@ function OpexBuildSecondTrain(catalog, line)
   }
   local wagon = (line.cargo in catalog.wagonByCargo) ? catalog.wagonByCargo[line.cargo] : null;
   if (wagon == null) { result.reason = "NOWAGON"; return result; }
-  local trainCost = line.loco.price + line.wagons * wagon.price + OpexV163WagonsPrice(catalog, line);
+  local trainCost = line.loco.price + line.wagons * wagon.price + OpexRailSecondaryWagonsPrice(catalog, line);
   if (AICompany.GetBankBalance(AICompany.COMPANY_SELF) < trainCost) {
     result.reason = "CASH"; return result;
   }
@@ -7939,7 +7993,7 @@ function OpexBuildSecondTrain(catalog, line)
   local stB = (("stationB2" in line) && line.stationB2 != null) ? line.stationB2 : line.stationB;
   local newTrains = OpexBuildTrains(catalog, line.cargo, line.kind, line.depot2,
                                     stA, stB, 1, line.loco, line.wagons, line.platformLength, true,
-                                    OpexV163Cargo2(line), OpexV163Wagons2(line));
+                                    OpexRailSecondaryCargo(line), OpexRailSecondaryWagons(line));
   if (newTrains.failed || newTrains.built == 0) {
     OpexRollback(null, null, null, null, newTrains.rollbackVehicles, "OpexBuildSecondTrain.1");
     result.reason = "TRAINFAIL"; return result;
@@ -8028,7 +8082,7 @@ function OpexTraceTrackTiles(startStationTile, leadTile, endStationTile)
 }
 
 /* V181 : Tente de poser un segment de raccord d'aiguillage sur tCur entre tPrev et tNext. */
-function OpexV181TryBuildSwitchSegment(tPrev, tCur, tNext, recordList, isSimulation = false)
+function OpexRailTryBuildSwitchSegment(tPrev, tCur, tNext, recordList, isSimulation = false)
 {
   if (!AIMap.IsValidTile(tPrev) || !AIMap.IsValidTile(tCur) || !AIMap.IsValidTile(tNext)) return false;
   if (AIMap.DistanceManhattan(tPrev, tCur) != 1 || AIMap.DistanceManhattan(tCur, tNext) != 1) return false;
@@ -8060,16 +8114,16 @@ function OpexV181TryBuildSwitchSegment(tPrev, tCur, tNext, recordList, isSimulat
 }
 
 /* V181 : Tente de poser un aiguillage complet entre deux voies paralleles. */
-function OpexV181TryBuildSwitch(tFromPrev, tFrom, tTo, tToNext, recordList, isSimulation = false)
+function OpexRailTryBuildLoopSwitch(tFromPrev, tFrom, tTo, tToNext, recordList, isSimulation = false)
 {
   local dist = AIMap.DistanceManhattan(tFrom, tTo);
   if (dist == 1) {
     if (OpexRailDepotIs90Turn(tFromPrev, tFrom, tTo, tToNext)) return false;
     if (OpexRailSwitchNextIs90(tFrom, tTo, tToNext)
         || OpexRailSwitchNextIs90(tTo, tFrom, tFromPrev)) return false;
-    local ok1 = OpexV181TryBuildSwitchSegment(tFromPrev, tFrom, tTo, recordList, isSimulation);
+    local ok1 = OpexRailTryBuildSwitchSegment(tFromPrev, tFrom, tTo, recordList, isSimulation);
     if (!ok1) return false;
-    local ok2 = OpexV181TryBuildSwitchSegment(tFrom, tTo, tToNext, recordList, isSimulation);
+    local ok2 = OpexRailTryBuildSwitchSegment(tFrom, tTo, tToNext, recordList, isSimulation);
     if (!ok2) {
       if (!isSimulation && recordList != null && recordList.len() > 0) {
         local lastPlaced = recordList.pop();
@@ -8113,16 +8167,16 @@ function OpexV181TryBuildSwitch(tFromPrev, tFrom, tTo, tToNext, recordList, isSi
             || OpexRailSwitchNextIs90(mid, tFrom, tFromPrev)) continue;
 
         local subRecords = [];
-        local s1 = OpexV181TryBuildSwitchSegment(tFromPrev, tFrom, mid, subRecords, isSimulation);
+        local s1 = OpexRailTryBuildSwitchSegment(tFromPrev, tFrom, mid, subRecords, isSimulation);
         if (!s1) continue;
-        local s2 = OpexV181TryBuildSwitchSegment(tFrom, mid, tTo, subRecords, isSimulation);
+        local s2 = OpexRailTryBuildSwitchSegment(tFrom, mid, tTo, subRecords, isSimulation);
         if (!s2) {
           if (!isSimulation) {
             foreach (rec in subRecords) AIRail.RemoveRail(rec.prev, rec.cur, rec.next);
           }
           continue;
         }
-        local s3 = OpexV181TryBuildSwitchSegment(mid, tTo, tToNext, subRecords, isSimulation);
+        local s3 = OpexRailTryBuildSwitchSegment(mid, tTo, tToNext, subRecords, isSimulation);
         if (!s3) {
           if (!isSimulation) {
             foreach (rec in subRecords) AIRail.RemoveRail(rec.prev, rec.cur, rec.next);
@@ -8140,7 +8194,7 @@ function OpexV181TryBuildSwitch(tFromPrev, tFrom, tTo, tToNext, recordList, isSi
 }
 
 /* V181 : Tente de poser un signal a sens unique (PBS one-way ou block one-way). */
-function OpexV181BuildOneWaySignal(tile, front)
+function OpexRailBuildOneWaySignal(tile, front)
 {
   if (!AIMap.IsValidTile(tile) || !AIMap.IsValidTile(front)) return -1;
   if (AIMap.DistanceManhattan(tile, front) != 1) return -1;
@@ -8166,7 +8220,7 @@ function OpexV181BuildOneWaySignal(tile, front)
  * tuiles depuis chaque bout), en mode test. Partagee par la conversion et rail_double_link.
  * window : rail_double_link bit 4 (mesure a blanc) l'elargit ; le defaut 6
  * garde a l'identique le comportement des autres appelants. */
-function OpexV181FindLoopSwitches(tiles1, tiles2, window = 6)
+function OpexRailFindLoopSwitches(tiles1, tiles2, window = 6)
 {
   local switchOutA = null;
   local switchInA = null;
@@ -8179,7 +8233,7 @@ function OpexV181FindLoopSwitches(tiles1, tiles2, window = 6)
   // Gare A : switch outbound (Quai 2 -> Voie 1 vers B)
   for (local i2 = 1; i2 <= window && i2 < last2 - 2; i2++) {
     for (local i1 = 1; i1 <= window && i1 < last1 - 2; i1++) {
-      if (OpexV181TryBuildSwitch(tiles2[i2 - 1], tiles2[i2], tiles1[i1], tiles1[i1 + 1], null, true)) {
+      if (OpexRailTryBuildLoopSwitch(tiles2[i2 - 1], tiles2[i2], tiles1[i1], tiles1[i1 + 1], null, true)) {
         switchOutA = { fromIdx = i2, toIdx = i1 };
         break;
       }
@@ -8193,7 +8247,7 @@ function OpexV181FindLoopSwitches(tiles1, tiles2, window = 6)
       if (i2 == switchOutA.fromIdx) continue;
       for (local i1 = 1; i1 <= window && i1 < last1 - 2; i1++) {
         if (i1 == switchOutA.toIdx) continue;
-        if (OpexV181TryBuildSwitch(tiles2[i2 + 1], tiles2[i2], tiles1[i1], tiles1[i1 - 1], null, true)) {
+        if (OpexRailTryBuildLoopSwitch(tiles2[i2 + 1], tiles2[i2], tiles1[i1], tiles1[i1 - 1], null, true)) {
           switchInA = { fromIdx = i2, toIdx = i1 };
           break;
         }
@@ -8209,7 +8263,7 @@ function OpexV181FindLoopSwitches(tiles1, tiles2, window = 6)
     for (local d2 = 1; d2 <= window; d2++) {
       local i2 = last2 - d2;
       if (i2 <= 1) continue;
-      if (OpexV181TryBuildSwitch(tiles1[i1 + 1], tiles1[i1], tiles2[i2], tiles2[i2 - 1], null, true)) {
+      if (OpexRailTryBuildLoopSwitch(tiles1[i1 + 1], tiles1[i1], tiles2[i2], tiles2[i2 - 1], null, true)) {
         switchOutB = { fromIdx = i1, toIdx = i2 };
         break;
       }
@@ -8225,7 +8279,7 @@ function OpexV181FindLoopSwitches(tiles1, tiles2, window = 6)
       for (local d2 = 1; d2 <= window; d2++) {
         local i2 = last2 - d2;
         if (i2 <= 1 || i2 == switchOutB.toIdx) continue;
-        if (OpexV181TryBuildSwitch(tiles1[i1 - 1], tiles1[i1], tiles2[i2], tiles2[i2 + 1], null, true)) {
+        if (OpexRailTryBuildLoopSwitch(tiles1[i1 - 1], tiles1[i1], tiles2[i2], tiles2[i2 + 1], null, true)) {
           switchInB = { fromIdx = i1, toIdx = i2 };
           break;
         }
@@ -8238,7 +8292,7 @@ function OpexV181FindLoopSwitches(tiles1, tiles2, window = 6)
 
 /* Diagnostic (DECISION_LOG) : premier refus de OpexV181TryBuildSwitch pour
  * un couple, dans l'ordre de ses gardes. "" si le couple passe. */
-function OpexV181SwitchRefusal(tFromPrev, tFrom, tTo, tToNext)
+function OpexRailSwitchRefusalReason(tFromPrev, tFrom, tTo, tToNext)
 {
   local dist = AIMap.DistanceManhattan(tFrom, tTo);
   local diagonal = dist == 2 && abs(AIMap.GetTileX(tFrom) - AIMap.GetTileX(tTo)) == 1;
@@ -8249,7 +8303,7 @@ function OpexV181SwitchRefusal(tFromPrev, tFrom, tTo, tToNext)
         || OpexRailSwitchNextIs90(tTo, tFrom, tFromPrev)) return "no90_next";
   }
   local testMode = AITestMode();
-  if (OpexV181TryBuildSwitch(tFromPrev, tFrom, tTo, tToNext, null, true)) return "";
+  if (OpexRailTryBuildLoopSwitch(tFromPrev, tFrom, tTo, tToNext, null, true)) return "";
   return dist == 1 ? "build" : "diag_mid";
 }
 
@@ -8258,7 +8312,7 @@ function OpexV181SwitchRefusal(tFromPrev, tFrom, tTo, tToNext)
  * refus du couple le plus proche, dans le sens de l'aiguillage manquant.
  * out (rail_double_link bit 4, null ailleurs) : recoit gap, refusal et les
  * rangs i1 (voie 1) et i2 (voie 2) du couple retenu, -1 sans couple. */
-function OpexV181LoopSwitchWhy(tiles1, tiles2, step, out = null)
+function OpexRailDiagnoseLoopSwitchGap(tiles1, tiles2, step, out = null)
 {
   local atB = step == "NO_SW_OUT_B" || step == "NO_SW_IN_B";
   local inbound = step == "NO_SW_IN_A" || step == "NO_SW_IN_B";
@@ -8279,10 +8333,10 @@ function OpexV181LoopSwitchWhy(tiles1, tiles2, step, out = null)
       best = gap;
       bestI1 = i1;
       bestI2 = i2;
-      if (!atB) why = inbound ? OpexV181SwitchRefusal(tiles2[i2 + 1], tiles2[i2], tiles1[i1], tiles1[i1 - 1])
-                              : OpexV181SwitchRefusal(tiles2[i2 - 1], tiles2[i2], tiles1[i1], tiles1[i1 + 1]);
-      else why = inbound ? OpexV181SwitchRefusal(tiles1[i1 - 1], tiles1[i1], tiles2[i2], tiles2[i2 + 1])
-                         : OpexV181SwitchRefusal(tiles1[i1 + 1], tiles1[i1], tiles2[i2], tiles2[i2 - 1]);
+      if (!atB) why = inbound ? OpexRailSwitchRefusalReason(tiles2[i2 + 1], tiles2[i2], tiles1[i1], tiles1[i1 - 1])
+                              : OpexRailSwitchRefusalReason(tiles2[i2 - 1], tiles2[i2], tiles1[i1], tiles1[i1 + 1]);
+      else why = inbound ? OpexRailSwitchRefusalReason(tiles1[i1 - 1], tiles1[i1], tiles2[i2], tiles2[i2 + 1])
+                         : OpexRailSwitchRefusalReason(tiles1[i1 + 1], tiles1[i1], tiles2[i2], tiles2[i2 - 1]);
     }
   }
   if (out != null) {
@@ -8335,10 +8389,10 @@ function OpexConvertDoubleTrackToLoop(line, diag = null)
     return false;
   }
 
-  local leadA1 = OpexC41RailApproachLead(("platformA" in line) ? line.platformA : null, line.stationA);
-  local leadB1 = OpexC41RailApproachLead(("platformB" in line) ? line.platformB : null, line.stationB);
-  local leadA2 = OpexC41RailApproachLead(("platformA2" in line) ? line.platformA2 : null, line.stationA2);
-  local leadB2 = OpexC41RailApproachLead(("platformB2" in line) ? line.platformB2 : null, line.stationB2);
+  local leadA1 = OpexRailApproachLead(("platformA" in line) ? line.platformA : null, line.stationA);
+  local leadB1 = OpexRailApproachLead(("platformB" in line) ? line.platformB : null, line.stationB);
+  local leadA2 = OpexRailApproachLead(("platformA2" in line) ? line.platformA2 : null, line.stationA2);
+  local leadB2 = OpexRailApproachLead(("platformB2" in line) ? line.platformB2 : null, line.stationB2);
 
   if (leadA1 == null || leadB1 == null || leadA2 == null || leadB2 == null) {
     if (loopDiag != null) loopDiag.step <- "NO_LEAD";
@@ -8376,10 +8430,12 @@ function OpexConvertDoubleTrackToLoop(line, diag = null)
   local switchOutB = null;
   local switchInB = null;
 
+  // Le compteur de chantier doit ignorer aussi les essais elargis et le diagnostic.
+  local switchShield = (RAIL_BUILD_OPTIONS_MASK & 8) != 0 ? AIAccounting() : null;
   // 1. Recherche et validation des aiguillages en AITestMode
   {
     local testMode = AITestMode();
-    local found = OpexV181FindLoopSwitches(tiles1, tiles2);
+    local found = OpexRailFindLoopSwitches(tiles1, tiles2);
     switchOutA = found.outA;
     switchInA = found.inA;
     switchOutB = found.outB;
@@ -8390,7 +8446,7 @@ function OpexConvertDoubleTrackToLoop(line, diag = null)
    * arrive par l'autre bout du quai. Fenetre 24, puis leads paralleles.
    * Hors V233L, la fenetre historique de 6 reste seule. */
   if (("v233" in line) && line.v233 == 1) {
-    local widened = OpexV233LRecoverSwitches(line, tiles1, tiles2, switchOutA, switchInA, switchOutB, switchInB);
+    local widened = OpexLongGoodsRecoverSwitches(line, tiles1, tiles2, switchOutA, switchInA, switchOutB, switchInB);
     if (widened != null) {
       switchOutA = widened.outA;
       switchInA = widened.inA;
@@ -8408,51 +8464,52 @@ function OpexConvertDoubleTrackToLoop(line, diag = null)
       else if (switchInA == null || !("fromIdx" in switchInA) || !("toIdx" in switchInA)) loopDiag.step <- "NO_SW_IN_A";
       else if (switchOutB == null || !("fromIdx" in switchOutB) || !("toIdx" in switchOutB)) loopDiag.step <- "NO_SW_OUT_B";
       else loopDiag.step <- "NO_SW_IN_B";
-      if (DECISION_LOG) loopDiag.switchWhy <- OpexV181LoopSwitchWhy(tiles1, tiles2, loopDiag.step);
+      if (DECISION_LOG) loopDiag.switchWhy <- OpexRailDiagnoseLoopSwitchGap(tiles1, tiles2, loopDiag.step);
     }
     return false;
   }
 
+  switchShield = null;
   // 2. Pose reelle des aiguillages avec rollback en cas d'echec
   local placedTracks = [];
   local placedSignals = [];
   local buildOk = true;
 
   if (("v233" in line) && line.v233 == 1) {
-    if (!OpexV233LPlaceSwitch(switchOutA, tiles2, tiles1, false, true, placedTracks)) {
+    if (!OpexLongGoodsBuildSwitchLink(switchOutA, tiles2, tiles1, false, true, placedTracks)) {
       buildOk = false;
       if (loopDiag != null) loopDiag.step <- "BUILD_SW_OUT_A";
     }
-    if (buildOk && !OpexV233LPlaceSwitch(switchInA, tiles2, tiles1, false, false, placedTracks)) {
+    if (buildOk && !OpexLongGoodsBuildSwitchLink(switchInA, tiles2, tiles1, false, false, placedTracks)) {
       buildOk = false;
       if (loopDiag != null) loopDiag.step <- "BUILD_SW_IN_A";
     }
-    if (buildOk && !OpexV233LPlaceSwitch(switchOutB, tiles1, tiles2, true, true, placedTracks)) {
+    if (buildOk && !OpexLongGoodsBuildSwitchLink(switchOutB, tiles1, tiles2, true, true, placedTracks)) {
       buildOk = false;
       if (loopDiag != null) loopDiag.step <- "BUILD_SW_OUT_B";
     }
-    if (buildOk && !OpexV233LPlaceSwitch(switchInB, tiles1, tiles2, true, false, placedTracks)) {
+    if (buildOk && !OpexLongGoodsBuildSwitchLink(switchInB, tiles1, tiles2, true, false, placedTracks)) {
       buildOk = false;
       if (loopDiag != null) loopDiag.step <- "BUILD_SW_IN_B";
     }
-  } else if (!OpexV181TryBuildSwitch(tiles2[switchOutA.fromIdx - 1], tiles2[switchOutA.fromIdx],
+  } else if (!OpexRailTryBuildLoopSwitch(tiles2[switchOutA.fromIdx - 1], tiles2[switchOutA.fromIdx],
                               tiles1[switchOutA.toIdx], tiles1[switchOutA.toIdx + 1], placedTracks, false)) {
     buildOk = false;
     if (loopDiag != null) loopDiag.step <- "BUILD_SW_OUT_A";
   }
   if (!(("v233" in line) && line.v233 == 1) && buildOk &&
-      !OpexV181TryBuildSwitch(tiles2[switchInA.fromIdx + 1], tiles2[switchInA.fromIdx],
+      !OpexRailTryBuildLoopSwitch(tiles2[switchInA.fromIdx + 1], tiles2[switchInA.fromIdx],
                               tiles1[switchInA.toIdx], tiles1[switchInA.toIdx - 1], placedTracks, false)) {
     buildOk = false;
     if (loopDiag != null) loopDiag.step <- "BUILD_SW_IN_A";
   }
-  if (!(("v233" in line) && line.v233 == 1) && buildOk && !OpexV181TryBuildSwitch(tiles1[switchOutB.fromIdx + 1], tiles1[switchOutB.fromIdx],
+  if (!(("v233" in line) && line.v233 == 1) && buildOk && !OpexRailTryBuildLoopSwitch(tiles1[switchOutB.fromIdx + 1], tiles1[switchOutB.fromIdx],
                                         tiles2[switchOutB.toIdx], tiles2[switchOutB.toIdx - 1], placedTracks, false)) {
     buildOk = false;
     if (loopDiag != null) loopDiag.step <- "BUILD_SW_OUT_B";
   }
   if (!(("v233" in line) && line.v233 == 1) && buildOk &&
-      !OpexV181TryBuildSwitch(tiles1[switchInB.fromIdx - 1], tiles1[switchInB.fromIdx],
+      !OpexRailTryBuildLoopSwitch(tiles1[switchInB.fromIdx - 1], tiles1[switchInB.fromIdx],
                               tiles2[switchInB.toIdx], tiles2[switchInB.toIdx + 1], placedTracks, false)) {
     buildOk = false;
     if (loopDiag != null) loopDiag.step <- "BUILD_SW_IN_B";
@@ -8479,19 +8536,19 @@ function OpexConvertDoubleTrackToLoop(line, diag = null)
   local endIdx2 = minB2 - 1;
 
   if (endIdx1 >= startIdx1) {
-    OpexV181BuildOneWaySignal(tiles1[endIdx1], tiles1[endIdx1 - 1]);
+    OpexRailBuildOneWaySignal(tiles1[endIdx1], tiles1[endIdx1 - 1]);
     placedSignals.append({ tile = tiles1[endIdx1], front = tiles1[endIdx1 - 1] });
     for (local k = startIdx1; k < endIdx1; k += 7) {
-      OpexV181BuildOneWaySignal(tiles1[k], tiles1[k - 1]);
+      OpexRailBuildOneWaySignal(tiles1[k], tiles1[k - 1]);
       placedSignals.append({ tile = tiles1[k], front = tiles1[k - 1] });
     }
   }
 
   if (endIdx2 >= startIdx2) {
-    OpexV181BuildOneWaySignal(tiles2[startIdx2], tiles2[startIdx2 + 1]);
+    OpexRailBuildOneWaySignal(tiles2[startIdx2], tiles2[startIdx2 + 1]);
     placedSignals.append({ tile = tiles2[startIdx2], front = tiles2[startIdx2 + 1] });
     for (local k = endIdx2; k > startIdx2; k -= 7) {
-      OpexV181BuildOneWaySignal(tiles2[k], tiles2[k + 1]);
+      OpexRailBuildOneWaySignal(tiles2[k], tiles2[k + 1]);
       placedSignals.append({ tile = tiles2[k], front = tiles2[k + 1] });
     }
   }
@@ -8607,7 +8664,15 @@ function OpexRailDepotGuardLog(path, lineId, guard, order, outcome)
 }
 
 /* V207 : arrets de bus traversants joints a une gare rail passagers pour etendre son bassin de captage. */
-function OpexV207RailBuildJoinedStops(platform, stationId, townId, paxCargo, maxStops)
+/* Conserver les arguments des deux appels, sans commande. Les poses
+ * peuvent suspendre seulement apres inscription du courrier et du prochain ID. */
+function OpexRailBuildJoinedBusStops(platform, station, town, cargo, limit)
+{
+  if (OpexLevelAllows("drive_through_road_stops"))
+    ARBITRAGE_DEFERRED_STOPS.append([platform, station, town, cargo, limit]);
+}
+
+function OpexPlaceJoinedStops(platform, stationId, townId, paxCargo, maxStops)
 {
   if (maxStops <= 0 || platform == null) return 0;
   if (!AIStation.IsValidStation(stationId)) {
@@ -8743,7 +8808,7 @@ function OpexV207RailBuildJoinedStops(platform, stationId, townId, paxCargo, max
     }
 
     if (ok) {
-      OpexAir0310InvalidateSiteValidity();
+      OpexAirInvalidateSiteValidity();
       builtStops.append(cand.tile);
       if (DECISION_LOG) {
         OpexDecide("V207_STOP", "station=" + stationId + " town=" + townId + " tile=" + cand.tile + " val=" + cand.value);
@@ -8762,7 +8827,7 @@ function OpexV207RailBuildJoinedStops(platform, stationId, townId, paxCargo, max
  * Les seules cles de voie testees par TryAtAnchor sont des tuiles entieres.
  * La geometrie de l'autre voie est fixe pendant les passes, meme si les
  * commandes de pose echouent. Ne pas modifier les options du demandeur. */
-function OpexRailDepotTryIndexed(tiles, index, routeSet, forbidden, requireStraight,
+function OpexRailDepotTryAtAnchorIndexed(tiles, index, routeSet, forbidden, requireStraight,
     requireBidirectional, enforceAnchorForbidden = true, sideOpt = null)
 {
   if (routeSet != null && sideOpt != null && ("otherTiles" in sideOpt)
@@ -8772,14 +8837,14 @@ function OpexRailDepotTryIndexed(tiles, index, routeSet, forbidden, requireStrai
     sideOpt = clone sideOpt;
     sideOpt.otherTiles = routeSet.depotIndex;
   }
-  return OpexRailDepotTryOriginal(tiles, index, routeSet, forbidden, requireStraight,
+  return OpexRailDepotTryAtAnchorBeforeIndexed(tiles, index, routeSet, forbidden, requireStraight,
       requireBidirectional, enforceAnchorForbidden, sideOpt);
 }
 
-function OpexRailDepotOppositeIndexed(anchor, prev, next, preferredSide, other)
+function OpexRailDepotOppositeSideIndexed(anchor, prev, next, preferredSide, other)
 {
   if (typeof other != "table")
-    return OpexRailDepotOppositeOriginal(anchor, prev, next, preferredSide, other);
+    return OpexRailDepotOppositeSideBeforeIndexed(anchor, prev, next, preferredSide, other);
   local dx = AIMap.GetTileX(next) - AIMap.GetTileX(anchor);
   local dy = AIMap.GetTileY(next) - AIMap.GetTileY(anchor);
   if (dx * dx + dy * dy != 1) return preferredSide;
@@ -8789,10 +8854,10 @@ function OpexRailDepotOppositeIndexed(anchor, prev, next, preferredSide, other)
     foreach (tile in other.tiles) other.members[tile] <- true;
   }
   local members = other.members;
-  local nearPos = (OpexV190MakeTile(anchor, -dy, dx) in members)
-      || (OpexV190MakeTile(anchor, -2 * dy, 2 * dx) in members);
-  local nearNeg = (OpexV190MakeTile(anchor, dy, -dx) in members)
-      || (OpexV190MakeTile(anchor, 2 * dy, -2 * dx) in members);
+  local nearPos = (OpexRailOffsetTileChecked(anchor, -dy, dx) in members)
+      || (OpexRailOffsetTileChecked(anchor, -2 * dy, 2 * dx) in members);
+  local nearNeg = (OpexRailOffsetTileChecked(anchor, dy, -dx) in members)
+      || (OpexRailOffsetTileChecked(anchor, 2 * dy, -2 * dx) in members);
   if (nearPos && nearNeg) return 2;
   if (nearPos) return -1;
   if (nearNeg) return 1;
@@ -8801,18 +8866,18 @@ function OpexRailDepotOppositeIndexed(anchor, prev, next, preferredSide, other)
     local hit = other.far[anchor];
     if (hit.next == next && hit.preferred == preferredSide) return hit.side;
   }
-  local side = OpexRailDepotOppositeOriginal(anchor, prev, next, preferredSide, other.tiles);
+  local side = OpexRailDepotOppositeSideBeforeIndexed(anchor, prev, next, preferredSide, other.tiles);
   other.far[anchor] <- { next = next, preferred = preferredSide, side = side };
   return side;
 }
 
 function OpexInstallDepotIndex()
 {
-  if (OpexRailDepotTryAtAnchor == OpexRailDepotTryIndexed) return;
-  ::OpexRailDepotTryOriginal <- OpexRailDepotTryAtAnchor;
-  ::OpexRailDepotOppositeOriginal <- OpexRailDepotOppositeSide;
-  ::OpexRailDepotTryAtAnchor = OpexRailDepotTryIndexed;
-  ::OpexRailDepotOppositeSide = OpexRailDepotOppositeIndexed;
+  if (OpexRailDepotTryAtAnchor == OpexRailDepotTryAtAnchorIndexed) return;
+  ::OpexRailDepotTryAtAnchorBeforeIndexed <- OpexRailDepotTryAtAnchor;
+  ::OpexRailDepotOppositeSideBeforeIndexed <- OpexRailDepotOppositeSide;
+  ::OpexRailDepotTryAtAnchor = OpexRailDepotTryAtAnchorIndexed;
+  ::OpexRailDepotOppositeSide = OpexRailDepotOppositeSideIndexed;
 }
 
 /* 19/12 : journal de pose seulement. Les hooks existent deja pour le rollback

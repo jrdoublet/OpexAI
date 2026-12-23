@@ -1,7 +1,7 @@
 OpexAI - an AI for OpenTTD
 ==========================
 
-Version: 1.0.1 (AI version 10)
+Version: 1.0.2 (AI version 11)
 Author:  jrdoublet
 URL:     https://github.com/jrdoublet/OpexAI
 License: GNU General Public License, version 3 or later (GPL-3.0-or-later)
@@ -38,9 +38,11 @@ use_trains         Build railways (default: on).
 use_road_vehicles  Build bus and truck services (default: on).
 use_aircraft       Build airports and aircraft (default: on).
 use_ships          Build docks and ships, experimental (default: on).
-show_signs         Show debug signs on the map (default: off).
-log_level          AI log verbosity: Off (default) / Summary / Decisions.
-                   In 1.0.1, Summary and Decisions produce the same log.
+show_signs         Show debug signs on the map (default: off); Hard
+                   and Custom only. The detailed yearly signs also
+                   need log_level 1 or 2.
+log_level          AI log verbosity: 0 = off (default); 1 or 2 = decision
+                   log. In 1.0.2, values 1 and 2 produce the same log.
 
 Settings are read when the AI starts or a savegame is loaded; they cannot
 be changed while the AI is running.
@@ -49,13 +51,23 @@ be changed while the AI is running.
 Known limitations
 -----------------
 
-- Tested only in the temperate climate, on maps from 256x256 to 1024x1024
-  tiles, starting in 1930 and 1970, with default OpenGFX vehicles and no
-  NewGRFs.
-- On maps of 2048x2048 tiles, OpexAI may never build anything: its first
-  search for air routes takes too long. Use maps of up to 1024x1024 tiles.
-- Ships are experimental: no ships were built in our test games.
-- Savegames from development versions earlier than 1.0.0 cannot be loaded.
+- Tested only in the temperate climate, with default OpenGFX vehicles and
+  no NewGRFs: 256x256 maps starting in 1930, 1950, 1970 and 1990, and
+  512x512 and 1024x1024 maps mostly starting in 1970.
+- On maps of 2048x2048 tiles, OpexAI starts very slowly and may build
+  little for a long time; this size has only been tried in two-year test
+  games. Use maps of up to 1024x1024 tiles.
+- Only ordinary, non-electrified railways are built: no electrified rail,
+  monorail or maglev.
+- Easy and Medium: the rules about primary industries and station catchment
+  areas are checked when a route is planned, and not always again just
+  before building. On Easy, the catchment rule is not always applied to
+  extensions of OpexAI's stations, or to its town bus and mail stops when
+  trains, aircraft and ships are all off.
+- Ships are experimental: in our test games OpexAI built at most one ship
+  per game, and only on some maps.
+- Savegames of 1.0.0 and 1.0.1 can be loaded; savegames from development
+  versions earlier than 1.0.0 cannot.
 
 
 License

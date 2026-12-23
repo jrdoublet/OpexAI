@@ -2,9 +2,9 @@
 // Copyright (C) 2026 jrdoublet
 /* Instrumentation et helpers partages : journaux, ledgers C69/C75, observations C117/C121
  * et repartiteurs de boucle. Certains helpers sont aussi appeles par les decisions sans sonde. */
-function OpexC50ResetNonExpansionLedger()
+function OpexResetNonExpansionLedger()
 {
-  C50_NON_EXPANSION_LEDGER = {
+  CHRONO_NON_EXPANSION_LEDGER = {
     air = {
       want_sum = 0,
       ref_Y = 0,
@@ -36,10 +36,50 @@ function OpexC50ResetNonExpansionLedger()
     }
   };
 }
+/* Le masque panneaux seul sert aux portes. Les combinaisons de sondes
+ * conservent les diagnostics complets, notamment le profil de boucle. */
+function OpexBenchSignsOnly()
+{
+  return OPEX_PROBE_MASK == 2;
+}
+
+/* Lecteurs de SIGN dans sweeps, hors detail annuel par ligne.
+ * OB et OE ont aussi une variante annuelle sans lecteur. */
+function OpexBenchSignRead(name)
+{
+  /* Deux lettres, sauf les trois variantes C7. Verifier le separateur
+   * pour ne pas accepter un futur prefixe plus long par accident. */
+  local width = "OP".len();
+  if (name == null || name.len() <= width) return false;
+  if (name.slice(0, width) == "C7") width++;
+  if (name.len() <= width || name.slice(width, width + 1) != "|") return false;
+  local prefix = name.slice(0, width);
+  switch (prefix) {
+    case "OB": case "OE":
+      return name.len() >= "OB|A|".len() && name.slice(width, "OB|A|".len()) == "|A|";
+    case "OP": case "OS": // activite annuelle (game_health)
+    case "IG": case "IB": case "IP":
+    case "OR": case "PS": case "OA": case "SK": case "SB":
+    case "RA": case "RB": case "OM": case "ON":
+    case "C7C": case "C7Y": case "C7S":
+    case "OX": case "TV": case "OW":
+    case "CG": case "CR": case "CD": case "CE": case "CK":
+    case "RX": case "DL": case "XC":
+    case "LB": case "LF": case "LR":
+    case "UC": case "UP": case "UR": case "US": case "UT": case "UB":
+    case "OF": case "OJ": case "OK": case "OQ": case "OT":
+    case "PK": case "PC": case "PL": case "PT": case "PD": case "DC":
+    case "AC": case "AF": case "AH": case "RC": case "PM":
+    case "EU": case "EX": case "RU": case "RF":
+    case "OL": return true;
+  }
+  return false;
+}
 function OpexSign(anchor, name)
 {
   if (!DEBUG_SIGNS) return;
   if (!OpexSignAllowed("debug_signs")) return;
+  if (OpexBenchSignsOnly() && !OpexBenchSignRead(name)) return;
   if (name != null && name.len() > 31) name = name.slice(0, 31);
   AISign.BuildSign(anchor, name);
 }
@@ -96,7 +136,7 @@ function OpexEstimDTraceProject(project, rank, stage, reason, kDec, available)
       && project.decisionFinanceCapital > 0) ? project.decisionFinanceCapital
       : OpexProjectFinanceCapital(project);
   scoreC = OpexEstimRailScoreCapital(project, scoreC);
-  local fleetExempt = mode == "fleet" && !OpexC121ProjectHasRealization(project);
+  local fleetExempt = mode == "fleet" && !OpexAirProjectUsesRealization(project);
   local denominator = kDec > scoreC && !fleetExempt ? kDec : scoreC;
   local score = ("fundScore" in project) ? project.fundScore : -1;
   local subtype = mode == "fleet" ? "reinforce_or_replace" : "open";
@@ -204,7 +244,7 @@ function OpexEstimDTraceSkip(project, rank, reason)
       OpexAvailableCapital());
 }
 /* V251 etape 1 : etiquettes de cargo d'une AIList, separees par des virgules. */
-function OpexV251CargoLabels(list)
+function OpexFormatCargoLabels(list)
 {
   local out = "";
   if (list == null) return "-";
@@ -217,7 +257,7 @@ function OpexV251CargoLabels(list)
 }
 /* V251 etape 1 : inventaire lecture seule des types d'industrie financables.
  * Une passe au demarrage, uniquement sous DECISION_LOG. Aucun achat. */
-function OpexV251LogIndustryTypes()
+function OpexLogIndustryTypesOnce()
 {
   if (!DECISION_LOG) return;
   local rawValid = AIGameSettings.IsValid("construction.raw_industry_construction") ? 1 : 0;
@@ -244,8 +284,8 @@ function OpexV251LogIndustryTypes()
     local cost = AIIndustryType.GetConstructionCost(type);
     local isRaw = AIIndustryType.IsRawIndustry(type) ? 1 : 0;
     local isProc = AIIndustryType.IsProcessingIndustry(type) ? 1 : 0;
-    local produced = OpexV251CargoLabels(AIIndustryType.GetProducedCargo(type));
-    local accepted = OpexV251CargoLabels(AIIndustryType.GetAcceptedCargo(type));
+    local produced = OpexFormatCargoLabels(AIIndustryType.GetProducedCargo(type));
+    local accepted = OpexFormatCargoLabels(AIIndustryType.GetAcceptedCargo(type));
     if (DECISION_LOG) OpexDecide("V251_INDUSTRY_TYPE",
         "scope=type type=" + type
         + " name=" + name
@@ -353,7 +393,7 @@ function OpexAirCatchmentLog(kind, fields)
              + AIDate.GetDayOfMonth(date) + " " + kind + " " + fields);
 }
 
-function OpexC121HubDelayLog(fields)
+function OpexAirHubDelayLog(fields)
 {
   if (!OpexProbeText()) return;
   local date = AIDate.GetCurrentDate();
@@ -363,7 +403,7 @@ function OpexC121HubDelayLog(fields)
 
 /* C121 : physique C117 mise en cache au changement de moteur. Le calcul couteux
  * (vitesse/type aeroport) ne doit pas etre refait a chaque transition d'ordre. */
-function OpexC121ProbePhysicalOneWay(line, engine)
+function OpexAirProbePhysicalOneWay(line, engine)
 {
   if (line == null || !AIEngine.IsValidEngine(engine)) return -1.0;
   local distance = ("distance" in line) ? line.distance : 0;
@@ -376,40 +416,40 @@ function OpexC121ProbePhysicalOneWay(line, engine)
       ? AIAirport.GetAirportType(line.stationA) : AIAirport.AT_SMALL;
   local typeB = (("stationB" in line) && AIAirport.IsAirportTile(line.stationB))
       ? AIAirport.GetAirportType(line.stationB) : AIAirport.AT_SMALL;
-  local physical = OpexC121PhysicalOneWayDays(distance, engine, typeA, typeB);
+  local physical = OpexAirPhysicalOneWayDays(distance, engine, typeA, typeB);
   return physical != null ? physical.oneWayDays : -1.0;
 }
 
 /* C121 : fusion d'un lot de residus deja mesures par C117. Les residus restent
  * signes jusqu'a la publication pour ne pas biaiser la quantification a 2 jours. */
-function OpexC121HubDelayObserveBatch(stationId, residualSum, residualSq, residualN,
+function OpexAirHubDelayObserveBatch(stationId, residualSum, residualSq, residualN,
                                       windowStart, now)
 {
   if (!AIStation.IsValidStation(stationId) || residualN <= 0) return null;
-  local state = (stationId in C121_AIR_HUB_DELAY_STATE) ? C121_AIR_HUB_DELAY_STATE[stationId] : null;
+  local state = (stationId in OPEX_AIR_HUB_DELAY_STATE) ? OPEX_AIR_HUB_DELAY_STATE[stationId] : null;
   if (state == null) {
     state = {
       days = 0.0, rawDays = 0.0, variance = 0.0,
       observations = 0, lastWindowN = 0, lastUpdate = -1,
       windowStart = windowStart, windowSum = 0.0, windowSq = 0.0, windowN = 0,
     };
-    C121_AIR_HUB_DELAY_STATE.rawset(stationId, state);
+    OPEX_AIR_HUB_DELAY_STATE.rawset(stationId, state);
   }
   local published = null;
-  if (state.windowN > 0 && now - state.windowStart >= C121_AIR_HUB_DELAY_WINDOW_DAYS) {
+  if (state.windowN > 0 && now - state.windowStart >= OPEX_AIR_HUB_DELAY_WINDOW_DAYS) {
     local n = state.windowN;
     local mean = state.windowSum / n.tofloat();
     local variance = state.windowSq / n.tofloat() - mean * mean;
     if (variance < 0.0) variance = 0.0;
-    if (n >= C121_AIR_HUB_DELAY_MIN_OBS) {
+    if (n >= OPEX_AIR_HUB_DELAY_MIN_OBS) {
       state.rawDays = mean;
       state.days = mean > 0.0 ? mean : 0.0;
       state.variance = variance;
       state.lastWindowN = n;
       state.lastUpdate = now;
-      C121_CATALOG_HUB_LEARN_REV.rawset(stationId,
-          (stationId in C121_CATALOG_HUB_LEARN_REV
-              ? C121_CATALOG_HUB_LEARN_REV[stationId] : 0) + 1);
+      OPEX_AIR_CAT_HUB_LEARN_REV.rawset(stationId,
+          (stationId in OPEX_AIR_CAT_HUB_LEARN_REV
+              ? OPEX_AIR_CAT_HUB_LEARN_REV[stationId] : 0) + 1);
       published = {
         station = stationId, days = state.days, rawDays = mean,
         variance = variance, windowN = n, observations = state.observations,
@@ -428,7 +468,7 @@ function OpexC121HubDelayObserveBatch(stationId, residualSum, residualSq, residu
   return published;
 }
 
-function OpexC121HubDelayFlushLine(line, state)
+function OpexAirHubDelayFlushLine(line, state)
 {
   if (line == null || state == null) return;
   local totalN = state.hubResidualAN + state.hubResidualBN;
@@ -437,31 +477,31 @@ function OpexC121HubDelayFlushLine(line, state)
   local ops0 = AIController.GetOpsTillSuspend();
   local stationA = OpexAirLineStationId(line, 0);
   local stationB = OpexAirLineStationId(line, 1);
-  local publishedA = OpexC121HubDelayObserveBatch(
+  local publishedA = OpexAirHubDelayObserveBatch(
       stationA, state.hubResidualASum, state.hubResidualASq, state.hubResidualAN,
       state.startDate, state.lastDate);
-  local publishedB = OpexC121HubDelayObserveBatch(
+  local publishedB = OpexAirHubDelayObserveBatch(
       stationB, state.hubResidualBSum, state.hubResidualBSq, state.hubResidualBN,
       state.startDate, state.lastDate);
-  C121_AIR_HUB_DELAY_UPDATE_OPS += OpexAirCalcDeltaOps(tick0, ops0);
-  C121_AIR_HUB_DELAY_UPDATE_SAMPLES += totalN;
+  OPEX_AIR_HUB_DELAY_UPDATE_OPS += OpexAirCalcDeltaOps(tick0, ops0);
+  OPEX_AIR_HUB_DELAY_SAMPLES += totalN;
   foreach (published in [publishedA, publishedB]) {
     if (published == null || !OpexProbeText()) continue;
-    OpexC121HubDelayLog("station=" + published.station
+    OpexAirHubDelayLog("station=" + published.station
         + " days=" + published.days + " raw_days=" + published.rawDays
         + " window_n=" + published.windowN
         + " observations=" + published.observations
         + " variance=" + published.variance
         + " last_update=" + published.lastUpdate
-        + " update_ops_total=" + C121_AIR_HUB_DELAY_UPDATE_OPS
-        + " update_samples=" + C121_AIR_HUB_DELAY_UPDATE_SAMPLES
-        + " update_ops_mean=" + (C121_AIR_HUB_DELAY_UPDATE_SAMPLES > 0
-            ? C121_AIR_HUB_DELAY_UPDATE_OPS.tofloat()
-                / C121_AIR_HUB_DELAY_UPDATE_SAMPLES.tofloat() : 0.0));
+        + " update_ops_total=" + OPEX_AIR_HUB_DELAY_UPDATE_OPS
+        + " update_samples=" + OPEX_AIR_HUB_DELAY_SAMPLES
+        + " update_ops_mean=" + (OPEX_AIR_HUB_DELAY_SAMPLES > 0
+            ? OPEX_AIR_HUB_DELAY_UPDATE_OPS.tofloat()
+                / OPEX_AIR_HUB_DELAY_SAMPLES.tofloat() : 0.0));
   }
 }
 
-function OpexC117NewLineState(bucket, startDate)
+function OpexAirThroughputInitLine(bucket, startDate)
 {
   local state = {
     bucket = bucket, startDate = startDate, lastDate = startDate,
@@ -477,7 +517,7 @@ function OpexC117NewLineState(bucket, startDate)
   return state;
 }
 
-function OpexC121FirstLiveAggregate(history, count)
+function OpexAirFirstLiveAggregate(history, count)
 {
   if (history == null || count <= 0 || history.len() < count) return null;
   local start = history.len() - count;
@@ -524,25 +564,25 @@ function OpexC121FirstLiveAggregate(history, count)
 /* C121 cadence : reutilise les fenetres mensuelles deja produites par C117.
  * Aucun scan vehicule supplementaire, aucune lecture par le portefeuille et
  * aucune mutation de ligne : uniquement trois petits snapshots par LineID. */
-function OpexC121FirstLiveObserve(line, state, ageDays)
+function OpexAirFirstLiveObserve(line, state, ageDays)
 {
   // 1cf39822 : annee conventionnelle (OpenTTD 15.3, timer_game_common.h:149).
-  const C121_FIRST_LIVE_DAYS = 365;
+  const OPEX_AIR_FIRST_LIVE_DAYS = 365;
   if (line == null || state == null || !("lineId" in line)) return;
   local key = line.lineId;
-  if (state.lastLive != 1 || ageDays < 0 || ageDays > C121_FIRST_LIVE_DAYS
+  if (state.lastLive != 1 || ageDays < 0 || ageDays > OPEX_AIR_FIRST_LIVE_DAYS
       || ("lastAirFleetYear" in line)) {
-    if (key in C121_AIR_FIRST_LIVE_STATE) delete C121_AIR_FIRST_LIVE_STATE[key];
+    if (key in OPEX_AIR_FIRST_LIVE_STATE) delete OPEX_AIR_FIRST_LIVE_STATE[key];
     return;
   }
   local targetN = ("c121TargetPlanes" in line) ? line.c121TargetPlanes : -1;
   if (targetN >= 0 && targetN <= 1) {
-    if (key in C121_AIR_FIRST_LIVE_STATE) delete C121_AIR_FIRST_LIVE_STATE[key];
+    if (key in OPEX_AIR_FIRST_LIVE_STATE) delete OPEX_AIR_FIRST_LIVE_STATE[key];
     return;
   }
 
-  local holder = (key in C121_AIR_FIRST_LIVE_STATE)
-      ? C121_AIR_FIRST_LIVE_STATE[key] : { history = [] };
+  local holder = (key in OPEX_AIR_FIRST_LIVE_STATE)
+      ? OPEX_AIR_FIRST_LIVE_STATE[key] : { history = [] };
   holder.history.append({
     date = state.lastDate,
     days = state.lastDate - state.startDate > 0 ? state.lastDate - state.startDate : 1,
@@ -553,11 +593,11 @@ function OpexC121FirstLiveObserve(line, state, ageDays)
     cap = state.lastCap,
   });
   while (holder.history.len() > 3) holder.history.remove(0);
-  C121_AIR_FIRST_LIVE_STATE.rawset(key, holder);
+  OPEX_AIR_FIRST_LIVE_STATE.rawset(key, holder);
 
   if (ageDays < 60) return;
-  local r60 = OpexC121FirstLiveAggregate(holder.history, 2);
-  local r90 = OpexC121FirstLiveAggregate(holder.history, 3);
+  local r60 = OpexAirFirstLiveAggregate(holder.history, 2);
+  local r90 = OpexAirFirstLiveAggregate(holder.history, 3);
   local balanced60 = r60 != null && r60.days >= 45 && r60.trips >= 2
       && r60.profit > 0 && (r60.load >= 0.40 || r60.waitNorm >= 0.50);
   local balanced90 = r90 != null && r90.days >= 50 && r90.trips >= 2
@@ -571,36 +611,36 @@ function OpexC121FirstLiveObserve(line, state, ageDays)
   else holder.balanced90 <- balanced90;
   if ("lastEvidenceDate" in holder) holder.lastEvidenceDate = state.lastDate;
   else holder.lastEvidenceDate <- state.lastDate;
-  C121_AIR_FIRST_LIVE_STATE.rawset(key, holder);
+  OPEX_AIR_FIRST_LIVE_STATE.rawset(key, holder);
 }
 
-function OpexC121FirstLiveBalanced90(line)
+function OpexAirFirstLiveBalanced(line)
 {
   if (line == null || !("lineId" in line)) return false;
   local key = line.lineId;
-  if (!(key in C121_AIR_FIRST_LIVE_STATE)) return false;
-  local holder = C121_AIR_FIRST_LIVE_STATE[key];
+  if (!(key in OPEX_AIR_FIRST_LIVE_STATE)) return false;
+  local holder = OPEX_AIR_FIRST_LIVE_STATE[key];
   return ("balanced90" in holder) && holder.balanced90;
 }
 
-function OpexC117FlushLine(line, state)
+function OpexAirThroughputFlushLine(line, state)
 {
   if (state == null || state.samples <= 0) return;
   local flushMark = PROBE_SPAN_TRACE ? OpexOpsMeasureBegin() : null;
-  OpexC121HubDelayFlushLine(line, state);
+  OpexAirHubDelayFlushLine(line, state);
   local ageDaysLean = ("buildDate" in line) ? (state.lastDate - line.buildDate) : -1;
-  OpexC121FirstLiveObserve(line, state, ageDaysLean);
+  OpexAirFirstLiveObserve(line, state, ageDaysLean);
   if (flushMark != null) OpexSpanAgg("loop.c117.flush", flushMark);
 }
 
-function OpexC117AirThroughputStep(lines, catalog)
+function OpexAirThroughputStep(lines, catalog)
 {
   // 43ce48b0 : fenetre fixe = 365 / 12 entier (15.3, timer_game_common.h:149-151).
-  const C117_BUCKET_DAYS = 30;
+  const OPEX_AIR_THROUGHPUT_BUCKET_DAYS = 30;
   if (lines == null || catalog == null) return;
   local now = AIDate.GetCurrentDate();
-  if (C117_AIR_LAST_DATE >= 0 && now - C117_AIR_LAST_DATE < C117_AIR_SAMPLE_DAYS) return;
-  C117_AIR_LAST_DATE = now;
+  if (OPEX_AIR_THROUGHPUT_LAST_DATE >= 0 && now - OPEX_AIR_THROUGHPUT_LAST_DATE < OPEX_AIR_THROUGHPUT_STEP_DAYS) return;
+  OPEX_AIR_THROUGHPUT_LAST_DATE = now;
   local nowYear = AIDate.GetYear(now);
 
   foreach (line in lines) {
@@ -608,17 +648,17 @@ function OpexC117AirThroughputStep(lines, catalog)
         || !("lineId" in line) || !("buildDate" in line)) continue;
     local ageDays = now - line.buildDate;
     if (ageDays < 0) continue;
-    local bucket = ageDays / C117_BUCKET_DAYS;
+    local bucket = ageDays / OPEX_AIR_THROUGHPUT_BUCKET_DAYS;
     local lineKey = line.lineId;
-    local state = (lineKey in C117_AIR_LINE_STATE) ? C117_AIR_LINE_STATE[lineKey] : null;
+    local state = (lineKey in OPEX_AIR_THROUGHPUT_LINE_STATE) ? OPEX_AIR_THROUGHPUT_LINE_STATE[lineKey] : null;
     if (state == null) {
-      state = OpexC117NewLineState(bucket, now);
-      C117_AIR_LINE_STATE.rawset(lineKey, state);
+      state = OpexAirThroughputInitLine(bucket, now);
+      OPEX_AIR_THROUGHPUT_LINE_STATE.rawset(lineKey, state);
     } else if (state.bucket != bucket) {
       local bridgeStart = state.lastDate;
-      OpexC117FlushLine(line, state);
-      state = OpexC117NewLineState(bucket, bridgeStart);
-      C117_AIR_LINE_STATE.rawset(lineKey, state);
+      OpexAirThroughputFlushLine(line, state);
+      state = OpexAirThroughputInitLine(bucket, bridgeStart);
+      OPEX_AIR_THROUGHPUT_LINE_STATE.rawset(lineKey, state);
     }
 
     local live = 0;
@@ -635,13 +675,15 @@ function OpexC117AirThroughputStep(lines, catalog)
         local inOrderList = AIOrder.IsCurrentOrderPartOfOrderList(v);
         local curOrder = inOrderList
             ? AIOrder.ResolveOrderPosition(v, AIOrder.ORDER_CURRENT) : AIOrder.ORDER_INVALID;
+        // Un hangar appartient au trajet vers son aeroport, des le premier releve.
+        if (curOrder > 1 && AIR_HANGAR_ORDERS) curOrder = OpexAhoLeg(v, curOrder);
         local vehicleRunning = AIVehicle.GetState(v) == AIVehicle.VS_RUNNING;
         local thisProfit = AIVehicle.GetProfitThisYear(v);
-        local vehicleState = (v in C117_AIR_VEHICLE_STATE) ? C117_AIR_VEHICLE_STATE[v] : null;
+        local vehicleState = (v in OPEX_AIR_THROUGHPUT_VEH_STATE) ? OPEX_AIR_THROUGHPUT_VEH_STATE[v] : null;
         if (vehicleState == null || vehicleState.lineId != line.lineId
             || vehicleState.engine != engine) {
-          local c121PhysicalOneWay = OpexC121ProbePhysicalOneWay(line, engine);
-          C117_AIR_VEHICLE_STATE.rawset(v, {
+          local c121PhysicalOneWay = OpexAirProbePhysicalOneWay(line, engine);
+          OPEX_AIR_THROUGHPUT_VEH_STATE.rawset(v, {
             lineId = line.lineId, engine = engine, order = curOrder,
             legPaxMax = vehicleRunning ? load : 0, legCap = vehicleRunning ? cap : 0,
             legMoving = vehicleRunning, legStartDate = now, seenTransition = false,
@@ -666,7 +708,8 @@ function OpexC117AirThroughputStep(lines, catalog)
         vehicleState.profitThisYear = thisProfit;
         vehicleState.lastDate = now;
 
-        if (curOrder == AIOrder.ORDER_INVALID || curOrder < 0 || curOrder > 1) {
+        // Seules les positions 0 et 1 sont des etapes, ORDER_INVALID est hors de cette paire.
+        if (curOrder & ~1) {
           if (vehicleRunning) {
             vehicleState.legMoving = true;
             if (load > vehicleState.legPaxMax) vehicleState.legPaxMax = load;
@@ -762,18 +805,18 @@ function OpexC117AirThroughputStep(lines, catalog)
 }
 /* C39.0 : le journal de la sonde est independant de DECISION_LOG. Ce dernier instrumente toute
  * l'IA et change son budget d'opcodes ; C39 doit pouvoir observer le seul routeur passif. */
-function OpexC39Log(kind, fields)
+function OpexLogCatalogueProbe(kind, fields)
 {
-  if (!C39_INVALIDATION_PROBE) return;
+  if (!PROBE_POOL_INVALIDATION) return;
   local date = AIDate.GetCurrentDate();
   OpexDiagLog("OPEX " + AIDate.GetYear(date) + "-" + AIDate.GetMonth(date) + "-"
              + AIDate.GetDayOfMonth(date) + " " + kind + " " + fields);
 }
 /* C41.11 reste lisible sans activer le bus C39 : il mesure le scheduler historique lui-meme. */
-function OpexC41SchedulerLog(kind, fields)
+function OpexLogSchedulerProbe(kind, fields)
 {
-  if (!C41_SLACK_LEDGER && !C41_MONTHLY_BUSY_LEDGER
-      && !C41_OPPORTUNITY_LEDGER && !C41_ADMISSION_LEDGER) return;
+  if (!LEDGER_SLACK_ENABLED && !LEDGER_MONTHLY_BUSY_ENABLED
+      && !LEDGER_OPPORTUNITY_ENABLED && !LEDGER_ADMISSION_ENABLED) return;
   local date = AIDate.GetCurrentDate();
   OpexDiagLog("OPEX " + AIDate.GetYear(date) + "-" + AIDate.GetMonth(date) + "-"
              + AIDate.GetDayOfMonth(date) + " " + kind + " " + fields);
@@ -781,42 +824,42 @@ function OpexC41SchedulerLog(kind, fields)
 /* C41.46 : sonde independante de la famille C41.11/13/14 -- son propre gate, comme les sondes
  * rail-lost ci-dessous. OpexC41SchedulerLog aurait silencieusement avale ces lignes tant qu'aucun
  * des trois autres flags n'est actif (piege trouve au premier smoke test). */
-function OpexC41RailSliceLog(fields)
+function OpexLogRailSliceProbe(fields)
 {
-  if (!C41_RAIL_SLICE_LEDGER) return;
+  if (!LEDGER_RAIL_SLICE_ENABLED) return;
   local date = AIDate.GetCurrentDate();
   OpexDiagLog("OPEX " + AIDate.GetYear(date) + "-" + AIDate.GetMonth(date) + "-"
              + AIDate.GetDayOfMonth(date) + " C41_RAIL_SLICE_LEDGER " + fields);
 }
 /* C49 : gate dedie. Ne jamais reutiliser celui de C48/C39/C41 : armer seulement cette sonde
  * doit suffire a publier ses lignes. */
-function OpexC49ScarcityLog(fields)
+function OpexLogCapitalScarcityProbe(fields)
 {
-  if (!C49_SCARCITY_LEDGER) return;
+  if (!LEDGER_SCARCITY_ENABLED) return;
   local date = AIDate.GetCurrentDate();
   OpexDiagLog("OPEX " + AIDate.GetYear(date) + "-" + AIDate.GetMonth(date) + "-"
              + AIDate.GetDayOfMonth(date) + " C49_SCARCITY " + fields);
 }
 /* C69 : gate dedie sous probe_portfolio. */
-function OpexC69Log(fields)
+function OpexLogBottleneckProbe(fields)
 {
-  if (!C69_BOTTLENECK_PROBE) return;
+  if (!PROBE_BOTTLENECK_ENABLED) return;
   local date = AIDate.GetCurrentDate();
   OpexDiagLog("OPEX " + AIDate.GetYear(date) + "-" + AIDate.GetMonth(date) + "-"
              + AIDate.GetDayOfMonth(date) + " C69_BOTTLENECK " + fields);
 }
 /* C78 etape 2 : journalisation passive sous probe_portfolio. */
-function OpexC78Log(tag, fields)
+function OpexLogAirSlotProbe(tag, fields)
 {
-  if (!C69_BOTTLENECK_PROBE) return;
+  if (!PROBE_BOTTLENECK_ENABLED) return;
   local date = AIDate.GetCurrentDate();
   OpexDiagLog("OPEX " + AIDate.GetYear(date) + "-" + AIDate.GetMonth(date) + "-"
              + AIDate.GetDayOfMonth(date) + " " + tag + " " + fields);
 }
 
-function OpexC78CandidateLog(fields)
+function OpexLogAirSlotCandidate(fields)
 {
-  OpexC78Log("C78_CAND", fields);
+  OpexLogAirSlotProbe("C78_CAND", fields);
 }
 
 /* C78 : sonde dediee a la course aux deux slots aeroportuaires d'une ville.
@@ -824,15 +867,15 @@ function OpexC78CandidateLog(fields)
  * C77 utilise AITown.GetAllowedNoise()==1 sous station_noise_level=0 pour savoir qu'un des deux
  * slots est deja occupe ; le harnais shared garde l'inventaire/build_date AAA pour la chronologie.
  * Cette sonde publie l'etat du vivier AIR sans modifier decision ni cadence. */
-function OpexC78SlotLog(fields)
+function OpexLogAirSlotEvent(fields)
 {
-  if (!C78_SLOT_INTERCEPT_PROBE) return;
+  if (!PROBE_AIR_SLOT_INTERCEPT) return;
   local date = AIDate.GetCurrentDate();
   OpexDiagLog("OPEX " + AIDate.GetYear(date) + "-" + AIDate.GetMonth(date) + "-"
              + AIDate.GetDayOfMonth(date) + " C78_SLOT " + fields);
 }
 
-function OpexC78AirPhysicalTown(site)
+function OpexAirSlotPhysicalTown(site)
 {
   if (site == null) return -1;
   if (("anchor" in site) && AIMap.IsValidTile(site.anchor)) {
@@ -849,12 +892,12 @@ function OpexC78AirPhysicalTown(site)
 /* C83.1 : avec station_noise_level=0, la limite historique de deux aeroports
  * est portee par la ville de la tuile d'ancrage (ClosestTownFromTile dans
  * CmdBuildAirport), pas par la ville de bruit de l'emprise aeroportuaire. */
-function OpexC78AirSlotTown(site, airportType)
+function OpexAirSlotEffectiveTown(site, airportType)
 {
-  return OpexC78AirPhysicalTown(site);
+  return OpexAirSlotPhysicalTown(site);
 }
 
-function OpexC78FundedRank(projects, project)
+function OpexAirSlotFundedRank(projects, project)
 {
   if (projects == null || !("best" in projects) || projects.best == null) return -1;
   local key = OpexProjectAttemptKey(project);
@@ -865,11 +908,11 @@ function OpexC78FundedRank(projects, project)
   return -1;
 }
 
-function OpexAI::_c78SlotOnProjectsPass()
+function OpexAI::_probeAirSlotOnPass()
 {
-  if (!C78_SLOT_INTERCEPT_PROBE) return;
-  C78_SLOT_PASS_COUNTER++;
-  local passId = C78_SLOT_PASS_COUNTER;
+  if (!PROBE_AIR_SLOT_INTERCEPT) return;
+  OPEX_AIR_SLOT_PROBE_PASSES++;
+  local passId = OPEX_AIR_SLOT_PROBE_PASSES;
   local cycle = this._taskCycle;
   local tick = AIController.GetTick();
   local available = OpexAvailableCapital();
@@ -879,7 +922,7 @@ function OpexAI::_c78SlotOnProjectsPass()
 
   if (this._projects == null || !("candidateGroups" in this._projects)
       || this._projects.candidateGroups == null) {
-    OpexC78SlotLog("phase=projects_pass pass=" + passId
+    OpexLogAirSlotEvent("phase=projects_pass pass=" + passId
         + " cycle=" + cycle + " tick=" + tick
         + " state=no_projects air_candidates=0 affordable=0 funded=0"
         + " available=" + available);
@@ -896,14 +939,14 @@ function OpexAI::_c78SlotOnProjectsPass()
 
       local airportType = (("airport" in plan) && plan.airport != null && ("type" in plan.airport))
           ? plan.airport.type : -1;
-      local townA = OpexC78AirSlotTown(plan.siteA, airportType);
-      local townB = OpexC78AirSlotTown(plan.siteB, airportType);
-      local closestTownA = OpexC78AirPhysicalTown(plan.siteA);
-      local closestTownB = OpexC78AirPhysicalTown(plan.siteB);
+      local townA = OpexAirSlotEffectiveTown(plan.siteA, airportType);
+      local townB = OpexAirSlotEffectiveTown(plan.siteB, airportType);
+      local closestTownA = OpexAirSlotPhysicalTown(plan.siteA);
+      local closestTownB = OpexAirSlotPhysicalTown(plan.siteB);
       local capital = ("budgetCapital" in project) ? project.budgetCapital : 0;
       local finance = OpexProjectFinanceCapital(project);
       local isAffordable = finance <= available;
-      local rank = OpexC78FundedRank(this._projects, project);
+      local rank = OpexAirSlotFundedRank(this._projects, project);
       local score = ("fundScore" in project)
           ? OpexProjectSelectionScore(project, "fundScore") : -1;
       local defensiveClaims = ("defensiveSlotClaims" in project)
@@ -919,7 +962,7 @@ function OpexAI::_c78SlotOnProjectsPass()
       if (isAffordable) affordable++;
       if (rank >= 0) funded++;
 
-      OpexC78SlotLog("phase=project_candidate pass=" + passId
+      OpexLogAirSlotEvent("phase=project_candidate pass=" + passId
           + " cycle=" + cycle + " tick=" + tick
           + " townA=" + townA + " townB=" + townB
           + " closestA=" + closestTownA + " closestB=" + closestTownB
@@ -933,7 +976,7 @@ function OpexAI::_c78SlotOnProjectsPass()
     }
   }
 
-  OpexC78SlotLog("phase=projects_pass pass=" + passId
+  OpexLogAirSlotEvent("phase=projects_pass pass=" + passId
       + " cycle=" + cycle + " tick=" + tick
       + " state=ok air_candidates=" + airCandidates
       + " affordable=" + affordable + " funded=" + funded + " available=" + available);
@@ -950,46 +993,46 @@ function OpexMonthlyFunnelLog(fields)
 }
 
 /* C63+C58 : gate dedie. Compteurs memoire en boucle chaude, AILog seulement au flush annuel. */
-function OpexC63InvestLog(fields)
+function OpexLogInvestLedgerProbe(fields)
 {
-  if (!C63_INVEST_PROBE) return;
+  if (!PROBE_INVEST_LEDGER_ENABLED) return;
   local date = AIDate.GetCurrentDate();
   OpexDiagLog("OPEX " + AIDate.GetYear(date) + "-" + AIDate.GetMonth(date) + "-"
              + AIDate.GetDayOfMonth(date) + " C63_INVEST " + fields);
 }
 
-function OpexC63ModeSpend()
+function OpexInvestLedgerInitModeSpend()
 {
   return { planned_ok = 0, actual_ok = 0, n_ok = 0, planned_fail = 0, actual_fail = 0, n_fail = 0 };
 }
 
-function OpexC63OppBucket()
+function OpexInvestLedgerInitOppBucket()
 {
   return { n = 0, days = 0 };
 }
 
-function OpexC63ResetLedger()
+function OpexInvestLedgerReset()
 {
-  C63_INVEST_LEDGER = {
+  INVEST_OPPORTUNITY_LEDGER = {
     spend = {
-      rail = OpexC63ModeSpend(), road = OpexC63ModeSpend(),
-      air = OpexC63ModeSpend(), water = OpexC63ModeSpend(), fleet = OpexC63ModeSpend()
+      rail = OpexInvestLedgerInitModeSpend(), road = OpexInvestLedgerInitModeSpend(),
+      air = OpexInvestLedgerInitModeSpend(), water = OpexInvestLedgerInitModeSpend(), fleet = OpexInvestLedgerInitModeSpend()
     },
     opp = {
-      absent = OpexC63OppBucket(), invalid = OpexC63OppBucket(),
-      unaffordable = OpexC63OppBucket(), demand = OpexC63OppBucket(),
-      waiting_compute = OpexC63OppBucket(), launched = OpexC63OppBucket()
+      absent = OpexInvestLedgerInitOppBucket(), invalid = OpexInvestLedgerInitOppBucket(),
+      unaffordable = OpexInvestLedgerInitOppBucket(), demand = OpexInvestLedgerInitOppBucket(),
+      waiting_compute = OpexInvestLedgerInitOppBucket(), launched = OpexInvestLedgerInitOppBucket()
     },
     absent_causes = {
-      empty_pool = OpexC63OppBucket(),
-      unprofitable = OpexC63OppBucket(),
-      already_served = OpexC63OppBucket(),
-      no_site = OpexC63OppBucket(),
-      mode_cargo_filter = OpexC63OppBucket(),
-      selection_empty = OpexC63OppBucket(),
-      stage_empty = OpexC63OppBucket(),
-      cache_exhausted = OpexC63OppBucket(),
-      abandon_filtered = OpexC63OppBucket()
+      empty_pool = OpexInvestLedgerInitOppBucket(),
+      unprofitable = OpexInvestLedgerInitOppBucket(),
+      already_served = OpexInvestLedgerInitOppBucket(),
+      no_site = OpexInvestLedgerInitOppBucket(),
+      mode_cargo_filter = OpexInvestLedgerInitOppBucket(),
+      selection_empty = OpexInvestLedgerInitOppBucket(),
+      stage_empty = OpexInvestLedgerInitOppBucket(),
+      cache_exhausted = OpexInvestLedgerInitOppBucket(),
+      abandon_filtered = OpexInvestLedgerInitOppBucket()
     },
     lastDate = -1,
     lastKind = "",
@@ -1003,18 +1046,18 @@ function OpexC63ResetLedger()
   };
 }
 
-function OpexC63SpendSlot(mode)
+function OpexInvestLedgerSpendSlot(mode)
 {
-  if (C63_INVEST_LEDGER == null || C63_INVEST_LEDGER.spend == null) return null;
-  if (mode in C63_INVEST_LEDGER.spend) return C63_INVEST_LEDGER.spend[mode];
-  return C63_INVEST_LEDGER.spend.fleet;
+  if (INVEST_OPPORTUNITY_LEDGER == null || INVEST_OPPORTUNITY_LEDGER.spend == null) return null;
+  if (mode in INVEST_OPPORTUNITY_LEDGER.spend) return INVEST_OPPORTUNITY_LEDGER.spend[mode];
+  return INVEST_OPPORTUNITY_LEDGER.spend.fleet;
 }
 
-function OpexC63RecordSpend(mode, planned, actual, ok)
+function OpexInvestLedgerRecordSpend(mode, planned, actual, ok)
 {
-  if (!C63_INVEST_PROBE || C63_INVEST_LEDGER == null) return;
-  OpexC63EnsureYear(AIDate.GetYear(AIDate.GetCurrentDate()));
-  local slot = OpexC63SpendSlot(mode);
+  if (!PROBE_INVEST_LEDGER_ENABLED || INVEST_OPPORTUNITY_LEDGER == null) return;
+  OpexInvestLedgerEnsureYear(AIDate.GetYear(AIDate.GetCurrentDate()));
+  local slot = OpexInvestLedgerSpendSlot(mode);
   if (slot == null) return;
   if (ok) {
     slot.planned_ok += planned;
@@ -1027,7 +1070,7 @@ function OpexC63RecordSpend(mode, planned, actual, ok)
   }
 }
 
-function OpexC63ChildLen(root, key, inner)
+function OpexInvestLedgerChildLen(root, key, inner)
 {
   if (root == null || !(key in root) || root[key] == null) return -1;
   local node = root[key];
@@ -1038,13 +1081,13 @@ function OpexC63ChildLen(root, key, inner)
   return node[inner].len();
 }
 
-function OpexC63StatCount(st, key, fallback)
+function OpexInvestLedgerStatCount(st, key, fallback)
 {
   if (st != null && (key in st) && st[key] != null) return st[key];
   return fallback;
 }
 
-function OpexC63ClassifyAbsent(projects)
+function OpexInvestLedgerClassifyAbsent(projects)
 {
   if (projects == null) return "empty_pool";
   local st = ("stats" in projects) ? projects.stats : null;
@@ -1055,20 +1098,20 @@ function OpexC63ClassifyAbsent(projects)
   if (considered > 0) return "selection_empty";
 
   if (st != null) {
-    local cacheScanned = OpexC63StatCount(st, "cacheScanned", -1);
-    local cacheRetained = OpexC63StatCount(st, "cacheRetained", -1);
+    local cacheScanned = OpexInvestLedgerStatCount(st, "cacheScanned", -1);
+    local cacheRetained = OpexInvestLedgerStatCount(st, "cacheRetained", -1);
     if (cacheScanned > 0 && cacheRetained == 0) {
       return "cache_exhausted";
     }
-    local abandonFiltered = OpexC63StatCount(st, "abandonFiltered", -1);
-    local modeCandidates = OpexC63StatCount(st, "modeCandidates", -1);
+    local abandonFiltered = OpexInvestLedgerStatCount(st, "abandonFiltered", -1);
+    local modeCandidates = OpexInvestLedgerStatCount(st, "modeCandidates", -1);
     if (abandonFiltered > 0 && modeCandidates == 0) {
       return "abandon_filtered";
     }
-    local railC = OpexC63StatCount(st, "railCandidates", OpexC63ChildLen(projects, "rail", "candidates"));
-    local roadC = OpexC63StatCount(st, "roadCandidates", OpexC63ChildLen(projects, "road", "candidates"));
-    local airP = OpexC63StatCount(st, "airPlansCount", OpexC63ChildLen(projects, "airPlans", ""));
-    local waterP = OpexC63StatCount(st, "waterPlansCount", OpexC63ChildLen(projects, "waterPlans", ""));
+    local railC = OpexInvestLedgerStatCount(st, "railCandidates", OpexInvestLedgerChildLen(projects, "rail", "candidates"));
+    local roadC = OpexInvestLedgerStatCount(st, "roadCandidates", OpexInvestLedgerChildLen(projects, "road", "candidates"));
+    local airP = OpexInvestLedgerStatCount(st, "airPlansCount", OpexInvestLedgerChildLen(projects, "airPlans", ""));
+    local waterP = OpexInvestLedgerStatCount(st, "waterPlansCount", OpexInvestLedgerChildLen(projects, "waterPlans", ""));
     if (railC == 0 && roadC == 0 && airP == 0 && waterP == 0) {
       return "stage_empty";
     }
@@ -1123,7 +1166,7 @@ function OpexC63ClassifyAbsent(projects)
   return bestReason;
 }
 
-function OpexC63ClassifyOpportunity(reason, available, need, railSearch)
+function OpexInvestLedgerClassifyOpp(reason, available, need, railSearch)
 {
   if (railSearch) return "waiting_compute";
   if (need > available) return "unaffordable";
@@ -1134,102 +1177,102 @@ function OpexC63ClassifyOpportunity(reason, available, need, railSearch)
   return "invalid";
 }
 
-function OpexC63RecordOpportunity(kind, daysForKind, absentCause = "")
+function OpexInvestLedgerRecordOpp(kind, daysForKind, absentCause = "")
 {
-  if (!C63_INVEST_PROBE || C63_INVEST_LEDGER == null) return;
-  if (!(kind in C63_INVEST_LEDGER.opp)) return;
-  C63_INVEST_LEDGER.opp[kind].n++;
-  if (kind == "absent" && absentCause != "" && ("absent_causes" in C63_INVEST_LEDGER)
-      && (absentCause in C63_INVEST_LEDGER.absent_causes)) {
-    C63_INVEST_LEDGER.absent_causes[absentCause].n++;
+  if (!PROBE_INVEST_LEDGER_ENABLED || INVEST_OPPORTUNITY_LEDGER == null) return;
+  if (!(kind in INVEST_OPPORTUNITY_LEDGER.opp)) return;
+  INVEST_OPPORTUNITY_LEDGER.opp[kind].n++;
+  if (kind == "absent" && absentCause != "" && ("absent_causes" in INVEST_OPPORTUNITY_LEDGER)
+      && (absentCause in INVEST_OPPORTUNITY_LEDGER.absent_causes)) {
+    INVEST_OPPORTUNITY_LEDGER.absent_causes[absentCause].n++;
   }
-  OpexC63AddOpportunityDays(kind, daysForKind, absentCause);
+  OpexInvestLedgerAddOppDays(kind, daysForKind, absentCause);
 }
 
 /* Les observations et le temps passe ne sont pas la meme grandeur. Une nouvelle passe compte
  * l'etat observe MAINTENANT, mais l'intervalle depuis la passe precedente appartient a l'etat
  * precedent. Cette fonction ajoute donc uniquement une duree, sans fabriquer un compteur n. */
-function OpexC63AddOpportunityDays(kind, daysForKind, absentCause = "")
+function OpexInvestLedgerAddOppDays(kind, daysForKind, absentCause = "")
 {
-  if (!C63_INVEST_PROBE || C63_INVEST_LEDGER == null || daysForKind <= 0) return;
-  if (!(kind in C63_INVEST_LEDGER.opp)) return;
-  C63_INVEST_LEDGER.opp[kind].days += daysForKind;
-  if (kind == "absent" && absentCause != "" && ("absent_causes" in C63_INVEST_LEDGER)
-      && (absentCause in C63_INVEST_LEDGER.absent_causes)) {
-    C63_INVEST_LEDGER.absent_causes[absentCause].days += daysForKind;
+  if (!PROBE_INVEST_LEDGER_ENABLED || INVEST_OPPORTUNITY_LEDGER == null || daysForKind <= 0) return;
+  if (!(kind in INVEST_OPPORTUNITY_LEDGER.opp)) return;
+  INVEST_OPPORTUNITY_LEDGER.opp[kind].days += daysForKind;
+  if (kind == "absent" && absentCause != "" && ("absent_causes" in INVEST_OPPORTUNITY_LEDGER)
+      && (absentCause in INVEST_OPPORTUNITY_LEDGER.absent_causes)) {
+    INVEST_OPPORTUNITY_LEDGER.absent_causes[absentCause].days += daysForKind;
   }
 }
 
-function OpexC63RecordLine(mode, age, predProfit, realProfit, predRev, realRev, vehCount, lineId, year)
+function OpexInvestLedgerLogLine(mode, age, predProfit, realProfit, predRev, realRev, vehCount, lineId, year)
 {
-  if (!C63_INVEST_PROBE) return;
-  OpexC63InvestLog("phase=line year=" + year + " line=" + lineId + " mode=" + mode
+  if (!PROBE_INVEST_LEDGER_ENABLED) return;
+  OpexLogInvestLedgerProbe("phase=line year=" + year + " line=" + lineId + " mode=" + mode
       + " age=" + age + " pred_p=" + predProfit + " real_p=" + realProfit
       + " pred_r=" + predRev + " real_r=" + realRev + " vehs=" + vehCount);
 }
 
-function OpexC63RecordSpendResult(mode, result, plannedFallback)
+function OpexInvestLedgerRecordResult(mode, result, plannedFallback)
 {
-  if (!C63_INVEST_PROBE || result == null) return;
+  if (!PROBE_INVEST_LEDGER_ENABLED || result == null) return;
   local planned = plannedFallback;
   if ("plannedCapital" in result) planned = result.plannedCapital;
   else if ("capital" in result) planned = result.capital;
   local actual = ("actualCost" in result) ? result.actualCost : 0;
-  OpexC63RecordSpend(mode, planned, actual, result.ok);
+  OpexInvestLedgerRecordSpend(mode, planned, actual, result.ok);
 }
 
-function OpexC63CachedAvailable()
+function OpexInvestLedgerCachedCash()
 {
   local today = AIDate.GetCurrentDate();
-  if (C63_INVEST_LEDGER.cachedDate == today) return C63_INVEST_LEDGER.cachedAvailable;
+  if (INVEST_OPPORTUNITY_LEDGER.cachedDate == today) return INVEST_OPPORTUNITY_LEDGER.cachedAvailable;
   local available = OpexAvailableCapital();
-  C63_INVEST_LEDGER.cachedDate = today;
-  C63_INVEST_LEDGER.cachedAvailable = available;
+  INVEST_OPPORTUNITY_LEDGER.cachedDate = today;
+  INVEST_OPPORTUNITY_LEDGER.cachedAvailable = available;
   return available;
 }
 
-function OpexC63YearStart(year)
+function OpexInvestLedgerYearStartDate(year)
 {
   return AIDate.GetDate(year, 1, 1);
 }
 
-function OpexC63EnsureYear(nowYear)
+function OpexInvestLedgerEnsureYear(nowYear)
 {
-  if (!C63_INVEST_PROBE || C63_INVEST_LEDGER == null) return;
+  if (!PROBE_INVEST_LEDGER_ENABLED || INVEST_OPPORTUNITY_LEDGER == null) return;
   if (nowYear < OPEX_START_YEAR) return;
-  if (C63_INVEST_LEDGER.ledgerYear < 0) {
-    C63_INVEST_LEDGER.ledgerYear = nowYear;
+  if (INVEST_OPPORTUNITY_LEDGER.ledgerYear < 0) {
+    INVEST_OPPORTUNITY_LEDGER.ledgerYear = nowYear;
     return;
   }
-  while (C63_INVEST_LEDGER.ledgerYear < nowYear) {
-    local oldYear = C63_INVEST_LEDGER.ledgerYear;
-    local nextStart = OpexC63YearStart(oldYear + 1);
-    local carryKind = C63_INVEST_LEDGER.lastKind;
-    local carryAbsentCause = C63_INVEST_LEDGER.lastAbsentCause;
-    if (C63_INVEST_LEDGER.lastDate >= 0 && C63_INVEST_LEDGER.lastKind != "") {
-      local tail = nextStart - C63_INVEST_LEDGER.lastDate - 1;
-      if (tail > 0) OpexC63AddOpportunityDays(C63_INVEST_LEDGER.lastKind, tail, C63_INVEST_LEDGER.lastAbsentCause);
+  while (INVEST_OPPORTUNITY_LEDGER.ledgerYear < nowYear) {
+    local oldYear = INVEST_OPPORTUNITY_LEDGER.ledgerYear;
+    local nextStart = OpexInvestLedgerYearStartDate(oldYear + 1);
+    local carryKind = INVEST_OPPORTUNITY_LEDGER.lastKind;
+    local carryAbsentCause = INVEST_OPPORTUNITY_LEDGER.lastAbsentCause;
+    if (INVEST_OPPORTUNITY_LEDGER.lastDate >= 0 && INVEST_OPPORTUNITY_LEDGER.lastKind != "") {
+      local tail = nextStart - INVEST_OPPORTUNITY_LEDGER.lastDate - 1;
+      if (tail > 0) OpexInvestLedgerAddOppDays(INVEST_OPPORTUNITY_LEDGER.lastKind, tail, INVEST_OPPORTUNITY_LEDGER.lastAbsentCause);
     }
-    OpexC63FlushLedger(oldYear);
-    if (C63_INVEST_LEDGER.ledgerYear <= oldYear) C63_INVEST_LEDGER.ledgerYear = oldYear + 1;
-    C63_INVEST_LEDGER.lastDate = nextStart;
-    C63_INVEST_LEDGER.lastKind = carryKind;
-    C63_INVEST_LEDGER.lastAbsentCause = carryAbsentCause;
+    OpexInvestLedgerFlushYear(oldYear);
+    if (INVEST_OPPORTUNITY_LEDGER.ledgerYear <= oldYear) INVEST_OPPORTUNITY_LEDGER.ledgerYear = oldYear + 1;
+    INVEST_OPPORTUNITY_LEDGER.lastDate = nextStart;
+    INVEST_OPPORTUNITY_LEDGER.lastKind = carryKind;
+    INVEST_OPPORTUNITY_LEDGER.lastAbsentCause = carryAbsentCause;
   }
 }
 
-function OpexC63NotePass(builtCount, best, passDiscards, railSearching, projects = null)
+function OpexInvestLedgerNotePass(builtCount, best, passDiscards, railSearching, projects = null)
 {
-  if (!C63_INVEST_PROBE || C63_INVEST_LEDGER == null) return;
+  if (!PROBE_INVEST_LEDGER_ENABLED || INVEST_OPPORTUNITY_LEDGER == null) return;
   local now = AIDate.GetCurrentDate();
   local nowYear = AIDate.GetYear(now);
-  OpexC63EnsureYear(nowYear);
+  OpexInvestLedgerEnsureYear(nowYear);
   local days = 0;
-  if (C63_INVEST_LEDGER.lastDate >= 0 && now >= C63_INVEST_LEDGER.lastDate) {
-    days = now - C63_INVEST_LEDGER.lastDate;
+  if (INVEST_OPPORTUNITY_LEDGER.lastDate >= 0 && now >= INVEST_OPPORTUNITY_LEDGER.lastDate) {
+    days = now - INVEST_OPPORTUNITY_LEDGER.lastDate;
   }
-  local previousKind = C63_INVEST_LEDGER.lastKind;
-  local previousAbsentCause = C63_INVEST_LEDGER.lastAbsentCause;
+  local previousKind = INVEST_OPPORTUNITY_LEDGER.lastKind;
+  local previousAbsentCause = INVEST_OPPORTUNITY_LEDGER.lastAbsentCause;
   local kind;
   local absentCause = "";
   if (builtCount > 0) kind = "launched";
@@ -1237,14 +1280,14 @@ function OpexC63NotePass(builtCount, best, passDiscards, railSearching, projects
     local st = (projects != null && ("stats" in projects)) ? projects.stats : null;
     local considered = (st != null && ("budgetConsidered" in st)) ? st.budgetConsidered : 0;
     local minCap = (st != null && ("minCapital" in st)) ? st.minCapital : -1;
-    local avail = OpexC63CachedAvailable();
+    local avail = OpexInvestLedgerCachedCash();
 
     if (considered > 0 && minCap > 0 && minCap > avail) {
       kind = "unaffordable";
       absentCause = "";
     } else {
       kind = "absent";
-      absentCause = OpexC63ClassifyAbsent(projects);
+      absentCause = OpexInvestLedgerClassifyAbsent(projects);
     }
   } else {
     local target = null;
@@ -1256,13 +1299,13 @@ function OpexC63NotePass(builtCount, best, passDiscards, railSearching, projects
       local st = (projects != null && ("stats" in projects)) ? projects.stats : null;
       local considered = (st != null && ("budgetConsidered" in st)) ? st.budgetConsidered : 0;
       local minCap = (st != null && ("minCapital" in st)) ? st.minCapital : -1;
-      local avail = OpexC63CachedAvailable();
+      local avail = OpexInvestLedgerCachedCash();
       if (considered > 0 && minCap > 0 && minCap > avail) {
         kind = "unaffordable";
         absentCause = "";
       } else {
         kind = "absent";
-        absentCause = OpexC63ClassifyAbsent(projects);
+        absentCause = OpexInvestLedgerClassifyAbsent(projects);
       }
     } else {
       local reason = "";
@@ -1277,46 +1320,46 @@ function OpexC63NotePass(builtCount, best, passDiscards, railSearching, projects
       }
       local waitingOnly = railSearching && (reason == "" || reason == "search_in_progress");
       local need = ("capital" in target) ? target.capital : 0;
-      kind = OpexC63ClassifyOpportunity(reason, OpexC63CachedAvailable(), need, waitingOnly);
+      kind = OpexInvestLedgerClassifyOpp(reason, OpexInvestLedgerCachedCash(), need, waitingOnly);
     }
   }
   /* 02.1 : days decrit le temps ecoule AVANT cette observation. Le crediter au nouvel etat
    * decalait tout le ledger d'une passe (absent -> launched devenait du temps launched, etc.).
    * Compter l'observation courante sans duree, puis attribuer l'intervalle a l'etat precedent. */
-  OpexC63RecordOpportunity(kind, 0, absentCause);
-  if (previousKind != "") OpexC63AddOpportunityDays(previousKind, days, previousAbsentCause);
-  C63_INVEST_LEDGER.lastDate = now;
-  C63_INVEST_LEDGER.lastKind = kind;
-  C63_INVEST_LEDGER.lastAbsentCause = absentCause;
+  OpexInvestLedgerRecordOpp(kind, 0, absentCause);
+  if (previousKind != "") OpexInvestLedgerAddOppDays(previousKind, days, previousAbsentCause);
+  INVEST_OPPORTUNITY_LEDGER.lastDate = now;
+  INVEST_OPPORTUNITY_LEDGER.lastKind = kind;
+  INVEST_OPPORTUNITY_LEDGER.lastAbsentCause = absentCause;
 }
 
-function OpexC63RecordEmptyProbe(projects, stage, freightCargo, abandonedPairs)
+function OpexInvestLedgerRecordEmpty(projects, stage, freightCargo, abandonedPairs)
 {
-  if (!C63_INVEST_PROBE) return;
+  if (!PROBE_INVEST_LEDGER_ENABLED) return;
   if (projects == null) return;
   local st = ("stats" in projects) ? projects.stats : null;
-  local railCand = OpexC63StatCount(st, "railCandidates", OpexC63ChildLen(projects, "rail", "candidates"));
-  local roadCand = OpexC63StatCount(st, "roadCandidates", OpexC63ChildLen(projects, "road", "candidates"));
-  local airPlans = OpexC63StatCount(st, "airPlansCount", OpexC63ChildLen(projects, "airPlans", ""));
-  local waterPlans = OpexC63StatCount(st, "waterPlansCount", OpexC63ChildLen(projects, "waterPlans", ""));
-  local modeCand = OpexC63StatCount(st, "modeCandidates", -1);
-  local considered = OpexC63StatCount(st, "budgetConsidered", -1);
-  local selected = OpexC63StatCount(st, "budgetSelected", -1);
-  local minCap = OpexC63StatCount(st, "minCapital", -1);
+  local railCand = OpexInvestLedgerStatCount(st, "railCandidates", OpexInvestLedgerChildLen(projects, "rail", "candidates"));
+  local roadCand = OpexInvestLedgerStatCount(st, "roadCandidates", OpexInvestLedgerChildLen(projects, "road", "candidates"));
+  local airPlans = OpexInvestLedgerStatCount(st, "airPlansCount", OpexInvestLedgerChildLen(projects, "airPlans", ""));
+  local waterPlans = OpexInvestLedgerStatCount(st, "waterPlansCount", OpexInvestLedgerChildLen(projects, "waterPlans", ""));
+  local modeCand = OpexInvestLedgerStatCount(st, "modeCandidates", -1);
+  local considered = OpexInvestLedgerStatCount(st, "budgetConsidered", -1);
+  local selected = OpexInvestLedgerStatCount(st, "budgetSelected", -1);
+  local minCap = OpexInvestLedgerStatCount(st, "minCapital", -1);
   local availCap = OpexAvailableCapital();
-  local cacheScanned = OpexC63StatCount(st, "cacheScanned", -1);
-  local cacheRetained = OpexC63StatCount(st, "cacheRetained", -1);
-  local abandonFiltered = OpexC63StatCount(st, "abandonFiltered", -1);
+  local cacheScanned = OpexInvestLedgerStatCount(st, "cacheScanned", -1);
+  local cacheRetained = OpexInvestLedgerStatCount(st, "cacheRetained", -1);
+  local abandonFiltered = OpexInvestLedgerStatCount(st, "abandonFiltered", -1);
   local abandonPairs = (abandonedPairs != null) ? abandonedPairs.len() : 0;
   local emptyCause = "";
   if (st != null && ("emptyCause" in st) && st.emptyCause != null && st.emptyCause != "") {
     emptyCause = st.emptyCause;
   } else {
-    emptyCause = OpexC63ClassifyAbsent(projects);
+    emptyCause = OpexInvestLedgerClassifyAbsent(projects);
   }
 
   local year = AIDate.GetYear(AIDate.GetCurrentDate());
-  OpexC63InvestLog("phase=empty_probe year=" + year + " stage=" + stage + " cargo=" + freightCargo
+  OpexLogInvestLedgerProbe("phase=empty_probe year=" + year + " stage=" + stage + " cargo=" + freightCargo
       + " rail_c=" + railCand + " road_c=" + roadCand + " air_p=" + airPlans + " water_p=" + waterPlans
       + " mode_c=" + modeCand + " considered=" + considered + " selected=" + selected
       + " min_cap=" + minCap + " avail_cap=" + availCap
@@ -1325,28 +1368,28 @@ function OpexC63RecordEmptyProbe(projects, stage, freightCargo, abandonedPairs)
       + " cause=" + emptyCause);
 }
 
-function OpexC63FlushLedger(year)
+function OpexInvestLedgerFlushYear(year)
 {
-  if (!C63_INVEST_PROBE || C63_INVEST_LEDGER == null) return;
+  if (!PROBE_INVEST_LEDGER_ENABLED || INVEST_OPPORTUNITY_LEDGER == null) return;
   if (year < OPEX_START_YEAR) return;
-  if (C63_INVEST_LEDGER.flushedYear == year) return;
-  foreach (mode, slot in C63_INVEST_LEDGER.spend) {
-    OpexC63InvestLog("phase=spend year=" + year + " mode=" + mode
+  if (INVEST_OPPORTUNITY_LEDGER.flushedYear == year) return;
+  foreach (mode, slot in INVEST_OPPORTUNITY_LEDGER.spend) {
+    OpexLogInvestLedgerProbe("phase=spend year=" + year + " mode=" + mode
         + " planned_ok=" + slot.planned_ok + " actual_ok=" + slot.actual_ok + " n_ok=" + slot.n_ok
         + " planned_fail=" + slot.planned_fail + " actual_fail=" + slot.actual_fail
         + " n_fail=" + slot.n_fail);
   }
-  local o = C63_INVEST_LEDGER.opp;
-  OpexC63InvestLog("phase=opp year=" + year
+  local o = INVEST_OPPORTUNITY_LEDGER.opp;
+  OpexLogInvestLedgerProbe("phase=opp year=" + year
       + " absent_n=" + o.absent.n + " absent_d=" + o.absent.days
       + " invalid_n=" + o.invalid.n + " invalid_d=" + o.invalid.days
       + " unaffordable_n=" + o.unaffordable.n + " unaffordable_d=" + o.unaffordable.days
       + " demand_n=" + o.demand.n + " demand_d=" + o.demand.days
       + " waiting_compute_n=" + o.waiting_compute.n + " waiting_compute_d=" + o.waiting_compute.days
       + " launched_n=" + o.launched.n + " launched_d=" + o.launched.days);
-  if ("absent_causes" in C63_INVEST_LEDGER) {
-    local ac = C63_INVEST_LEDGER.absent_causes;
-    OpexC63InvestLog("phase=opp_absent year=" + year
+  if ("absent_causes" in INVEST_OPPORTUNITY_LEDGER) {
+    local ac = INVEST_OPPORTUNITY_LEDGER.absent_causes;
+    OpexLogInvestLedgerProbe("phase=opp_absent year=" + year
         + " empty_pool_n=" + ac.empty_pool.n + " empty_pool_d=" + ac.empty_pool.days
         + " unprofitable_n=" + ac.unprofitable.n + " unprofitable_d=" + ac.unprofitable.days
         + " already_served_n=" + ac.already_served.n + " already_served_d=" + ac.already_served.days
@@ -1357,52 +1400,52 @@ function OpexC63FlushLedger(year)
         + " cache_exhausted_n=" + ac.cache_exhausted.n + " cache_exhausted_d=" + ac.cache_exhausted.days
         + " abandon_filtered_n=" + ac.abandon_filtered.n + " abandon_filtered_d=" + ac.abandon_filtered.days);
   }
-  OpexC63ResetLedger();
-  C63_INVEST_LEDGER.flushedYear = year;
-  C63_INVEST_LEDGER.ledgerYear = year + 1;
-  C63_INVEST_LEDGER.lastDate = OpexC63YearStart(year + 1);
-  C63_INVEST_LEDGER.lastKind = "";
-  C63_INVEST_LEDGER.lastAbsentCause = "";
+  OpexInvestLedgerReset();
+  INVEST_OPPORTUNITY_LEDGER.flushedYear = year;
+  INVEST_OPPORTUNITY_LEDGER.ledgerYear = year + 1;
+  INVEST_OPPORTUNITY_LEDGER.lastDate = OpexInvestLedgerYearStartDate(year + 1);
+  INVEST_OPPORTUNITY_LEDGER.lastKind = "";
+  INVEST_OPPORTUNITY_LEDGER.lastAbsentCause = "";
 }
 
 /* C50 : gate dedie pour la sonde chronologique legere (tresorerie, profit par ligne,
  * projets batis avec cout/ROI, projets refuses pour tresorerie avec ROI).
  * Autonome : fonctionne avec decision_log=0. */
-function OpexC50ChronologyLog(fields)
+function OpexLogChronologyProbe(fields)
 {
-  if (!C50_CHRONOLOGY_PROBE) return;
+  if (!PROBE_CHRONOLOGY_ENABLED) return;
   local date = AIDate.GetCurrentDate();
   OpexDiagLog("OPEX " + AIDate.GetYear(date) + "-" + AIDate.GetMonth(date) + "-"
              + AIDate.GetDayOfMonth(date) + " C50_CHRONO " + fields);
 }
 /* C50 : enregistrement deduplique des refus de tresorerie (au plus un log par mois calendaire et par candidat). */
-function OpexC50LogCashRefusal(mode, rank, cost, profit, roi, src, dst, need, money)
+function OpexLogChronoCashRefusal(mode, rank, cost, profit, roi, src, dst, need, money)
 {
-  if (!C50_CHRONOLOGY_PROBE) return;
+  if (!PROBE_CHRONOLOGY_ENABLED) return;
   local date = AIDate.GetCurrentDate();
   local ym = AIDate.GetYear(date) * 12 + AIDate.GetMonth(date);
   local key = mode + "|" + src + "|" + dst;
-  if ((key in C50_REFUSE_CACHE) && C50_REFUSE_CACHE[key] == ym) return;
-  C50_REFUSE_CACHE[key] <- ym;
+  if ((key in CHRONO_REFUSE_DEDUP_CACHE) && CHRONO_REFUSE_DEDUP_CACHE[key] == ym) return;
+  CHRONO_REFUSE_DEDUP_CACHE[key] <- ym;
 
   local available = OpexAvailableCapital();
   local loan = AICompany.GetLoanAmount();
-  OpexC50ChronologyLog("phase=refused_cash mode=" + mode + " rank=" + rank
+  OpexLogChronologyProbe("phase=refused_cash mode=" + mode + " rank=" + rank
       + " cost=" + cost + " profit=" + profit + " roi=" + roi
       + " need=" + need + " cash=" + money + " loan=" + loan + " available=" + available);
 }
 /* C55 : gate dedie et autonome. Ne jamais reutiliser le gate C49 : la sonde doit publier seule. */
-function OpexC55OriginRelaxLog(fields)
+function OpexLogRoadOriginRelaxProbe(fields)
 {
-  if (!C55_ORIGIN_RELAX_PROBE) return;
+  if (!PROBE_ROAD_ORIGIN_RELAX) return;
   local date = AIDate.GetCurrentDate();
   OpexDiagLog("OPEX " + AIDate.GetYear(date) + "-" + AIDate.GetMonth(date) + "-"
              + AIDate.GetDayOfMonth(date) + " C55_ORIGIN_RELAX " + fields);
 }
 /* C55 : gate autonome pour la tracabilite causale PAX. */
-function OpexC55PaxTraceLog(kind, fields)
+function OpexLogRoadPaxTraceProbe(kind, fields)
 {
-  if (!C55_PAX_TRACE_PROBE) return;
+  if (!PROBE_ROAD_PAX_TRACE) return;
   local date = AIDate.GetCurrentDate();
   OpexDiagLog("OPEX " + AIDate.GetYear(date) + "-" + AIDate.GetMonth(date) + "-"
              + AIDate.GetDayOfMonth(date) + " " + kind + " " + fields);
@@ -1414,9 +1457,9 @@ function OpexC55PaxTraceLog(kind, fields)
  * - TASK_ENTER/TASK_EXIT apparies jusqu'au bout puis plus rien : blocage hors tache ;
  * - LOOP_TICK continu sans TASK_ENTER : boucle active, ordonnanceur sans selection ;
  * - plus aucune trace : script lui-meme plus execute par le moteur. */
-function OpexC56TaskLog(kind, name, cycle, extra = null)
+function OpexLogTaskDispatchTrace(kind, name, cycle, extra = null)
 {
-  if (!C56_TASK_TRACE) return;
+  if (!PROBE_TASK_DISPATCH_TRACE) return;
   local date = AIDate.GetCurrentDate();
   OpexDiagLog("OPEX " + AIDate.GetYear(date) + "-" + AIDate.GetMonth(date) + "-"
              + AIDate.GetDayOfMonth(date) + " C56_TASK " + kind + " name=" + name
@@ -1424,34 +1467,34 @@ function OpexC56TaskLog(kind, name, cycle, extra = null)
              + " opsclk=" + OpexOpsClock() + (extra != null ? " " + extra : ""));
 }
 /* C56 : intention reactive de l'orchestrateur, bornee par INTENT_ENTER/INTENT_EXIT. */
-function OpexC56DispatchReactive(owner, intention)
+function OpexTraceDispatchReactive(owner, intention)
 {
-  if (!C56_TASK_TRACE) return owner._dispatchReactiveIntention(intention);
+  if (!PROBE_TASK_DISPATCH_TRACE) return owner._dispatchReactiveIntention(intention);
   local kind = (("kind" in intention) && intention.kind != null) ? intention.kind : "unknown";
-  OpexC56TaskLog("INTENT_ENTER", kind, "-");
+  OpexLogTaskDispatchTrace("INTENT_ENTER", kind, "-");
   local dispatched = owner._dispatchReactiveIntention(intention);
-  OpexC56TaskLog("INTENT_EXIT", kind, "-", "dispatched=" + (dispatched ? 1 : 0));
+  OpexLogTaskDispatchTrace("INTENT_EXIT", kind, "-", "dispatched=" + (dispatched ? 1 : 0));
   return dispatched;
 }
 /* C56 : tranche de travailleur. Une trace par travailleur (WORKER_ENTER a la premiere tranche,
  * WORKER_EXIT a la derniere) et non par tranche : un A* rail en compte des milliers. Les tranches
  * s'intercalent avec la file de fond, d'ou le cumul `step_ops` propre au travailleur. */
-function OpexC56WorkerStep(worker, opsBudget, deadlineTick)
+function OpexTraceWorkerStep(worker, opsBudget, deadlineTick)
 {
-  if (!C56_TASK_TRACE) return OpexWorkerStep(worker, opsBudget, deadlineTick);
-  if (C56_WORKER_ACC == null || C56_WORKER_ACC.worker != worker) {
-    ::C56_WORKER_ACC = { worker = worker, kind = worker.kind, steps = 0, ops = 0 };
-    OpexC56TaskLog("WORKER_ENTER", worker.kind, "-");
+  if (!PROBE_TASK_DISPATCH_TRACE) return OpexWorkerStep(worker, opsBudget, deadlineTick);
+  if (TASK_TRACE_WORKER_ACC == null || TASK_TRACE_WORKER_ACC.worker != worker) {
+    ::TASK_TRACE_WORKER_ACC = { worker = worker, kind = worker.kind, steps = 0, ops = 0 };
+    OpexLogTaskDispatchTrace("WORKER_ENTER", worker.kind, "-");
   }
-  local acc = C56_WORKER_ACC;
+  local acc = TASK_TRACE_WORKER_ACC;
   local mark = OpexOpsMeasureBegin();
   local outcome = OpexWorkerStep(worker, opsBudget, deadlineTick);
   acc.ops += OpexOpsMeasureEnd(mark);
   acc.steps++;
   if (outcome == "done" || outcome == "cancelled") {
-    OpexC56TaskLog("WORKER_EXIT", acc.kind, "-", "outcome=" + outcome + " steps=" + acc.steps
+    OpexLogTaskDispatchTrace("WORKER_EXIT", acc.kind, "-", "outcome=" + outcome + " steps=" + acc.steps
                    + " step_ops=" + acc.ops);
-    ::C56_WORKER_ACC = null;
+    ::TASK_TRACE_WORKER_ACC = null;
   }
   return outcome;
 }
@@ -1462,48 +1505,48 @@ function OpexOpsClock()
   return AIController.GetTick() * OPS_PER_TICK + (OPS_PER_TICK - AIController.GetOpsTillSuspend());
 }
 /* C52 : gate dedie et autonome. La sonde observe aussi quand la reparation est desarmee. */
-function OpexC52AutoreplaceLog(fields)
+function OpexLogAutoreplaceProbe(fields)
 {
-  if (!C52_AUTOREPLACE_LOG) return;
+  if (!PROBE_AUTOREPLACE_ENABLED) return;
   local date = AIDate.GetCurrentDate();
   OpexDiagLog("OPEX " + AIDate.GetYear(date) + "-" + AIDate.GetMonth(date) + "-"
              + AIDate.GetDayOfMonth(date) + " C52_AUTOREPLACE " + fields);
 }
 /* C52 : gate dedie et autonome. La sonde ne publie que son propre ledger annuel. */
-function OpexC52EventExposureLog(fields)
+function OpexLogEventExposureProbe(fields)
 {
-  if (!C52_EVENT_EXPOSURE_PROBE) return;
+  if (!PROBE_EVENT_EXPOSURE) return;
   local date = AIDate.GetCurrentDate();
   OpexDiagLog("OPEX " + AIDate.GetYear(date) + "-" + AIDate.GetMonth(date) + "-"
              + AIDate.GetDayOfMonth(date) + " C52_EVENT_EXPOSURE " + fields);
 }
 /* Observe une paire au point meme ou le filtre d'origine route la voit. Cette fonction ne
  * retourne rien et n'ecrit que le ledger de sonde ; elle ne participe a aucun predicat. */
-function OpexC55OriginRelaxObserve(kind, lines, src, dst, srcServed, dstServed)
+function OpexObserveRoadOriginRelax(kind, lines, src, dst, srcServed, dstServed)
 {
-  if (!C55_ORIGIN_RELAX_PROBE || C55_ORIGIN_RELAX_LEDGER == null) return;
-  C55_ORIGIN_RELAX_LEDGER.candidates_seen++;
+  if (!PROBE_ROAD_ORIGIN_RELAX || LEDGER_ROAD_ORIGIN_RELAX == null) return;
+  LEDGER_ROAD_ORIGIN_RELAX.candidates_seen++;
   if (!srcServed && !dstServed) return;
-  C55_ORIGIN_RELAX_LEDGER.rejected_total++;
+  LEDGER_ROAD_ORIGIN_RELAX.rejected_total++;
   if (srcServed && dstServed) {
-    C55_ORIGIN_RELAX_LEDGER.both_served++;
+    LEDGER_ROAD_ORIGIN_RELAX.both_served++;
     return;
   }
-  C55_ORIGIN_RELAX_LEDGER.one_served++;
-  if (kind == "pax") C55_ORIGIN_RELAX_LEDGER.one_served_pax++;
-  else C55_ORIGIN_RELAX_LEDGER.one_served_freight++;
+  LEDGER_ROAD_ORIGIN_RELAX.one_served++;
+  if (kind == "pax") LEDGER_ROAD_ORIGIN_RELAX.one_served_pax++;
+  else LEDGER_ROAD_ORIGIN_RELAX.one_served_freight++;
   /* Cle disponible ici : meme paire geometrique, dans un sens ou dans l'autre, a moins de
    * ORIGIN_SEPARATION des deux originA/originB d'une ligne route existante. */
-  if (OpexRoadPairServed(lines, src, dst)) C55_ORIGIN_RELAX_LEDGER.duplicate_exact++;
+  if (OpexRoadPairServed(lines, src, dst)) LEDGER_ROAD_ORIGIN_RELAX.duplicate_exact++;
 }
 /* C55 : observateur des revalidations PAX bloquees par une origine deja servie. */
-function OpexC55PaxTraceObserveRevalidated(isOriginBlocked)
+function OpexObserveRoadPaxRevalidated(isOriginBlocked)
 {
-  if (!C55_PAX_TRACE_PROBE || C55_PAX_TRACE_LEDGER == null) return;
-  C55_PAX_TRACE_LEDGER.revalidated++;
-  if (isOriginBlocked) C55_PAX_TRACE_LEDGER.origin_blocked++;
+  if (!PROBE_ROAD_PAX_TRACE || LEDGER_ROAD_PAX_TRACE == null) return;
+  LEDGER_ROAD_PAX_TRACE.revalidated++;
+  if (isOriginBlocked) LEDGER_ROAD_PAX_TRACE.origin_blocked++;
 }
-function OpexC49VehicleType(mode)
+function OpexScarcityModeVehicleType(mode)
 {
   if (mode == "rail") return AIVehicle.VT_RAIL;
   if (mode == "road") return AIVehicle.VT_ROAD;
@@ -1511,7 +1554,7 @@ function OpexC49VehicleType(mode)
   if (mode == "water") return AIVehicle.VT_WATER;
   return -1;
 }
-function OpexC49IsMapFailure(passDiscards, rank)
+function OpexScarcityIsMapFailure(passDiscards, rank)
 {
   foreach (discard in passDiscards) {
     if (discard.rank != rank) continue;
@@ -1524,9 +1567,9 @@ function OpexC49IsMapFailure(passDiscards, rank)
 /* C41.47 : un evenement par liberation, pas un accumulateur annuel -- les liberations sont
  * rares (motif observe : quelques par partie), la mesure interessante est LEQUEL candidat et
  * QUAND, pas un total. */
-function OpexC41RailCashReleaseLog(fields)
+function OpexLogRailCashRelease(fields)
 {
-  if (!C41_RAIL_DOMINATION_PROBE) return;
+  if (!PROBE_RAIL_DOMINATION) return;
   local date = AIDate.GetCurrentDate();
   OpexDiagLog("OPEX " + AIDate.GetYear(date) + "-" + AIDate.GetMonth(date) + "-"
              + AIDate.GetDayOfMonth(date) + " C41_RAIL_CASH_RELEASE " + fields);
@@ -1534,27 +1577,27 @@ function OpexC41RailCashReleaseLog(fields)
 /* C41.48 : un evenement par frontiere de tranche -- la frequence de declenchement EST la
  * mesure (repond a "sur combien de frontieres le test C41.49 aurait-il seulement l'occasion
  * de s'appliquer ?"), donc pas d'agregat qui la masquerait. */
-function OpexC41RailDominationLog(fields)
+function OpexLogRailDominationProbe(fields)
 {
-  if (!C41_RAIL_DOMINATION_PROBE) return;
+  if (!PROBE_RAIL_DOMINATION) return;
   local date = AIDate.GetCurrentDate();
   OpexDiagLog("OPEX " + AIDate.GetYear(date) + "-" + AIDate.GetMonth(date) + "-"
              + AIDate.GetDayOfMonth(date) + " C41_RAIL_DOMINATION_PROBE " + fields);
 }
 /* C41.49 : son propre gate, comme C41.46/C41.47/C41.48 -- OpexC41SchedulerLog et
  * OpexC41RailDominationLog l'auraient sinon silencieusement avale (piege deja trouve trois fois). */
-function OpexC41ProjectsFallthroughLog(fields)
+function OpexLogProjectsFallthrough(fields)
 {
-  if (!C41_PROJECTS_FALLTHROUGH_PROBE) return;
+  if (!PROBE_PROJECTS_FALLTHROUGH) return;
   local date = AIDate.GetCurrentDate();
   OpexDiagLog("OPEX " + AIDate.GetYear(date) + "-" + AIDate.GetMonth(date) + "-"
              + AIDate.GetDayOfMonth(date) + " C41_PROJECTS_FALLTHROUGH_PROBE " + fields);
 }
 /* C39.5 : gate propre -- ne jamais reutiliser celui d'une autre sonde, sinon armer seulement
  * c39_projects_cadence_probe rendrait le canal silencieux. */
-function OpexC39ProjectsCadenceLog(fields)
+function OpexLogProjectsCadenceProbe(fields)
 {
-  if (!C39_PROJECTS_CADENCE_PROBE) return;
+  if (!PROBE_PROJECTS_CADENCE) return;
   local date = AIDate.GetCurrentDate();
   OpexDiagLog("OPEX " + AIDate.GetYear(date) + "-" + AIDate.GetMonth(date) + "-"
              + AIDate.GetDayOfMonth(date) + " C39_PROJECTS_CADENCE " + fields);
@@ -1562,9 +1605,9 @@ function OpexC39ProjectsCadenceLog(fields)
 /* C39.6 : gate propre, INDEPENDANT de C39_PROJECTS_CADENCE_PROBE et de C41_RAIL_SLICE_LEDGER --
  * ne jamais reutiliser le gate d'une autre sonde (piege deja trouve trois fois dans ce depot :
  * un canal reutilise reste silencieux tant que SA propre variante n'est pas armee). */
-function OpexC39PassClockLog(fields)
+function OpexLogPassClockProbe(fields)
 {
-  if (!C39_PASS_CLOCK_LEDGER) return;
+  if (!LEDGER_PASS_CLOCK_ENABLED) return;
   local date = AIDate.GetCurrentDate();
   OpexDiagLog("OPEX " + AIDate.GetYear(date) + "-" + AIDate.GetMonth(date) + "-"
              + AIDate.GetDayOfMonth(date) + " C39_PASS_CLOCK " + fields);
@@ -1573,14 +1616,14 @@ function OpexC39PassClockLog(fields)
  * ce dernier reste silencieux si seuls certains flags C41 sont actifs. */
 function OpexSchedIdleLog(kind, fields)
 {
-  if (!V95_SCHED_IDLE_LEDGER) return;
+  if (!LEDGER_SCHED_IDLE_ENABLED) return;
   local date = AIDate.GetCurrentDate();
   OpexDiagLog("OPEX " + AIDate.GetYear(date) + "-" + AIDate.GetMonth(date) + "-"
              + AIDate.GetDayOfMonth(date) + " " + kind + " " + fields);
 }
-function OpexC41StalenessLog(kind, fields)
+function OpexLogLayerStalenessProbe(kind, fields)
 {
-  if (!C41_STALENESS_LEDGER) return;
+  if (!LEDGER_STALENESS_ENABLED) return;
   local date = AIDate.GetCurrentDate();
   OpexDiagLog("OPEX " + AIDate.GetYear(date) + "-" + AIDate.GetMonth(date) + "-"
              + AIDate.GetDayOfMonth(date) + " " + kind + " " + fields);
@@ -1588,71 +1631,71 @@ function OpexC41StalenessLog(kind, fields)
 /* Contrat C41.14 : le hint est une borne prudente d'admission, pas une moyenne ni un budget
  * reserve. Le scheduler ne le lit pas encore pour executer : cette phase mesure seulement si le
  * point d'entree cible pourrait tenir dans le reliquat du tick courant. */
-function OpexC41MicrotaskOpsHint(layer)
+function OpexGetMicrotaskOpsHint(layer)
 {
   if (layer == "catalog.water") return 350;
   return -1;
 }
 /* C41.4 reste observable sans armer C39 : c'est un inventaire de l'evenement, pas une
  * invalidation de catalogue. */
-function OpexC41VehicleLostLog(fields)
+function OpexLogVehicleLostProbe(fields)
 {
-  if (!C41_VEHICLE_LOST_PROBE) return;
+  if (!PROBE_VEHICLE_LOST) return;
   local date = AIDate.GetCurrentDate();
   OpexDiagLog("OPEX " + AIDate.GetYear(date) + "-" + AIDate.GetMonth(date) + "-"
              + AIDate.GetDayOfMonth(date) + " C41_VEHICLE_LOST " + fields);
 }
-function OpexC41RailLostLog(fields)
+function OpexLogRailLostDetailProbe(fields)
 {
-  if (!C41_RAIL_LOST_PROBE) return;
+  if (!PROBE_RAIL_LOST_DETAIL) return;
   local date = AIDate.GetCurrentDate();
   OpexDiagLog("OPEX " + AIDate.GetYear(date) + "-" + AIDate.GetMonth(date) + "-"
              + AIDate.GetDayOfMonth(date) + " C41_RAIL_LOST " + fields);
 }
 /* Gate C54 autonome : AIDate et AILog ne sont atteignables que si le reglage C54 est actif. */
-function OpexC54VehicleOrdersLog(fields)
+function OpexLogVehicleOrdersProbe(fields)
 {
-  if (!C54_VEHICLE_ORDERS_PROBE) return;
+  if (!PROBE_VEHICLE_ORDERS) return;
   local date = AIDate.GetCurrentDate();
   OpexDiagLog("OPEX " + AIDate.GetYear(date) + "-" + AIDate.GetMonth(date) + "-"
              + AIDate.GetDayOfMonth(date) + " C54_VEHICLE_ORDERS " + fields);
 }
-function OpexC41RailLostTopologyLog(fields)
+function OpexLogRailLostTopology(fields)
 {
-  if (!C41_RAIL_LOST_TOPOLOGY_PROBE) return;
+  if (!PROBE_RAIL_LOST_TOPOLOGY) return;
   local date = AIDate.GetCurrentDate();
   OpexDiagLog("OPEX " + AIDate.GetYear(date) + "-" + AIDate.GetMonth(date) + "-"
              + AIDate.GetDayOfMonth(date) + " C41_RAIL_LOST_TOPOLOGY " + fields);
 }
-function OpexC41RailLostPhysicalLog(fields)
+function OpexLogRailLostPhysical(fields)
 {
-  if (!C41_RAIL_LOST_PHYSICAL_PROBE) return;
+  if (!PROBE_RAIL_LOST_PHYSICAL) return;
   local date = AIDate.GetCurrentDate();
   OpexDiagLog("OPEX " + AIDate.GetYear(date) + "-" + AIDate.GetMonth(date) + "-"
              + AIDate.GetDayOfMonth(date) + " C41_RAIL_LOST_PHYSICAL " + fields);
 }
-function OpexC41RailSignalRepairLog(kind, fields)
+function OpexLogRailSignalRepair(kind, fields)
 {
-  if (!C41_RAIL_LOST_SIGNAL_REPAIR) return;
+  if (!RAIL_LOST_SIGNAL_REPAIR) return;
   local date = AIDate.GetCurrentDate();
   OpexDiagLog("OPEX " + AIDate.GetYear(date) + "-" + AIDate.GetMonth(date) + "-"
              + AIDate.GetDayOfMonth(date) + " " + kind + " " + fields);
 }
-function OpexC41RailLostConnectivityLog(fields)
+function OpexLogRailLostConnectivity(fields)
 {
-  if (!C41_RAIL_LOST_CONNECTIVITY_PROBE) return;
+  if (!PROBE_RAIL_LOST_CONNECTIVITY) return;
   local date = AIDate.GetCurrentDate();
   OpexDiagLog("OPEX " + AIDate.GetYear(date) + "-" + AIDate.GetMonth(date) + "-"
              + AIDate.GetDayOfMonth(date) + " C41_RAIL_LOST_CONNECTIVITY " + fields);
 }
-function OpexC41RailJunctionRepairLog(kind, fields)
+function OpexLogRailJunctionRepair(kind, fields)
 {
-  if (!C41_RAIL_LOST_JUNCTION_REPAIR) return;
+  if (!RAIL_LOST_JUNCTION_REPAIR) return;
   local date = AIDate.GetCurrentDate();
   OpexDiagLog("OPEX " + AIDate.GetYear(date) + "-" + AIDate.GetMonth(date) + "-"
              + AIDate.GetDayOfMonth(date) + " " + kind + " " + fields);
 }
-function OpexC39ProjectSignature(projects)
+function OpexFormatBestProjectSig(projects)
 {
   if (projects == null || !("best" in projects) || projects.best == null || projects.best.len() == 0) {
     return "none";
@@ -1660,7 +1703,7 @@ function OpexC39ProjectSignature(projects)
   local project = projects.best[0];
   return project.mode + ":" + project.src + ":" + project.dst;
 }
-function OpexC41RevisionSnapshot(revisions)
+function OpexFormatLayerRevisions(revisions)
 {
   return "c=" + revisions.catalog.cargos + "," + revisions.catalog.towns + ","
          + revisions.catalog.industries + "," + revisions.catalog.rail + ","
@@ -1672,7 +1715,7 @@ function OpexC41RevisionSnapshot(revisions)
 }
 /* Le moteur a-t-il survecu au filtre propre a son mode ? Ce n'est pas une decision de
  * construction : C39.3 mesure precisement si le catalogue aurait une raison de propager l'event. */
-function OpexC39CatalogUsesEngine(catalog, engine, mode)
+function OpexCatalogContainsEngine(catalog, engine, mode)
 {
   if (catalog == null) return false;
   if (mode == "rail") {
@@ -1691,7 +1734,7 @@ function OpexC39CatalogUsesEngine(catalog, engine, mode)
 /* `retained=0` air signifie seulement que le moteur n'est pas le gagnant de `airCombos`.
  * Cette sonde separe les filtres eliminatoires de la domination capacite/vitesse, sans modifier
  * l'algorithme de selection. */
-function OpexC39AirEngineReason(catalog, engine)
+function OpexDiagnoseUnusedAirEngine(catalog, engine)
 {
   if (catalog == null || !AIEngine.IsValidEngine(engine)) return "invalid";
   if (!AIEngine.IsBuildable(engine)) return "not_buildable";
@@ -1699,7 +1742,7 @@ function OpexC39AirEngineReason(catalog, engine)
   local planeType = AIEngine.GetPlaneType(engine);
   if (planeType != AIAirport.PT_SMALL_PLANE && planeType != AIAirport.PT_BIG_PLANE) return "unsupported_type";
   if (AIEngine.GetCapacity(engine) <= 0) return "zero_capacity";
-  if (OpexC39CatalogUsesEngine(catalog, engine, "air")) return "selected";
+  if (OpexCatalogContainsEngine(catalog, engine, "air")) return "selected";
   return "dominated";
 }
 function OpexPortfolioRefreshProbeLog(fields)
@@ -1711,7 +1754,7 @@ function OpexPortfolioRefreshProbeLog(fields)
 }
 
 /* C69 : cle d'identite stable d'un candidat ou projet construit */
-function OpexC69AttemptKey(p)
+function OpexCandidateOrProjectKey(p)
 {
   if (p == null) return "none";
   if (!("mode" in p) && ("src" in p) && ("dst" in p) && ("cargo" in p) && ("kind" in p)) {
@@ -1721,7 +1764,7 @@ function OpexC69AttemptKey(p)
 }
 
 /* C69 : somme GetProfitLastYear de l'ensemble des vehicules de la compagnie (controle F_veh) */
-function OpexC69VehicleProfitLastYear()
+function OpexSumCompanyFleetLastProfit()
 {
   local total = 0;
   local vl = AIVehicleList();
@@ -1798,30 +1841,52 @@ function OpexComputeOperatingCashFlow(now = null)
   };
 }
 
+function OpexBuildWindowDays(now)
+{
+  const BUILD_WINDOW_YEAR_DAYS = 365;
+  local days = now - AIDate.GetDate(OPEX_START_YEAR, 1, 1);
+  if (days < 1) return 1;
+  return days < BUILD_WINDOW_YEAR_DAYS ? days : BUILD_WINDOW_YEAR_DAYS;
+}
+
+/* Deux producteurs, uniquement par ajout en queue. Un nouveau tableau (chargement,
+ * remise a zero ou restauration de diagnostic) est reverifie en entier. Si les
+ * dates reculent, conserver le filtre historique jusqu'au retour a l'ordre.
+ * slice laisse intact le tableau garde par le diagnostic de selection. */
+function OpexBuildWindowDates(dates, cutoff, order)
+{
+  local n = dates.len();
+  local i = order.dates == dates && order.checked <= n ? order.checked : 0;
+  if (i == 0) i = 1;
+  for (; i < n; i++) {
+    if (dates[i] >= dates[i - 1]) continue;
+    local kept = [];
+    for (local j = 0; j < n; j++)
+      if (dates[j] >= cutoff) kept.append(dates[j]);
+    return kept;
+  }
+  local first = 0;
+  while (first < n && dates[first] < cutoff) first++;
+  if (first > 0) dates = dates.slice(first);
+  order.dates = dates;
+  order.checked = n - first;
+  return dates;
+}
+
 /* C69 : calcul unique de F, tau et K_dec par appel de selection */
-function OpexC69ComputeKDec()
+function OpexComputeDiscountFactor()
 {
   local now = AIDate.GetCurrentDate();
   local flow = OpexComputeOperatingCashFlow(now);
   local F = flow.F;
   local daysCovered = flow.daysCovered;
 
-  local startDate = AIDate.GetDate(OPEX_START_YEAR, 1, 1);
-  local daysSinceStart = now - startDate;
-  if (daysSinceStart < 1) daysSinceStart = 1;
-  local D = daysSinceStart < 365 ? daysSinceStart : 365;
+  local D = OpexBuildWindowDays(now);
 
   local N = 0;
-  if (C69_BUILD_DATES != null) {
-    local cutoff = now - D;
-    local pruned = [];
-    foreach (d in C69_BUILD_DATES) {
-      if (d >= cutoff) {
-        pruned.append(d);
-      }
-    }
-    C69_BUILD_DATES = pruned;
-    N = C69_BUILD_DATES.len();
+  if (DISCOUNT_BUILD_DATES != null) {
+    DISCOUNT_BUILD_DATES = OpexBuildWindowDates(DISCOUNT_BUILD_DATES, now - D, DISCOUNT_BUILD_ORDER);
+    N = DISCOUNT_BUILD_DATES.len();
   }
 
   local tau = 0.0;
@@ -1843,52 +1908,32 @@ function OpexC69ComputeKDec()
 }
 
 /* C75 : enregistre la date d'une passe de _tryBuildProjects et purge au-dela de la fenetre */
-function OpexC75RecordPassDate(now = null)
+function OpexChainBuildRecordPassDate(now = null)
 {
 
-  if (C75_PASS_DATES == null) C75_PASS_DATES = [];
+  if (CHAIN_BUILD_PASS_DATES == null) CHAIN_BUILD_PASS_DATES = [];
   if (now == null) now = AIDate.GetCurrentDate();
-  C75_PASS_DATES.append(now);
+  CHAIN_BUILD_PASS_DATES.append(now);
 
-  local startDate = AIDate.GetDate(OPEX_START_YEAR, 1, 1);
-  local daysSinceStart = now - startDate;
-  if (daysSinceStart < 1) daysSinceStart = 1;
-  local D = daysSinceStart < 365 ? daysSinceStart : 365;
+  local D = OpexBuildWindowDays(now);
 
-  local cutoff = now - D;
-  local pruned = [];
-  foreach (d in C75_PASS_DATES) {
-    if (d >= cutoff) {
-      pruned.append(d);
-    }
-  }
-  C75_PASS_DATES = pruned;
+  CHAIN_BUILD_PASS_DATES = OpexBuildWindowDates(CHAIN_BUILD_PASS_DATES, now - D, CHAIN_BUILD_PASS_ORDER);
 }
 
 /* C75 : calcul de K_pass = F * tau_pass sur la fenetre glissante min(365, jours depuis debut).
  * Moins de 2 passes dans la fenetre => K_pass = 0. */
-function OpexC75ComputeKPass(now = null)
+function OpexComputeChainBuildFactor(now = null)
 {
   if (now == null) now = AIDate.GetCurrentDate();
   local flow = OpexComputeOperatingCashFlow(now);
   local F = flow.F;
 
-  local startDate = AIDate.GetDate(OPEX_START_YEAR, 1, 1);
-  local daysSinceStart = now - startDate;
-  if (daysSinceStart < 1) daysSinceStart = 1;
-  local D = daysSinceStart < 365 ? daysSinceStart : 365;
+  local D = OpexBuildWindowDays(now);
 
   local N = 0;
-  if (C75_PASS_DATES != null) {
-    local cutoff = now - D;
-    local pruned = [];
-    foreach (d in C75_PASS_DATES) {
-      if (d >= cutoff) {
-        pruned.append(d);
-      }
-    }
-    C75_PASS_DATES = pruned;
-    N = C75_PASS_DATES.len();
+  if (CHAIN_BUILD_PASS_DATES != null) {
+    CHAIN_BUILD_PASS_DATES = OpexBuildWindowDates(CHAIN_BUILD_PASS_DATES, now - D, CHAIN_BUILD_PASS_ORDER);
+    N = CHAIN_BUILD_PASS_DATES.len();
   }
 
   local tau_pass = 0.0;
@@ -1910,16 +1955,16 @@ function OpexC75ComputeKPass(now = null)
 }
 
 /* C75 : reinitialise le registre annuel de passes et chantiers */
-function OpexC75ResetYearLedger()
+function OpexChainBuildResetLedger()
 {
   /* C75_PASS_DATES et K_pass restent decisionnels. Les compteurs annuels ne
    * servent qu'aux consommateurs de diagnostic C49/UB et C69/c75_year :
    * sans eux, aucun lecteur, donc aucun compteur (PUB-25, 04/12). */
-  if (!C49_SCARCITY_LEDGER && !C69_BOTTLENECK_PROBE) {
-    C75_YEAR_LEDGER = null;
+  if (!LEDGER_SCARCITY_ENABLED && !PROBE_BOTTLENECK_ENABLED) {
+    CHAIN_BUILD_YEAR_LEDGER = null;
     return;
   }
-  C75_YEAR_LEDGER = {
+  CHAIN_BUILD_YEAR_LEDGER = {
     passes = 0,
     builds = 0,
     multi_passes = 0
@@ -1928,18 +1973,18 @@ function OpexC75ResetYearLedger()
 
 /* C75 bis : registre separe pour que le chemin c75_kpass_bypass=0 ne fasse
  * aucun comptage supplementaire a chaque passe. */
-function OpexC75BypassResetYearLedger(year = -1)
+function OpexChainBypassResetLedger(year = -1)
 {
   /* Le registre n'est lu que par ses emetteurs C75_BYPASS et panneaux C7*.
    * Les decisions utilisent c75BypassConsumed local, pas ce registre.
    * Ne jamais retirer les traces sous DEBUG_SIGNS/DECISION_LOG ; sans eux,
    * aucun lecteur, donc aucun registre (PUB-25, 04/12). */
   if (!DEBUG_SIGNS && !DECISION_LOG) {
-    C75_KPASS_BYPASS_LEDGER = null;
-    C75_KPASS_BYPASS_LEDGER_YEAR = -1;
+    CHAIN_BUILD_BYPASS_LEDGER = null;
+    CHAIN_BUILD_BYPASS_YEAR = -1;
     return;
   }
-  C75_KPASS_BYPASS_LEDGER = {
+  CHAIN_BUILD_BYPASS_LEDGER = {
     eligible = 0,
     consumed = 0,
     fleet_consumed = 0,
@@ -1949,27 +1994,27 @@ function OpexC75BypassResetYearLedger(year = -1)
     stop_list_end = 0,
     stop_other = 0
   };
-  C75_KPASS_BYPASS_LEDGER_YEAR = year;
+  CHAIN_BUILD_BYPASS_YEAR = year;
 }
 
-function OpexC75BypassEnsureYear(year)
+function OpexChainBypassEnsureYear(year)
 {
   if (!DEBUG_SIGNS && !DECISION_LOG) return;
-  if (C75_KPASS_BYPASS_LEDGER == null) {
-    OpexC75BypassResetYearLedger(year);
+  if (CHAIN_BUILD_BYPASS_LEDGER == null) {
+    OpexChainBypassResetLedger(year);
     return;
   }
-  if (C75_KPASS_BYPASS_LEDGER_YEAR < 0) {
-    C75_KPASS_BYPASS_LEDGER_YEAR = year;
+  if (CHAIN_BUILD_BYPASS_YEAR < 0) {
+    CHAIN_BUILD_BYPASS_YEAR = year;
     return;
   }
-  if (C75_KPASS_BYPASS_LEDGER_YEAR != year) {
-    OpexC75BypassFlushYear(C75_KPASS_BYPASS_LEDGER_YEAR);
-    C75_KPASS_BYPASS_LEDGER_YEAR = year;
+  if (CHAIN_BUILD_BYPASS_YEAR != year) {
+    OpexChainBypassFlushYear(CHAIN_BUILD_BYPASS_YEAR);
+    CHAIN_BUILD_BYPASS_YEAR = year;
   }
 }
 
-function OpexC75BypassProjectKind(project)
+function OpexChainBypassProjectKind(project)
 {
   if (project == null) return "unknown";
   if (("kind" in project) && project.kind != null) return project.kind;
@@ -1978,7 +2023,7 @@ function OpexC75BypassProjectKind(project)
   return "unknown";
 }
 
-function OpexC75BypassModeCode(project)
+function OpexChainBypassModeCode(project)
 {
   if (project == null || !("mode" in project)) return "?";
   if (project.mode == "air") return "A";
@@ -1989,25 +2034,25 @@ function OpexC75BypassModeCode(project)
   return "?";
 }
 
-function OpexC75BypassKindCode(project)
+function OpexChainBypassKindCode(project)
 {
-  local kind = OpexC75BypassProjectKind(project);
+  local kind = OpexChainBypassProjectKind(project);
   if (kind == "pax") return "P";
   if (kind == "freight") return "F";
   if (kind == "fleet") return "L";
   return "U";
 }
 
-function OpexC75BypassRecordEligible(year, project, financeCapital, availableCapital, kPass, builtBefore, alreadyConsumed)
+function OpexChainBypassRecordEligible(year, project, financeCapital, availableCapital, kPass, builtBefore, alreadyConsumed)
 {
   if (!DEBUG_SIGNS && !DECISION_LOG) return;
-  if (C75_KPASS_BYPASS_LEDGER == null) OpexC75BypassResetYearLedger();
+  if (CHAIN_BUILD_BYPASS_LEDGER == null) OpexChainBypassResetLedger();
   local mode = (project != null && ("mode" in project)) ? project.mode : "unknown";
   local isFleet = mode == "fleet" ? 1 : 0;
-  C75_KPASS_BYPASS_LEDGER.eligible++;
+  CHAIN_BUILD_BYPASS_LEDGER.eligible++;
   OpexDiagLog("C75_BYPASS phase=eligible year=" + year
       + " mode=" + mode
-      + " kind=" + OpexC75BypassProjectKind(project)
+      + " kind=" + OpexChainBypassProjectKind(project)
       + " capital=" + financeCapital
       + " cash=" + AICompany.GetBankBalance(AICompany.COMPANY_SELF)
       + " available=" + availableCapital
@@ -2016,17 +2061,17 @@ function OpexC75BypassRecordEligible(year, project, financeCapital, availableCap
       + " fleet=" + isFleet);
 }
 
-function OpexC75BypassRecordConsumed(year, project, financeCapital, availableCapital, kPass, builtBefore)
+function OpexChainBypassRecordConsumed(year, project, financeCapital, availableCapital, kPass, builtBefore)
 {
   if (!DEBUG_SIGNS && !DECISION_LOG) return;
-  if (C75_KPASS_BYPASS_LEDGER == null) OpexC75BypassResetYearLedger();
+  if (CHAIN_BUILD_BYPASS_LEDGER == null) OpexChainBypassResetLedger();
   local mode = (project != null && ("mode" in project)) ? project.mode : "unknown";
   local isFleet = mode == "fleet" ? 1 : 0;
-  C75_KPASS_BYPASS_LEDGER.consumed++;
-  C75_KPASS_BYPASS_LEDGER.fleet_consumed += isFleet;
+  CHAIN_BUILD_BYPASS_LEDGER.consumed++;
+  CHAIN_BUILD_BYPASS_LEDGER.fleet_consumed += isFleet;
   OpexDiagLog("C75_BYPASS phase=consumed year=" + year
       + " mode=" + mode
-      + " kind=" + OpexC75BypassProjectKind(project)
+      + " kind=" + OpexChainBypassProjectKind(project)
       + " capital=" + financeCapital
       + " cash=" + AICompany.GetBankBalance(AICompany.COMPANY_SELF)
       + " available=" + availableCapital
@@ -2035,125 +2080,125 @@ function OpexC75BypassRecordConsumed(year, project, financeCapital, availableCap
   /* Le defaut skip=0 conserve le journal. Le panneau est deja jete par
    * OpexSign quand le bit 2 est eteint : ne pas payer la chaine avant. */
   if (DEBUG_SIGNS) {
-    local modeChar = OpexC75BypassModeCode(project);
-    local kindChar = OpexC75BypassKindCode(project);
+    local modeChar = OpexChainBypassModeCode(project);
+    local kindChar = OpexChainBypassKindCode(project);
     OpexSign(AIMap.GetTileIndex(3, 7), "C7C|" + (year % 100) + "|" + modeChar + "|" + kindChar
         + "|" + (financeCapital / 1000) + "|" + (availableCapital / 1000)
         + "|" + (kPass / 1000));
   }
 }
 
-function OpexC75BypassRecordStop(stopReason)
+function OpexChainBypassRecordStop(stopReason)
 {
-  if (C75_KPASS_BYPASS_LEDGER == null || stopReason == null) return;
-  if (stopReason == "k_pass") C75_KPASS_BYPASS_LEDGER.stop_k_pass++;
-  else if (stopReason == "cash") C75_KPASS_BYPASS_LEDGER.stop_cash++;
-  else if (stopReason == "rail_search") C75_KPASS_BYPASS_LEDGER.stop_rail_search++;
-  else if (stopReason == "list_end") C75_KPASS_BYPASS_LEDGER.stop_list_end++;
-  else C75_KPASS_BYPASS_LEDGER.stop_other++;
+  if (CHAIN_BUILD_BYPASS_LEDGER == null || stopReason == null) return;
+  if (stopReason == "k_pass") CHAIN_BUILD_BYPASS_LEDGER.stop_k_pass++;
+  else if (stopReason == "cash") CHAIN_BUILD_BYPASS_LEDGER.stop_cash++;
+  else if (stopReason == "rail_search") CHAIN_BUILD_BYPASS_LEDGER.stop_rail_search++;
+  else if (stopReason == "list_end") CHAIN_BUILD_BYPASS_LEDGER.stop_list_end++;
+  else CHAIN_BUILD_BYPASS_LEDGER.stop_other++;
 }
 
-function OpexC75BypassFlushYear(year)
+function OpexChainBypassFlushYear(year)
 {
-  if (C75_KPASS_BYPASS_LEDGER == null) return;
+  if (CHAIN_BUILD_BYPASS_LEDGER == null) return;
   OpexDiagLog("C75_BYPASS phase=year year=" + year
-      + " eligible=" + C75_KPASS_BYPASS_LEDGER.eligible
-      + " consumed=" + C75_KPASS_BYPASS_LEDGER.consumed
-      + " fleet_consumed=" + C75_KPASS_BYPASS_LEDGER.fleet_consumed
-      + " stop_k_pass=" + C75_KPASS_BYPASS_LEDGER.stop_k_pass
-      + " stop_cash=" + C75_KPASS_BYPASS_LEDGER.stop_cash
-      + " stop_rail_search=" + C75_KPASS_BYPASS_LEDGER.stop_rail_search
-      + " stop_list_end=" + C75_KPASS_BYPASS_LEDGER.stop_list_end
-      + " stop_other=" + C75_KPASS_BYPASS_LEDGER.stop_other);
+      + " eligible=" + CHAIN_BUILD_BYPASS_LEDGER.eligible
+      + " consumed=" + CHAIN_BUILD_BYPASS_LEDGER.consumed
+      + " fleet_consumed=" + CHAIN_BUILD_BYPASS_LEDGER.fleet_consumed
+      + " stop_k_pass=" + CHAIN_BUILD_BYPASS_LEDGER.stop_k_pass
+      + " stop_cash=" + CHAIN_BUILD_BYPASS_LEDGER.stop_cash
+      + " stop_rail_search=" + CHAIN_BUILD_BYPASS_LEDGER.stop_rail_search
+      + " stop_list_end=" + CHAIN_BUILD_BYPASS_LEDGER.stop_list_end
+      + " stop_other=" + CHAIN_BUILD_BYPASS_LEDGER.stop_other);
   if (DEBUG_SIGNS) {
     OpexSign(AIMap.GetTileIndex(3, 8), "C7Y|" + (year % 100)
-        + "|" + C75_KPASS_BYPASS_LEDGER.eligible
-        + "|" + C75_KPASS_BYPASS_LEDGER.consumed
-        + "|" + C75_KPASS_BYPASS_LEDGER.fleet_consumed);
+        + "|" + CHAIN_BUILD_BYPASS_LEDGER.eligible
+        + "|" + CHAIN_BUILD_BYPASS_LEDGER.consumed
+        + "|" + CHAIN_BUILD_BYPASS_LEDGER.fleet_consumed);
     OpexSign(AIMap.GetTileIndex(3, 9), "C7S|" + (year % 100)
-        + "|" + C75_KPASS_BYPASS_LEDGER.stop_k_pass
-        + "|" + C75_KPASS_BYPASS_LEDGER.stop_cash
-        + "|" + C75_KPASS_BYPASS_LEDGER.stop_rail_search
-        + "|" + C75_KPASS_BYPASS_LEDGER.stop_list_end
-        + "|" + C75_KPASS_BYPASS_LEDGER.stop_other);
+        + "|" + CHAIN_BUILD_BYPASS_LEDGER.stop_k_pass
+        + "|" + CHAIN_BUILD_BYPASS_LEDGER.stop_cash
+        + "|" + CHAIN_BUILD_BYPASS_LEDGER.stop_rail_search
+        + "|" + CHAIN_BUILD_BYPASS_LEDGER.stop_list_end
+        + "|" + CHAIN_BUILD_BYPASS_LEDGER.stop_other);
   }
-  OpexC75BypassResetYearLedger();
+  OpexChainBypassResetLedger();
 }
 
 /* C75 : enregistre le resultat d'une passe et publie phase=c75_pass si au moins 1 chantier */
-function OpexC75RecordPassOutcome(year, builtCount, c75KPassData, stopReason)
+function OpexChainBuildRecordOutcome(year, builtCount, c75KPassData, stopReason)
 {
 
-  if (C75_YEAR_LEDGER != null) {
-    C75_YEAR_LEDGER.builds += builtCount;
-    if (builtCount > 1) C75_YEAR_LEDGER.multi_passes++;
+  if (CHAIN_BUILD_YEAR_LEDGER != null) {
+    CHAIN_BUILD_YEAR_LEDGER.builds += builtCount;
+    if (builtCount > 1) CHAIN_BUILD_YEAR_LEDGER.multi_passes++;
   }
-  if (builtCount > 0 && C69_BOTTLENECK_PROBE) {
+  if (builtCount > 0 && PROBE_BOTTLENECK_ENABLED) {
     local kPass = (c75KPassData != null) ? c75KPassData.K_pass : 0;
     local tauPass = (c75KPassData != null) ? c75KPassData.tau_pass : 0.0;
     local fVal = (c75KPassData != null) ? c75KPassData.F : 0.0;
     local reason = (stopReason != null) ? stopReason : "list_end";
-    OpexC69Log("phase=c75_pass year=" + year + " built=" + builtCount
+    OpexLogBottleneckProbe("phase=c75_pass year=" + year + " built=" + builtCount
         + " k_pass=" + kPass + " tau_pass=" + tauPass + " F=" + fVal
         + " stop=" + reason);
   }
 }
 
 /* C80 tache 5 : sonde passive sous probe_portfolio comptant les projets rejetes par le filtre marginal */
-function OpexC80RecordMarginalDiscard(year, rank, project)
+function OpexRecordMarginalFloorDiscard(year, rank, project)
 {
-  if (!C69_BOTTLENECK_PROBE) return;
+  if (!PROBE_BOTTLENECK_ENABLED) return;
   local predProfit = (project != null && ("profitAnnual" in project)) ? project.profitAnnual : 0;
   local calibProfit = (project != null) ? OpexCalibratedProfit(project) : predProfit;
-  if (C80_MARGINAL_FLOOR_LEDGER != null) {
-    C80_MARGINAL_FLOOR_LEDGER.discards++;
-    C80_MARGINAL_FLOOR_LEDGER.discard_profit += predProfit;
+  if (MARGINAL_FLOOR_LEDGER != null) {
+    MARGINAL_FLOOR_LEDGER.discards++;
+    MARGINAL_FLOOR_LEDGER.discard_profit += predProfit;
   }
   local mode = (project != null && ("mode" in project)) ? project.mode : "unknown";
   local financeCap = (project != null) ? OpexProjectFinanceCapital(project) : 0;
   local vehs = OpexProjectVehicleCount(project);
   local calibInt = (calibProfit != null && typeof(calibProfit) == "float") ? calibProfit.tointeger() : calibProfit;
-  OpexC69Log("phase=marginal_discard year=" + year + " rank=" + rank + " mode=" + mode
+  OpexLogBottleneckProbe("phase=marginal_discard year=" + year + " rank=" + rank + " mode=" + mode
       + " P=" + predProfit + " P_calib=" + calibInt
       + " vehs=" + vehs + " C=" + financeCap
-      + " tot_discards=" + (C80_MARGINAL_FLOOR_LEDGER != null ? C80_MARGINAL_FLOOR_LEDGER.discards : 0)
-      + " tot_discard_profit=" + (C80_MARGINAL_FLOOR_LEDGER != null ? C80_MARGINAL_FLOOR_LEDGER.discard_profit : 0));
+      + " tot_discards=" + (MARGINAL_FLOOR_LEDGER != null ? MARGINAL_FLOOR_LEDGER.discards : 0)
+      + " tot_discard_profit=" + (MARGINAL_FLOOR_LEDGER != null ? MARGINAL_FLOOR_LEDGER.discard_profit : 0));
 }
 
 /* C75 : publication annuelle du registre de passes et chantiers */
-function OpexC75FlushYear(year)
+function OpexChainBuildFlushYear(year)
 {
-  if (!C69_BOTTLENECK_PROBE || C75_YEAR_LEDGER == null) return;
+  if (!PROBE_BOTTLENECK_ENABLED || CHAIN_BUILD_YEAR_LEDGER == null) return;
   if (year < OPEX_START_YEAR) return;
 
-  OpexC69Log("phase=c75_year year=" + year + " passes=" + C75_YEAR_LEDGER.passes
-      + " builds=" + C75_YEAR_LEDGER.builds + " multi_passes=" + C75_YEAR_LEDGER.multi_passes);
+  OpexLogBottleneckProbe("phase=c75_year year=" + year + " passes=" + CHAIN_BUILD_YEAR_LEDGER.passes
+      + " builds=" + CHAIN_BUILD_YEAR_LEDGER.builds + " multi_passes=" + CHAIN_BUILD_YEAR_LEDGER.multi_passes);
 
-  if (C80_MARGINAL_FLOOR_LEDGER != null && C80_MARGINAL_FLOOR_LEDGER.discards > 0) {
-    OpexC69Log("phase=c80_marginal_year year=" + year
-        + " discards=" + C80_MARGINAL_FLOOR_LEDGER.discards
-        + " discard_profit=" + C80_MARGINAL_FLOOR_LEDGER.discard_profit);
-    C80_MARGINAL_FLOOR_LEDGER.discards = 0;
-    C80_MARGINAL_FLOOR_LEDGER.discard_profit = 0;
+  if (MARGINAL_FLOOR_LEDGER != null && MARGINAL_FLOOR_LEDGER.discards > 0) {
+    OpexLogBottleneckProbe("phase=c80_marginal_year year=" + year
+        + " discards=" + MARGINAL_FLOOR_LEDGER.discards
+        + " discard_profit=" + MARGINAL_FLOOR_LEDGER.discard_profit);
+    MARGINAL_FLOOR_LEDGER.discards = 0;
+    MARGINAL_FLOOR_LEDGER.discard_profit = 0;
   }
 
-  OpexC75ResetYearLedger();
+  OpexChainBuildResetLedger();
 }
 
 /* C72 : cache journalier de K_dec, utilise par les decisions C121 et les feeders,
  * ainsi que par les sondes du choix d'avion. */
-function OpexC69CachedKDec()
+function OpexGetCachedDiscountFactor()
 {
   local today = AIDate.GetCurrentDate();
-  if (C69_CACHED_KDEC_DATE == today) return C69_CACHED_KDEC_VALUE;
-  local data = OpexC69ComputeKDec();
-  C69_CACHED_KDEC_DATE = today;
-  C69_CACHED_KDEC_VALUE = data.K_dec;
-  return C69_CACHED_KDEC_VALUE;
+  if (DISCOUNT_CACHED_DATE == today) return DISCOUNT_CACHED_VALUE;
+  local data = OpexComputeDiscountFactor();
+  DISCOUNT_CACHED_DATE = today;
+  DISCOUNT_CACHED_VALUE = data.K_dec;
+  return DISCOUNT_CACHED_VALUE;
 }
 
 /* C73 : sonde passive vivier et passes du portefeuille (C69 etape 1) */
-function OpexC73NewModeStats()
+function OpexPoolStatsInitMode()
 {
   return {
     examined = 0,
@@ -2166,9 +2211,9 @@ function OpexC73NewModeStats()
   };
 }
 
-function OpexC73ResetLedger()
+function OpexPoolPipelineResetLedger()
 {
-  C73_VIVIER_LEDGER = {
+  POOL_PIPELINE_LEDGER = {
     flushedYear = -1,
     passes = {
       count = 0,
@@ -2178,27 +2223,27 @@ function OpexC73ResetLedger()
       sum_avail = 0.0
     },
     modes = {
-      rail = OpexC73NewModeStats(),
-      road = OpexC73NewModeStats(),
-      air = OpexC73NewModeStats(),
-      water = OpexC73NewModeStats(),
-      fleet = OpexC73NewModeStats()
+      rail = OpexPoolStatsInitMode(),
+      road = OpexPoolStatsInitMode(),
+      air = OpexPoolStatsInitMode(),
+      water = OpexPoolStatsInitMode(),
+      fleet = OpexPoolStatsInitMode()
     }
   };
 }
 
-function OpexC73RecordExamined(mode, count = 1)
+function OpexPoolPipelineRecordExamined(mode, count = 1)
 {
-  if (!C69_BOTTLENECK_PROBE || C73_VIVIER_LEDGER == null) return;
-  if (!(mode in C73_VIVIER_LEDGER.modes)) return;
-  C73_VIVIER_LEDGER.modes[mode].examined += count;
+  if (!PROBE_BOTTLENECK_ENABLED || POOL_PIPELINE_LEDGER == null) return;
+  if (!(mode in POOL_PIPELINE_LEDGER.modes)) return;
+  POOL_PIPELINE_LEDGER.modes[mode].examined += count;
 }
 
-function OpexC73RecordRejection(mode, reason, count = 1)
+function OpexPoolPipelineRecordReject(mode, reason, count = 1)
 {
-  if (!C69_BOTTLENECK_PROBE || C73_VIVIER_LEDGER == null) return;
-  if (!(mode in C73_VIVIER_LEDGER.modes)) return;
-  local m = C73_VIVIER_LEDGER.modes[mode];
+  if (!PROBE_BOTTLENECK_ENABLED || POOL_PIPELINE_LEDGER == null) return;
+  if (!(mode in POOL_PIPELINE_LEDGER.modes)) return;
+  local m = POOL_PIPELINE_LEDGER.modes[mode];
   if (reason in m.rejections) {
     m.rejections[reason] += count;
   } else {
@@ -2206,28 +2251,28 @@ function OpexC73RecordRejection(mode, reason, count = 1)
   }
 }
 
-function OpexC73RecordProduced(mode, produced, afterTopK)
+function OpexPoolPipelineRecordProduced(mode, produced, afterTopK)
 {
-  if (!C69_BOTTLENECK_PROBE || C73_VIVIER_LEDGER == null) return;
-  if (!(mode in C73_VIVIER_LEDGER.modes)) return;
-  C73_VIVIER_LEDGER.modes[mode].produced += produced;
-  C73_VIVIER_LEDGER.modes[mode].after_topk += afterTopK;
+  if (!PROBE_BOTTLENECK_ENABLED || POOL_PIPELINE_LEDGER == null) return;
+  if (!(mode in POOL_PIPELINE_LEDGER.modes)) return;
+  POOL_PIPELINE_LEDGER.modes[mode].produced += produced;
+  POOL_PIPELINE_LEDGER.modes[mode].after_topk += afterTopK;
 }
 
-function OpexC73RecordSelection(toSelectCounts, affordableCounts, selectedCounts)
+function OpexPoolPipelineRecordSelect(toSelectCounts, affordableCounts, selectedCounts)
 {
-  if (!C69_BOTTLENECK_PROBE || C73_VIVIER_LEDGER == null) return;
-  foreach (mode, m in C73_VIVIER_LEDGER.modes) {
+  if (!PROBE_BOTTLENECK_ENABLED || POOL_PIPELINE_LEDGER == null) return;
+  foreach (mode, m in POOL_PIPELINE_LEDGER.modes) {
     if (mode in toSelectCounts) m.to_select += toSelectCounts[mode];
     if (mode in affordableCounts) m.affordable += affordableCounts[mode];
     if (mode in selectedCounts) m.selected += selectedCounts[mode];
   }
 }
 
-function OpexC73RecordPass(built, empty, cash, avail)
+function OpexPoolPipelineRecordPass(built, empty, cash, avail)
 {
-  if (!C69_BOTTLENECK_PROBE || C73_VIVIER_LEDGER == null) return;
-  local p = C73_VIVIER_LEDGER.passes;
+  if (!PROBE_BOTTLENECK_ENABLED || POOL_PIPELINE_LEDGER == null) return;
+  local p = POOL_PIPELINE_LEDGER.passes;
   p.count++;
   if (built) p.built++;
   if (empty) p.empty++;
@@ -2235,80 +2280,80 @@ function OpexC73RecordPass(built, empty, cash, avail)
   p.sum_avail += avail.tofloat();
 }
 
-function OpexC73FlushLedger(year)
+function OpexPoolPipelineFlushLedger(year)
 {
-  if (!C69_BOTTLENECK_PROBE || C73_VIVIER_LEDGER == null) return;
+  if (!PROBE_BOTTLENECK_ENABLED || POOL_PIPELINE_LEDGER == null) return;
   if (year < OPEX_START_YEAR) return;
-  if (C73_VIVIER_LEDGER.flushedYear == year) return;
+  if (POOL_PIPELINE_LEDGER.flushedYear == year) return;
 
   local modeOrder = ["rail", "road", "air", "water", "fleet"];
   foreach (mode in modeOrder) {
-    local m = C73_VIVIER_LEDGER.modes[mode];
+    local m = POOL_PIPELINE_LEDGER.modes[mode];
     local line = "phase=vivier_year year=" + year + " mode=" + mode + " examined=" + m.examined;
     foreach (reason, cnt in m.rejections) {
       line += " rej_" + reason + "=" + cnt;
     }
     line += " produced=" + m.produced + " after_topk=" + m.after_topk
           + " to_select=" + m.to_select + " affordable=" + m.affordable + " selected=" + m.selected;
-    OpexC69Log(line);
+    OpexLogBottleneckProbe(line);
   }
 
-  local p = C73_VIVIER_LEDGER.passes;
+  local p = POOL_PIPELINE_LEDGER.passes;
   local avgCash = p.count > 0 ? (p.sum_cash / p.count).tointeger() : 0;
   local avgAvail = p.count > 0 ? (p.sum_avail / p.count).tointeger() : 0;
-  OpexC69Log("phase=passes_year year=" + year + " passes=" + p.count + " empty=" + p.empty
+  OpexLogBottleneckProbe("phase=passes_year year=" + year + " passes=" + p.count + " empty=" + p.empty
       + " built=" + p.built + " avg_cash=" + avgCash + " avg_avail=" + avgAvail);
 
-  OpexC73ResetLedger();
-  C73_VIVIER_LEDGER.flushedYear = year;
+  OpexPoolPipelineResetLedger();
+  POOL_PIPELINE_LEDGER.flushedYear = year;
 }
 
 /* C80 : sonde incrementale air sous probe_portfolio */
-function OpexC80RecordAirIncremental(kind)
+function OpexRecordAirRebuildCount(kind)
 {
-  if (!C69_BOTTLENECK_PROBE) return;
+  if (!PROBE_BOTTLENECK_ENABLED) return;
   // La sonde peut etre activee sans passer par OpexLoadSettings.
-  if (!("deferred" in C80_AIR_INC_COUNTS)) C80_AIR_INC_COUNTS.deferred <- 0;
-  if (kind in C80_AIR_INC_COUNTS) {
-    C80_AIR_INC_COUNTS[kind]++;
+  if (!("deferred" in OPEX_AIR_INC_REBUILD_COUNTS)) OPEX_AIR_INC_REBUILD_COUNTS.deferred <- 0;
+  if (kind in OPEX_AIR_INC_REBUILD_COUNTS) {
+    OPEX_AIR_INC_REBUILD_COUNTS[kind]++;
   }
 }
 
-function OpexC80FlushAirIncremental(year)
+function OpexFlushAirRebuildCounts(year)
 {
-  if (!C69_BOTTLENECK_PROBE) return;
-  if (!("deferred" in C80_AIR_INC_COUNTS)) C80_AIR_INC_COUNTS.deferred <- 0;
-  OpexC69Log("phase=air_incremental_year year=" + year
-      + " full=" + C80_AIR_INC_COUNTS.full
-      + " targeted=" + C80_AIR_INC_COUNTS.targeted
-      + " none=" + C80_AIR_INC_COUNTS.none
-      + " deferred=" + C80_AIR_INC_COUNTS.deferred);
-  C80_AIR_INC_COUNTS.full = 0;
-  C80_AIR_INC_COUNTS.targeted = 0;
-  C80_AIR_INC_COUNTS.none = 0;
-  C80_AIR_INC_COUNTS.deferred = 0;
+  if (!PROBE_BOTTLENECK_ENABLED) return;
+  if (!("deferred" in OPEX_AIR_INC_REBUILD_COUNTS)) OPEX_AIR_INC_REBUILD_COUNTS.deferred <- 0;
+  OpexLogBottleneckProbe("phase=air_incremental_year year=" + year
+      + " full=" + OPEX_AIR_INC_REBUILD_COUNTS.full
+      + " targeted=" + OPEX_AIR_INC_REBUILD_COUNTS.targeted
+      + " none=" + OPEX_AIR_INC_REBUILD_COUNTS.none
+      + " deferred=" + OPEX_AIR_INC_REBUILD_COUNTS.deferred);
+  OPEX_AIR_INC_REBUILD_COUNTS.full = 0;
+  OPEX_AIR_INC_REBUILD_COUNTS.targeted = 0;
+  OPEX_AIR_INC_REBUILD_COUNTS.none = 0;
+  OPEX_AIR_INC_REBUILD_COUNTS.deferred = 0;
 }
 
 /* C76 : sonde passive sous C39_INVALIDATION_PROBE (probe_catalogue). */
-function OpexC76Log(fields)
+function OpexLogLayerRegenProbe(fields)
 {
-  if (!C39_INVALIDATION_PROBE) return;
+  if (!PROBE_POOL_INVALIDATION) return;
   local date = AIDate.GetCurrentDate();
   OpexDiagLog("OPEX " + AIDate.GetYear(date) + "-" + AIDate.GetMonth(date) + "-"
              + AIDate.GetDayOfMonth(date) + " C76_REGEN " + fields);
 }
 
-function OpexC76Reset()
+function OpexLayerRegenProbeReset()
 {
-  C76_PREV_STATE = null;
-  C76_YEAR_LEDGER = {};
-  C76_EVENTS_SINCE_PREV = { total = 0, by_type = {} };
+  LAYER_REGEN_PREV_STATE = null;
+  LAYER_REGEN_YEAR_LEDGER = {};
+  LAYER_REGEN_PENDING_EVENTS = { total = 0, by_type = {} };
 }
 
-function OpexC76ObserveEvent(eventType)
+function OpexLayerRegenObserveEvent(eventType)
 {
-  if (!C39_INVALIDATION_PROBE || C76_EVENTS_SINCE_PREV == null) return;
-  C76_EVENTS_SINCE_PREV.total++;
+  if (!PROBE_POOL_INVALIDATION || LAYER_REGEN_PENDING_EVENTS == null) return;
+  LAYER_REGEN_PENDING_EVENTS.total++;
   local typeName = "other";
   if (eventType == AIEvent.ET_ENGINE_AVAILABLE || eventType == AIEvent.ET_ENGINE_PREVIEW) typeName = "engine";
   else if (eventType == AIEvent.ET_INDUSTRY_OPEN) typeName = "ind_open";
@@ -2321,14 +2366,14 @@ function OpexC76ObserveEvent(eventType)
            || eventType == AIEvent.ET_VEHICLE_AUTOREPLACED) typeName = "vehicle";
   else if (eventType == AIEvent.ET_STATION_FIRST_VEHICLE) typeName = "station";
 
-  if (typeName in C76_EVENTS_SINCE_PREV.by_type) {
-    C76_EVENTS_SINCE_PREV.by_type[typeName]++;
+  if (typeName in LAYER_REGEN_PENDING_EVENTS.by_type) {
+    LAYER_REGEN_PENDING_EVENTS.by_type[typeName]++;
   } else {
-    C76_EVENTS_SINCE_PREV.by_type.rawset(typeName, 1);
+    LAYER_REGEN_PENDING_EVENTS.by_type.rawset(typeName, 1);
   }
 }
 
-function OpexC76FormatPct(curr, prev)
+function OpexFormatDeltaPct(curr, prev)
 {
   if (prev == null || prev == 0) return "0.00";
   local delta = (curr.tofloat() - prev.tofloat()) * 100.0 / prev.tofloat();
@@ -2347,7 +2392,7 @@ function OpexC76FormatPct(curr, prev)
   return sign + whole + "." + fracStr;
 }
 
-function OpexC76FormatRatioPct(num, den)
+function OpexFormatRatioPct(num, den)
 {
   if (den == null || den <= 0) return (num == 0) ? "100.00" : "0.00";
   local pct = (num.tofloat() * 100.0) / den.tofloat();
@@ -2363,7 +2408,7 @@ function OpexC76FormatRatioPct(num, den)
   return "" + whole + "." + fracStr;
 }
 
-function OpexC76GetBuildableEngines(vehicleType)
+function OpexListBuildableEngineIds(vehicleType)
 {
   local res = {};
   local list = AIEngineList(vehicleType);
@@ -2375,7 +2420,7 @@ function OpexC76GetBuildableEngines(vehicleType)
   return res;
 }
 
-function OpexC76CountEngineChanges(curr, prev)
+function OpexCountAddedBuildableEngines(curr, prev)
 {
   if (prev == null) return 0;
   local count = 0;
@@ -2388,11 +2433,11 @@ function OpexC76CountEngineChanges(curr, prev)
   return count;
 }
 
-function OpexC76FlushYear(year)
+function OpexLayerRegenProbeFlushYear(year)
 {
-  if (!C39_INVALIDATION_PROBE || C76_YEAR_LEDGER == null) return;
+  if (!PROBE_POOL_INVALIDATION || LAYER_REGEN_YEAR_LEDGER == null) return;
   if (year < OPEX_START_YEAR) return;
-  local rec = (year in C76_YEAR_LEDGER) ? C76_YEAR_LEDGER[year] : {
+  local rec = (year in LAYER_REGEN_YEAR_LEDGER) ? LAYER_REGEN_YEAR_LEDGER[year] : {
     full = 0, incremental = 0, avoided = 0, ops_total = 0, days_total = 0,
     unchanged_deps = 0, top1_unchanged = 0, reasons = {}
   };
@@ -2410,7 +2455,7 @@ function OpexC76FlushYear(year)
       }
     }
   }
-  OpexC76Log("phase=regen_year year=" + year
+  OpexLogLayerRegenProbe("phase=regen_year year=" + year
              + " full=" + rec.full
              + " avoided=" + avoided
              + " incremental=" + rec.incremental
@@ -2436,12 +2481,12 @@ function OpexC76FlushYear(year)
  * Ni age des stocks, ni livraisons entre deux releves ne sont exposes ici.
  * Une valeur numerique absente vaut -1, pas zero.
  * Toutes les donnees sont transitoires : apres Load un echantillon repart de zero. */
-function OpexV286FlowSample(lines)
+function OpexSampleRailFlowSnapshots(lines)
 {
-  if (!V286_FLOW_PROBE || lines == null || lines.len() == 0) return;
+  if (!RAIL_FLOW_PROBE_ENABLED || lines == null || lines.len() == 0) return;
   local day = AIDate.GetCurrentDate();
-  if (V286_FLOW_LAST_DAY >= 0 && day - V286_FLOW_LAST_DAY < 30) return;
-  V286_FLOW_LAST_DAY = day;
+  if (RAIL_FLOW_LAST_DAY >= 0 && day - RAIL_FLOW_LAST_DAY < 30) return;
+  RAIL_FLOW_LAST_DAY = day;
 
   /* Mesurer le cout reel de la passe ON, y compris lectures API et journaux
    * FLOW/VEH. V286_SAMPLE lui-meme est publie hors intervalle mesure. */
@@ -2451,11 +2496,11 @@ function OpexV286FlowSample(lines)
   local cargoSamples = 0;
   local vehicleSamples = 0;
   local total = lines.len();
-  if (V286_FLOW_CURSOR < 0 || V286_FLOW_CURSOR >= total) V286_FLOW_CURSOR = 0;
+  if (RAIL_FLOW_CURSOR < 0 || RAIL_FLOW_CURSOR >= total) RAIL_FLOW_CURSOR = 0;
   local batch = total < 16 ? total : 16;
   for (local step = 0; step < batch; step++) {
     examined++;
-    local index = (V286_FLOW_CURSOR + step) % total;
+    local index = (RAIL_FLOW_CURSOR + step) % total;
     local line = lines[index];
     if (line == null || !("mode" in line) || line.mode != "rail"
         || !("cargo" in line) || !AICargo.IsValidCargo(line.cargo)) continue;
@@ -2502,7 +2547,7 @@ function OpexV286FlowSample(lines)
       }
     }
   }
-  V286_FLOW_CURSOR = (V286_FLOW_CURSOR + batch) % total;
+  RAIL_FLOW_CURSOR = (RAIL_FLOW_CURSOR + batch) % total;
   local measuredOps = OpexOpsMeasureEnd(opsMark);
   OpexDiagLog("V286_SAMPLE day=" + day + " ops=" + measuredOps
       + " total_lines=" + total + " examined=" + examined + " rail=" + railLines
@@ -2512,7 +2557,7 @@ function OpexV286FlowSample(lines)
 /* V309 : observation passive des tours et de leur budget d'opcodes. La mesure
  * n'est allouee qu'avec v309_idle_probe=1 ; sans decision_log, aucun journal.
  * L'identite du projet est stable entre regenerations, jamais celle du payload. */
-function OpexV309IdleRevisionKey(ai)
+function OpexIdleProbeRevisionKey(ai)
 {
   local r = ai._c76Revisions;
   if (r == null || r.engines == null) return null;
@@ -2526,7 +2571,7 @@ function OpexV309IdleRevisionKey(ai)
  * capital. Lire ce prix quand best est vide ; ne pas inventer son identite.
  * Le parcours de best (jusqu'a 64 entrees) n'est refait qu'au changement
  * d'estampille, d'array, de longueur ou de statistique de financement. */
-function OpexV309IdleProjects(ai, state)
+function OpexIdleProbeInspectPool(ai, state)
 {
   local portfolio = ai._projects;
   local best = portfolio != null && ("best" in portfolio) ? portfolio.best : null;
@@ -2551,7 +2596,7 @@ function OpexV309IdleProjects(ai, state)
   if (best != null) {
     foreach (p in best) {
       if (p == null) continue;
-      if (bestKey == null) bestKey = OpexC69AttemptKey(p);
+      if (bestKey == null) bestKey = OpexCandidateOrProjectKey(p);
       local cost = OpexProjectFinanceCapital(p);
       if (cost <= 0) continue;
       if (minimumCost == null || cost < minimumCost) minimumCost = cost;
@@ -2579,7 +2624,7 @@ function OpexV309IdleProjects(ai, state)
 /* Dernier rapport comptable clos (trimestre 1), ramene a 30 jours par mois.
  * Avant le premier trimestre complet, la vitesse de financement est inconnue.
  * Les depenses trimestrielles de NoAI sont signees negativement. */
-function OpexV309IdleMonthlyNet()
+function OpexIdleProbeLastQuarterMonthlyNet()
 {
   local date = AIDate.GetCurrentDate();
   local quarters = (AIDate.GetYear(date) - OPEX_START_YEAR) * 4
@@ -2589,7 +2634,7 @@ function OpexV309IdleMonthlyNet()
       + AICompany.GetQuarterlyExpenses(AICompany.COMPANY_SELF, 1).tofloat()) / 3.0;
 }
 
-function OpexV309IdleFlush(state)
+function OpexIdleProbeFlushYear(state)
 {
   if (!DECISION_LOG || state.loops <= 0) return;
   local blockBudget = state.uselessOps + state.sleepOps;
@@ -2610,13 +2655,13 @@ function OpexV309IdleFlush(state)
       + " net_month=" + state.netMonth);
 }
 
-function OpexV309IdleBegin()
+function OpexIdleProbeLoopBegin()
 {
   local date = AIDate.GetCurrentDate();
   local year = AIDate.GetYear(date), month = AIDate.GetMonth(date);
-  local state = V309_IDLE_STATE;
+  local state = SCHED_IDLE_PROBE_STATE;
   if (state == null || state.year != year || state.month != month) {
-    if (state != null) OpexV309IdleFlush(state);
+    if (state != null) OpexIdleProbeFlushYear(state);
     state = { year = year, month = month, loops = 0, useless = 0,
         uselessOps = 0, sleepOps = 0, waitDays = -1, cashBelow = 0,
         cashBelowDays = 0, lastCashDate = -1, unknownCostLoops = 0,
@@ -2631,19 +2676,19 @@ function OpexV309IdleBegin()
         cachedHead = null,
         cachedSelectStamp = -1, cachedNextCost = -1, cachedMinCost = -1,
         cachedProject = null };
-    V309_IDLE_STATE = state;
+    SCHED_IDLE_PROBE_STATE = state;
   }
   state.mark = OpexOpsMeasureBegin();
 }
 
-function OpexV309IdleTick(ai)
+function OpexIdleProbeLoopEnd(ai)
 {
-  local state = V309_IDLE_STATE;
+  local state = SCHED_IDLE_PROBE_STATE;
   if (state == null || state.mark == null) return;
   local usedOps = OpexOpsMeasureEnd(state.mark);
   if (usedOps < 0) usedOps = 0;
-  local revision = OpexV309IdleRevisionKey(ai);
-  local projects = OpexV309IdleProjects(ai, state);
+  local revision = OpexIdleProbeRevisionKey(ai);
+  local projects = OpexIdleProbeInspectPool(ai, state);
   local cash = AICompany.GetBankBalance(AICompany.COMPANY_SELF);
   local below = projects.cost != null && cash < projects.cost;
   local idle = below && revision != null && state.priorRevision != null
@@ -2681,7 +2726,7 @@ function OpexV309IdleTick(ai)
   state.cash = cash;
   state.minCost = (projects.cost != null) ? projects.cost : -1;
   if (!state.netMeasured) {
-    local net = OpexV309IdleMonthlyNet();
+    local net = OpexIdleProbeLastQuarterMonthlyNet();
     state.netMonth = (net != null) ? net : -1;
     state.netMeasured = true;
   }
@@ -2710,24 +2755,51 @@ function OpexV309IdleTick(ai)
  * ops = formule OpexOpsMeasureEnd : un tick traverse compte 10 000 opcodes, y compris un tick
  * passe a attendre une commande de construction. tk = ticks traverses, pour le distinguer.
  * sleep_left = opcodes restants du tick au moment du Sleep(1), donc perdus. */
-function OpexLoopProfAddRaw(post, ops, ticks)
+// Count sign requests inside each span, including nested spans. A tick
+// crossing cannot be priced without knowing why the VM suspended.
+// Cumulative across years: only differences within a span are reported.
+OpexLoopSignCount <- 0;
+
+function OpexLoopBegin()
 {
-  if (OPEX_LOOP_PROF == null) OPEX_LOOP_PROF = {};
-  local e = (post in OPEX_LOOP_PROF) ? OPEX_LOOP_PROF[post] : null;
-  if (e == null) {
-    e = { n = 0, ops = 0, ticks = 0, max = 0, peak = 0 };
-    OPEX_LOOP_PROF.rawset(post, e);
+  local api = AIController;
+  return { signs = OpexLoopSignCount, tick = api.GetTick(), left = api.GetOpsTillSuspend() };
+}
+
+function OpexLoopProfAddRaw(post, ops, ticks, mark = null)
+{
+  local rows = OPEX_LOOP_PROF;
+  if (rows == null) rows = OPEX_LOOP_PROF = {};
+  local e;
+  if (post in rows) e = rows[post];
+  else {
+    e = { n = 0, ops = 0, ticks = 0, max = 0, peak = 0, same = 0, exact = 0, signs = 0 };
+    rows.rawset(post, e);
   }
+  if (mark != null) {
+    if (ticks == 0) {
+      e.same++;
+      e.exact += ops;
+    }
+    if (mark.signs != OpexLoopSignCount) e.signs += OpexLoopSignCount - mark.signs;
+  } else if (post == "sign") OpexLoopSignCount++;
   e.n++;
   e.ops += ops;
-  e.ticks += ticks;
-  if (ticks > e.peak) e.peak = ticks;
+  if (ticks) {
+    e.ticks += ticks;
+    if (ticks > e.peak) e.peak = ticks;
+  }
   if (ops > e.max) e.max = ops;
 }
 
 function OpexLoopProfAdd(post, mark)
 {
-  OpexLoopProfAddRaw(post, OpexOpsMeasureEnd(mark), AIController.GetTick() - mark.tick);
+  // One clock sample for both counters, including a suspension at the boundary.
+  local api = AIController;
+  local ops = mark.left - api.GetOpsTillSuspend();
+  local ticks = api.GetTick() - mark.tick;
+  if (ticks > 0) ops += ticks * OPS_PER_TICK;
+  OpexLoopProfAddRaw(post, ops, ticks, mark);
 }
 
 function OpexLoopProfFlushIfNewYear()
@@ -2738,7 +2810,7 @@ function OpexLoopProfFlushIfNewYear()
   if (OPEX_LOOP_PROF_YEAR < 0) {
     OpexLoopSnapshotMonth = month;
     OPEX_LOOP_PROF_YEAR = year;
-    OPEX_LOOP_PROF_TICK0 = AIController.GetTick();
+    OPEX_LOOP_PROF_START_TICK = AIController.GetTick();
     return;
   }
   local partial = year == OPEX_LOOP_PROF_YEAR;
@@ -2748,7 +2820,7 @@ function OpexLoopProfFlushIfNewYear()
   local opsTag = partial ? prefix : "LOOP_OPS";
   local tick = AIController.GetTick();
   OpexDiagLog(opsTag + " y=" + OPEX_LOOP_PROF_YEAR + " post=_year n=1 ops=0 tk="
-      + (tick - OPEX_LOOP_PROF_TICK0) + (partial ? " max=0 peak=0" : " max=0"));
+      + (tick - OPEX_LOOP_PROF_START_TICK) + (partial ? " max=0 peak=0" : " max=0"));
   if (OPEX_LOOP_PROF != null) {
     foreach (post, e in OPEX_LOOP_PROF) {
       // Keep overlapping counters out of the disjoint LOOP_OPS sums.
@@ -2758,7 +2830,8 @@ function OpexLoopProfFlushIfNewYear()
           || post == "resume_orch" || post == "resume_air" || post == "turn" || post == "annual"
           || post == "feeder" || post == "rail_attempt" || post == "rail_search" || post == "po01c";
       OpexDiagLog((detail && !partial ? "LOOP_TICKS" : opsTag) + " y=" + OPEX_LOOP_PROF_YEAR + " post=" + post + " n=" + e.n
-          + " ops=" + e.ops + " tk=" + e.ticks + " max=" + e.max + " peak=" + e.peak);
+          + " ops=" + e.ops + " tk=" + e.ticks + " max=" + e.max + " peak=" + e.peak
+          + " same_n=" + e.same + " same_ops=" + e.exact + " sign_n=" + e.signs);
     }
   }
   if (partial) {
@@ -2767,7 +2840,7 @@ function OpexLoopProfFlushIfNewYear()
   }
   OPEX_LOOP_PROF = {};
   OPEX_LOOP_PROF_YEAR = year;
-  OPEX_LOOP_PROF_TICK0 = tick;
+  OPEX_LOOP_PROF_START_TICK = tick;
 }
 
 /* Copie instrumentee de la boucle de main.nut, appelee
@@ -2776,64 +2849,64 @@ function OpexAI::_mainLoopProfiled()
 {
   while (true) {
     if (RAIL_NET_PROBE) OpexRailNetProbeStep(this);
-    if (V309_IDLE_PROBE) OpexV309IdleBegin();
+    if (SCHED_IDLE_PROBE_ENABLED) OpexIdleProbeLoopBegin();
     OpexLoopProfFlushIfNewYear();
     OpexLoopProfAddRaw("turn", 0, 0);
-    if (PO01C_REGEN_SPLIT && (this._po01cPending || this._po01cJob != null || OpexPO02AnyDeferDue())) OpexPO01CStep(this);
+    if (ASYNC_REGEN_ENABLED && (this._po01cPending || this._po01cJob != null || OpexAsyncHasDeferredModeDue())) OpexAsyncRegenStep(this);
     if (PROBE_SPAN_TRACE) {
       OpexSpanRescueOrphans();
       OpexSpanYearRoll();
     }
-    if (C56_TASK_TRACE) {
-      C56_LOOP_TICK_COUNT++;
-      if (C56_LOOP_TICK_COUNT % 200 == 0) {
-        OpexC56TaskLog("LOOP_TICK", "-", this._taskCycle);
+    if (PROBE_TASK_DISPATCH_TRACE) {
+      TASK_TRACE_LOOP_TICK_COUNT++;
+      if (TASK_TRACE_LOOP_TICK_COUNT % 200 == 0) {
+        OpexLogTaskDispatchTrace("LOOP_TICK", "-", this._taskCycle);
       }
     }
-    local mark = OpexOpsMeasureBegin();
+    local mark = OpexLoopBegin();
     local spEvents = PROBE_SPAN_TRACE ? OpexSpanBegin("loop.events") : null;
     this._processEvents();
-    if (V308_CARTO_PROBE > 0) OpexV308MaybeRun(this._loadedFromSave);
+    if (TERRAIN_BLOCKS_PROBE_MASK > 0) OpexTerrainProbeRunOnce(this._loadedFromSave);
     if (spEvents != null) OpexSpanEnd(spEvents);
     OpexLoopProfAdd("events", mark);
-    mark = OpexOpsMeasureBegin();
+    mark = OpexLoopBegin();
     if (this._lines != null && this._lines.len() >= SAVE_PROJECTION_MIN_LINES) {
       local spSave = PROBE_SPAN_TRACE ? OpexSpanBegin("loop.save_projection") : null;
       this._refreshSaveProjection();
       if (spSave != null) OpexSpanEnd(spSave);
     } else if (this._saveProjection != null) this._saveProjection = null;
     OpexLoopProfAdd("save_projection", mark);
-    local before = C117_AIR_LAST_DATE;
-    mark = OpexOpsMeasureBegin();
+    local before = OPEX_AIR_THROUGHPUT_LAST_DATE;
+    mark = OpexLoopBegin();
     local spC117 = PROBE_SPAN_TRACE ? OpexSpanBegin("loop.c117") : null;
-    OpexC117AirThroughputStep(this._lines, this._catalog);
+    OpexAirThroughputStep(this._lines, this._catalog);
     if (spC117 != null) OpexSpanEnd(spC117);
-    OpexLoopProfAdd(C117_AIR_LAST_DATE != before ? "sample_only" : "skip_only", mark);
-    local mailMark = OpexOpsMeasureBegin();
+    OpexLoopProfAdd(OPEX_AIR_THROUGHPUT_LAST_DATE != before ? "sample_only" : "skip_only", mark);
+    local mailMark = OpexLoopBegin();
     if (MODE_AIR) OpexAirMailStep(this);
     OpexLoopProfAdd("mail", mailMark);
-    if (V286_FLOW_PROBE) OpexV286FlowSample(this._lines);
-    OpexLoopProfAdd(C117_AIR_LAST_DATE != before ? "c117_sample" : "c117_skip", mark);
-    if (C56_TASK_TRACE) this._v89TrackSearchDays(AIDate.GetCurrentDate());
-    mark = OpexOpsMeasureBegin();
+    if (RAIL_FLOW_PROBE_ENABLED) OpexSampleRailFlowSnapshots(this._lines);
+    OpexLoopProfAdd(OPEX_AIR_THROUGHPUT_LAST_DATE != before ? "c117_sample" : "c117_skip", mark);
+    if (PROBE_TASK_DISPATCH_TRACE) this._trackRailSearchDays(AIDate.GetCurrentDate());
+    mark = OpexLoopBegin();
     local spOrch = PROBE_SPAN_TRACE ? OpexSpanBegin("loop.orch") : null;
     this._runOrchestratorTick();
     if (spOrch != null) OpexSpanEnd(spOrch);
     OpexLoopProfAdd("orchestrator", mark);
-    if (V276_CAND_SLICES > 0) {
-      mark = OpexOpsMeasureBegin();
+    if (CANDIDATE_SLICES_MODE > 0) {
+      mark = OpexLoopBegin();
       local spV276 = PROBE_SPAN_TRACE ? OpexSpanBegin("loop.v276") : null;
-      OpexV276Tick(this);
+      OpexStepCandidateSlices(this);
       if (spV276 != null) OpexSpanEnd(spV276);
       OpexLoopProfAdd("v276", mark);
     }
     {
-      mark = OpexOpsMeasureBegin();
+      mark = OpexLoopBegin();
       local continued = false;
       local spResume = null;
       local catalogPending = true;
       local continuationTick = AIController.GetTick();
-      while (catalogPending && OpexC121CatalogCanContinue(this, continuationTick)) {
+      while (catalogPending && OpexAirCatalogCanContinue(this, continuationTick)) {
         catalogPending = false;
         foreach (queuedTask in this._taskQueue) {
           if (queuedTask.name == "catalog" && ("c78AirRebuild" in queuedTask)
@@ -2841,10 +2914,10 @@ function OpexAI::_mainLoopProfiled()
             if (spResume == null && PROBE_SPAN_TRACE) spResume = OpexSpanBegin("loop.c121_catalog_resume");
             catalogPending = true;
             continued = true;
-            local airMark = OpexOpsMeasureBegin();
+            local airMark = OpexLoopBegin();
             local spCat = PROBE_SPAN_TRACE ? OpexSpanBegin("task.catalog") : null;
             {
-              local phaseTask = OpexV147PhaseTask(this);
+              local phaseTask = OpexAirPhaseActiveTask(this);
               if (phaseTask != null) this._continueAirCatalogPhase(phaseTask, AIDate.GetYear(AIDate.GetCurrentDate()));
             }
             if (spCat != null) OpexSpanEnd(spCat);
@@ -2853,7 +2926,7 @@ function OpexAI::_mainLoopProfiled()
           }
         }
         if (catalogPending) {
-          local midMark = OpexOpsMeasureBegin();
+          local midMark = OpexLoopBegin();
           local spMid = PROBE_SPAN_TRACE ? OpexSpanBegin("loop.orch") : null;
           this._runOrchestratorTick();
           if (spMid != null) OpexSpanEnd(spMid);
@@ -2863,21 +2936,21 @@ function OpexAI::_mainLoopProfiled()
       if (spResume != null) OpexSpanEnd(spResume);
       OpexLoopProfAdd(continued ? "catalog_continuation" : "catalog_continuation_check", mark);
     }
-    mark = OpexOpsMeasureBegin();
+    mark = OpexLoopBegin();
     local spAstar = PROBE_SPAN_TRACE ? OpexSpanBegin("loop.astar_v89") : null;
     this._advanceRailSearchThroughput();
     if (spAstar != null) OpexSpanEnd(spAstar);
     OpexLoopProfAdd("rail_throughput", mark);
-    if (C67_SLACK_HOOK) {
-      mark = OpexOpsMeasureBegin();
+    if (WATER_EXPOSURE_SLACK_HOOK) {
+      mark = OpexLoopBegin();
       local spC67 = PROBE_SPAN_TRACE ? OpexSpanBegin("loop.c67") : null;
-      this._c67SlackHook();
+      this._stepWaterExposureSlack();
       if (spC67 != null) OpexSpanEnd(spC67);
       OpexLoopProfAdd("c67_hook", mark);
     }
     OpexLoopProfAddRaw("sleep_left", AIController.GetOpsTillSuspend(), 0);
-    if (V309_IDLE_PROBE) OpexV309IdleTick(this);
-    this._idle1SlackStep();
+    if (SCHED_IDLE_PROBE_ENABLED) OpexIdleProbeLoopEnd(this);
+    this._refreshTownPopulationDuringSlack();
     local spSleep = PROBE_SPAN_TRACE ? OpexSpanBegin("loop.sleep") : null;
     AIController.Sleep(1);
     if (spSleep != null) OpexSpanEnd(spSleep);

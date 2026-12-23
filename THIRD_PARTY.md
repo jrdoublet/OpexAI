@@ -12,7 +12,7 @@ See [LICENSE](LICENSE) for the full text of the GNU General Public License versi
 >
 > Until PUB-05, the 5 files under `ai/OpexAI/pathfinder_v90/` (`aystar.nut`,
 > `binary_heap.nut`, `rail.nut`, `v129.nut`, `v296.nut` — 2,343 lines total)
-> and the `OpexBinaryHeapV90` class instantiated by `ai/OpexAI/road1y_astar.nut`
+> and the `OpexBinaryHeapV90` class instantiated by `ai/OpexAI/road_bus_astar.nut`
 > were derived from OpenTTD NoAI libraries licensed under GPL version 2 only
 > (`GPL-2.0-only`), which cannot be distributed together with `GPL-3.0-or-later`
 > code.
@@ -24,10 +24,10 @@ See [LICENSE](LICENSE) for the full text of the GNU General Public License versi
 >
 > - `ai/OpexAI/rail_path/rail_path.nut` — `OpexRailPath`, factory
 >   `OpexNewRailPathfinder()` (rail A*, used by `builder_rail.nut` and
->   `probe_v307.nut`);
+>   `probe_rail_abandon_autopsy.nut`);
 > - `ai/OpexAI/rail_path/min_queue.nut` — `OpexMinQueue`, a priority queue on
 >   the native `AIList`, which replaces `OpexBinaryHeapV90` in
->   `road1y_astar.nut`.
+>   `road_bus_astar.nut`.
 >
 > Both files are own code under `GPL-3.0-or-later`
 > (`Copyright (C) 2026 jrdoublet`). **OpexAI no longer contains any
@@ -53,7 +53,7 @@ own code under `GPL-3.0-or-later`.
   `v296.nut`: renamed classes `OpexAyStarV90`, `OpexBinaryHeapV90`,
   `OpexRailPathFinderV90`, `OpexBinaryHeapV129`, `OpexAyStarV129`,
   `OpexRailPathFinderV129`, `OpexRailPathFinderV296`), as well as
-  `OpexBinaryHeapV90` used in `ai/OpexAI/road1y_astar.nut`.
+  `OpexBinaryHeapV90` used in `ai/OpexAI/road_bus_astar.nut`.
   **Removed in PUB-05** (`7afd3ccb`, 2026-11-23) and replaced by the independent
   `ai/OpexAI/rail_path/rail_path.nut` (`OpexRailPath`) and
   `ai/OpexAI/rail_path/min_queue.nut` (`OpexMinQueue`).
@@ -102,7 +102,7 @@ for the declared SPDX header. No fixed source-file count is maintained here.
 |---|---|---|---|---|---|---|---|
 | **`pathfinder_v90/aystar.nut`, `binary_heap.nut`, `rail.nut`** | Formerly `ai/OpexAI/pathfinder_v90/` (3 files, 987 lines) | Removed | Header `GPLv2`; OpenTTD NoAI `license.txt` is verbatim GPL v2 without "or later" (`GPL-2.0-only`) | OpenTTD NoAI Developers Team (`smatz`, `truebrain`, 2009) | **RESOLVED (PUB-05, `7afd3ccb`, 2026-11-23)**: directory removed; replaced by the independent `rail_path/rail_path.nut` | **YES** (no derived code left) | Nothing to publish (removed) |
 | **`pathfinder_v90/v129.nut`, `v296.nut`** | Formerly `ai/OpexAI/pathfinder_v90/` (2 files, 1,356 lines) | Removed | Header `derived from ... GPLv2` (`GPL-2.0-only`) | OpexAI, derived from `OpexAyStarV90` / `OpexBinaryHeapV90` / `OpexRailPathFinderV90` | **RESOLVED (PUB-05, 2026-11-23)**: the default rail A* is now `OpexRailPath` (`rail_path/rail_path.nut`, factory `OpexNewRailPathfinder()`), written from scratch | **YES** (no derived code left) | Nothing to publish (removed) |
-| **`OpexBinaryHeapV90` in road A\*** | Formerly `ai/OpexAI/pathfinder_v90/binary_heap.nut`, called by `ai/OpexAI/road1y_astar.nut` | Removed | `OpexBinaryHeapV90` was `GPL-2.0-only`; `road1y_astar.nut` is own code (`GPL-3.0-or-later`) | OpenTTD NoAI Developers Team (heap) / OpexAI (`road1y_astar.nut`) | **RESOLVED (PUB-05, 2026-11-23)**: `road1y_astar.nut` now uses `OpexMinQueue` (`rail_path/min_queue.nut`, native `AIList`) | **YES** | Publish (own code) |
+| **`OpexBinaryHeapV90` in road A\*** | Formerly `ai/OpexAI/pathfinder_v90/binary_heap.nut`, called by `ai/OpexAI/road_bus_astar.nut` | Removed | `OpexBinaryHeapV90` was `GPL-2.0-only`; `road_bus_astar.nut` is own code (`GPL-3.0-or-later`) | OpenTTD NoAI Developers Team (heap) / OpexAI (`road_bus_astar.nut`) | **RESOLVED (PUB-05, 2026-11-23)**: `road_bus_astar.nut` now uses `OpexMinQueue` (`rail_path/min_queue.nut`, native `AIList`) | **YES** | Publish (own code) |
 | **`rail_path/rail_path.nut`, `rail_path/min_queue.nut`** | `ai/OpexAI/rail_path/` (2 files) | Yes | Own code, `GPL-3.0-or-later` SPDX header | jrdoublet / OpexAI (PUB-05, 2026-11-23), written from scratch | Rail A* (`OpexRailPath`) and native priority queue (`OpexMinQueue`) | **YES** | Publish |
 | **SuperLib-41 `Town::TownRatingAllowStationBuilding`** | Formerly adapted in `ai/OpexAI/candidates.nut:780-802` (`OpexTownRatingAllowStation`) | Yes (`candidates.nut`) | SuperLib-41 is `GPL-2.0-only` (`ai/library/SuperLib-41/main.nut:6-7`) | Zuu (Leif Linse); rewritten independently in OpexAI | **RESOLVED (PUB-04, `855f474d`, 2026-11-19)**: rewritten from OpenTTD's town rating rule; 0 SuperLib lines remain | **YES** (clean independent implementation under `GPL-3.0-or-later`) | Publish (`candidates.nut` carries `GPL-3.0-or-later`) |
 | **`Pathfinder.Rail v1` external BaNaNaS import** | Formerly `ai/OpexAI/main.nut:28` & `OpexRailPathfinderCheckerV90` in `pathfinder_v90/rail.nut` | Removed | `GPL-2.0-only` (OpenTTD NoAI) | OpenTTD NoAI Developers Team | **RESOLVED (PUB-03, `6de205c0`, 2026-11-19)**: `import("pathfinder.rail", ...)` and dead checker class removed | **YES** (no longer imported or referenced) | Do not publish external dependency (removed) |

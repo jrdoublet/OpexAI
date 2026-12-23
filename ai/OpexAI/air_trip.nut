@@ -14,14 +14,14 @@
  * (taxi terminal->piste + sortie de piste->terminal). Ce facteur ramene le
  * socle AT_LARGE a ~15 j, coherent avec la sonde timetable faible charge,
  * tout en restant fonction de la geometrie de l'aeroport et non d'un EngineID. */
-function OpexC100AirManeuverDays(engineId, srcType, dstType)
+function OpexAirTaxiManeuverDays(engineId, srcType, dstType)
 {
   local maxSpeed = AIEngine.GetMaxSpeed(engineId).tofloat();
   if (maxSpeed < 1.0) maxSpeed = 1.0;
   local taxiSpeed = maxSpeed < 50.0 ? maxSpeed : 50.0;
   local groundTiles = 8.0;
-  if (srcType != null && dstType != null && AIAirport.IsValidAirportType(srcType)
-      && AIAirport.IsValidAirportType(dstType)) {
+  if (srcType != null && dstType != null && OpexAirTypeKnown(srcType)
+      && OpexAirTypeKnown(dstType)) {
     groundTiles = (AIAirport.GetAirportWidth(srcType) + AIAirport.GetAirportHeight(srcType)
                    + AIAirport.GetAirportWidth(dstType) + AIAirport.GetAirportHeight(dstType)).tofloat();
     groundTiles = groundTiles * 2.0 / 3.0;
@@ -41,8 +41,8 @@ function OpexAirTripModel(speed, capacity, distance, engineId, airportType)
   local flightDays = distance.tofloat() / (0.036 * effectiveSpeed);
   local airportDelayDays = 3.0;
   if (engineId >= 0 && airportType >= 0
-      && AIEngine.IsValidEngine(engineId) && AIAirport.IsValidAirportType(airportType)) {
-    airportDelayDays = OpexC100AirManeuverDays(engineId, airportType, airportType);
+      && AIEngine.IsValidEngine(engineId) && OpexAirTypeKnown(airportType)) {
+    airportDelayDays = OpexAirTaxiManeuverDays(engineId, airportType, airportType);
   }
   local oneWayDays = flightDays + airportDelayDays;
   if (oneWayDays < 1.0) oneWayDays = 1.0;
@@ -353,4 +353,26 @@ function OpexAirAirportMaxRoutes(airportType)
     return AIR_HUB_MAX_ROUTES < defaultCap ? AIR_HUB_MAX_ROUTES : defaultCap;
   }
   return defaultCap;
+}
+
+/* PETIT-AEROPORT-1960 : IsValidAirportType dit si le type est encore CONSTRUCTIBLE, pas s'il
+ * est connu. Le petit aeroport ne l'est plus apres 1959 (OpenTTD 15.3, airport_defaults.h) alors
+ * que les aeroports deja poses restent en service. Avec le bit 4 d'air_review_fix, un type retire
+ * garde ses dimensions et ses appareils ; le constructible reste juge par IsValidAirportType. */
+function OpexAirTypeKnown(type)
+{
+  return AIAirport.IsValidAirportType(type)
+      || ((AIR_REVIEW_FIX & 4) != 0 && AIAirport.IsAirportInformationAvailable(type));
+}
+
+/* Type retire dont la compagnie possede encore un aeroport : le catalogue garde sa liste
+ * d'appareils, sans combo de construction. */
+function OpexAirRetiredTypeOwned(type)
+{
+  if ((AIR_REVIEW_FIX & 4) == 0 || !AIAirport.IsAirportInformationAvailable(type)) return false;
+  foreach (station, _ in AIStationList(AIStation.STATION_AIRPORT)) {
+    local tiles = AITileList_StationType(station, AIStation.STATION_AIRPORT);
+    if (!tiles.IsEmpty() && AIAirport.GetAirportType(tiles.Begin()) == type) return true;
+  }
+  return false;
 }

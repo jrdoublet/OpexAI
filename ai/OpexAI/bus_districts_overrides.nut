@@ -3,14 +3,14 @@
 /* ROAD1Y-B2 lazy overrides. Only loaded when a B2 setting is enabled.
  * Each enabled setting replaces its corresponding ordinary function bodies. */
 
-if (ROAD1Y_PAX_SITES) {
+if (ROAD_BUS_NATIVE_SITES) {
 function OpexRoadBusSiteStillBuildable(site)
 {
   if (site == null || !("tile" in site) || !("front" in site)) return false;
   if (!AIMap.IsValidTile(site.tile) || !AIMap.IsValidTile(site.front)) return false;
   if (AITile.IsStationTile(site.tile) || AIRoad.IsRoadDepotTile(site.tile)) return false;
   local liveBusStops = OpexRoadOurBusTiles();
-  if (OpexRoad100CatchmentOverlaps(site.tile, liveBusStops,
+  if (OpexRoadCatchmentOverlaps(site.tile, liveBusStops,
       AIStation.GetCoverageRadius(AIStation.STATION_BUS_STOP))) return false;
   local isDriveThrough = ("driveThrough" in site) && site.driveThrough;
   local ok = false;
@@ -30,7 +30,7 @@ function OpexRoadBusSiteStillBuildable(site)
 }
 }
 
-if (ROAD1Y_PAX_SITES) {
+if (ROAD_BUS_NATIVE_SITES) {
 function OpexRoadPlanPaxVoirie(candidate, catalog = null)
 {
   local stop = OpexRoadStopKind(candidate.cargo);
@@ -41,7 +41,7 @@ function OpexRoadPlanPaxVoirie(candidate, catalog = null)
     foreach (t in candidate.existingStops) exclude.append(t);
   }
   local sitesA = null, sitesB = null;
-  if (ROAD1Y_PAX_SITES && ("road1yBusSite" in candidate)) {
+  if (ROAD_BUS_NATIVE_SITES && ("road1yBusSite" in candidate)) {
     if (!candidate.siteA.driveThrough || !candidate.siteB.driveThrough) return null;
     if (!OpexRoadBusSiteStillBuildable(candidate.siteA)
         || !OpexRoadBusSiteStillBuildable(candidate.siteB)) return null;
@@ -117,7 +117,7 @@ function OpexRoadPlanPaxVoirie(candidate, catalog = null)
     if ((trace == null || depot == null) && ROAD_ONLY_STARTED
         && ("road1yBusSite" in candidate) && nAStar == 0) {
       nAStar++;
-      trace = OpexRoad1yAStarTrace(siteA, siteB, ROAD_MAX_TRACE_TILES + 64);
+      trace = OpexRoadBusAStarTrace(siteA, siteB, ROAD_MAX_TRACE_TILES + 64);
       depot = trace != null ? OpexRoadFindDepot(trace, siteA, siteB, true) : null;
       if (depot != null) via = "ASTAR";
     }
@@ -151,20 +151,20 @@ function OpexRoadPlanPaxVoirie(candidate, catalog = null)
 }
 }
 
-if (ROAD1Y_PAX_SITES) {
-function OpexRoad100SoloPaxCandidates(catalog, lines, out, stats,
+if (ROAD_BUS_NATIVE_SITES) {
+function OpexRoadSoloPaxCandidates(catalog, lines, out, stats,
                                       abandonedPairs = null, targetKind = null, targetId = -1)
 {
-  if (!ROAD100_SOLO_PAX || (targetKind != null && targetKind != "town")) return;
+  if (!ROAD_SOLO_PAX_ENABLED || (targetKind != null && targetKind != "town")) return;
   local cargo = catalog.paxCargo;
   if (cargo < 0 || !(cargo in catalog.roadEngineByCargo)) return;
   local towns = catalog.towns;
   local ranked = [];
   local coverage = AIStation.GetCoverageRadius(AIStation.STATION_BUS_STOP);
   foreach (i, town in towns) {
-    if ((!ROAD1Y_PAX_SITES && OpexTownBusPaxServed(lines, town.id))
+    if ((!ROAD_BUS_NATIVE_SITES && OpexTownBusPaxServed(lines, town.id))
         || OpexTownRoadLineCount(lines, town.tile) >= 4) continue;
-    if (ROAD1Y_PAX_SITES) {
+    if (ROAD_BUS_NATIVE_SITES) {
       foreach (site in OpexBusDistrictSites(town, cargo, coverage))
         ranked.append({ index = i, id = town.id, site = site, captured = site.monthly, totalMonthly = site.monthly });
     } else {
@@ -184,7 +184,7 @@ function OpexRoad100SoloPaxCandidates(catalog, lines, out, stats,
       ranked.append({ index = i, id = town.id, site = null, captured = captured, totalMonthly = monthly });
     }
   }
-  ranked.sort(OpexRoad100SortTownDemand);
+  ranked.sort(OpexRoadCompareCapturedDemand);
   local n = ranked.len();
   if (n > 40) n = 40;
   local examined = 0;
@@ -200,12 +200,12 @@ function OpexRoad100SoloPaxCandidates(catalog, lines, out, stats,
       if (targetKind == "town" && targetId >= 0
           && src.id != targetId && dst.id != targetId) continue;
       examined++;
-      if (C69_BOTTLENECK_PROBE) OpexC73RecordExamined("road", 1);
+      if (PROBE_BOTTLENECK_ENABLED) OpexPoolPipelineRecordExamined("road", 1);
       local townA = towns[src.index];
       local townB = towns[dst.index];
       if (src.id == dst.id) continue;
-      local tileA = ROAD1Y_PAX_SITES ? src.site.tile : townA.tile;
-      local tileB = ROAD1Y_PAX_SITES ? dst.site.tile : townB.tile;
+      local tileA = ROAD_BUS_NATIVE_SITES ? src.site.tile : townA.tile;
+      local tileB = ROAD_BUS_NATIVE_SITES ? dst.site.tile : townB.tile;
       if (OpexRoadPairServed(lines, tileA, tileB)) continue;
       local distance = AIMap.DistanceManhattan(tileA, tileB);
       if (ROAD_ONLY && distance < 64) continue;
@@ -215,10 +215,10 @@ function OpexRoad100SoloPaxCandidates(catalog, lines, out, stats,
         local idB = dst.id;
         if (idA > idB) { local swapId = idA; idA = idB; idB = swapId; }
         local pairKey = "pax|" + cargo + "|" + idA + "|" + idB;
-        if (!ROAD1Y_PAX_SITES && pairKey in abandonedPairs) continue;
+        if (!ROAD_BUS_NATIVE_SITES && pairKey in abandonedPairs) continue;
       }
       stats.pairsInBand++;
-      local monthly = ROAD1Y_PAX_SITES
+      local monthly = ROAD_BUS_NATIVE_SITES
           ? (src.captured + dst.captured)
           : (src.captured + dst.captured);
       /* La demande est la somme des deux captages. L'ancienne interpolation
@@ -227,7 +227,7 @@ function OpexRoad100SoloPaxCandidates(catalog, lines, out, stats,
           tileB, src.id, dst.id, distance, monthly, stats, false,
           0);
       if (candidate != null) {
-        if (ROAD1Y_PAX_SITES && src.site != null && dst.site != null) {
+        if (ROAD_BUS_NATIVE_SITES && src.site != null && dst.site != null) {
           candidate.siteA <- src.site;
           candidate.siteB <- dst.site;
           candidate.road1yBusSite <- true;
@@ -250,10 +250,10 @@ function OpexRoad100SoloPaxCandidates(catalog, lines, out, stats,
 }
 }
 
-if (ROAD1Y_PAX_SITES) {
+if (ROAD_BUS_NATIVE_SITES) {
 function OpexAbandonedPairKey(candidate)
 {
-  if (ROAD1Y_PAX_SITES && ("road1yBusSite" in candidate)) {
+  if (ROAD_BUS_NATIVE_SITES && ("road1yBusSite" in candidate)) {
     local a = candidate.siteA.tile, b = candidate.siteB.tile;
     return "bus_district|" + candidate.cargo + "|" + (a < b ? a : b) + "|" + (a < b ? b : a);
   }
@@ -289,7 +289,7 @@ function OpexAbandonedPairKey(candidate)
 }
 }
 
-if (ROAD1Y_PAX_SITES) {
+if (ROAD_BUS_NATIVE_SITES) {
 function OpexCandidateStillValid(p, lines, abandonedPairs = null)
 {
   if (p == null) return false;
@@ -327,7 +327,7 @@ function OpexCandidateStillValid(p, lines, abandonedPairs = null)
       return true;
     }
 
-    if (p.kind == "pax" && !(ROAD1Y_PAX_SITES && ("road1yBusSite" in p.payload))) {
+    if (p.kind == "pax" && !(ROAD_BUS_NATIVE_SITES && ("road1yBusSite" in p.payload))) {
       local endpoints = OpexGetCandidateTownEndpoints(p.payload);
       if ((endpoints.srcTown >= 0 && OpexTownBusPaxServed(lines, endpoints.srcTown)) ||
           (endpoints.dstTown >= 0 && OpexTownBusPaxServed(lines, endpoints.dstTown))) return false;
@@ -337,30 +337,30 @@ function OpexCandidateStillValid(p, lines, abandonedPairs = null)
         local dstServed = OpexOriginServed(lines, p.dst, true);
         local isOriginBlocked = srcServed || dstServed;
 
-        if (C55_PAX_TRACE_PROBE) {
-          OpexC55PaxTraceObserveRevalidated(isOriginBlocked);
+        if (PROBE_ROAD_PAX_TRACE) {
+          OpexObserveRoadPaxRevalidated(isOriginBlocked);
         }
 
-          if (C55_ORIGIN_RELAX_PROBE) {
-            OpexC55OriginRelaxObserve("pax", lines, p.src, p.dst, srcServed, dstServed);
+          if (PROBE_ROAD_ORIGIN_RELAX) {
+            OpexObserveRoadOriginRelax("pax", lines, p.src, p.dst, srcServed, dstServed);
           }
           if (isOriginBlocked) return false;
           if (OpexRoadPairServed(lines, p.src, p.dst)) return false;
       } else {
         /* Fret routier : exclusivite d'origine historique (C55_FREIGHT_ORIGIN_RELAX fige a false). */
-        if (C55_ORIGIN_RELAX_PROBE) {
+        if (PROBE_ROAD_ORIGIN_RELAX) {
           local srcServed = OpexOriginServed(lines, p.src, true);
           local dstServed = OpexOriginServed(lines, p.dst, true);
-          OpexC55OriginRelaxObserve("freight", lines, p.src, p.dst, srcServed, dstServed);
+          OpexObserveRoadOriginRelax("freight", lines, p.src, p.dst, srcServed, dstServed);
           if (srcServed || dstServed) return false;
         } else {
           if (OpexOriginServed(lines, p.src, true)) return false;
           if (OpexOriginServed(lines, p.dst, true)) return false;
         }
       local towns = OpexGetCandidateTownEndpoints(p);
-      if (C60_TOWN_RATING_PROBE) {
-        if (towns.srcTown >= 0) OpexC60ObserveTownRating("road", "incremental_valid", towns.srcTown);
-        if (towns.dstTown >= 0) OpexC60ObserveTownRating("road", "incremental_valid", towns.dstTown);
+      if (PROBE_TOWN_RATING_EXPOSURE) {
+        if (towns.srcTown >= 0) OpexObserveTownRatingExposure("road", "incremental_valid", towns.srcTown);
+        if (towns.dstTown >= 0) OpexObserveTownRatingExposure("road", "incremental_valid", towns.dstTown);
       }
     }
     return true;
@@ -369,13 +369,13 @@ function OpexCandidateStillValid(p, lines, abandonedPairs = null)
   /* 3. Mode rail : les deux extremites servies excluent la ligne */
   if (mode == "rail") {
     local towns = OpexGetCandidateTownEndpoints(p);
-    if (C60_TOWN_RATING_PROBE) {
-      if (towns.srcTown >= 0) OpexC60ObserveTownRating("rail", "incremental_valid", towns.srcTown);
-      if (towns.dstTown >= 0) OpexC60ObserveTownRating("rail", "incremental_valid", towns.dstTown);
+    if (PROBE_TOWN_RATING_EXPOSURE) {
+      if (towns.srcTown >= 0) OpexObserveTownRatingExposure("rail", "incremental_valid", towns.srcTown);
+      if (towns.dstTown >= 0) OpexObserveTownRatingExposure("rail", "incremental_valid", towns.dstTown);
     }
     /* v233l_dest_shared : un candidat V233L garde sa ville desservie (gare B posee par l'entonnoir). */
     if (OpexOriginServed(lines, p.src, false) && OpexOriginServed(lines, p.dst, false)
-        && !OpexV233LDestSharedCandidate(p)) {
+        && !OpexLongGoodsSharedDest(p)) {
       return false;
     }
     return true;
@@ -385,9 +385,9 @@ function OpexCandidateStillValid(p, lines, abandonedPairs = null)
   if (mode == "air") {
     local plan = p.payload;
     if (plan == null) return false;
-    if (C60_TOWN_RATING_PROBE) {
-      if (("siteA" in plan) && ("town" in plan.siteA)) OpexC60ObserveTownRating("air", "incremental_valid", plan.siteA.town.id);
-      if ("siteB" in plan && ("town" in plan.siteB)) OpexC60ObserveTownRating("air", "incremental_valid", plan.siteB.town.id);
+    if (PROBE_TOWN_RATING_EXPOSURE) {
+      if (("siteA" in plan) && ("town" in plan.siteA)) OpexObserveTownRatingExposure("air", "incremental_valid", plan.siteA.town.id);
+      if ("siteB" in plan && ("town" in plan.siteB)) OpexObserveTownRatingExposure("air", "incremental_valid", plan.siteB.town.id);
     }
     if (!OpexAirBatchPlanStillLive(plan, lines)) return false;
     if (!OpexAirBatchSiteStillBuildable(plan.siteA, plan.airport, plan.plane,
@@ -416,7 +416,7 @@ function OpexCandidateStillValid(p, lines, abandonedPairs = null)
 }
 }
 
-if (ROAD1Y_PAX_SITES) {
+if (ROAD_BUS_NATIVE_SITES) {
 function OpexCandidateStillValidIndexed(p, lines, abandonedPairs, ctx)
 {
   if (p == null) return false;
@@ -450,7 +450,7 @@ function OpexCandidateStillValidIndexed(p, lines, abandonedPairs, ctx)
       return true;
     }
 
-    if (p.kind == "pax" && !(ROAD1Y_PAX_SITES && ("road1yBusSite" in p.payload))) {
+    if (p.kind == "pax" && !(ROAD_BUS_NATIVE_SITES && ("road1yBusSite" in p.payload))) {
       local endpoints = OpexGetCandidateTownEndpoints(p.payload);
       if ((endpoints.srcTown >= 0 && (endpoints.srcTown in ctx.townBusPaxServed)) ||
           (endpoints.dstTown >= 0 && (endpoints.dstTown in ctx.townBusPaxServed))) return false;
@@ -460,30 +460,30 @@ function OpexCandidateStillValidIndexed(p, lines, abandonedPairs, ctx)
       local dstServed = (p.dst in ctx.servedWithRoad);
       local isOriginBlocked = srcServed || dstServed;
 
-      if (C55_PAX_TRACE_PROBE) {
-        OpexC55PaxTraceObserveRevalidated(isOriginBlocked);
+      if (PROBE_ROAD_PAX_TRACE) {
+        OpexObserveRoadPaxRevalidated(isOriginBlocked);
       }
 
-      if (C55_ORIGIN_RELAX_PROBE) {
-        OpexC55OriginRelaxObserve("pax", lines, p.src, p.dst, srcServed, dstServed);
+      if (PROBE_ROAD_ORIGIN_RELAX) {
+        OpexObserveRoadOriginRelax("pax", lines, p.src, p.dst, srcServed, dstServed);
       }
       if (isOriginBlocked) return false;
       if (OpexRoadPairServed(lines, p.src, p.dst)) return false;
     } else {
       /* Fret routier : exclusivite d'origine historique (C55_FREIGHT_ORIGIN_RELAX fige a false). */
-      if (C55_ORIGIN_RELAX_PROBE) {
+      if (PROBE_ROAD_ORIGIN_RELAX) {
         local srcServed = (p.src in ctx.servedWithRoad);
         local dstServed = (p.dst in ctx.servedWithRoad);
-        OpexC55OriginRelaxObserve("freight", lines, p.src, p.dst, srcServed, dstServed);
+        OpexObserveRoadOriginRelax("freight", lines, p.src, p.dst, srcServed, dstServed);
         if (srcServed || dstServed) return false;
       } else {
         if (p.src in ctx.servedWithRoad) return false;
         if (p.dst in ctx.servedWithRoad) return false;
       }
       local towns = OpexGetCandidateTownEndpoints(p);
-      if (C60_TOWN_RATING_PROBE) {
-        if (towns.srcTown >= 0) OpexC60ObserveTownRating("road", "incremental_valid", towns.srcTown);
-        if (towns.dstTown >= 0) OpexC60ObserveTownRating("road", "incremental_valid", towns.dstTown);
+      if (PROBE_TOWN_RATING_EXPOSURE) {
+        if (towns.srcTown >= 0) OpexObserveTownRatingExposure("road", "incremental_valid", towns.srcTown);
+        if (towns.dstTown >= 0) OpexObserveTownRatingExposure("road", "incremental_valid", towns.dstTown);
       }
     }
     return true;
@@ -492,13 +492,13 @@ function OpexCandidateStillValidIndexed(p, lines, abandonedPairs, ctx)
   /* 3. Mode rail : les deux extremites servies excluent la ligne */
   if (mode == "rail") {
     local towns = OpexGetCandidateTownEndpoints(p);
-    if (C60_TOWN_RATING_PROBE) {
-      if (towns.srcTown >= 0) OpexC60ObserveTownRating("rail", "incremental_valid", towns.srcTown);
-      if (towns.dstTown >= 0) OpexC60ObserveTownRating("rail", "incremental_valid", towns.dstTown);
+    if (PROBE_TOWN_RATING_EXPOSURE) {
+      if (towns.srcTown >= 0) OpexObserveTownRatingExposure("rail", "incremental_valid", towns.srcTown);
+      if (towns.dstTown >= 0) OpexObserveTownRatingExposure("rail", "incremental_valid", towns.dstTown);
     }
     /* v233l_dest_shared : un candidat V233L garde sa ville desservie (gare B posee par l'entonnoir). */
     if ((p.src in ctx.servedRailOnly) && (p.dst in ctx.servedRailOnly)
-        && !OpexV233LDestSharedCandidate(p)) {
+        && !OpexLongGoodsSharedDest(p)) {
       return false;
     }
     return true;
@@ -508,9 +508,9 @@ function OpexCandidateStillValidIndexed(p, lines, abandonedPairs, ctx)
   if (mode == "air") {
     local plan = p.payload;
     if (plan == null) return false;
-    if (C60_TOWN_RATING_PROBE) {
-      if (("siteA" in plan) && ("town" in plan.siteA)) OpexC60ObserveTownRating("air", "incremental_valid", plan.siteA.town.id);
-      if ("siteB" in plan && ("town" in plan.siteB)) OpexC60ObserveTownRating("air", "incremental_valid", plan.siteB.town.id);
+    if (PROBE_TOWN_RATING_EXPOSURE) {
+      if (("siteA" in plan) && ("town" in plan.siteA)) OpexObserveTownRatingExposure("air", "incremental_valid", plan.siteA.town.id);
+      if ("siteB" in plan && ("town" in plan.siteB)) OpexObserveTownRatingExposure("air", "incremental_valid", plan.siteB.town.id);
     }
     if (!OpexAirBatchPlanStillLiveIndexed(plan, lines, ctx)) return false;
     local reuseA = ("reuseA" in plan) && plan.reuseA;
@@ -539,13 +539,13 @@ function OpexCandidateStillValidIndexed(p, lines, abandonedPairs, ctx)
 }
 }
 
-if (ROAD1Y_PAX_SITES) {
+if (ROAD_BUS_NATIVE_SITES) {
 function OpexAI::_tryBuildRoadProject(year, project, rank, passDiscards, anchor, yy)
 {
   if (project == null) return { outcome = "no_candidate", discards = passDiscards };
   local i = rank;
       if (!ROAD_BUILD_ENABLED || this._catalog.roadType < 0) {
-        if (DECISION_LOG || C63_INVEST_PROBE || MONTHLY_FUNNEL) passDiscards.append({ rank = i, mode = "road", src = project.src, dst = project.dst, reason = "road_disabled", extra = "" });
+        if (DECISION_LOG || PROBE_INVEST_LEDGER_ENABLED || MONTHLY_FUNNEL) passDiscards.append({ rank = i, mode = "road", src = project.src, dst = project.dst, reason = "road_disabled", extra = "" });
         return { outcome = "rejected", discards = passDiscards };
       }
       local candidate = project.payload;
@@ -568,22 +568,23 @@ function OpexAI::_tryBuildRoadProject(year, project, rank, passDiscards, anchor,
             delete this._activeSubsidies[subId];
           }
           this._purgeSubsidyFromProjects(subId);
+          if (DECISION_LOG) OpexDecide("PORTFOLIO_FLAG", "op=raise site=try_build_road_project was=" + (this._portfolioInvalidated ? 1 : 0));
           this._portfolioInvalidated = true;
           this._hadAbandonsThisPass = true;
           return { outcome = "rejected", discards = passDiscards };
         }
       }
       local towns = OpexGetCandidateTownEndpoints(candidate);
-      if (C60_TOWN_RATING_PROBE) {
-        if (towns.srcTown >= 0) OpexC60ObserveTownRating("road", "build_precheck", towns.srcTown);
-        if (towns.dstTown >= 0) OpexC60ObserveTownRating("road", "build_precheck", towns.dstTown);
+      if (PROBE_TOWN_RATING_EXPOSURE) {
+        if (towns.srcTown >= 0) OpexObserveTownRatingExposure("road", "build_precheck", towns.srcTown);
+        if (towns.dstTown >= 0) OpexObserveTownRatingExposure("road", "build_precheck", towns.dstTown);
       }
       if (candidate.kind == "pax") {
         /* Dernier verrou contre un candidat cache : des qu'une des communes a recu une ligne bus,
          * sa croissance passe exclusivement par une extension de cette ligne. */
-        if (!(ROAD1Y_PAX_SITES && ("road1yBusSite" in candidate)) && ((towns.srcTown >= 0 && OpexTownBusPaxServed(this._lines, towns.srcTown)) ||
+        if (!(ROAD_BUS_NATIVE_SITES && ("road1yBusSite" in candidate)) && ((towns.srcTown >= 0 && OpexTownBusPaxServed(this._lines, towns.srcTown)) ||
                 (towns.dstTown >= 0 && OpexTownBusPaxServed(this._lines, towns.dstTown)))) {
-          if (DECISION_LOG || C63_INVEST_PROBE || MONTHLY_FUNNEL) {
+          if (DECISION_LOG || PROBE_INVEST_LEDGER_ENABLED || MONTHLY_FUNNEL) {
             passDiscards.append({ rank = i, mode = "road", src = candidate.src, dst = candidate.dst,
                                   reason = "town_already_bus_served", extra = "" });
           }
@@ -595,33 +596,33 @@ function OpexAI::_tryBuildRoadProject(year, project, rank, passDiscards, anchor,
         }
         local alreadyServed = OpexRoadPairServed(this._lines, candidate.src, candidate.dst);
         if (alreadyServed) {
-          if (DECISION_LOG || C63_INVEST_PROBE
+          if (DECISION_LOG || PROBE_INVEST_LEDGER_ENABLED
               || MONTHLY_FUNNEL) passDiscards.append({ rank = i, mode = "road", src = candidate.src, dst = candidate.dst, reason = "pair_already_served", extra = "" });
           local abandonedKey = OpexAbandonedPairKey(candidate);
           this._markPairAbandoned(abandonedKey);
           return { outcome = "rejected", discards = passDiscards };
         }
         if (OpexTownRoadLineCount(this._lines, candidate.src) >= 4) {
-          if (DECISION_LOG || C63_INVEST_PROBE || MONTHLY_FUNNEL) passDiscards.append({ rank = i, mode = "road", src = candidate.src, dst = candidate.dst, reason = "town_road_line_cap", extra = "" });
+          if (DECISION_LOG || PROBE_INVEST_LEDGER_ENABLED || MONTHLY_FUNNEL) passDiscards.append({ rank = i, mode = "road", src = candidate.src, dst = candidate.dst, reason = "town_road_line_cap", extra = "" });
           return { outcome = "rejected", discards = passDiscards };
         }
         if (OpexTownRoadLineCount(this._lines, candidate.dst) >= 4) {
-          if (DECISION_LOG || C63_INVEST_PROBE || MONTHLY_FUNNEL) passDiscards.append({ rank = i, mode = "road", src = candidate.src, dst = candidate.dst, reason = "town_road_line_cap", extra = "" });
+          if (DECISION_LOG || PROBE_INVEST_LEDGER_ENABLED || MONTHLY_FUNNEL) passDiscards.append({ rank = i, mode = "road", src = candidate.src, dst = candidate.dst, reason = "town_road_line_cap", extra = "" });
           return { outcome = "rejected", discards = passDiscards };
         }
       } else {
         if (OpexOriginServed(this._lines, candidate.src, true)) {
-          if (DECISION_LOG || C63_INVEST_PROBE || MONTHLY_FUNNEL) passDiscards.append({ rank = i, mode = "road", src = candidate.src, dst = candidate.dst, reason = "src_origin_served", extra = "" });
+          if (DECISION_LOG || PROBE_INVEST_LEDGER_ENABLED || MONTHLY_FUNNEL) passDiscards.append({ rank = i, mode = "road", src = candidate.src, dst = candidate.dst, reason = "src_origin_served", extra = "" });
           return { outcome = "rejected", discards = passDiscards };
         }
         if (OpexOriginServed(this._lines, candidate.dst, true)) {
-          if (DECISION_LOG || C63_INVEST_PROBE || MONTHLY_FUNNEL) passDiscards.append({ rank = i, mode = "road", src = candidate.src, dst = candidate.dst, reason = "dst_origin_served", extra = "" });
+          if (DECISION_LOG || PROBE_INVEST_LEDGER_ENABLED || MONTHLY_FUNNEL) passDiscards.append({ rank = i, mode = "road", src = candidate.src, dst = candidate.dst, reason = "dst_origin_served", extra = "" });
           return { outcome = "rejected", discards = passDiscards };
         }
       }
       local abandonedKey = OpexAbandonedPairKey(candidate);
       if ((abandonedKey in this._abandonedPairs)) {
-        if (DECISION_LOG || C63_INVEST_PROBE || MONTHLY_FUNNEL) passDiscards.append({ rank = i, mode = "road", src = candidate.src, dst = candidate.dst, reason = "abandoned_pair", extra = "" });
+        if (DECISION_LOG || PROBE_INVEST_LEDGER_ENABLED || MONTHLY_FUNNEL) passDiscards.append({ rank = i, mode = "road", src = candidate.src, dst = candidate.dst, reason = "abandoned_pair", extra = "" });
         return { outcome = "rejected", discards = passDiscards };
       }
 
@@ -630,8 +631,8 @@ function OpexAI::_tryBuildRoadProject(year, project, rank, passDiscards, anchor,
           ("immobilise" in candidate) ? candidate.immobilise : 0);
       local money = AICompany.GetBankBalance(AICompany.COMPANY_SELF);
       if (money < need) {
-        if (C50_CHRONOLOGY_PROBE) this._logC50CashRefusal("road", i, candidate.capital, candidate.profitAnnual, candidate.roi, candidate.src, candidate.dst, need, money);
-        if (DECISION_LOG || C63_INVEST_PROBE
+        if (PROBE_CHRONOLOGY_ENABLED) this._logDedupedCashRefusal("road", i, candidate.capital, candidate.profitAnnual, candidate.roi, candidate.src, candidate.dst, need, money);
+        if (DECISION_LOG || PROBE_INVEST_LEDGER_ENABLED
             || MONTHLY_FUNNEL) passDiscards.append({ rank = i, mode = "road", src = candidate.src, dst = candidate.dst, reason = "insufficient_cash", extra = "need=" + need + " cash=" + money });
         return { outcome = "rejected", discards = passDiscards };
       }
@@ -644,7 +645,7 @@ function OpexAI::_tryBuildRoadProject(year, project, rank, passDiscards, anchor,
       local plan = planning.plan;
       local idx = this._nextLineId;
       if (plan == null) {
-        if (C49_SCARCITY_LEDGER || C63_INVEST_PROBE || MONTHLY_FUNNEL) passDiscards.append({
+        if (LEDGER_SCARCITY_ENABLED || PROBE_INVEST_LEDGER_ENABLED || MONTHLY_FUNNEL) passDiscards.append({
           rank = i, mode = "road", src = candidate.src, dst = candidate.dst,
           reason = "plan_failed", detail = planning.reason, extra = ""
         });
@@ -671,11 +672,11 @@ function OpexAI::_tryBuildRoadProject(year, project, rank, passDiscards, anchor,
                                               plan.routeDistance,
                                               0);
       if (EQUIPMENT_ROI_PROBE) {
-        OpexM3ProbeRoadEquipment(this._catalog, candidate, actualDist, plan.routeDistance,
+        OpexProbeRoadEquipmentRoi(this._catalog, candidate, actualDist, plan.routeDistance,
                                  economics, "post_route");
       }
       if (economics == null || economics.profitAnnual <= 0) {
-        if (C63_INVEST_PROBE || MONTHLY_FUNNEL) passDiscards.append({ rank = i, mode = "road", src = candidate.src, dst = candidate.dst, reason = "unprofitable_after_siting", extra = "" });
+        if (PROBE_INVEST_LEDGER_ENABLED || MONTHLY_FUNNEL) passDiscards.append({ rank = i, mode = "road", src = candidate.src, dst = candidate.dst, reason = "unprofitable_after_siting", extra = "" });
         if (DECISION_LOG) {
           OpexDecide("PROJECT_DISCARD", "rank=" + i + " mode=road src=" + candidate.src + " dst=" + candidate.dst + " reason=unprofitable_after_siting");
         }
@@ -719,6 +720,7 @@ function OpexAI::_tryBuildRoadProject(year, project, rank, passDiscards, anchor,
             delete this._activeSubsidies[subId];
           }
           this._purgeSubsidyFromProjects(subId);
+          if (DECISION_LOG) OpexDecide("PORTFOLIO_FLAG", "op=raise site=try_build_road_project_2 was=" + (this._portfolioInvalidated ? 1 : 0));
           this._portfolioInvalidated = true;
           this._hadAbandonsThisPass = true;
           return { outcome = "rejected", discards = passDiscards };
@@ -727,14 +729,14 @@ function OpexAI::_tryBuildRoadProject(year, project, rank, passDiscards, anchor,
       if (ROAD_ONLY) plan.road1ySpreadLineId <- idx;
       local result = OpexBuildRoadRoute(this._catalog, this._budget, plan, candidate);
 
-      if (C63_INVEST_PROBE) OpexC63RecordSpendResult("road", result, candidate.capital);
+      if (PROBE_INVEST_LEDGER_ENABLED) OpexInvestLedgerRecordResult("road", result, candidate.capital);
       OpexSign(anchor, "RB|" + yy + "|" + idx + "|1|" + planOps + "|" + result.opcodes);
       if (ROAD_COST_PROBE) {
         OpexSign(anchor, "RP|" + idx + "|" + result.plannedCapital + "|" + result.actualCost
                                + "|" + (result.ok ? result.vehicles.len() : 0));
       }
       if (!result.ok) {
-        if (C49_SCARCITY_LEDGER || C63_INVEST_PROBE || MONTHLY_FUNNEL) passDiscards.append({
+        if (LEDGER_SCARCITY_ENABLED || PROBE_INVEST_LEDGER_ENABLED || MONTHLY_FUNNEL) passDiscards.append({
           rank = i, mode = "road", src = candidate.src, dst = candidate.dst,
           reason = "build_failed", detail = result.reason, error = result.error, extra = ""
         });
@@ -781,12 +783,12 @@ function OpexAI::_tryBuildRoadProject(year, project, rank, passDiscards, anchor,
                                + AICargo.GetCargoLabel(candidate.cargo));
       OpexSign(anchor, "RC|" + yy + "|" + idx + "|1|" + result.cost
                                + "|" + result.vehicles.len());
-      if (C56_TASK_TRACE) {
-        OpexC56TaskLog("ROAD_BUILT", candidate.kind, "-",
+      if (PROBE_TASK_DISPATCH_TRACE) {
+        OpexLogTaskDispatchTrace("ROAD_BUILT", candidate.kind, "-",
                        "line=" + idx + " cost=" + candidate.capital + " dist=" + candidate.distance
                        + " veh=" + result.vehicles.len() + " profit=" + candidate.profitAnnual);
       }
-      OpexAir0310InvalidateSiteValidity();
+      OpexAirInvalidateSiteValidity();
       this._lines.append({
         stationA = result.stopA, stationB = result.stopB,
         originA = candidate.src, originB = candidate.dst,
@@ -826,7 +828,7 @@ function OpexAI::_tryBuildRoadProject(year, project, rank, passDiscards, anchor,
         lineId = idx,
       });
       if ("road1ySpreadA" in result)
-        OpexRoad1ySpreadCopy(result, this._lines[this._lines.len() - 1]);
+        OpexRoadSpreadCopyFields(result, this._lines[this._lines.len() - 1]);
       if (("road100PaxPortfolio" in result) &&
           result.road100PaxPortfolio != null) {
         local port = result.road100PaxPortfolio;
@@ -853,7 +855,7 @@ function OpexAI::_tryBuildRoadProject(year, project, rank, passDiscards, anchor,
           result.road100PaxInitialBays != null)
         this._lines[this._lines.len() - 1].rawset(
             "road100PaxInitialBays", result.road100PaxInitialBays);
-      if (V279_LARGE_MAP) OPEX_LINES_REVISION++;
+      if (LARGE_MAP_SITE_CACHE) OPEX_LINES_REVISION++;
       if (("isSubsidy" in candidate) && candidate.isSubsidy) {
         if (this._activeSubsidies != null && (candidate.subsidyId in this._activeSubsidies)) {
           delete this._activeSubsidies[candidate.subsidyId];
@@ -866,13 +868,13 @@ function OpexAI::_tryBuildRoadProject(year, project, rank, passDiscards, anchor,
         }
       }
       this._nextLineId++;
-      this._c76BumpLayer("lines", false);
+      this._bumpLayerRevision("lines", false);
       return { outcome = "built", discards = passDiscards };
 
 }
 }
 
-function OpexRoad1yRefleetSaved(year)
+function OpexRoadRefleetWithMailAndBays(year)
 {
 
   local anchor = AIMap.GetTileIndex(1, 1);
@@ -881,7 +883,7 @@ function OpexRoad1yRefleetSaved(year)
     if (!("mode" in line) || line.mode != "road") continue;
     if (("scrapping" in line) && line.scrapping) continue;
     if (("kind" in line) && line.kind == "mail_pax") {
-      OpexRoad1yRefleetMailLine(this, line, year);
+      OpexBusDistrictRefleetMail(this, line, year);
       continue;
     }
     /* ROAD100-31 : les tuiles physiques des deux quais ayant
@@ -1109,10 +1111,10 @@ function OpexRoad1yRefleetSaved(year)
       }
     }
     // Maintenance avant tout veto economique (m1). Invalidation AVANT mutation (M2).
-    if (ROAD1Y_EXTRA_STOPS > 0 || ("road1yExtraStops" in line) || ("road1yExtraPending" in line)) {
+    if (ROAD_BUS_EXTRA_STOPS_MAX > 0 || ("road1yExtraStops" in line) || ("road1yExtraPending" in line)) {
       if (this._saveProjection != null) OpexSaveProjectionDrop(this, line);
-      OpexRoad1yCleanupExtraStop(line);
-      OpexRoad1yReconcileExtraStops(line);
+      OpexBusDistrictCleanupExtraStop(line);
+      OpexBusDistrictReconcileStops(line);
       if (this._saveProjection != null)
         this._saveProjection[line] <- OpexSaveProjectLine(line);
     }
@@ -1164,8 +1166,8 @@ function OpexRoad1yRefleetSaved(year)
     }
 
     if (("lastProfit" in line) && line.lastProfit < -200 && have >= 2) {
-      if (C50_CHRONOLOGY_PROBE && dedupRoad && C50_NON_EXPANSION_LEDGER != null) {
-        C50_NON_EXPANSION_LEDGER.road.loss_hit++;
+      if (PROBE_CHRONOLOGY_ENABLED && dedupRoad && CHRONO_NON_EXPANSION_LEDGER != null) {
+        CHRONO_NON_EXPANSION_LEDGER.road.loss_hit++;
       }
       continue;
     }
@@ -1185,27 +1187,27 @@ function OpexRoad1yRefleetSaved(year)
      * production de nouveau quartier n'est jamais creditee.
      * Une ligne sans deuxieme pose reste plafonnee a deux bus. */
 
-    if (ROAD1Y_EXTRA_STOPS > 0) {
+    if (ROAD_BUS_EXTRA_STOPS_MAX > 0) {
       if (this._saveProjection != null) OpexSaveProjectionDrop(this, line);
-      OpexRoad1yExtraStops(this._catalog, line, have, capacity,
+      OpexBusDistrictManageStops(this._catalog, line, have, capacity,
           waitingA, waitingB, movingCount, ym);
       if (this._saveProjection != null)
         this._saveProjection[line] <- OpexSaveProjectLine(line);
       money = AICompany.GetBankBalance(AICompany.COMPANY_SELF);
     }
 
-    if ("road1ySpreadA" in line) OpexRoad1ySpreadCount(line);
+    if ("road1ySpreadA" in line) OpexRoadSpreadCountStops(line);
     /* Plafond physique historique des arrets. */
     local physicalCap = OpexRoadPhysicalVehicleCap(
         ("nStopsA" in line) ? line.nStopsA : 1, ("nStopsB" in line) ? line.nStopsB : 1);
 
     if (have >= physicalCap) {
-      if (C50_CHRONOLOGY_PROBE && dedupRoad && C50_NON_EXPANSION_LEDGER != null) {
-        C50_NON_EXPANSION_LEDGER.road.physical_cap_hit++;
+      if (PROBE_CHRONOLOGY_ENABLED && dedupRoad && CHRONO_NON_EXPANSION_LEDGER != null) {
+        CHRONO_NON_EXPANSION_LEDGER.road.physical_cap_hit++;
       }
     } else if (isAnyWaiting) {
-      if (C50_CHRONOLOGY_PROBE && dedupRoad && C50_NON_EXPANSION_LEDGER != null) {
-        C50_NON_EXPANSION_LEDGER.road.congestion_hit++;
+      if (PROBE_CHRONOLOGY_ENABLED && dedupRoad && CHRONO_NON_EXPANSION_LEDGER != null) {
+        CHRONO_NON_EXPANSION_LEDGER.road.congestion_hit++;
       }
     }
 
@@ -1283,12 +1285,12 @@ function OpexRoad1yRefleetSaved(year)
      * commande la flotte, au plus deux vehicules par mois et par ligne,
      * sous un plafond de ROAD1Y_FLEET vehicules par paire de quais. Un
      * vehicule a l'arret qui charge ne bloque pas l'achat. */
-    if (ROAD1Y_FLEET > 0 && capacity > 0 && movingCount > 0) {
+    if (ROAD_INITIAL_FLEET_SIZE > 0 && capacity > 0 && movingCount > 0) {
       local road1yStopsA = ("nStopsA" in line) ? line.nStopsA : 1;
       local road1yStopsB = ("nStopsB" in line) ? line.nStopsB : 1;
       local road1yStops = (road1yStopsB < road1yStopsA ? road1yStopsB : road1yStopsA);
       if (road1yStops < 1) road1yStops = 1;
-      local fleetPerStop = ROAD1Y_FLEET;
+      local fleetPerStop = ROAD_INITIAL_FLEET_SIZE;
       local road1yCap = fleetPerStop * road1yStops;
       local road1yMonth = year * 12 + AIDate.GetMonth(AIDate.GetCurrentDate());
       if (!("road1yMonth" in line) || line.road1yMonth != road1yMonth) {
@@ -1306,11 +1308,11 @@ function OpexRoad1yRefleetSaved(year)
     /* ROAD1Y truck_fleet : pour les camions fret, la gestion de flotte
      * d'AAAHogEx remplace le plafond fixe 4 x min(quais) ci-dessus. */
     if (ROAD_ONLY && ("kind" in line) && line.kind == "freight")
-      target = OpexRoad1yTruckFleetTarget(line, have, capacity, waitingA, year);
+      target = OpexRoadFreightTrimAndTargetFleet(line, have, capacity, waitingA, year);
 
     if (have >= target) {
-      if (C50_CHRONOLOGY_PROBE && dedupRoad && C50_NON_EXPANSION_LEDGER != null && have < physicalCap && !isAnyWaiting) {
-        C50_NON_EXPANSION_LEDGER.road.no_demand++;
+      if (PROBE_CHRONOLOGY_ENABLED && dedupRoad && CHRONO_NON_EXPANSION_LEDGER != null && have < physicalCap && !isAnyWaiting) {
+        CHRONO_NON_EXPANSION_LEDGER.road.no_demand++;
       }
       if (("needsRefleet" in line) && line.needsRefleet) line.needsRefleet = false;
       continue;
@@ -1320,17 +1322,17 @@ function OpexRoad1yRefleetSaved(year)
       line.vehCount <- refill.after;
       if (("trains" in line) && line.trains < refill.after) line.trains = refill.after;
       if (refill.after >= target && ("needsRefleet" in line)) line.needsRefleet = false;
-      if (C50_CHRONOLOGY_PROBE) {
-        if (C50_NON_EXPANSION_LEDGER != null) C50_NON_EXPANSION_LEDGER.road.refill_built += refill.added;
-        OpexC50ChronologyLog("phase=fleet_built mode=road line=" + line.lineId + " added=" + refill.added + " total=" + refill.after + " cash_after=" + AICompany.GetBankBalance(AICompany.COMPANY_SELF));
+      if (PROBE_CHRONOLOGY_ENABLED) {
+        if (CHRONO_NON_EXPANSION_LEDGER != null) CHRONO_NON_EXPANSION_LEDGER.road.refill_built += refill.added;
+        OpexLogChronologyProbe("phase=fleet_built mode=road line=" + line.lineId + " added=" + refill.added + " total=" + refill.after + " cash_after=" + AICompany.GetBankBalance(AICompany.COMPANY_SELF));
       }
-    } else if (C50_CHRONOLOGY_PROBE) {
-      if (C50_NON_EXPANSION_LEDGER != null) {
-        if (refill.reason == "CASH") C50_NON_EXPANSION_LEDGER.road.cash_refused++;
-        else C50_NON_EXPANSION_LEDGER.road.other_refused++;
+    } else if (PROBE_CHRONOLOGY_ENABLED) {
+      if (CHRONO_NON_EXPANSION_LEDGER != null) {
+        if (refill.reason == "CASH") CHRONO_NON_EXPANSION_LEDGER.road.cash_refused++;
+        else CHRONO_NON_EXPANSION_LEDGER.road.other_refused++;
       }
       if (refill.reason == "CASH") {
-        this._logC50CashRefusal("road_refleet", line.lineId, 0, 0, 0, line.stationA, line.stationB, 0, AICompany.GetBankBalance(AICompany.COMPANY_SELF));
+        this._logDedupedCashRefusal("road_refleet", line.lineId, 0, 0, 0, line.stationA, line.stationB, 0, AICompany.GetBankBalance(AICompany.COMPANY_SELF));
       }
     }
     if (DECISION_LOG) {
@@ -1347,39 +1349,7 @@ function OpexRoad1yRefleetSaved(year)
     OpexSign(anchor, "RF|" + year + "|" + line.lineId + "|" + refill.added + "|"
                      + (refill.added > 0 ? refill.after : refill.reason));
   }
-  if (ROAD1Y_MAIL_ON_PAX) OpexRoad1yMailStep(this, year);
+  if (ROAD_MAIL_ON_PAX_ENABLED) OpexBusDistrictStepMail(this, year);
 }
 
-if (ROAD1Y_EXTRA_STOPS > 0 || ROAD1Y_MAIL_ON_PAX) OpexAI._refleetRoadLines <- OpexRoad1yRefleetSaved;
-
-ROAD1Y_RECONCILE_ORIGINAL <- OpexAI._reconcileAfterLoad;
-function OpexAI::_reconcileAfterLoad()
-{
-  local reconcile = ::ROAD1Y_RECONCILE_ORIGINAL;
-  reconcile();
-  foreach (line in this._lines) {
-    if (!("road1ySpreadA" in line)) continue;
-    OpexRoad1ySpreadCount(line);
-    if (this._saveProjection != null) {
-      OpexSaveProjectionDrop(this, line);
-      this._saveProjection[line] <- OpexSaveProjectLine(line);
-    }
-  }
-  ROAD_BUS_SITE_CACHE.clear();
-  ROAD1Y_SAVED_STOPS = false;
-  foreach (line in this._lines) {
-    if (!("mode" in line) || line.mode != "road") continue;
-    if ((("kind" in line) && line.kind == "mail_pax")
-        || (("mailChildLineId" in line) && line.mailChildLineId >= 0)) {
-      ROAD1Y_SAVED_STOPS = true;
-    }
-    if (ROAD1Y_EXTRA_STOPS > 0 || ("road1yExtraStops" in line) || ("road1yExtraPending" in line)) {
-      ROAD1Y_SAVED_STOPS = true;
-      if (this._saveProjection != null) OpexSaveProjectionDrop(this, line);
-      OpexRoad1yCleanupExtraStop(line);
-      OpexRoad1yReconcileExtraStops(line);
-      if (this._saveProjection != null)
-        this._saveProjection[line] <- OpexSaveProjectLine(line);
-    }
-  }
-}
+if (ROAD_BUS_EXTRA_STOPS_MAX > 0 || ROAD_MAIL_ON_PAX_ENABLED) OpexAI._refleetRoadLines <- OpexRoadRefleetWithMailAndBays;

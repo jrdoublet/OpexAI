@@ -348,10 +348,10 @@ function OpexRailLoopBuildIndexGuarded(rec, own, tiles, structures, i)
   return ok;
 }
 
-function OpexRailLoopRollbackTrack2(tiles, blocked)
+function OpexRailLoopRollbackSecond(tiles, blocked)
 {
   OpexRailTrackGuardUndo(tiles, "rail_loop_track2", blocked);
-  OpexAir0310InvalidateSiteValidity();
+  OpexAirInvalidateSiteValidity();
 }
 
 /* Pose des PBS_ONEWAY le long de `tiles` dans le sens `toward`, entre les
@@ -364,7 +364,7 @@ function OpexRailLoopSignalRun(tiles, lo, hi, toward, spacing, placed)
   if (toward > 0) {
     for (local k = lo; k <= hi; ) {
       local end = (k + spacing - 1 < hi) ? k + spacing - 1 : hi;
-      local at = OpexV190Fix2PlaceSignalWindow(tiles, k, end, 1, 1, placed);
+      local at = OpexRailDirPlaceSignalWindow(tiles, k, end, 1, 1, placed);
       if (at < 0) { k = end + 1; continue; }
       count++;
       k = at + spacing;
@@ -372,7 +372,7 @@ function OpexRailLoopSignalRun(tiles, lo, hi, toward, spacing, placed)
   } else {
     for (local k = hi; k >= lo; ) {
       local end = (k - spacing + 1 > lo) ? k - spacing + 1 : lo;
-      local at = OpexV190Fix2PlaceSignalWindow(tiles, k, end, -1, -1, placed);
+      local at = OpexRailDirPlaceSignalWindow(tiles, k, end, -1, -1, placed);
       if (at < 0) { k = end - 1; continue; }
       count++;
       k = at - spacing;
@@ -390,7 +390,7 @@ function OpexRailLoopSpacing(line)
 /* Fin de recherche : certification de la trace puis pose de la voie 2.
  * Ordre : cases interieures, PBS_ONEWAY, PUIS les deux raccords d'extremite.
  * La voie 2 n'est donc jamais accessible sans sa signalisation de sens. */
-function OpexRailLoopBuildTrack2(owner, state, search)
+function OpexRailLoopBuildSecondTrack(owner, state, search)
 {
   local line = state.line;
   local tiles = OpexResolveSearchTiles(search);
@@ -426,13 +426,13 @@ function OpexRailLoopBuildTrack2(owner, state, search)
         + " available=" + OpexAvailableCapital());
     return "cash";
   }
-  OpexAir0310InvalidateSiteValidity();
+  OpexAirInvalidateSiteValidity();
   local rec = OpexRailTrackGuardOpen(tiles);
   local own = AICompany.ResolveCompanyID(AICompany.COMPANY_SELF);
   /* 1. Cases interieures 2..n-3 : deconnectees des deux gares. */
   for (local i = 2; i <= n - 3; i++) {
     if (!OpexRailLoopBuildIndexGuarded(rec, own, tiles, structures, i)) {
-      OpexRailLoopRollbackTrack2(tiles, state.blocked);
+      OpexRailLoopRollbackSecond(tiles, state.blocked);
       return "build_interior";
     }
   }
@@ -441,14 +441,14 @@ function OpexRailLoopBuildTrack2(owner, state, search)
   local spacing = OpexRailLoopSpacing(line);
   local count2 = OpexRailLoopSignalRun(tiles, 3, n - 4, 1, spacing, placed);
   if (count2 < 1) {
-    OpexRailLoopRollbackTrack2(tiles, state.blocked);
+    OpexRailLoopRollbackSecond(tiles, state.blocked);
     return "signals_track2";
   }
   /* 3. Raccords d'extremite, en dernier. */
   if (!OpexRailLoopBuildIndexGuarded(rec, own, tiles, structures, 1)
       || !OpexRailLoopBuildIndexGuarded(rec, own, tiles, structures, n - 2)
       || !OpexDoubleGrowVerifyRoute(tiles, state.srcBack, state.goalBack)) {
-    OpexRailLoopRollbackTrack2(tiles, state.blocked);
+    OpexRailLoopRollbackSecond(tiles, state.blocked);
     return "build_ends";
   }
   state.tiles2 = tiles;
@@ -517,8 +517,8 @@ function OpexRailLoopArm(owner, state)
   local spacing = OpexRailLoopSpacing(line);
   /* Un PBS entre la gare amont et le depot interdit la sortie a contre-sens. */
   local guard = flow > 0
-      ? OpexV190Fix2PlaceSignalWindow(route, k - 1, 2, -1, 1, placed)
-      : OpexV190Fix2PlaceSignalWindow(route, k + 1, n - 3, 1, -1, placed);
+      ? OpexRailDirPlaceSignalWindow(route, k - 1, 2, -1, 1, placed)
+      : OpexRailDirPlaceSignalWindow(route, k + 1, n - 3, 1, -1, placed);
   local count1 = -1;
   if (guard < 0) OpexDecide("RLOOP", "phase=guard_skip line=" + line.lineId + " k=" + k);
   {
@@ -527,7 +527,7 @@ function OpexRailLoopArm(owner, state)
         : OpexRailLoopSignalRun(route, 2, k - 2, -1, spacing, placed);
   }
   if (count1 < 1) {
-    OpexV190Fix2Rollback([], placed);
+    OpexRailDirRollback([], placed);
     if (addedExit) AIRail.RemoveRail(depot, front, downstreamTile);
     return "signals_track1";
   }
@@ -658,7 +658,7 @@ function OpexRailLoopSelect(owner, year)
     if (!OpexRailLoopEligible(line, now)) continue;
     /* RAIL-GROW : jamais de boucle sur la ligne dont V284 remplace la rame (la recherche
      * echouerait en primary_changed) ; mode 2 : ni sur une rame qui n'occupe pas son quai. */
-    if (OpexV284Busy(owner) && owner._v284State.pending.lineId == line.lineId) continue;
+    if (OpexRailGrowBusy(owner) && owner._v284State.pending.lineId == line.lineId) continue;
     local station = AIStation.GetStationID(line.stationA);
     if (!AIStation.IsValidStation(station)) continue;
     local live = OpexRailLoopLiveVehicles(line);
@@ -729,7 +729,7 @@ function OpexRailLoopStep(owner)
       OpexRailLoopFail(owner, line, "primary_changed", false);
       return;
     }
-    local why = OpexRailLoopBuildTrack2(owner, state, result);
+    local why = OpexRailLoopBuildSecondTrack(owner, state, result);
     AIRail.SetCurrentRailType(oldType);
     if (why != "") {
       OpexRailLoopFail(owner, line, why, false);
@@ -978,7 +978,7 @@ function OpexRailPlatformExtendEnd(line, platform, endName, cap)
   local endFar = platform.station_exit != platform.anchor;
   local dirFwd = endFar ? platform.step : -platform.step;
   local backExit = endFar ? platform.anchor : platform.anchor + platform.step * (platform.length - 1);
-  local box = OpexV264StationRailBox(stationId);
+  local box = OpexRailStationTileBox(stationId);
   local spread = AIGameSettings.GetValue("station.station_spread");
   local extent = -1;
   if (box != null) {
@@ -1013,7 +1013,7 @@ function OpexRailPlatformExtendMeasure(owner, line, route, reject)
       || line == null || !("lineId" in line)
       || !("platformLength" in line) || !("platformA" in line) || !("platformB" in line)
       || line.platformA == null || line.platformB == null) return false;
-  local limit = OpexV284Limit(line);
+  local limit = OpexRailGrowMaxTrainLength(line);
   local wagonCap = OpexRailNominalMaxWagons(limit);
   if (!("wagons" in line) || line.wagons < wagonCap) return false;
   local year = AIDate.GetYear(AIDate.GetCurrentDate());
@@ -1070,12 +1070,12 @@ function OpexRailPlatformExtendSkip(owner, line, route, reject)
   if (route == null) return "route";
   if (!("kind" in line) || line.kind != "freight") return "kind";
   if (line.vehicles.len() != 1 || !("trains" in line) || line.trains != 1) return "trains";
-  if (OpexV163Wagons2(line) > 0) return "wagons2";
+  if (OpexRailSecondaryWagons(line) > 0) return "wagons2";
   if (("v271Tandem" in line) && line.v271Tandem) return "tandem";
   if (("doubleTrack" in line) && line.doubleTrack != 0) return "double_track";
   if (("railLoopTrack2" in line) && line.railLoopTrack2 != null) return "track2";
-  if (OpexV284LineReserved(line)) return "reserved";
-  if (OpexV284Busy(owner) && owner._v284State.pending.lineId == line.lineId) return "v284_busy";
+  if (OpexIsRailGrowLineReserved(line)) return "reserved";
+  if (OpexRailGrowBusy(owner) && owner._v284State.pending.lineId == line.lineId) return "v284_busy";
   if (!("depot" in line) || line.depot == null || !AIRail.IsRailDepotTile(line.depot)) return "depot";
   return "";
 }
@@ -1179,8 +1179,8 @@ function OpexRailPlatformExtendUseful(line, gain)
   }
   local number = AIVehicle.GetNumWagons(vehicle) - 1;
   local wagonId = AIVehicle.GetWagonEngineType(vehicle, 1);
-  local wagon = (number < 1 || !AIEngine.IsWagon(wagonId)) ? null : OpexV257Engine(wagonId, line.cargo, true);
-  local current = OpexV257Engine(AIVehicle.GetEngineType(vehicle), line.cargo, false);
+  local wagon = (number < 1 || !AIEngine.IsWagon(wagonId)) ? null : OpexLocoReplaceBuildSpec(wagonId, line.cargo, true);
+  local current = OpexLocoReplaceBuildSpec(AIVehicle.GetEngineType(vehicle), line.cargo, false);
   if (wagon == null || wagon.capacity <= 0 || current == null) {
     out.why = "consist";
     return out;
@@ -1199,7 +1199,7 @@ function OpexRailPlatformExtendUseful(line, gain)
         + " note_age=" + noteAge;
     return out;
   }
-  local limitOld = OpexV284Limit(line);
+  local limitOld = OpexRailGrowMaxTrainLength(line);
   local capNew = OpexRailNominalMaxWagons(limitOld + gain);
   local distance = ("routeDistance" in line) ? line.routeDistance : line.distance;
   local speed = OpexRailEffectiveSpeed(current, wagon, number, distance);
@@ -1210,7 +1210,7 @@ function OpexRailPlatformExtendUseful(line, gain)
     out.fields = " wagons=" + number + " cap_new=" + capNew;
     return out;
   }
-  local kDec = OpexV284KDec();
+  local kDec = OpexRailGrowDiscountFactor();
   local useful = number;
   /* Traction : juge de RAIL-GROW, de la plus grande rame visee a +1 wagon. */
   for (local n = target; n > number && useful == number; n--) {
@@ -1304,14 +1304,14 @@ function OpexRailPlatformExtendBuild(owner, line, route, reject, a, b, gain)
     return false;
   }
   local lenOld = line.platformLength;
-  local capOld = OpexRailNominalMaxWagons(OpexV284Limit(line));
+  local capOld = OpexRailNominalMaxWagons(OpexRailGrowMaxTrainLength(line));
   local stnA = AIStation.GetStationID(line.stationA);
   local stnB = AIStation.GetStationID(line.stationB);
   local builtA = OpexRailPlatformExtendEndBuild(line, line.platformA, "A", a, tilesA);
   local builtB = OpexRailPlatformExtendEndBuild(line, line.platformB, "B", b, tilesB);
   local grown = builtA.n < builtB.n ? builtA.n : builtB.n;
   line.platformLength = lenOld + grown;
-  local capNew = OpexRailNominalMaxWagons(OpexV284Limit(line));
+  local capNew = OpexRailNominalMaxWagons(OpexRailGrowMaxTrainLength(line));
   /* Ordres : AIOrder vise les StationID des deux bouts, qui ne doivent pas changer. */
   local stnOk = AIStation.GetStationID(line.stationA) == stnA && AIStation.GetStationID(line.stationB) == stnB
       && AIStation.GetStationID(line.platformA.station_exit) == stnA

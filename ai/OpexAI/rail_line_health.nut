@@ -390,7 +390,7 @@ function OpexLineHealthRemedy(owner, line, stationId)
       tried.append(cand.tile);
       continue;
     }
-    OpexAir0310InvalidateSiteValidity();
+    OpexAirInvalidateSiteValidity();
     OpexLineHealthSet(line, "lhFix", fix);
     local after = OpexLineHealthAccepts(stationId, cargo) ? 1 : 0;
     OpexLineHealthLog("accept_fix_built", line, stationId, " tile=" + cand.tile + " piece=" + cand.kind

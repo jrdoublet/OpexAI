@@ -14,8 +14,14 @@ function OpexAI::_onVehicleCrashed(event)
     local line = OpexFindLineForVehicle(this._lines, vehicle, site);
     local lineId = line != null ? line.lineId : -1;
     local mode = line != null && ("mode" in line) ? line.mode : "unknown";
+    if (mode == "air" && AICompany.IsMine(crash.GetVehicleOwner())
+        && (reason == AIEventVehicleCrashed.CRASH_PLANE_LANDING
+            || reason == AIEventVehicleCrashed.CRASH_AIRCRAFT_NO_AIRPORT
+            || reason == AIEventVehicleCrashed.CRASH_FLOODED)) {
+      OpexAirRecordCrash(this, line, vehicle);
+    }
 
-    if (C52_CRASH_LOG || DECISION_LOG) {
+    if (PROBE_VEHICLE_CRASH_LOG || DECISION_LOG) {
       OpexDecide("VEHICLE_CRASHED", "vehicle=" + vehicle + " reason=" + reason
                  + " mode=" + mode + " line=" + lineId + " site=" + site + " victims=" + victims);
     }
@@ -105,8 +111,8 @@ function OpexAI::_onVehicleAutoreplaced(event)
           this._unprofitableStreaks.rawset(newVehicle, oldStreak);
         }
       }
-      if (C52_AUTOREPLACE_LOG && C52_AUTOREPLACE_LEDGER != null) {
-        local entry = C52_AUTOREPLACE_LEDGER;
+      if (PROBE_AUTOREPLACE_ENABLED && AUTOREPLACE_EVENT_LEDGER != null) {
+        local entry = AUTOREPLACE_EVENT_LEDGER;
         entry.events++;
         entry.remap_line_vehicles += remapLineVehicles;
         entry.remap_line_vehicle += remapLineVehicle;
@@ -136,7 +142,7 @@ function OpexAI::_onVehicleAutoreplaced(event)
 function OpexAI::_onVehicleUnprofitable(event)
 {
 
-  if (C52_UNPROFITABLE_LOG) {
+  if (PROBE_UNPROFITABLE_LOG) {
     local unprofitableEvt = AIEventVehicleUnprofitable.Convert(event);
     if (unprofitableEvt != null) {
       local vehicle = unprofitableEvt.GetVehicleID();
@@ -149,7 +155,7 @@ function OpexAI::_onVehicleUnprofitable(event)
                    : (AIVehicle.GetVehicleType(vehicle) == AIVehicle.VT_ROAD ? "road"
                    : (AIVehicle.GetVehicleType(vehicle) == AIVehicle.VT_RAIL ? "rail"
                    : (AIVehicle.GetVehicleType(vehicle) == AIVehicle.VT_AIR ? "air" : "water")));
-        if (C52_UNPROFITABLE_LOG || DECISION_LOG) {
+        if (PROBE_UNPROFITABLE_LOG || DECISION_LOG) {
           OpexDecide("VEHICLE_UNPROFITABLE", "vehicle=" + vehicle + " mode=" + mode
                      + " line=" + lineId + " age=" + age + " profit=" + profitLast);
         }
@@ -166,7 +172,7 @@ function OpexAI::_onIndustryClose(event)
     this._markDirty("industry_close", ["industries"], ["rail", "road"], true, true,
                     "industry", probeEvt.GetIndustryID());
     /* v233l_reemit : les couples d'une usine fermee quittent la table. */
-    OpexV233LReemitDropIndustry(probeEvt.GetIndustryID(), "industry_closed");
+    OpexLongGoodsDropIndustry(probeEvt.GetIndustryID(), "industry_closed");
     /* RAIL-LINE-HEALTH : marquer les lignes fret rail dont c'est la source. */
     OpexLineHealthOnIndustryClose(this, probeEvt.GetIndustryID());
   }
@@ -199,7 +205,7 @@ function OpexAI::_onSubsidyOffer(event)
 }
 
 /* Offre retiree du suivi : purge des candidats encore au vivier, puis reselection. */
-function OpexAI::_c77RemoveSubsidy(subId)
+function OpexAI::_removeExpiredSubsidy(subId)
 {
   if (this._activeSubsidies != null && (subId in this._activeSubsidies)) {
     delete this._activeSubsidies[subId];
@@ -218,7 +224,7 @@ function OpexAI::_onSubsidyOfferExpired(event)
   local subEvt = AIEventSubsidyOfferExpired.Convert(event);
   if (subEvt == null) return;
   local subId = subEvt.GetSubsidyID();
-  this._c77RemoveSubsidy(subId);
+  this._removeExpiredSubsidy(subId);
   if (DECISION_LOG) OpexDecide("SUBSIDY_OFFER_EXPIRED", "sub=" + subId);
 }
 
@@ -229,7 +235,7 @@ function OpexAI::_onSubsidyAwarded(event)
   local subId = subEvt.GetSubsidyID();
   local company = AISubsidy.IsValidSubsidy(subId) ? AISubsidy.GetAwardedTo(subId) : -1;
   if (company != AICompany.ResolveCompanyID(AICompany.COMPANY_SELF)) {
-    this._c77RemoveSubsidy(subId);
+    this._removeExpiredSubsidy(subId);
     if (DECISION_LOG) OpexDecide("SUBSIDY_AWARDED", "sub=" + subId + " company=" + company + " is_self=0");
     return;
   }
@@ -253,7 +259,7 @@ function OpexAI::_onSubsidyExpired(event)
   local subEvt = AIEventSubsidyExpired.Convert(event);
   if (subEvt == null) return;
   local subId = subEvt.GetSubsidyID();
-  this._c77RemoveSubsidy(subId);
+  this._removeExpiredSubsidy(subId);
   if (DECISION_LOG) OpexDecide("SUBSIDY_EXPIRED", "sub=" + subId);
 }
 function OpexAI::_onVehicleLost(event)
@@ -273,22 +279,27 @@ function OpexAI::_onVehicleLost(event)
    * concevoir une reparation. La lecture de _lines est volontairement directe : un
    * vehicule absent de cette persistance est un orphelin a compter, pas a deviner via
    * une recherche de stations couteuse. */
-  if (C41_VEHICLE_LOST_PROBE) {
+  if (PROBE_VEHICLE_LOST) {
     local probeEvt = AIEventVehicleLost.Convert(event);
     if (probeEvt != null) {
       local probeVehicle = probeEvt.GetVehicleID();
-      local probeLine = OpexC41PersistedLineForVehicle(this._lines, probeVehicle);
+      local probeLine = OpexFindPersistedLineForVeh(this._lines, probeVehicle);
       local probeLineId = probeLine != null ? probeLine.lineId : -1;
       local probeMode = probeLine != null && ("mode" in probeLine) ? probeLine.mode : "orphan";
       local probeValid = AIVehicle.IsValidVehicle(probeVehicle);
-      OpexC41VehicleLostLog("vehicle=" + probeVehicle +
+      OpexLogVehicleLostProbe("vehicle=" + probeVehicle +
                             " valid=" + (probeValid ? 1 : 0) +
                             " line=" + probeLineId + " mode=" + probeMode +
-                            " orphan=" + (probeLineId < 0 ? 1 : 0));
+                            " orphan=" + (probeLineId < 0 ? 1 : 0) +
+                            (DECISION_LOG && probeValid && AIVehicle.GetVehicleType(probeVehicle) == AIVehicle.VT_ROAD
+                              ? " location=" + AIVehicle.GetLocation(probeVehicle)
+                                + " destination=" + AIOrder.GetOrderDestination(probeVehicle, AIOrder.ORDER_CURRENT)
+                                + " order=" + AIOrder.ResolveOrderPosition(probeVehicle, AIOrder.ORDER_CURRENT)
+                              : ""));
       /* C41.5 : seuls les Lost rail attribues et encore vivants ont des ordres et un depot
        * interpretables. `target_line` dit un fait (destination de l'ordre dans les deux
        * gares persistees), jamais que la voie est praticable. */
-      if (C41_RAIL_LOST_PROBE && probeValid && probeLine != null && probeMode == "rail") {
+      if (PROBE_RAIL_LOST_DETAIL && probeValid && probeLine != null && probeMode == "rail") {
         local orderCount = AIOrder.GetOrderCount(probeVehicle);
         local currentOrder = AIOrder.ResolveOrderPosition(probeVehicle, AIOrder.ORDER_CURRENT);
         local orderValid = currentOrder >= 0 && currentOrder < orderCount
@@ -301,7 +312,7 @@ function OpexAI::_onVehicleLost(event)
         local location = AIVehicle.GetLocation(probeVehicle);
         local depot = ("depot" in probeLine) && probeLine.depot != null ? probeLine.depot : -1;
         local depotValid = AIMap.IsValidTile(depot) && AIRail.IsRailDepotTile(depot);
-        OpexC41RailLostLog("vehicle=" + probeVehicle + " line=" + probeLineId
+        OpexLogRailLostDetailProbe("vehicle=" + probeVehicle + " line=" + probeLineId
                            + " state=" + AIVehicle.GetState(probeVehicle)
                            + " orders=" + orderCount + " current=" + currentOrder
                            + " order_valid=" + (orderValid ? 1 : 0)
@@ -313,12 +324,12 @@ function OpexAI::_onVehicleLost(event)
         /* C41.6 : uniquement les attributs deja stockes a la construction/extension. Les
          * compteurs de signaux ne le sont pas ; les inventer ou rescanner le trace serait une
          * autre sonde, pas une propriete de cette ligne. */
-        if (C41_RAIL_LOST_TOPOLOGY_PROBE) {
+        if (PROBE_RAIL_LOST_TOPOLOGY) {
           local depot2 = ("depot2" in probeLine) && probeLine.depot2 != null ? probeLine.depot2 : -1;
           local depot2Valid = AIMap.IsValidTile(depot2) && AIRail.IsRailDepotTile(depot2);
           local vehicleCount = ("vehicles" in probeLine) && probeLine.vehicles != null
               ? probeLine.vehicles.len() : 0;
-          OpexC41RailLostTopologyLog("vehicle=" + probeVehicle + " line=" + probeLineId
+          OpexLogRailLostTopology("vehicle=" + probeVehicle + " line=" + probeLineId
                                      + " double_track=" + (("doubleTrack" in probeLine && probeLine.doubleTrack == 1) ? 1 : 0)
                                      + " depot2_valid=" + (depot2Valid ? 1 : 0)
                                      + " platform=" + (("platformLength" in probeLine) ? probeLine.platformLength : 0)
@@ -327,17 +338,17 @@ function OpexAI::_onVehicleLost(event)
                                      + " wagons=" + (("wagons" in probeLine) ? probeLine.wagons : 0)
                                      + " kind=" + (("kind" in probeLine) ? probeLine.kind : "unknown"));
         }
-        if (C41_RAIL_LOST_PHYSICAL_PROBE) {
-          local approachA = OpexC41RailApproachFacts(("platformA" in probeLine) ? probeLine.platformA : null);
-          local approachB = OpexC41RailApproachFacts(("platformB" in probeLine) ? probeLine.platformB : null);
-          local approachA2 = OpexC41RailApproachFacts(("platformA2" in probeLine) ? probeLine.platformA2 : null,
+        if (PROBE_RAIL_LOST_PHYSICAL) {
+          local approachA = OpexRailApproachFacts(("platformA" in probeLine) ? probeLine.platformA : null);
+          local approachB = OpexRailApproachFacts(("platformB" in probeLine) ? probeLine.platformB : null);
+          local approachA2 = OpexRailApproachFacts(("platformA2" in probeLine) ? probeLine.platformA2 : null,
                                                       ("stationA2" in probeLine) ? probeLine.stationA2 : null);
-          local approachB2 = OpexC41RailApproachFacts(("platformB2" in probeLine) ? probeLine.platformB2 : null,
+          local approachB2 = OpexRailApproachFacts(("platformB2" in probeLine) ? probeLine.platformB2 : null,
                                                       ("stationB2" in probeLine) ? probeLine.stationB2 : null);
-          local depotFacts = OpexC41RailDepotFrontFacts(depot);
+          local depotFacts = OpexRailDepotFrontFacts(depot);
           local depot2Tile = ("depot2" in probeLine) && probeLine.depot2 != null ? probeLine.depot2 : -1;
-          local depot2Facts = OpexC41RailDepotFrontFacts(depot2Tile);
-          OpexC41RailLostPhysicalLog("vehicle=" + probeVehicle + " line=" + probeLineId
+          local depot2Facts = OpexRailDepotFrontFacts(depot2Tile);
+          OpexLogRailLostPhysical("vehicle=" + probeVehicle + " line=" + probeLineId
                                      + " a_rail=" + approachA.rail + " a_tracks=" + approachA.tracks + " a_signal=" + approachA.signal
                                      + " b_rail=" + approachB.rail + " b_tracks=" + approachB.tracks + " b_signal=" + approachB.signal
                                      + " a2_rail=" + approachA2.rail + " a2_tracks=" + approachA2.tracks + " a2_signal=" + approachA2.signal
@@ -345,26 +356,26 @@ function OpexAI::_onVehicleLost(event)
                                      + " depot_front_rail=" + depotFacts.rail + " depot_front_tracks=" + depotFacts.tracks
                                      + " depot2_front_rail=" + depot2Facts.rail + " depot2_front_tracks=" + depot2Facts.tracks);
         }
-        if (C41_RAIL_LOST_CONNECTIVITY_PROBE) {
+        if (PROBE_RAIL_LOST_CONNECTIVITY) {
           local exitA = ("platformA" in probeLine && probeLine.platformA != null && ("station_exit" in probeLine.platformA)) ? probeLine.platformA.station_exit : null;
           local exitB = ("platformB" in probeLine && probeLine.platformB != null && ("station_exit" in probeLine.platformB)) ? probeLine.platformB.station_exit : null;
-          local leadA = OpexC41RailApproachLead(("platformA" in probeLine) ? probeLine.platformA : null);
-          local leadB = OpexC41RailApproachLead(("platformB" in probeLine) ? probeLine.platformB : null);
-          local leadA2 = OpexC41RailApproachLead(("platformA2" in probeLine) ? probeLine.platformA2 : null,
+          local leadA = OpexRailApproachLead(("platformA" in probeLine) ? probeLine.platformA : null);
+          local leadB = OpexRailApproachLead(("platformB" in probeLine) ? probeLine.platformB : null);
+          local leadA2 = OpexRailApproachLead(("platformA2" in probeLine) ? probeLine.platformA2 : null,
                                                  ("stationA2" in probeLine) ? probeLine.stationA2 : null);
-          local leadB2 = OpexC41RailApproachLead(("platformB2" in probeLine) ? probeLine.platformB2 : null,
+          local leadB2 = OpexRailApproachLead(("platformB2" in probeLine) ? probeLine.platformB2 : null,
                                                  ("stationB2" in probeLine) ? probeLine.stationB2 : null);
-          local a = OpexC41RailLocalLinks(leadA, exitA);
-          local b = OpexC41RailLocalLinks(leadB, exitB);
-          local a2 = OpexC41RailLocalLinks(leadA2, ("stationA2" in probeLine) ? probeLine.stationA2 : null);
-          local b2 = OpexC41RailLocalLinks(leadB2, ("stationB2" in probeLine) ? probeLine.stationB2 : null);
+          local a = OpexRailLocalLinks(leadA, exitA);
+          local b = OpexRailLocalLinks(leadB, exitB);
+          local a2 = OpexRailLocalLinks(leadA2, ("stationA2" in probeLine) ? probeLine.stationA2 : null);
+          local b2 = OpexRailLocalLinks(leadB2, ("stationB2" in probeLine) ? probeLine.stationB2 : null);
           local front = depotValid ? AIRail.GetRailDepotFrontTile(depot) : null;
-          local depotLinks = OpexC41RailLocalLinks(front, depot);
+          local depotLinks = OpexRailLocalLinks(front, depot);
           local depot2 = ("depot2" in probeLine) && probeLine.depot2 != null ? probeLine.depot2 : -1;
           local front2 = AIMap.IsValidTile(depot2) && AIRail.IsRailDepotTile(depot2) ? AIRail.GetRailDepotFrontTile(depot2) : null;
-          local depot2Links = OpexC41RailLocalLinks(front2, depot2);
-          local vehicleLinks = OpexC41RailLocalLinks(location);
-          OpexC41RailLostConnectivityLog("vehicle=" + probeVehicle + " line=" + probeLineId
+          local depot2Links = OpexRailLocalLinks(front2, depot2);
+          local vehicleLinks = OpexRailLocalLinks(location);
+          OpexLogRailLostConnectivity("vehicle=" + probeVehicle + " line=" + probeLineId
                                          + " a_branches=" + a.branches + " a_links=" + a.links
                                          + " b_branches=" + b.branches + " b_links=" + b.links
                                          + " a2_branches=" + a2.branches + " a2_links=" + a2.links
@@ -375,7 +386,7 @@ function OpexAI::_onVehicleLost(event)
         }
         /* C41.8 : l'evenement ne construit rien. Il coalesce l'identite stable de la ligne
          * et reveille la micro-tache qui executera au plus une reparation ciblee. */
-        if (C41_RAIL_LOST_SIGNAL_REPAIR && ("doubleTrack" in probeLine) && probeLine.doubleTrack == 1 &&
+        if (RAIL_LOST_SIGNAL_REPAIR && ("doubleTrack" in probeLine) && probeLine.doubleTrack == 1 &&
             this._c41RailSignalLines != null) {
           this._c41RailSignalLines.rawset("" + probeLineId, true);
           if (this._taskQueue != null) {
@@ -387,11 +398,11 @@ function OpexAI::_onVehicleLost(event)
               }
             }
           }
-          OpexC41RailSignalRepairLog("C41_RAIL_SIGNAL_ARM", "line=" + probeLineId + " vehicle=" + probeVehicle);
+          OpexLogRailSignalRepair("C41_RAIL_SIGNAL_ARM", "line=" + probeLineId + " vehicle=" + probeVehicle);
         }
         /* C41.10 : arme independamment de C41.8 -- raccord manquant et signal manquant sont
          * deux causes distinctes du meme VehicleLost. Meme schema de coalescage. */
-        if (C41_RAIL_LOST_JUNCTION_REPAIR && ("doubleTrack" in probeLine) && probeLine.doubleTrack == 1 &&
+        if (RAIL_LOST_JUNCTION_REPAIR && ("doubleTrack" in probeLine) && probeLine.doubleTrack == 1 &&
             this._c41RailJunctionLines != null) {
           this._c41RailJunctionLines.rawset("" + probeLineId, true);
           if (this._taskQueue != null) {
@@ -403,7 +414,7 @@ function OpexAI::_onVehicleLost(event)
               }
             }
           }
-          OpexC41RailJunctionRepairLog("C41_RAIL_JUNCTION_ARM", "line=" + probeLineId + " vehicle=" + probeVehicle);
+          OpexLogRailJunctionRepair("C41_RAIL_JUNCTION_ARM", "line=" + probeLineId + " vehicle=" + probeVehicle);
         }
       }
     }
@@ -486,7 +497,7 @@ function OpexAI::_onEngineAvailable(event)
 function OpexAI::_onStationFirstVehicle(event)
 {
 
-  if (C52_STATION_FIRST_VEHICLE_LOG || DECISION_LOG) {
+  if (PROBE_STATION_FIRST_VEH_LOG || DECISION_LOG) {
     local sfv = AIEventStationFirstVehicle.Convert(event);
     if (sfv != null) {
       local stId = sfv.GetStationID();
@@ -519,9 +530,9 @@ function OpexAI::_onStationFirstVehicle(event)
   return;
 }
 
-function OpexReviewVehicleCrashed(event)
+function OpexOnVehicleCrashedReviewed(event)
 {
-  this._originalVehicleCrashed(event);
+  this._onVehicleCrashedBeforeReviewed(event);
   local crash = AIEventVehicleCrashed.Convert(event);
   if (crash == null) return;
   local vehicle = crash.GetVehicleID();
@@ -545,38 +556,4 @@ function OpexReviewVehicleCrashed(event)
     }
     if (changed) OpexDropFleetProjection(this, line);
   }
-}
-
-function OpexAirCrashEvent(event)
-{
-
-  local crash = AIEventVehicleCrashed.Convert(event);
-  if (crash != null) {
-    local vehicle = crash.GetVehicleID();
-    local reason = crash.GetCrashReason();
-    local site = crash.GetCrashSite();
-    local victims = crash.GetVictims();
-    local line = OpexFindLineForVehicle(this._lines, vehicle, site);
-    local lineId = line != null ? line.lineId : -1;
-    local mode = line != null && ("mode" in line) ? line.mode : "unknown";
-    if (mode == "air" && AICompany.IsMine(crash.GetVehicleOwner())
-        && (reason == AIEventVehicleCrashed.CRASH_PLANE_LANDING
-            || reason == AIEventVehicleCrashed.CRASH_AIRCRAFT_NO_AIRPORT
-            || reason == AIEventVehicleCrashed.CRASH_FLOODED)) {
-      OpexAirRecordCrash(this, line, vehicle);
-    }
-
-    if (C52_CRASH_LOG || DECISION_LOG) {
-      OpexDecide("VEHICLE_CRASHED", "vehicle=" + vehicle + " reason=" + reason
-                 + " mode=" + mode + " line=" + lineId + " site=" + site + " victims=" + victims);
-    }
-
-    if (reason == AIEventVehicleCrashed.CRASH_TRAIN) {
-      local year = AIDate.GetYear(AIDate.GetCurrentDate());
-      OpexSign(AIMap.GetTileIndex(1, 1), "XC|" + (year % 100)
-               + "|" + lineId + "|" + vehicle + "|" + AIMap.GetTileX(site) + "|"
-               + AIMap.GetTileY(site) + "|" + victims);
-    }
-  }
-  return;
 }

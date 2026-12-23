@@ -7,19 +7,10 @@
  * Conserver la classe initiale pour les appels directs a ses methodes. */
 OpexRailUnpricedPath <- OpexRailPath;
 
-/* Capital mobilisable apres extinction de la dette. Choisir une seule
- * classe par recherche, y compris si la caisse change entre tranches. */
-function OpexRailCapitalPathfinder()
-{
-  if (OpexAvailableCapital() >= AICompany.GetLoanAmount()) return OpexRailUnpricedPath();
-  return OpexRailPricedClass();
-}
-
 function OpexRailTracePriceInstall()
 {
   // La voie 2 specialisee garde ses regles de franchissement sans tarification.
   ::OpexRailPricedClass <- OpexRailTerrainPath;
-  ::OpexNewRailPathfinder = OpexRailCapitalPathfinder;
 }
 
 /* Historique de session reconstruit apres Load. Les montants nus ponderent

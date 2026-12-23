@@ -10,7 +10,7 @@ function OpexAI::_roadNoteLines(year, saved)
     if (!("mode" in line) || line.mode != "road") continue;
     if (("scrapping" in line) && line.scrapping) continue;
     if (saved && (("kind" in line) && line.kind == "mail_pax")) {
-      OpexRoad1yRefleetMailLine(this, line, year);
+      OpexBusDistrictRefleetMail(this, line, year);
       continue;
     }
     /* ROAD100-31 : les tuiles physiques des deux quais ayant
@@ -238,10 +238,10 @@ function OpexAI::_roadNoteLines(year, saved)
       }
     }
     // Maintenance avant tout veto economique (m1). Invalidation AVANT mutation (M2).
-    if (saved && (ROAD1Y_EXTRA_STOPS > 0 || ("road1yExtraStops" in line) || ("road1yExtraPending" in line))) {
+    if (saved && (ROAD_BUS_EXTRA_STOPS_MAX > 0 || ("road1yExtraStops" in line) || ("road1yExtraPending" in line))) {
       if (this._saveProjection != null) OpexSaveProjectionDrop(this, line);
-      OpexRoad1yCleanupExtraStop(line);
-      OpexRoad1yReconcileExtraStops(line);
+      OpexBusDistrictCleanupExtraStop(line);
+      OpexBusDistrictReconcileStops(line);
       if (this._saveProjection != null)
         this._saveProjection[line] <- OpexSaveProjectLine(line);
     }
@@ -297,8 +297,8 @@ function OpexAI::_roadNoteLines(year, saved)
     }
 
     if (("lastProfit" in line) && line.lastProfit < -200 && have >= 2) {
-      if (C50_CHRONOLOGY_PROBE && dedupRoad && C50_NON_EXPANSION_LEDGER != null) {
-        C50_NON_EXPANSION_LEDGER.road.loss_hit++;
+      if (PROBE_CHRONOLOGY_ENABLED && dedupRoad && CHRONO_NON_EXPANSION_LEDGER != null) {
+        CHRONO_NON_EXPANSION_LEDGER.road.loss_hit++;
       }
       continue;
     }
@@ -318,27 +318,27 @@ function OpexAI::_roadNoteLines(year, saved)
      * production de nouveau quartier n'est jamais creditee.
      * Une ligne sans deuxieme pose reste plafonnee a deux bus. */
 
-    if (ROAD1Y_EXTRA_STOPS > 0) {
+    if (ROAD_BUS_EXTRA_STOPS_MAX > 0) {
       if (this._saveProjection != null) OpexSaveProjectionDrop(this, line);
-      OpexRoad1yExtraStops(this._catalog, line, have, capacity,
+      OpexBusDistrictManageStops(this._catalog, line, have, capacity,
           waitingA, waitingB, movingCount, ym);
       if (this._saveProjection != null)
         this._saveProjection[line] <- OpexSaveProjectLine(line);
       money = AICompany.GetBankBalance(AICompany.COMPANY_SELF);
     }
 
-    if ("road1ySpreadA" in line) OpexRoad1ySpreadCount(line);
+    if ("road1ySpreadA" in line) OpexRoadSpreadCountStops(line);
     /* Plafond physique historique des arrets. */
     local physicalCap = OpexRoadPhysicalVehicleCap(
         ("nStopsA" in line) ? line.nStopsA : 1, ("nStopsB" in line) ? line.nStopsB : 1);
 
     if (have >= physicalCap) {
-      if (C50_CHRONOLOGY_PROBE && dedupRoad && C50_NON_EXPANSION_LEDGER != null) {
-        C50_NON_EXPANSION_LEDGER.road.physical_cap_hit++;
+      if (PROBE_CHRONOLOGY_ENABLED && dedupRoad && CHRONO_NON_EXPANSION_LEDGER != null) {
+        CHRONO_NON_EXPANSION_LEDGER.road.physical_cap_hit++;
       }
     } else if (isAnyWaiting) {
-      if (C50_CHRONOLOGY_PROBE && dedupRoad && C50_NON_EXPANSION_LEDGER != null) {
-        C50_NON_EXPANSION_LEDGER.road.congestion_hit++;
+      if (PROBE_CHRONOLOGY_ENABLED && dedupRoad && CHRONO_NON_EXPANSION_LEDGER != null) {
+        CHRONO_NON_EXPANSION_LEDGER.road.congestion_hit++;
       }
     }
 
@@ -418,12 +418,12 @@ function OpexAI::_roadNoteLines(year, saved)
      * commande la flotte, au plus deux vehicules par mois et par ligne,
      * sous un plafond de ROAD1Y_FLEET vehicules par paire de quais. Un
      * vehicule a l'arret qui charge ne bloque pas l'achat. */
-    if (ROAD1Y_FLEET > 0 && capacity > 0 && movingCount > 0) {
+    if (ROAD_INITIAL_FLEET_SIZE > 0 && capacity > 0 && movingCount > 0) {
       local road1yStopsA = ("nStopsA" in line) ? line.nStopsA : 1;
       local road1yStopsB = ("nStopsB" in line) ? line.nStopsB : 1;
       local road1yStops = (road1yStopsB < road1yStopsA ? road1yStopsB : road1yStopsA);
       if (road1yStops < 1) road1yStops = 1;
-      local fleetPerStop = ROAD1Y_FLEET;
+      local fleetPerStop = ROAD_INITIAL_FLEET_SIZE;
       local road1yCap = fleetPerStop * road1yStops;
       local road1yMonth = year * 12 + AIDate.GetMonth(AIDate.GetCurrentDate());
       if (!("road1yMonth" in line) || line.road1yMonth != road1yMonth) {
@@ -441,11 +441,11 @@ function OpexAI::_roadNoteLines(year, saved)
     /* ROAD1Y truck_fleet : pour les camions fret, la gestion de flotte
      * d'AAAHogEx remplace le plafond fixe 4 x min(quais) ci-dessus. */
     if (saved && (ROAD_ONLY && ("kind" in line) && line.kind == "freight"))
-      target = OpexRoad1yTruckFleetTarget(line, have, capacity, waitingA, year);
+      target = OpexRoadFreightTrimAndTargetFleet(line, have, capacity, waitingA, year);
 
     if (have >= target) {
-      if (C50_CHRONOLOGY_PROBE && dedupRoad && C50_NON_EXPANSION_LEDGER != null && have < physicalCap && !isAnyWaiting) {
-        C50_NON_EXPANSION_LEDGER.road.no_demand++;
+      if (PROBE_CHRONOLOGY_ENABLED && dedupRoad && CHRONO_NON_EXPANSION_LEDGER != null && have < physicalCap && !isAnyWaiting) {
+        CHRONO_NON_EXPANSION_LEDGER.road.no_demand++;
       }
       if (("needsRefleet" in line) && line.needsRefleet) line.needsRefleet = false;
       continue;
@@ -455,17 +455,17 @@ function OpexAI::_roadNoteLines(year, saved)
       line.vehCount <- refill.after;
       if (("trains" in line) && line.trains < refill.after) line.trains = refill.after;
       if (refill.after >= target && ("needsRefleet" in line)) line.needsRefleet = false;
-      if (C50_CHRONOLOGY_PROBE) {
-        if (C50_NON_EXPANSION_LEDGER != null) C50_NON_EXPANSION_LEDGER.road.refill_built += refill.added;
-        OpexC50ChronologyLog("phase=fleet_built mode=road line=" + line.lineId + " added=" + refill.added + " total=" + refill.after + " cash_after=" + AICompany.GetBankBalance(AICompany.COMPANY_SELF));
+      if (PROBE_CHRONOLOGY_ENABLED) {
+        if (CHRONO_NON_EXPANSION_LEDGER != null) CHRONO_NON_EXPANSION_LEDGER.road.refill_built += refill.added;
+        OpexLogChronologyProbe("phase=fleet_built mode=road line=" + line.lineId + " added=" + refill.added + " total=" + refill.after + " cash_after=" + AICompany.GetBankBalance(AICompany.COMPANY_SELF));
       }
-    } else if (C50_CHRONOLOGY_PROBE) {
-      if (C50_NON_EXPANSION_LEDGER != null) {
-        if (refill.reason == "CASH") C50_NON_EXPANSION_LEDGER.road.cash_refused++;
-        else C50_NON_EXPANSION_LEDGER.road.other_refused++;
+    } else if (PROBE_CHRONOLOGY_ENABLED) {
+      if (CHRONO_NON_EXPANSION_LEDGER != null) {
+        if (refill.reason == "CASH") CHRONO_NON_EXPANSION_LEDGER.road.cash_refused++;
+        else CHRONO_NON_EXPANSION_LEDGER.road.other_refused++;
       }
       if (refill.reason == "CASH") {
-        this._logC50CashRefusal("road_refleet", line.lineId, 0, 0, 0, line.stationA, line.stationB, 0, AICompany.GetBankBalance(AICompany.COMPANY_SELF));
+        this._logDedupedCashRefusal("road_refleet", line.lineId, 0, 0, 0, line.stationA, line.stationB, 0, AICompany.GetBankBalance(AICompany.COMPANY_SELF));
       }
     }
     if (DECISION_LOG) {
@@ -482,5 +482,5 @@ function OpexAI::_roadNoteLines(year, saved)
     OpexSign(anchor, "RF|" + year + "|" + line.lineId + "|" + refill.added + "|"
                      + (refill.added > 0 ? refill.after : refill.reason));
   }
-  if (ROAD1Y_MAIL_ON_PAX) OpexRoad1yMailStep(this, year);
+  if (ROAD_MAIL_ON_PAX_ENABLED) OpexBusDistrictStepMail(this, year);
 }

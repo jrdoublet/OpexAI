@@ -105,13 +105,13 @@ function OpexBuildProjects(catalog, budget, lines, fleetPlan = null, abandonedPa
                            activeSubsidies = null, airOverride = null,
                            railReadyStock = null)
 {
-  if (V276_CAND_SLICES > 0) OpexV276Request(catalog);
+  if (CANDIDATE_SLICES_MODE > 0) OpexRequestCandidateSlices(catalog);
   local doFreight = true;
   local doPaxRail = true;
   local doRoad = true;
   local doAir = true;
   local doWater = true;
-  if (MODE_AIR && C121_CATALOG_FIRST_YEAR_ACTIVE) {
+  if (MODE_AIR && OPEX_AIR_CAT_FIRST_YEAR_ACTIVE) {
     doFreight = false;
     doPaxRail = false;
     doRoad = false;
@@ -137,13 +137,13 @@ function OpexBuildProjects(catalog, budget, lines, fleetPlan = null, abandonedPa
                + " freight_label=" + (freightCargo != null ? AICargo.GetCargoLabel(freightCargo) : "none")
                + " freight_price=" + (freightCargo != null ? AICargo.GetCargoIncome(freightCargo, 20, 0) : 0));
   }
-  if (C56_TASK_TRACE) OpexC56TaskLog("STAGE_ENTER", "c56_stage_rail", "-");
+  if (PROBE_TASK_DISPATCH_TRACE) OpexLogTaskDispatchTrace("STAGE_ENTER", "c56_stage_rail", "-");
   /* C41.22 : intervalles disjoints du chemin rail historique. */
-  local railProfile = C41_RAIL_PORTFOLIO_PROFILE
+  local railProfile = PROFILE_RAIL_PORTFOLIO
       ? { generationOps = 0, generationCandidates = 0, topKCandidates = 0,
           insertOps = 0, insertedProjects = 0 } : null;
   local railGenerationMark = railProfile != null ? OpexOpsMeasureBegin() : null;
-  local railCandidateProfile = (C41_RAIL_CANDIDATE_PROFILE || C41_RAIL_PAX_PROFILE || C41_RAIL_PAX_CANDIDATE_PROFILE || C41_RAIL_PAX_ECONOMICS_PROFILE || C41_RAIL_PAX_SPEED_PROFILE || C41_RAIL_PAX_SPEED_DETAIL_PROFILE || C41_RAIL_PAX_CRUISE_PROFILE || C41_RAIL_FREIGHT_PROFILE || C41_RAIL_FREIGHT_CANDIDATE_PROFILE || C41_RAIL_FREIGHT_ECONOMICS_PROFILE || C41_RAIL_FREIGHT_ECONOMICS_DETAIL_PROFILE || C41_RAIL_FREIGHT_ECONOMICS_SETUP_PROFILE || C41_RAIL_FREIGHT_ECONOMICS_CONSIST_PROFILE || C41_RAIL_FREIGHT_CRUISE_PROFILE || C41_RAIL_FREIGHT_SPEED_DETAIL_PROFILE || C41_RAIL_FREIGHT_EFFECTIVE_SPEED_PROFILE || C41_RAIL_FREIGHT_TOWN_GUARDS_PROFILE)
+  local railCandidateProfile = (PROFILE_RAIL_CANDIDATES || PROFILE_RAIL_PAX || PROFILE_RAIL_PAX_CANDIDATE || PROFILE_RAIL_PAX_ECON || PROFILE_RAIL_PAX_SPEED || PROFILE_RAIL_PAX_SPEED_DETAIL || PROFILE_RAIL_PAX_CRUISE || PROFILE_RAIL_FREIGHT || PROFILE_RAIL_FREIGHT_CANDIDATE || PROFILE_RAIL_FREIGHT_ECON || PROFILE_RAIL_FREIGHT_ECON_DETAIL || PROFILE_RAIL_FREIGHT_ECON_SETUP || PROFILE_RAIL_FREIGHT_CONSIST || PROFILE_RAIL_FREIGHT_CRUISE || PROFILE_RAIL_FREIGHT_SPEED_DET || PROFILE_RAIL_FREIGHT_EFF_SPEED || PROFILE_RAIL_FREIGHT_GUARDS)
       ? { paxOps = 0, freightOps = 0, topKOps = 0,
           paxPreparationOps = 0, paxPairTotalOps = 0, paxCandidateOps = 0,
           paxPairsScanned = 0, paxCandidateCalls = 0,
@@ -174,8 +174,8 @@ function OpexBuildProjects(catalog, budget, lines, fleetPlan = null, abandonedPa
           freightIntegrationOps = 0, freightIntegrationCalls = 0,
           freightSpeedKeys = {}, freightSpeedCalls = 0, freightSpeedUniqueKeys = 0,
           freightSpeedCacheableHits = 0 } : null;
-  local railPaxProfile = C41_RAIL_PAX_PROFILE ? railCandidateProfile : null;
-  local railPaxCandidateProfile = (C41_RAIL_PAX_CANDIDATE_PROFILE || C41_RAIL_PAX_ECONOMICS_PROFILE || C41_RAIL_PAX_SPEED_PROFILE || C41_RAIL_PAX_SPEED_DETAIL_PROFILE || C41_RAIL_PAX_CRUISE_PROFILE || C41_RAIL_FREIGHT_ECONOMICS_PROFILE || C41_RAIL_FREIGHT_ECONOMICS_DETAIL_PROFILE || C41_RAIL_FREIGHT_ECONOMICS_SETUP_PROFILE || C41_RAIL_FREIGHT_ECONOMICS_CONSIST_PROFILE)
+  local railPaxProfile = PROFILE_RAIL_PAX ? railCandidateProfile : null;
+  local railPaxCandidateProfile = (PROFILE_RAIL_PAX_CANDIDATE || PROFILE_RAIL_PAX_ECON || PROFILE_RAIL_PAX_SPEED || PROFILE_RAIL_PAX_SPEED_DETAIL || PROFILE_RAIL_PAX_CRUISE || PROFILE_RAIL_FREIGHT_ECON || PROFILE_RAIL_FREIGHT_ECON_DETAIL || PROFILE_RAIL_FREIGHT_ECON_SETUP || PROFILE_RAIL_FREIGHT_CONSIST)
       ? railCandidateProfile : null;
   /* C41.30/C41.38 : caches epuises apres cette generation ; aucun moteur/cargo/terrain d'une
    * passe suivante ne peut reutiliser une valeur ancienne. Les tables pax/fret sont separees :
@@ -241,10 +241,10 @@ function OpexBuildProjects(catalog, budget, lines, fleetPlan = null, abandonedPa
     railProfile.generationCandidates = rail.candidates.len();
     railProfile.topKCandidates = rail.best.len();
   }
-  if (C56_TASK_TRACE) OpexC56TaskLog("STAGE_EXIT", "c56_stage_rail", "-");
-  if (C56_TASK_TRACE) OpexC56TaskLog("STAGE_ENTER", "c56_stage_road", "-");
+  if (PROBE_TASK_DISPATCH_TRACE) OpexLogTaskDispatchTrace("STAGE_EXIT", "c56_stage_rail", "-");
+  if (PROBE_TASK_DISPATCH_TRACE) OpexLogTaskDispatchTrace("STAGE_ENTER", "c56_stage_road", "-");
   /* C41.16/C41.17 : mesure seulement les etapes de generation route pendant la passe historique. */
-  local roadProfile = (C41_ROAD_CANDIDATE_PROFILE || C41_ROAD_FREIGHT_PROFILE || C41_ROAD_FREIGHT_TOWN_PROFILE)
+  local roadProfile = (PROFILE_ROAD_CANDIDATES || PROFILE_ROAD_FREIGHT || PROFILE_ROAD_FREIGHT_TOWN)
       ? { paxOps = 0, freightOps = 0, topKOps = 0,
           freightPreparationOps = 0, freightIndustryOps = 0, freightTownOps = 0,
           freightTownScanned = 0, freightTownAcceptanceHits = 0, freightTownAcceptanceMisses = 0,
@@ -257,7 +257,7 @@ function OpexBuildProjects(catalog, budget, lines, fleetPlan = null, abandonedPa
   } else {
     road = OpexProjectEmptyRoad();
   }
-  if (C56_TASK_TRACE) OpexC56TaskLog("STAGE_EXIT", "c56_stage_road", "-");
+  if (PROBE_TASK_DISPATCH_TRACE) OpexLogTaskDispatchTrace("STAGE_EXIT", "c56_stage_road", "-");
 
   local spCapital = PROBE_SPAN_TRACE ? OpexSpanBegin("build.capital") : null;
   local capitalBudget = OpexAvailableCapital();
@@ -267,7 +267,7 @@ function OpexBuildProjects(catalog, budget, lines, fleetPlan = null, abandonedPa
   local airPlan = null;
   local airPlans = [];
   local airOps = 0;
-  if (C56_TASK_TRACE) OpexC56TaskLog("STAGE_ENTER", "c56_stage_air", "-");
+  if (PROBE_TASK_DISPATCH_TRACE) OpexLogTaskDispatchTrace("STAGE_ENTER", "c56_stage_air", "-");
   if (doAir && ((catalog.airCombos != null && catalog.airCombos.len() > 0) || catalog.airport != null)) {
     if (airOverride != null && typeof airOverride == "table"
         && ("complete" in airOverride) && airOverride.complete) {
@@ -285,12 +285,12 @@ function OpexBuildProjects(catalog, budget, lines, fleetPlan = null, abandonedPa
       airOps = budget.end("project_air");
     }
   }
-  if (C56_TASK_TRACE) OpexC56TaskLog("STAGE_EXIT", "c56_stage_air", "-");
+  if (PROBE_TASK_DISPATCH_TRACE) OpexLogTaskDispatchTrace("STAGE_EXIT", "c56_stage_air", "-");
 
   local waterPlan = null;
   local waterPlans = [];
   local waterOps = 0;
-  if (C56_TASK_TRACE) OpexC56TaskLog("STAGE_ENTER", "c56_stage_water", "-");
+  if (PROBE_TASK_DISPATCH_TRACE) OpexLogTaskDispatchTrace("STAGE_ENTER", "c56_stage_water", "-");
   if (doWater && catalog.ships.len() > 0 && catalog.paxCargo >= 0) {
     budget.begin();
     local spWater = PROBE_SPAN_TRACE ? OpexSpanBegin("build.water") : null;
@@ -298,7 +298,7 @@ function OpexBuildProjects(catalog, budget, lines, fleetPlan = null, abandonedPa
     if (spWater != null) OpexSpanEnd(spWater);
     waterOps = budget.end("project_water");
   }
-  if (C56_TASK_TRACE) OpexC56TaskLog("STAGE_EXIT", "c56_stage_water", "-");
+  if (PROBE_TASK_DISPATCH_TRACE) OpexLogTaskDispatchTrace("STAGE_EXIT", "c56_stage_water", "-");
 
   local stats = {
     modeCandidates = 0, modeAlternatives = 0, modeReplaced = 0,
@@ -320,7 +320,7 @@ function OpexBuildProjects(catalog, budget, lines, fleetPlan = null, abandonedPa
   local airOpsPerPlan = (airPlans.len() > 0) ? airOps / airPlans.len() : airOps;
   local waterOpsPerPlan = (waterPlans.len() > 0) ? waterOps / waterPlans.len() : waterOps;
 
-  if (C56_TASK_TRACE) OpexC56TaskLog("STAGE_ENTER", "c56_stage_assembly", "-");
+  if (PROBE_TASK_DISPATCH_TRACE) OpexLogTaskDispatchTrace("STAGE_ENTER", "c56_stage_assembly", "-");
   local spAssembly = PROBE_SPAN_TRACE ? OpexSpanBegin("build.assembly") : null;
   local winners = {};
   local abandonFiltered = 0;
@@ -355,10 +355,10 @@ function OpexBuildProjects(catalog, budget, lines, fleetPlan = null, abandonedPa
       foreach (entry in fleetPlan) {
         local p = OpexProjectFromFleet(entry);
         if (p != null) {
-          if (C69_BOTTLENECK_PROBE) OpexC73RecordProduced("fleet", 1, 1);
+          if (PROBE_BOTTLENECK_ENABLED) OpexPoolPipelineRecordProduced("fleet", 1, 1);
           OpexProjectRememberAll(winners, p, stats);
-        } else if (C69_BOTTLENECK_PROBE) {
-          OpexC73RecordRejection("fleet", "profit_nonpositive", 1);
+        } else if (PROBE_BOTTLENECK_ENABLED) {
+          OpexPoolPipelineRecordReject("fleet", "profit_nonpositive", 1);
         }
       }
     }
@@ -366,7 +366,7 @@ function OpexBuildProjects(catalog, budget, lines, fleetPlan = null, abandonedPa
      * subvention suivies, sinon elle effacerait ceux que l'offre avait injectes. L'appelant ne
      * transmet activeSubsidies que sous C77. */
     if (activeSubsidies != null && activeSubsidies.len() > 0
-        && !(MODE_AIR && C121_CATALOG_FIRST_YEAR_ACTIVE)) {
+        && !(MODE_AIR && OPEX_AIR_CAT_FIRST_YEAR_ACTIVE)) {
       foreach (candidate in OpexGenerateSubsidyCandidates(catalog, lines, activeSubsidies, stats, abandonedPairs)) {
         if (abandonedPairs != null && (OpexAbandonedPairKey(candidate) in abandonedPairs)) {
           abandonFiltered++;
@@ -386,7 +386,7 @@ function OpexBuildProjects(catalog, budget, lines, fleetPlan = null, abandonedPa
     stats.odProjects++;
     foreach (project in list) alternatives.push(project);
   }
-  if ((MODE_AIR && MODE_RAIL) && !C121_CATALOG_FIRST_YEAR_ACTIVE) {
+  if ((MODE_AIR && MODE_RAIL) && !OPEX_AIR_CAT_FIRST_YEAR_ACTIVE) {
     alternatives = OpexRailPrepMergeAlternatives(alternatives, railReadyStock);
   }
   alternatives = OpexFilterAirAlternativesStillValid(alternatives, abandonedPairs, lines);
@@ -396,7 +396,7 @@ function OpexBuildProjects(catalog, budget, lines, fleetPlan = null, abandonedPa
   OpexModePrioObserve(alternatives, capitalBudget, doPaxRail || doFreight);
   /* EB-3 publie le RAIL durant le bootstrap, mais la premiere annee AIR
    * conserve strictement la priorite de financement du mode AIR. */
-  if (MODE_AIR && C121_CATALOG_FIRST_YEAR_ACTIVE) {
+  if (MODE_AIR && OPEX_AIR_CAT_FIRST_YEAR_ACTIVE) {
     local airOnly = [];
     foreach (project in alternatives) if (project.mode == "air") airOnly.append(project);
     alternatives = airOnly;
@@ -410,8 +410,8 @@ function OpexBuildProjects(catalog, budget, lines, fleetPlan = null, abandonedPa
   stats.knapsackNodes = 0;
   stats.knapsackExact = false;
   stats.selectionOpcodes <- OpexOpsMeasureEnd(opsMark);
-  OpexB6LogSelectionCausality("build", alternatives, funded, capitalBudget, capitalBudgetDate);
-  if (V216_PROBE) OpexV216LogSelection("build", alternatives, funded, capitalBudget);
+  OpexLogPoolSelectionCausality("build", alternatives, funded, capitalBudget, capitalBudgetDate);
+  if (ESTIMATOR_SCORES_PROBE) OpexEstProbeLogSelection("build", alternatives, funded, capitalBudget);
 
   local selectedRev = 0;
   local selectedCap = 0;
@@ -446,7 +446,7 @@ function OpexBuildProjects(catalog, budget, lines, fleetPlan = null, abandonedPa
   }
 
   /* Le vivier est conserve en permanence par le chemin incremental adopte. */
-  if (C56_TASK_TRACE) OpexC56TaskLog("STAGE_EXIT", "c56_stage_assembly", "-");
+  if (PROBE_TASK_DISPATCH_TRACE) OpexLogTaskDispatchTrace("STAGE_EXIT", "c56_stage_assembly", "-");
   local ret = {
     all = stats.odProjects, best = funded, stats = stats,
     capitalBudget = capitalBudget, capitalRemaining = remaining,
@@ -458,9 +458,9 @@ function OpexBuildProjects(catalog, budget, lines, fleetPlan = null, abandonedPa
     freightCargo = freightCargo,
   };
   if ((MODE_AIR && MODE_RAIL) && railReadyStock != null) ret.railReadyStock <- railReadyStock;
-  if (C69_BOTTLENECK_PROBE) {
-    ret.c69Best <- ::C69_LAST_AFFORDABLE;
-    ret.c69KDecData <- ::C69_LAST_KDEC_DATA;
+  if (PROBE_BOTTLENECK_ENABLED) {
+    ret.c69Best <- ::BOTTLENECK_LAST_AFFORDABLE;
+    ret.c69KDecData <- ::DISCOUNT_LAST_COMPUTED_DATA;
   }
   return ret;
 }

@@ -1,6 +1,72 @@
 OpexAI changelog
 ================
 
+1.0.2 (AI version 11) - 2026-12-24
+----------------------------------
+
+OpexAI can now keep finding air routes in later years and spend spare cash
+on better aircraft and larger airports. Savegames of 1.0.0 and 1.0.1 can be
+loaded; the game then continues with the behaviour of 1.0.2. The seven
+settings and their defaults are unchanged. The full notes are in
+CHANGELOG.md on the project page.
+
+- Added: with spare cash, OpexAI switches the aircraft of profitable routes
+  to a better-suited model, also while it is still repaying its loan.
+  Temporary vehicle groups such as "OpexRenew 216-221" may appear.
+- Added: OpexAI can replace one of its airports with a larger type in the
+  same town. The old airport is removed first; houses are never demolished.
+  A replacement only starts when the game's aircraft limit leaves room for
+  all the new aircraft; they then replace the old ones one by one.
+- Changed: OpexAI keeps finding new air routes in later years. The limits
+  of 30 new air routes per year and 250 in total are removed.
+- Changed: on Hard and Custom, OpexAI adds town-centre bus and mail
+  services at more airports where aircraft leave with unused capacity.
+- Changed: much larger networks on 512x512 and 1024x1024 maps.
+- Changed: show_signs alone places fewer debug signs; set log_level to 1
+  or 2 as well for the detailed ones.
+- Changed: internal names in the source code rewritten to be readable.
+- Fixed: on Easy and Medium, the airport rules of the level were only
+  checked when a route was planned. On Easy, OpexAI could thus open an
+  airport in a town where another company already had one. The rules are
+  now checked again just before work starts on each new airport.
+- Fixed: a reused vehicle number could list one vehicle on two routes.
+  Affected savegames are repaired, where possible, when they are loaded.
+- Fixed: from about 1999, OpexAI could pick monorail wagons for its
+  ordinary railway and then stopped opening new railway lines.
+- Fixed: a rail route without a depot site was retried right away; a train
+  could stay stopped in a depot after an abandoned lengthening; the first,
+  partial year of a passenger line was read as a full year.
+- Fixed: from 1960, aircraft at small airports were no longer replaced by
+  newer models; a route could stay empty after an early crash.
+- Fixed: on Hard and Custom, when OpexAI removed a new town-centre stop
+  after a failed build and right away built another one on the same spot,
+  it could stop opening bus and mail services between towns and its
+  airports and railway stations, and adding vehicles to these services,
+  for the rest of the game.
+- Fixed: on large maps, construction could stall for a long time after
+  another company opened an airport or an industry opened or closed.
+- Fixed: loading a savegame with several thousand OpexAI routes could stop
+  the AI.
+- Known limitation: in ten-year test games starting in 1930, last-year
+  profit was about 1.2% lower with the vehicle number fix; the cause has
+  not been found yet.
+- Known limitation: maps of 2048x2048 tiles have only been tried in
+  two-year test games, where OpexAI grew slowly. Use maps of up to
+  1024x1024 tiles.
+- Known limitation: on Easy and Medium, the rules about primary industries
+  and station catchment areas are checked when a route is planned, and not
+  always again just before building. On Easy, the catchment rule is not
+  always applied to extensions of OpexAI's stations, or to its town bus and
+  mail stops when trains, aircraft and ships are all off.
+- Known limitation: on Easy and Medium, OpexAI can still build
+  drive-through road stops: for its road services when trains, aircraft and
+  ships are all off, for a bus service opened for a passenger subsidy, and
+  as a truck stop that restores the cargo acceptance of a railway station.
+  Earlier user guides said none were built.
+- Known limitation: only ordinary, non-electrified railways are built.
+- Known limitation: ships are experimental; in our test games OpexAI built
+  at most one ship per game, and only on some maps.
+
 1.0.1 (AI version 10) - 2026-12-21
 ----------------------------------
 

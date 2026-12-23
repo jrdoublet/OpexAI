@@ -73,3 +73,11 @@ jobs:
 
       - name: Run one short game
         run: python tools/ci_smoke.py --years 1 --map-log2 8 --seed 42
+
+      # 1.0.0 stopped with a script error here, and never on smaller maps.
+      - name: Run the same year on the largest supported map
+        run: python tools/ci_smoke.py --years 1 --map-log2 10 --seed 100
+
+      # Players have moved to the next engine. Same map, same archive.
+      - name: Run the same year on OpenTTD 16
+        run: python tools/ci_smoke.py --openttd 16.0 --years 1 --map-log2 10 --seed 100

@@ -22,7 +22,7 @@ function OpexGenerateModeProjects(projects, catalog, budget, lines, abandonedPai
   local targeted = entityKind != null && entityId >= 0;
 
   if (mode == "rail") {
-    local generatePax = (!targeted || entityKind == "town") && !V217_REGEN_NO_PAX;
+    local generatePax = (!targeted || entityKind == "town") && !REUSE_HUB_REGEN_NO_PAX;
     local generateFreight = !targeted || entityKind == "industry";
     local freightOrder = OpexFreightCargoOrder(catalog);
     local rail = OpexBuildCandidates(catalog, budget, lines, abandonedPairs,
@@ -165,8 +165,8 @@ function OpexRegenerateModeProjects(projects, catalog, budget, lines, abandonedP
   if (projects == null || !(("candidateGroups" in projects)) || projects.candidateGroups == null) {
     return projects;
   }
-  if (V276_CAND_SLICES > 0 && (mode == "rail" || mode == "road")) {
-    OpexV276Request(catalog, entityKind, entityId);
+  if (CANDIDATE_SLICES_MODE > 0 && (mode == "rail" || mode == "road")) {
+    OpexRequestCandidateSlices(catalog, entityKind, entityId);
     return OpexReselectProjects(projects, OpexAvailableCapital(), abandonedPairs, lines);
   }
   local spMode = PROBE_SPAN_TRACE ? OpexSpanBegin("regen.mode") : null;
@@ -298,30 +298,30 @@ function OpexCandidateStillValid(p, lines, abandonedPairs = null)
         local dstServed = OpexOriginServed(lines, p.dst, true);
         local isOriginBlocked = srcServed || dstServed;
 
-        if (C55_PAX_TRACE_PROBE) {
-          OpexC55PaxTraceObserveRevalidated(isOriginBlocked);
+        if (PROBE_ROAD_PAX_TRACE) {
+          OpexObserveRoadPaxRevalidated(isOriginBlocked);
         }
 
-          if (C55_ORIGIN_RELAX_PROBE) {
-            OpexC55OriginRelaxObserve("pax", lines, p.src, p.dst, srcServed, dstServed);
+          if (PROBE_ROAD_ORIGIN_RELAX) {
+            OpexObserveRoadOriginRelax("pax", lines, p.src, p.dst, srcServed, dstServed);
           }
           if (isOriginBlocked) return false;
           if (OpexRoadPairServed(lines, p.src, p.dst)) return false;
       } else {
         /* Fret routier : exclusivite d'origine historique (C55_FREIGHT_ORIGIN_RELAX fige a false). */
-        if (C55_ORIGIN_RELAX_PROBE) {
+        if (PROBE_ROAD_ORIGIN_RELAX) {
           local srcServed = OpexOriginServed(lines, p.src, true);
           local dstServed = OpexOriginServed(lines, p.dst, true);
-          OpexC55OriginRelaxObserve("freight", lines, p.src, p.dst, srcServed, dstServed);
+          OpexObserveRoadOriginRelax("freight", lines, p.src, p.dst, srcServed, dstServed);
           if (srcServed || dstServed) return false;
         } else {
           if (OpexOriginServed(lines, p.src, true)) return false;
           if (OpexOriginServed(lines, p.dst, true)) return false;
         }
       local towns = OpexGetCandidateTownEndpoints(p);
-      if (C60_TOWN_RATING_PROBE) {
-        if (towns.srcTown >= 0) OpexC60ObserveTownRating("road", "incremental_valid", towns.srcTown);
-        if (towns.dstTown >= 0) OpexC60ObserveTownRating("road", "incremental_valid", towns.dstTown);
+      if (PROBE_TOWN_RATING_EXPOSURE) {
+        if (towns.srcTown >= 0) OpexObserveTownRatingExposure("road", "incremental_valid", towns.srcTown);
+        if (towns.dstTown >= 0) OpexObserveTownRatingExposure("road", "incremental_valid", towns.dstTown);
       }
     }
     return true;
@@ -330,13 +330,13 @@ function OpexCandidateStillValid(p, lines, abandonedPairs = null)
   /* 3. Mode rail : les deux extremites servies excluent la ligne */
   if (mode == "rail") {
     local towns = OpexGetCandidateTownEndpoints(p);
-    if (C60_TOWN_RATING_PROBE) {
-      if (towns.srcTown >= 0) OpexC60ObserveTownRating("rail", "incremental_valid", towns.srcTown);
-      if (towns.dstTown >= 0) OpexC60ObserveTownRating("rail", "incremental_valid", towns.dstTown);
+    if (PROBE_TOWN_RATING_EXPOSURE) {
+      if (towns.srcTown >= 0) OpexObserveTownRatingExposure("rail", "incremental_valid", towns.srcTown);
+      if (towns.dstTown >= 0) OpexObserveTownRatingExposure("rail", "incremental_valid", towns.dstTown);
     }
     /* v233l_dest_shared : un candidat V233L garde sa ville desservie (gare B posee par l'entonnoir). */
     if (OpexOriginServed(lines, p.src, false) && OpexOriginServed(lines, p.dst, false)
-        && !OpexV233LDestSharedCandidate(p)) {
+        && !OpexLongGoodsSharedDest(p)) {
       return false;
     }
     return true;
@@ -346,9 +346,9 @@ function OpexCandidateStillValid(p, lines, abandonedPairs = null)
   if (mode == "air") {
     local plan = p.payload;
     if (plan == null) return false;
-    if (C60_TOWN_RATING_PROBE) {
-      if (("siteA" in plan) && ("town" in plan.siteA)) OpexC60ObserveTownRating("air", "incremental_valid", plan.siteA.town.id);
-      if ("siteB" in plan && ("town" in plan.siteB)) OpexC60ObserveTownRating("air", "incremental_valid", plan.siteB.town.id);
+    if (PROBE_TOWN_RATING_EXPOSURE) {
+      if (("siteA" in plan) && ("town" in plan.siteA)) OpexObserveTownRatingExposure("air", "incremental_valid", plan.siteA.town.id);
+      if ("siteB" in plan && ("town" in plan.siteB)) OpexObserveTownRatingExposure("air", "incremental_valid", plan.siteB.town.id);
     }
     if (!OpexAirBatchPlanStillLive(plan, lines)) return false;
     if (!OpexAirBatchSiteStillBuildable(plan.siteA, plan.airport, plan.plane,
@@ -401,7 +401,7 @@ function OpexIncrRevalidateIndexContext(lines)
     stationLimitedTowns = {},
   };
   {
-    ctx.airValidityState <- OpexAir0310SiteValidityBegin(ctx.stationLimitedTowns);
+    ctx.airValidityState <- OpexAirBeginSiteValidity(ctx.stationLimitedTowns);
   }
   if (lines == null || lines.len() == 0) return ctx;
 
@@ -534,30 +534,30 @@ function OpexCandidateStillValidIndexed(p, lines, abandonedPairs, ctx)
       local dstServed = (p.dst in ctx.servedWithRoad);
       local isOriginBlocked = srcServed || dstServed;
 
-      if (C55_PAX_TRACE_PROBE) {
-        OpexC55PaxTraceObserveRevalidated(isOriginBlocked);
+      if (PROBE_ROAD_PAX_TRACE) {
+        OpexObserveRoadPaxRevalidated(isOriginBlocked);
       }
 
-      if (C55_ORIGIN_RELAX_PROBE) {
-        OpexC55OriginRelaxObserve("pax", lines, p.src, p.dst, srcServed, dstServed);
+      if (PROBE_ROAD_ORIGIN_RELAX) {
+        OpexObserveRoadOriginRelax("pax", lines, p.src, p.dst, srcServed, dstServed);
       }
       if (isOriginBlocked) return false;
       if (OpexRoadPairServed(lines, p.src, p.dst)) return false;
     } else {
       /* Fret routier : exclusivite d'origine historique (C55_FREIGHT_ORIGIN_RELAX fige a false). */
-      if (C55_ORIGIN_RELAX_PROBE) {
+      if (PROBE_ROAD_ORIGIN_RELAX) {
         local srcServed = (p.src in ctx.servedWithRoad);
         local dstServed = (p.dst in ctx.servedWithRoad);
-        OpexC55OriginRelaxObserve("freight", lines, p.src, p.dst, srcServed, dstServed);
+        OpexObserveRoadOriginRelax("freight", lines, p.src, p.dst, srcServed, dstServed);
         if (srcServed || dstServed) return false;
       } else {
         if (p.src in ctx.servedWithRoad) return false;
         if (p.dst in ctx.servedWithRoad) return false;
       }
       local towns = OpexGetCandidateTownEndpoints(p);
-      if (C60_TOWN_RATING_PROBE) {
-        if (towns.srcTown >= 0) OpexC60ObserveTownRating("road", "incremental_valid", towns.srcTown);
-        if (towns.dstTown >= 0) OpexC60ObserveTownRating("road", "incremental_valid", towns.dstTown);
+      if (PROBE_TOWN_RATING_EXPOSURE) {
+        if (towns.srcTown >= 0) OpexObserveTownRatingExposure("road", "incremental_valid", towns.srcTown);
+        if (towns.dstTown >= 0) OpexObserveTownRatingExposure("road", "incremental_valid", towns.dstTown);
       }
     }
     return true;
@@ -566,13 +566,13 @@ function OpexCandidateStillValidIndexed(p, lines, abandonedPairs, ctx)
   /* 3. Mode rail : les deux extremites servies excluent la ligne */
   if (mode == "rail") {
     local towns = OpexGetCandidateTownEndpoints(p);
-    if (C60_TOWN_RATING_PROBE) {
-      if (towns.srcTown >= 0) OpexC60ObserveTownRating("rail", "incremental_valid", towns.srcTown);
-      if (towns.dstTown >= 0) OpexC60ObserveTownRating("rail", "incremental_valid", towns.dstTown);
+    if (PROBE_TOWN_RATING_EXPOSURE) {
+      if (towns.srcTown >= 0) OpexObserveTownRatingExposure("rail", "incremental_valid", towns.srcTown);
+      if (towns.dstTown >= 0) OpexObserveTownRatingExposure("rail", "incremental_valid", towns.dstTown);
     }
     /* v233l_dest_shared : un candidat V233L garde sa ville desservie (gare B posee par l'entonnoir). */
     if ((p.src in ctx.servedRailOnly) && (p.dst in ctx.servedRailOnly)
-        && !OpexV233LDestSharedCandidate(p)) {
+        && !OpexLongGoodsSharedDest(p)) {
       return false;
     }
     return true;
@@ -582,9 +582,9 @@ function OpexCandidateStillValidIndexed(p, lines, abandonedPairs, ctx)
   if (mode == "air") {
     local plan = p.payload;
     if (plan == null) return false;
-    if (C60_TOWN_RATING_PROBE) {
-      if (("siteA" in plan) && ("town" in plan.siteA)) OpexC60ObserveTownRating("air", "incremental_valid", plan.siteA.town.id);
-      if ("siteB" in plan && ("town" in plan.siteB)) OpexC60ObserveTownRating("air", "incremental_valid", plan.siteB.town.id);
+    if (PROBE_TOWN_RATING_EXPOSURE) {
+      if (("siteA" in plan) && ("town" in plan.siteA)) OpexObserveTownRatingExposure("air", "incremental_valid", plan.siteA.town.id);
+      if ("siteB" in plan && ("town" in plan.siteB)) OpexObserveTownRatingExposure("air", "incremental_valid", plan.siteB.town.id);
     }
     if (!OpexAirBatchPlanStillLiveIndexed(plan, lines, ctx)) return false;
     local reuseA = ("reuseA" in plan) && plan.reuseA;
@@ -619,18 +619,18 @@ function OpexCandidateStillValidIndexed(p, lines, abandonedPairs, ctx)
  * site/type/reuse suffit pour toute la selection. */
 function OpexFilterAirAlternativesStillValid(alternatives, abandonedPairs = null, lines = null, externalSiteValidity = null, externalStationLimitedTowns = null)
 {
-  return OpexAir0310FilterAirAlternativesStillValid(alternatives, abandonedPairs, lines);
+  return OpexFilterAirAltsWithValidity(alternatives, abandonedPairs, lines);
 }
 
 /* V122 : meme filtre, avec le cache global de validite. Le chemin a 0
  * n'entre pas ici. La cle reste celle de keyA/keyB. stationLimitedTowns
  * est amorce depuis les villes deja plafonnees, puis complete par les
  * misses ; une entree deja stockee n'est pas recalculee. */
-function OpexAir0310FilterAirAlternativesStillValid(alternatives, abandonedPairs = null, lines = null)
+function OpexFilterAirAltsWithValidity(alternatives, abandonedPairs = null, lines = null)
 {
   local live = [];
   local stationLimitedTowns = {};
-  local validity = OpexAir0310SiteValidityBegin(stationLimitedTowns);
+  local validity = OpexAirBeginSiteValidity(stationLimitedTowns);
   foreach (project in alternatives) {
     if (project != null && ("mode" in project) && project.mode == "air") {
       if (!("payload" in project) || project.payload == null
@@ -645,11 +645,11 @@ function OpexAir0310FilterAirAlternativesStillValid(alternatives, abandonedPairs
       local reuseB = ("reuseB" in plan) && plan.reuseB;
       local keyA = (reuseA ? "R|" : "N|") + plan.airport.type + "|" + plan.plane.planeType + "|" + plan.siteA.anchor;
       local keyB = (reuseB ? "R|" : "N|") + plan.airport.type + "|" + plan.plane.planeType + "|" + plan.siteB.anchor;
-      if (!OpexAir0310SiteValidityOk(validity, keyA,
+      if (!OpexAirCheckSiteValidity(validity, keyA,
             plan.siteA, plan.airport, plan.plane, reuseA, stationLimitedTowns)) {
         continue;
       }
-      if (!OpexAir0310SiteValidityOk(validity, keyB,
+      if (!OpexAirCheckSiteValidity(validity, keyB,
             plan.siteB, plan.airport, plan.plane, reuseB, stationLimitedTowns)) {
         continue;
       }
@@ -664,7 +664,7 @@ function OpexAir0310FilterAirAlternativesStillValid(alternatives, abandonedPairs
  * sans retirer aucun rail du vivier. Inerte pendant l'annee AIR. */
 function OpexRailPrepMergeAlternatives(alternatives, railReadyStock)
 {
-  if (!(MODE_AIR && MODE_RAIL) || C121_CATALOG_FIRST_YEAR_ACTIVE) return alternatives;
+  if (!(MODE_AIR && MODE_RAIL) || OPEX_AIR_CAT_FIRST_YEAR_ACTIVE) return alternatives;
   if (railReadyStock == null || alternatives == null) return alternatives;
   if (railReadyStock.len() == 0) return alternatives;
   local seen = {};

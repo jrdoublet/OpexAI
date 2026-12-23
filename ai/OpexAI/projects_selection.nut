@@ -5,27 +5,27 @@
 /* Diagnostic R1/R3, jamais un reglage de politique. Le harnais active uniquement
  * cette constante dans une COPIE test-only identifiee et hachee. Etat transitoire,
  * non persiste : les identites doivent etre namespacees par flux/phase au lecteur. */
-const R1_R3_TEST_ONLY = 0;
-R1_R3_TEST_SEQ <- 0;
-R1_R3_TEST_PASS <- 0;
+const SELECT_TRACE_TEST_ONLY = 0;
+SELECT_TRACE_SEQ <- 0;
+SELECT_TRACE_PASS <- 0;
 
 /* C121 autopsie causale : sonde compile-time uniquement, jamais un reglage de
  * politique. Elle serialise exclusivement l'etat deja calcule par le selecteur ;
  * pas de second tri, pas de nouveau modele economique, pas de scan de carte. */
-const C121_AUTOPSY_TEST_ONLY = 0;
-C121_AUTOPSY_SELECTION_SEQ <- 0;
-C121_AUTOPSY_DONE <- false;
+const OPEX_AIR_AUTOPSY_TEST_ONLY = 0;
+OPEX_AIR_AUTOPSY_SELECT_SEQ <- 0;
+OPEX_AIR_AUTOPSY_DONE <- false;
 
-function OpexR1R3Log(fields)
+function OpexSelectTraceLog(fields)
 {
-  if (!R1_R3_TEST_ONLY) return;
+  if (!SELECT_TRACE_TEST_ONLY) return;
   OpexDiagLog("R1R3 test_only=1 date=" + AIDate.GetCurrentDate()
       + " tick=" + AIController.GetTick() + " " + fields);
 }
 
-function OpexC121AutopsyLog(kind, fields)
+function OpexAirAutopsyLog(kind, fields)
 {
-  if (!C121_AUTOPSY_TEST_ONLY) return;
+  if (!OPEX_AIR_AUTOPSY_TEST_ONLY) return;
   local date = AIDate.GetCurrentDate();
   OpexDiagLog("C121_AUTOPSY kind=" + kind + " date=" + date
       + " y=" + AIDate.GetYear(date) + " m=" + AIDate.GetMonth(date)
@@ -33,7 +33,7 @@ function OpexC121AutopsyLog(kind, fields)
       + " " + fields);
 }
 
-function OpexC121AutopsyIsAirRelated(project)
+function OpexProjectIsAirRelated(project)
 {
   if (project == null || !("mode" in project)) return false;
   if (project.mode == "air") return true;
@@ -43,7 +43,7 @@ function OpexC121AutopsyIsAirRelated(project)
   return ("mode" in line) && line.mode == "air";
 }
 
-function OpexC121AutopsyProjectFields(project, rank, seq)
+function OpexAirAutopsyProjectFields(project, rank, seq)
 {
   if (project == null || !("mode" in project)) return "seq=" + seq + " rank=" + rank + " mode=unknown";
   local mode = project.mode;
@@ -94,7 +94,7 @@ function OpexC121AutopsyProjectFields(project, rank, seq)
         + " reuse_b=" + ((("reuseB" in plan) && plan.reuseB) ? 1 : 0)
         + " defensive_town_a=" + (("defensiveSlotTownA" in project) ? project.defensiveSlotTownA : -1)
         + " defensive_town_b=" + (("defensiveSlotTownB" in project) ? project.defensiveSlotTownB : -1);
-  } else if (mode == "fleet" && OpexC121AutopsyIsAirRelated(project)) {
+  } else if (mode == "fleet" && OpexProjectIsAirRelated(project)) {
     local entry = project.payload;
     local line = entry.line;
     fields += " line=" + (("lineId" in line) ? line.lineId : -1)
@@ -111,13 +111,13 @@ function OpexC121AutopsyProjectFields(project, rank, seq)
 
 /* Observation du retour EXISTANT du fit, pas de seconde evaluation. Ne touche
  * ni au vivier ni a son payload : seule la copie admise porte la filiation. */
-function OpexR1R3FitTrace(project, fitted, budget)
+function OpexSelectTraceFit(project, fitted, budget)
 {
   if (project == null || project.mode != "fleet") return fitted;
-  R1_R3_TEST_SEQ++;
+  SELECT_TRACE_SEQ++;
   local entry = project.payload;
   local line = entry.line;
-  local id = "f" + R1_R3_TEST_SEQ;
+  local id = "f" + SELECT_TRACE_SEQ;
   local fields = "mechanism=R1 phase=fit id=" + id
       + " line=" + (line != null && ("lineId" in line) ? line.lineId : -1)
       + " src=" + project.src + " dst=" + project.dst
@@ -129,7 +129,7 @@ function OpexR1R3FitTrace(project, fitted, budget)
       + " budget=" + budget + " price=" + entry.planePrice
       + " buffer=1000"
       + " cash=" + AICompany.GetBankBalance(AICompany.COMPANY_SELF);
-  OpexR1R3Log(fields);
+  OpexSelectTraceLog(fields);
   if (fitted == null) return null;
   local traced = clone fitted;
   traced.r1r3Id <- id;
@@ -179,11 +179,11 @@ function OpexDefensiveSlotSelectionState(earlySlotState = null)
     }
   }
 
-  state.defensiveSlotSignal = OpexAirC83SlotSignalEnabled();
+  state.defensiveSlotSignal = OpexAirSlotSignalEnabled();
   return state;
 }
 
-function OpexC83TownSlotsRemaining(townId, state)
+function OpexAirTownSlotsRemaining(townId, state)
 {
   if (state == null || townId < 0 || !AITown.IsValidTown(townId)) return -1;
   if (!("defensiveSlotSignal" in state) || !state.defensiveSlotSignal) return -1;
@@ -193,26 +193,26 @@ function OpexC83TownSlotsRemaining(townId, state)
   return state.slotRemaining[townId];
 }
 
-function OpexC121PressureNewAccum(year)
+function OpexAirInitPressureAccum(year)
 {
   return { year = year, towns = {}, samples = 0 };
 }
 
 /* Cloture l'annee de pression avant le premier scoring de la suivante. Le
  * classifieur adaptatif lit donc toujours une annee complete et stable. */
-function OpexC121PressureAdvanceYear()
+function OpexAirAdvancePressureYear()
 {
   local year = AIDate.GetYear(AIDate.GetCurrentDate());
-  if (C121_AIR_PRESSURE_ACCUM == null) {
-    C121_AIR_PRESSURE_ACCUM = OpexC121PressureNewAccum(year);
+  if (OPEX_AIR_PRESSURE_ACCUM == null) {
+    OPEX_AIR_PRESSURE_ACCUM = OpexAirInitPressureAccum(year);
     return;
   }
-  if (C121_AIR_PRESSURE_ACCUM.year == year) return;
+  if (OPEX_AIR_PRESSURE_ACCUM.year == year) return;
   local open = 0;
   local competitor = 0;
   local locked = 0;
   local other = 0;
-  foreach (townId, remaining in C121_AIR_PRESSURE_ACCUM.towns) {
+  foreach (townId, remaining in OPEX_AIR_PRESSURE_ACCUM.towns) {
     if (remaining >= 2) open++;
     else if (remaining == 1) competitor++;
     else if (remaining == 0) locked++;
@@ -224,61 +224,61 @@ function OpexC121PressureAdvanceYear()
   local observedUseful = open + pressured;
   local openPermille = observedUseful > 0
       ? (open * 1000) / observedUseful : -1;
-  C121_AIR_PRESSURE_PREV = {
-    year = C121_AIR_PRESSURE_ACCUM.year,
+  OPEX_AIR_PRESSURE_PREV = {
+    year = OPEX_AIR_PRESSURE_ACCUM.year,
     open = open,
     competitor = competitor,
     locked = locked,
     other = other,
-    uniqueTowns = C121_AIR_PRESSURE_ACCUM.towns.len(),
-    samples = C121_AIR_PRESSURE_ACCUM.samples,
+    uniqueTowns = OPEX_AIR_PRESSURE_ACCUM.towns.len(),
+    samples = OPEX_AIR_PRESSURE_ACCUM.samples,
     pressured = pressured,
     contestablePermille = contestablePermille,
     openPermille = openPermille,
   };
-  C121_AIR_PROJECT_REALIZATION_YEARS_OBSERVED++;
-  if (C121_AIR_PROJECT_REALIZATION_REGIME < 0
-      && C121_AIR_PROJECT_REALIZATION_YEARS_OBSERVED
-          >= C121_AIR_PROJECT_REALIZATION_CLASSIFY_YEARS) {
-    local efficiency = pressured >= C121_AIR_PROJECT_REALIZATION_MIN_PRESSURED
-        && contestablePermille >= C121_AIR_PROJECT_REALIZATION_MIN_CONTESTABLE_PERMILLE
+  OPEX_AIR_REAL_YEARS_OBSERVED++;
+  if (OPEX_AIR_REAL_REGIME < 0
+      && OPEX_AIR_REAL_YEARS_OBSERVED
+          >= OPEX_AIR_REAL_CLASSIFY_YEARS) {
+    local efficiency = pressured >= OPEX_AIR_REAL_MIN_PRESSURED
+        && contestablePermille >= OPEX_AIR_REAL_MIN_CONTESTABLE_PERMILLE
         && openPermille >= 0
-        && openPermille <= C121_AIR_PROJECT_REALIZATION_MAX_OPEN_PERMILLE;
-    C121_AIR_PROJECT_REALIZATION_REGIME = efficiency ? 1 : 0;
+        && openPermille <= OPEX_AIR_REAL_MAX_OPEN_PERMILLE;
+    OPEX_AIR_REAL_REGIME = efficiency ? 1 : 0;
     if (OpexProbeText()) {
-      OpexDiagLog("C121_STRATEGY_LOCK source_year=" + C121_AIR_PRESSURE_PREV.year
-          + " observed_years=" + C121_AIR_PROJECT_REALIZATION_YEARS_OBSERVED
+      OpexDiagLog("C121_STRATEGY_LOCK source_year=" + OPEX_AIR_PRESSURE_PREV.year
+          + " observed_years=" + OPEX_AIR_REAL_YEARS_OBSERVED
           + " pressured=" + pressured + " contestable_permille=" + contestablePermille
           + " open_permille=" + openPermille
           + " regime=" + (efficiency ? "efficiency" : "race"));
     }
   } else if (OpexProbeText()) {
-    local regimeName = C121_AIR_PROJECT_REALIZATION_REGIME < 0 ? "observe"
-        : (C121_AIR_PROJECT_REALIZATION_REGIME == 1 ? "efficiency" : "race");
-    OpexDiagLog("C121_STRATEGY source_year=" + C121_AIR_PRESSURE_PREV.year
-        + " observed_years=" + C121_AIR_PROJECT_REALIZATION_YEARS_OBSERVED
+    local regimeName = OPEX_AIR_REAL_REGIME < 0 ? "observe"
+        : (OPEX_AIR_REAL_REGIME == 1 ? "efficiency" : "race");
+    OpexDiagLog("C121_STRATEGY source_year=" + OPEX_AIR_PRESSURE_PREV.year
+        + " observed_years=" + OPEX_AIR_REAL_YEARS_OBSERVED
         + " regime=" + regimeName + " locked="
-        + (C121_AIR_PROJECT_REALIZATION_REGIME >= 0 ? 1 : 0));
+        + (OPEX_AIR_REAL_REGIME >= 0 ? 1 : 0));
   }
-  C121_AIR_PRESSURE_ACCUM = OpexC121PressureNewAccum(year);
+  OPEX_AIR_PRESSURE_ACCUM = OpexAirInitPressureAccum(year);
 }
 
 /* Collecte C121 : accumule la pression concurrentielle uniquement sur les
  * villes deja consultees par la selection via C83. Aucun scan de carte,
  * aucune lecture API supplementaire du bruit/slot. Le cumul sert a la
  * classification AIR et reste gere par OpexC121PressureAdvanceYear. */
-function OpexC121RecordPressureSnapshot(state)
+function OpexAirRecordPressureSnapshot(state)
 {
   if (state == null || !("slotRemaining" in state)) return;
-  OpexC121PressureAdvanceYear();
+  OpexAirAdvancePressureYear();
   foreach (townId, remaining in state.slotRemaining) {
-    if (!(townId in C121_AIR_PRESSURE_ACCUM.towns)) {
-      C121_AIR_PRESSURE_ACCUM.towns.rawset(townId, remaining);
-    } else if (remaining < C121_AIR_PRESSURE_ACCUM.towns[townId]) {
-      C121_AIR_PRESSURE_ACCUM.towns[townId] = remaining;
+    if (!(townId in OPEX_AIR_PRESSURE_ACCUM.towns)) {
+      OPEX_AIR_PRESSURE_ACCUM.towns.rawset(townId, remaining);
+    } else if (remaining < OPEX_AIR_PRESSURE_ACCUM.towns[townId]) {
+      OPEX_AIR_PRESSURE_ACCUM.towns[townId] = remaining;
     }
   }
-  C121_AIR_PRESSURE_ACCUM.samples++;
+  OPEX_AIR_PRESSURE_ACCUM.samples++;
 }
 
 /* C78 / course defensive : avec station_noise_level=0 (configuration du duel),
@@ -290,11 +290,11 @@ function OpexC121RecordPressureSnapshot(state)
  * bruit active, ce retour change de semantique ; avec le conseil permissif (=3),
  * le plafond des deux aeroports est lui-meme desactive. Dans ces deux cas on ne
  * declenche pas cette politique. */
-function OpexC78TownHasCompetitorAirport(townId, state)
+function OpexTownHasOneAirSlotLeft(townId, state)
 {
-  local remaining = OpexC83TownSlotsRemaining(townId, state);
-  if (remaining == 1 && C78_SLOT_INTERCEPT_PROBE) {
-    OpexC78SlotLog("phase=competitor_airport town=" + townId + " slots_remaining=1");
+  local remaining = OpexAirTownSlotsRemaining(townId, state);
+  if (remaining == 1 && PROBE_AIR_SLOT_INTERCEPT) {
+    OpexLogAirSlotEvent("phase=competitor_airport town=" + townId + " slots_remaining=1");
   }
   return remaining == 1;
 }
@@ -380,7 +380,7 @@ function OpexProjectRefreshDefensiveSlot(project, state)
   local competitorClaims = 0;
   local ownClaims = 0;
   local newTownClaims = 0;
-  local observeNewTowns = C122_AIR_REGIME_SHADOW;
+  local observeNewTowns = OPEX_AIR_REGIME_SHADOW_PROBE;
   local townA = -1;
   local townB = -1;
   if (("mode" in project) && project.mode == "air"
@@ -407,12 +407,12 @@ function OpexProjectRefreshDefensiveSlot(project, state)
           newTownClaims++;
         }
         if (ownSecondA && (townA in state.servedTowns)
-            && OpexC83TownSlotsRemaining(townA, state) == 1) {
+            && OpexAirTownSlotsRemaining(townA, state) == 1) {
           claimedTowns.rawset(townA, true);
           claims++;
           ownClaims++;
         } else if (!(townA in state.servedTowns)
-            && OpexC78TownHasCompetitorAirport(townA, state)) {
+            && OpexTownHasOneAirSlotLeft(townA, state)) {
           claimedTowns.rawset(townA, true);
           claims++;
           competitorClaims++;
@@ -434,12 +434,12 @@ function OpexProjectRefreshDefensiveSlot(project, state)
           newTownClaims++;
         }
         if (ownSecondB && (townB in state.servedTowns)
-            && OpexC83TownSlotsRemaining(townB, state) == 1) {
+            && OpexAirTownSlotsRemaining(townB, state) == 1) {
           claimedTowns.rawset(townB, true);
           claims++;
           ownClaims++;
         } else if (!(townB in state.servedTowns)
-            && OpexC78TownHasCompetitorAirport(townB, state)) {
+            && OpexTownHasOneAirSlotLeft(townB, state)) {
           claimedTowns.rawset(townB, true);
           claims++;
           competitorClaims++;
@@ -489,19 +489,19 @@ function OpexProjectDefensiveAirPriority(project)
  *
  * L'appelant ne compare cette cle que pour AIR<->AIR ; elle ne promeut aucun
  * projet, y compris devant rail/route/eau. */
-function OpexC122AirRegimeTier(project)
+function OpexAirRegimeShadowTier(project)
 {
-  if (C121_AIR_PROJECT_REALIZATION_REGIME != 0) return 0;
+  if (OPEX_AIR_REAL_REGIME != 0) return 0;
   if (project == null || !("mode" in project) || project.mode != "air") return 0;
   local newTownClaims = ("defensiveNewTownClaims" in project) ? project.defensiveNewTownClaims : 0;
   if (newTownClaims > 0) return 1;
   return 0;
 }
 
-function OpexC122TraceShadow(winner, project, prior, projectC77Tier, priorC77Tier,
+function OpexAirTraceRegimeShadow(winner, project, prior, projectC77Tier, priorC77Tier,
                              projectRegimeTier, priorRegimeTier, field)
 {
-  if (!C122_AIR_REGIME_SHADOW || field != "fundScore") return;
+  if (!OPEX_AIR_REGIME_SHADOW_PROBE || field != "fundScore") return;
   local projectArm = (("payload" in project) && project.payload != null
       && ("arm" in project.payload)) ? project.payload.arm : "none";
   local priorArm = (("payload" in prior) && prior.payload != null
@@ -652,7 +652,7 @@ function OpexSelectRejectLogTopK(dropped, best, limit)
  * prennent une place libre ou celle des derniers projets non fret, puis sont
  * inseres a leur rang reel. Aucune valeur economique n'est modifiee.
  * Appele seulement si ROAD_ONLY ; modifie le vivier `best` en place. */
-function OpexRoad1yFreightPoolAdmit(best, pool, field, limit, realSelection)
+function OpexRoadFreightPoolAdmit(best, pool, field, limit, realSelection)
 {
   local quota = limit / 4;
   local freightIn = 0;
@@ -703,7 +703,7 @@ function OpexProjectSelectAffordable(alternatives, capitalBudget, limit, realSel
   foreach (project in alternatives) {
     local fitMark = PROBE_SPAN_TRACE ? OpexOpsMeasureBegin() : null;
     local fitted = OpexProjectFitFleetToBudget(project, capitalBudget);
-    if (R1_R3_TEST_ONLY) fitted = OpexR1R3FitTrace(project, fitted, capitalBudget);
+    if (SELECT_TRACE_TEST_ONLY) fitted = OpexSelectTraceFit(project, fitted, capitalBudget);
     if (fitted != null) fittedAlternatives.append(fitted);
     if (fitMark != null) OpexSpanAgg("pub.select.score.fit", fitMark);
   }
@@ -724,16 +724,16 @@ function OpexProjectSelectAffordable(alternatives, capitalBudget, limit, realSel
   local kDecData = null;
   local c69Affordable = null;
   {
-    kDecData = OpexC69ComputeKDec();
+    kDecData = OpexComputeDiscountFactor();
     kDec = kDecData.K_dec;
     /* AIR-FLOTTE-1 : le K_dec exact n'est normalement pas conserve hors
      * sonde C69. En shadow seulement, retenir la derniere vraie selection. */
-    if (AIR_FLOTTE1_SHADOW && realSelection) {
-      ::AIR_FLOTTE1_KDEC = kDec;
-      ::AIR_FLOTTE1_KDEC_TICK = AIController.GetTick();
+    if (OPEX_AIR_FLEET_SHADOW_PROBE && realSelection) {
+      ::OPEX_AIR_FLEET_SHADOW_KDEC = kDec;
+      ::OPEX_AIR_FLEET_SHADOW_TICK = AIController.GetTick();
     }
-    if (V216_PROBE && realSelection) V216_LAST_KDEC = kDec;
-    if (C69_BOTTLENECK_PROBE) c69Affordable = [];
+    if (ESTIMATOR_SCORES_PROBE && realSelection) ESTIM_PROBE_LAST_KDEC = kDec;
+    if (PROBE_BOTTLENECK_ENABLED) c69Affordable = [];
   }
   if (spStates != null) OpexSpanEnd(spStates);
 
@@ -779,7 +779,7 @@ function OpexProjectSelectAffordable(alternatives, capitalBudget, limit, realSel
      * surclasse artificiellement les +1 avion. Conserver l'exemption pour le
      * chemin legacy, mais pas pour une flotte portant une marge C121. */
     local fleetExemptDecision = project.mode == "fleet"
-        && !OpexC121ProjectHasRealization(project)
+        && !OpexAirProjectUsesRealization(project)
         && !(("v161NetMarginalModeled" in project) && project.v161NetMarginalModeled);
     project.fundScore <- OpexProjectScore(OpexProjectFundProfit(project),
         (kDec > scoreDecisionFinanceCapital && !fleetExemptDecision)
@@ -798,8 +798,8 @@ function OpexProjectSelectAffordable(alternatives, capitalBudget, limit, realSel
       continue;
     }
     if (DECISION_LOG && project.mode == "rail"
-        && ESTIM16_RAIL_SCORE_TRACES < 32) {
-      ESTIM16_RAIL_SCORE_TRACES++;
+        && RAIL_SCORE_TRACE_COUNT < 32) {
+      RAIL_SCORE_TRACE_COUNT++;
       OpexDecide("ESTIM16_RAIL_SCORE", "dist=" + project.distance
           + " capital=" + project.capital + " finance=" + financeCapital
           + " score_capital=" + scoreDecisionFinanceCapital
@@ -807,14 +807,14 @@ function OpexProjectSelectAffordable(alternatives, capitalBudget, limit, realSel
           + " kR=" + OpexEstimRailRevenueFactor(project.distance)
           + " score=" + project.fundScore);
     }
-    if (project.mode == "air" && ("payload" in project) && project.payload != null && ("c121CatalogKey" in project.payload) && project.payload.c121CatalogKey in C121_CATALOG_CACHE)
-      C121_CATALOG_CACHE[project.payload.c121CatalogKey].lastScore = project.fundScore;
+    if (project.mode == "air" && ("payload" in project) && project.payload != null && ("c121CatalogKey" in project.payload) && project.payload.c121CatalogKey in OPEX_AIR_CATALOG_CACHE)
+      OPEX_AIR_CATALOG_CACHE[project.payload.c121CatalogKey].lastScore = project.fundScore;
     if (fundMark != null) {
       OpexSpanAgg("pub.select.score.fund_score", fundMark);
       fundMark = null;
     }
     insertMark = PROBE_SPAN_TRACE ? OpexOpsMeasureBegin() : null;
-    if (C69_BOTTLENECK_PROBE) {
+    if (PROBE_BOTTLENECK_ENABLED) {
       local denom = financeCapital > kDec ? financeCapital : kDec;
       project.c69Score <- OpexProjectScore(OpexCalibratedProfit(project), denom);
       OpexProjectInsertDefensive(c69Affordable, project, "c69Score", limit, true);
@@ -834,7 +834,7 @@ function OpexProjectSelectAffordable(alternatives, capitalBudget, limit, realSel
    * batir du tout. */
   if (affordable.len() == 0 && floorProfit > 0) {
     SELECT_BISECT_STAMP++;
-    if (C69_BOTTLENECK_PROBE) c69Affordable = [];
+    if (PROBE_BOTTLENECK_ENABLED) c69Affordable = [];
     foreach (project in alternatives) {
       local fundMark = PROBE_SPAN_TRACE ? OpexOpsMeasureBegin() : null;
       local slotMark = null;
@@ -859,7 +859,7 @@ function OpexProjectSelectAffordable(alternatives, capitalBudget, limit, realSel
         decisionFinanceCapital = project.decisionFinanceCapital;
       local scoreDecisionFinanceCapital = OpexEstimRailScoreCapital(project, decisionFinanceCapital);
       local fleetExemptDecision = project.mode == "fleet"
-          && !OpexC121ProjectHasRealization(project)
+          && !OpexAirProjectUsesRealization(project)
           && !(("v161NetMarginalModeled" in project) && project.v161NetMarginalModeled);
       project.fundScore <- OpexProjectScore(OpexProjectFundProfit(project),
           (kDec > scoreDecisionFinanceCapital && !fleetExemptDecision)
@@ -876,7 +876,7 @@ function OpexProjectSelectAffordable(alternatives, capitalBudget, limit, realSel
         fundMark = null;
       }
       insertMark = PROBE_SPAN_TRACE ? OpexOpsMeasureBegin() : null;
-      if (C69_BOTTLENECK_PROBE) {
+      if (PROBE_BOTTLENECK_ENABLED) {
         local denom = financeCapital > kDec ? financeCapital : kDec;
         project.c69Score <- OpexProjectScore(OpexCalibratedProfit(project), denom);
         OpexProjectInsertDefensive(c69Affordable, project, "c69Score", limit, true);
@@ -889,12 +889,12 @@ function OpexProjectSelectAffordable(alternatives, capitalBudget, limit, realSel
     }
   }
   if (road1yFreightPool != null)
-    OpexRoad1yFreightPoolAdmit(affordable, road1yFreightPool, scoreKey, limit, realSelection);
+    OpexRoadFreightPoolAdmit(affordable, road1yFreightPool, scoreKey, limit, realSelection);
   local spEpilogue = PROBE_SPAN_TRACE ? OpexSpanBegin("pub.select.score.epilogue") : null;
 
-  if (C69_BOTTLENECK_PROBE) {
-    ::C69_LAST_AFFORDABLE = c69Affordable;
-    ::C69_LAST_KDEC_DATA = kDecData;
+  if (PROBE_BOTTLENECK_ENABLED) {
+    ::BOTTLENECK_LAST_AFFORDABLE = c69Affordable;
+    ::DISCOUNT_LAST_COMPUTED_DATA = kDecData;
     local toSel = { rail = 0, road = 0, air = 0, water = 0, fleet = 0 };
     local aff = { rail = 0, road = 0, air = 0, water = 0, fleet = 0 };
     local sel = { rail = 0, road = 0, air = 0, water = 0, fleet = 0 };
@@ -910,18 +910,18 @@ function OpexProjectSelectAffordable(alternatives, capitalBudget, limit, realSel
       local m = ("mode" in p) ? p.mode : "unknown";
       if (m in sel) sel[m]++;
     }
-    OpexC73RecordSelection(toSel, aff, sel);
+    OpexPoolPipelineRecordSelect(toSel, aff, sel);
   }
 
-  OpexC121RecordPressureSnapshot(defensiveSlotState);
-  if (R1_R3_TEST_ONLY) {
+  OpexAirRecordPressureSnapshot(defensiveSlotState);
+  if (SELECT_TRACE_TEST_ONLY) {
     foreach (project in alternatives) {
       if (!("r1r3Id" in project)) continue;
       local rank = -1;
       for (local k = 0; k < affordable.len(); k++) {
         if (affordable[k] == project) { rank = k; break; }
       }
-      OpexR1R3Log("mechanism=R1 phase=rank id=" + project.r1r3Id
+      OpexSelectTraceLog("mechanism=R1 phase=rank id=" + project.r1r3Id
           + " rank=" + rank + " score=" + (("fundScore" in project) ? project.fundScore : "unknown")
           + " finance=" + OpexProjectFinanceCapital(project) + " budget=" + capitalBudget);
     }
@@ -958,7 +958,7 @@ function OpexProjectSelectionScore(project, field)
 function OpexProjectInsertDefensive(best, project, field, limit, applyEarlySlot = false, forceHistoric = false)
 {
   local useBisect = !forceHistoric
-      && !(C122_AIR_REGIME_SHADOW && C121_AIR_PROJECT_REALIZATION_REGIME == 0);
+      && !(OPEX_AIR_REGIME_SHADOW_PROBE && OPEX_AIR_REAL_REGIME == 0);
 
   local pos = 0;
   if (useBisect) {
@@ -1034,17 +1034,17 @@ function OpexProjectInsertDefensive(best, project, field, limit, applyEarlySlot 
       local projectAir = ("mode" in project) && project.mode == "air";
       local priorAir = ("mode" in prior) && prior.mode == "air";
       /* Shadow seulement : comparer apres le verrou race sans modifier l'ordre. */
-      if (C122_AIR_REGIME_SHADOW
-          && C121_AIR_PROJECT_REALIZATION_REGIME == 0 && projectAir && priorAir) {
-        local projectRegimeTier = OpexC122AirRegimeTier(project);
-        local priorRegimeTier = OpexC122AirRegimeTier(prior);
+      if (OPEX_AIR_REGIME_SHADOW_PROBE
+          && OPEX_AIR_REAL_REGIME == 0 && projectAir && priorAir) {
+        local projectRegimeTier = OpexAirRegimeShadowTier(project);
+        local priorRegimeTier = OpexAirRegimeShadowTier(prior);
         local economicKeepsPrior = priorScore > projectScore
             || (priorScore == projectScore && OpexKeepPriorRevenue(prior.revenueAnnual, project.revenueAnnual));
         if (priorRegimeTier > projectRegimeTier && !economicKeepsPrior) {
-          OpexC122TraceShadow("prior", project, prior, projectC77Tier, priorC77Tier,
+          OpexAirTraceRegimeShadow("prior", project, prior, projectC77Tier, priorC77Tier,
               projectRegimeTier, priorRegimeTier, field);
         } else if (priorRegimeTier < projectRegimeTier && economicKeepsPrior) {
-          OpexC122TraceShadow("project", project, prior, projectC77Tier, priorC77Tier,
+          OpexAirTraceRegimeShadow("project", project, prior, projectC77Tier, priorC77Tier,
               projectRegimeTier, priorRegimeTier, field);
         }
       }
@@ -1113,10 +1113,10 @@ function OpexPromoteLiveDefensiveAir(projects, capitalBudget)
   if (bestIndex > 0) {
     projects.best.remove(bestIndex);
     projects.best.insert(0, chosen);
-    if (C78_SLOT_INTERCEPT_PROBE) {
+    if (PROBE_AIR_SLOT_INTERCEPT) {
       local defensiveTownA = ("defensiveSlotTownA" in chosen) ? chosen.defensiveSlotTownA : -1;
       local defensiveTownB = ("defensiveSlotTownB" in chosen) ? chosen.defensiveSlotTownB : -1;
-      OpexC78SlotLog("phase=defensive_priority action=promote from_rank=" + bestIndex
+      OpexLogAirSlotEvent("phase=defensive_priority action=promote from_rank=" + bestIndex
           + " tick=" + AIController.GetTick()
           + " finance=" + OpexProjectFinanceCapital(chosen)
           + " tier=" + bestTier
@@ -1265,32 +1265,32 @@ function OpexEnsureSelection(owner)
 
 /* Grandes cartes : revalidation incrementale sous estampille.
  * Le second creneau doit etre revalide a chaque passage. */
-function OpexFilterAirAlternativesV279Memo(alternatives, abandonedPairs = null, lines = null)
+function OpexFilterAirAltsLargeMap(alternatives, abandonedPairs = null, lines = null)
 {
-  local month = OpexAir0310SiteValidityMonth();
+  local month = OpexAirSiteValidityMonth();
   local hasLines = (lines != null);
-  if (month != V279_LAST_MONTH
-      || OPEX_LINES_REVISION != V279_LAST_LINES_REV
-      || OPEX_AIR_SITE_EPOCH != V279_LAST_SITE_EPOCH
-      || OPEX_ABANDON_REVISION != V279_LAST_ABND_REV
-      || OPEX_AIR_ROLLBACK_REVISION != V279_LAST_ROLLBACK_REV
-      || hasLines != V279_LAST_HAS_LINES) {
-    V279_FILTER_STAMP_ID++;
-    V279_LAST_MONTH = month;
-    V279_LAST_LINES_REV = OPEX_LINES_REVISION;
-    V279_LAST_SITE_EPOCH = OPEX_AIR_SITE_EPOCH;
-    V279_LAST_ABND_REV = OPEX_ABANDON_REVISION;
-    V279_LAST_ROLLBACK_REV = OPEX_AIR_ROLLBACK_REVISION;
-    V279_LAST_HAS_LINES = hasLines;
+  if (month != LARGE_MAP_LAST_MONTH
+      || OPEX_LINES_REVISION != LARGE_MAP_LAST_LINES_REV
+      || OPEX_AIR_SITE_EPOCH != LARGE_MAP_LAST_SITE_EPOCH
+      || OPEX_ABANDON_REVISION != LARGE_MAP_LAST_ABND_REV
+      || OPEX_AIR_ROLLBACK_REVISION != LARGE_MAP_LAST_ROLLBACK_REV
+      || hasLines != LARGE_MAP_LAST_HAS_LINES) {
+    LARGE_MAP_FILTER_STAMP_ID++;
+    LARGE_MAP_LAST_MONTH = month;
+    LARGE_MAP_LAST_LINES_REV = OPEX_LINES_REVISION;
+    LARGE_MAP_LAST_SITE_EPOCH = OPEX_AIR_SITE_EPOCH;
+    LARGE_MAP_LAST_ABND_REV = OPEX_ABANDON_REVISION;
+    LARGE_MAP_LAST_ROLLBACK_REV = OPEX_AIR_ROLLBACK_REVISION;
+    LARGE_MAP_LAST_HAS_LINES = hasLines;
   }
 
-  if (V279_LAST_STATS_MONTH < 0) {
-    V279_LAST_STATS_MONTH = month;
-  } else if (month != V279_LAST_STATS_MONTH) {
-    local total = V279_HITS + V279_MISSES;
-    local pct = (total > 0) ? ((V279_HITS * 100) / total) : 0;
-    OpexDecide("V279_STATS", "month=" + V279_LAST_STATS_MONTH + " hits=" + V279_HITS + " misses=" + V279_MISSES + " total=" + total + " hit_pct=" + pct);
-    V279_LAST_STATS_MONTH = month;
+  if (LARGE_MAP_LAST_STATS_MONTH < 0) {
+    LARGE_MAP_LAST_STATS_MONTH = month;
+  } else if (month != LARGE_MAP_LAST_STATS_MONTH) {
+    local total = LARGE_MAP_FILTER_HITS + LARGE_MAP_FILTER_MISSES;
+    local pct = (total > 0) ? ((LARGE_MAP_FILTER_HITS * 100) / total) : 0;
+    OpexDecide("V279_STATS", "month=" + LARGE_MAP_LAST_STATS_MONTH + " hits=" + LARGE_MAP_FILTER_HITS + " misses=" + LARGE_MAP_FILTER_MISSES + " total=" + total + " hit_pct=" + pct);
+    LARGE_MAP_LAST_STATS_MONTH = month;
   }
 
   local live = [];
@@ -1307,18 +1307,18 @@ function OpexFilterAirAlternativesV279Memo(alternatives, abandonedPairs = null, 
         isSecondSlot = (c83OwnSecondA || c83OwnSecondB);
       }
 
-      local stampValid = !isSecondSlot && ("_v279Stamp" in project) && project._v279Stamp == V279_FILTER_STAMP_ID;
+      local stampValid = !isSecondSlot && ("_v279Stamp" in project) && project._v279Stamp == LARGE_MAP_FILTER_STAMP_ID;
 
       if (stampValid) {
-        V279_HITS++;
+        LARGE_MAP_FILTER_HITS++;
         if (project._v279Live) live.append(project);
         continue;
       }
 
-      V279_MISSES++;
+      LARGE_MAP_FILTER_MISSES++;
       if (validity == null) {
         stationLimitedTowns = {};
-        validity = OpexAir0310SiteValidityBegin(stationLimitedTowns);
+        validity = OpexAirBeginSiteValidity(stationLimitedTowns);
       }
       local isLive = false;
       if (plan != null && !OpexCandidateIsAbandoned(project, abandonedPairs)) {
@@ -1327,16 +1327,16 @@ function OpexFilterAirAlternativesV279Memo(alternatives, abandonedPairs = null, 
           local reuseB = ("reuseB" in plan) && plan.reuseB;
           local keyA = (reuseA ? "R|" : "N|") + plan.airport.type + "|" + plan.plane.planeType + "|" + plan.siteA.anchor;
           local keyB = (reuseB ? "R|" : "N|") + plan.airport.type + "|" + plan.plane.planeType + "|" + plan.siteB.anchor;
-          if (OpexAir0310SiteValidityOk(validity, keyA,
+          if (OpexAirCheckSiteValidity(validity, keyA,
                 plan.siteA, plan.airport, plan.plane, reuseA, stationLimitedTowns)
-              && OpexAir0310SiteValidityOk(validity, keyB,
+              && OpexAirCheckSiteValidity(validity, keyB,
                 plan.siteB, plan.airport, plan.plane, reuseB, stationLimitedTowns)) {
             isLive = true;
           }
         }
       }
       if (!isSecondSlot) {
-        project.rawset("_v279Stamp", V279_FILTER_STAMP_ID);
+        project.rawset("_v279Stamp", LARGE_MAP_FILTER_STAMP_ID);
         project.rawset("_v279Live", isLive);
       }
       if (isLive) live.append(project);
@@ -1369,21 +1369,21 @@ function OpexReselectProjects(projects, capitalBudget, abandonedPairs = null, li
   }
   if (spPubFlat != null) OpexSpanEnd(spPubFlat);
   local spPubMerge = PROBE_SPAN_TRACE ? OpexSpanBegin("pub.select.merge") : null;
-  if ((MODE_AIR && MODE_RAIL) && !C121_CATALOG_FIRST_YEAR_ACTIVE) {
+  if ((MODE_AIR && MODE_RAIL) && !OPEX_AIR_CAT_FIRST_YEAR_ACTIVE) {
     if (railReadyStock == null && ("railReadyStock" in projects) && projects.railReadyStock != null)
       railReadyStock = projects.railReadyStock;
     alternatives = OpexRailPrepMergeAlternatives(alternatives, railReadyStock);
   }
   if (spPubMerge != null) OpexSpanEnd(spPubMerge);
   local spPubFilt = PROBE_SPAN_TRACE ? OpexSpanBegin("pub.select.filter") : null;
-  alternatives = V279_LARGE_MAP
-      ? OpexFilterAirAlternativesV279Memo(alternatives, abandonedPairs, lines)
+  alternatives = LARGE_MAP_SITE_CACHE
+      ? OpexFilterAirAltsLargeMap(alternatives, abandonedPairs, lines)
       : OpexFilterAirAlternativesStillValid(alternatives, abandonedPairs, lines);
   /* EB-14 publie RAIL directement dans candidateGroups. Ce parcours de
    * re-selection (contrairement a OpexBuildProjects) doit proteger la
    * premiere liaison AIR : publier un RAIL ne lui donne pas le droit de
    * consommer sa tresorerie avant la premiere construction AIR. */
-  if (MODE_AIR && C121_CATALOG_FIRST_YEAR_ACTIVE) {
+  if (MODE_AIR && OPEX_AIR_CAT_FIRST_YEAR_ACTIVE) {
     local airFirst = [];
     foreach (project in alternatives)
       if (project.mode == "air") airFirst.append(project);
@@ -1401,8 +1401,8 @@ function OpexReselectProjects(projects, capitalBudget, abandonedPairs = null, li
   projects.stats.knapsackExact = false;
   projects.stats.selectionOpcodes <- OpexOpsMeasureEnd(opsMark);
   local spPubLog = PROBE_SPAN_TRACE ? OpexSpanBegin("pub.select.log") : null;
-  OpexB6LogSelectionCausality("reselect", alternatives, funded, capitalBudget, b6BudgetDate);
-  if (V216_PROBE) OpexV216LogSelection("reselect", alternatives, funded, capitalBudget);
+  OpexLogPoolSelectionCausality("reselect", alternatives, funded, capitalBudget, b6BudgetDate);
+  if (ESTIMATOR_SCORES_PROBE) OpexEstProbeLogSelection("reselect", alternatives, funded, capitalBudget);
   if (spPubLog != null) OpexSpanEnd(spPubLog);
 
   local spPubStats = PROBE_SPAN_TRACE ? OpexSpanBegin("pub.select.stats") : null;
@@ -1432,14 +1432,14 @@ function OpexReselectProjects(projects, capitalBudget, abandonedPairs = null, li
 
   projects.best = funded;
   if (DECISION_LOG && DEBUG_SIGNS)
-    OpexEB14RailTraceSelection(funded);
+    OpexAsyncLogBandSelection(funded);
   if ((MODE_AIR && MODE_RAIL) && railReadyStock != null) {
     if ("railReadyStock" in projects) projects.railReadyStock = railReadyStock;
     else projects.railReadyStock <- railReadyStock;
   }
-  if (C69_BOTTLENECK_PROBE) {
-    projects.c69Best <- ::C69_LAST_AFFORDABLE;
-    projects.c69KDecData <- ::C69_LAST_KDEC_DATA;
+  if (PROBE_BOTTLENECK_ENABLED) {
+    projects.c69Best <- ::BOTTLENECK_LAST_AFFORDABLE;
+    projects.c69KDecData <- ::DISCOUNT_LAST_COMPUTED_DATA;
   }
   if (spPubStats != null) OpexSpanEnd(spPubStats);
 

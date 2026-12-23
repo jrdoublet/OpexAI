@@ -83,7 +83,7 @@ function OpexTensionVehicleSetting(mode)
  * script_gamesettings.cpp:49-55) et si son plafond de vehicules n'est pas nul. */
 function OpexModeAllowedByGame(mode)
 {
-  local type = OpexC49VehicleType(mode);
+  local type = OpexScarcityModeVehicleType(mode);
   if (type < 0) return true;
   if (AIGameSettings.IsDisabledVehicleType(type)) return false;
   local setting = OpexTensionVehicleSetting(mode);
@@ -95,7 +95,7 @@ function OpexModeAllowedByGame(mode)
  * Sinon l'infrastructure resterait vide (defaut reproche a LuDiAI sur tipsyfox). */
 function OpexModeVehicleRoom(mode, planned)
 {
-  local type = OpexC49VehicleType(mode);
+  local type = OpexScarcityModeVehicleType(mode);
   local setting = OpexTensionVehicleSetting(mode == "fleet" ? "air" : mode);
   if (type < 0 || setting == null || !AIGameSettings.IsValid(setting)) return true;
   return AIGroup.GetNumVehicles(AIGroup.GROUP_ALL, type) + planned <= AIGameSettings.GetValue(setting);
@@ -178,8 +178,8 @@ function OpexTensionContext(projects)
     if ("candidates" in vivier) pool[mode] = vivier.candidates.len();
     local active = (mode == "rail" && MODE_RAIL) || (mode == "road" && MODE_ROAD)
                 || (mode == "air" && MODE_AIR) || (mode == "water" && MODE_WATER);
-    if (!active || (mode != "air" && MODE_AIR && C121_CATALOG_FIRST_YEAR_ACTIVE)) continue;
-    if (mode == "rail" && V276_CAND_SLICES > 0) continue;
+    if (!active || (mode != "air" && MODE_AIR && OPEX_AIR_CAT_FIRST_YEAR_ACTIVE)) continue;
+    if (mode == "rail" && CANDIDATE_SLICES_MODE > 0) continue;
     if (!("stats" in vivier) || vivier.stats == null) continue;
     local st = vivier.stats;
     if (("townsUnserved" in st) && st.townsUnserved != null) {

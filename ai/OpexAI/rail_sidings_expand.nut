@@ -8,7 +8,7 @@
  * Recover solely by an EXACT unique saved industry location, live positive
  * production of the correct cargo, and the owned source station nearby.
  * Never use a nearest-neighbour industry or a cargo-stock guess. */
-function OpexRSOriginIndustry(line)
+function OpexSidingOriginIndustry(line)
 {
   if(!("originA" in line) || !AIMap.IsValidTile(line.originA)
       || !("stationA" in line) || !AIMap.IsValidTile(line.stationA)

@@ -2,17 +2,16 @@
 // Copyright (C) 2026 jrdoublet
 /* Per directed market: absent until quoted, an offer until applied to a fresh
  * route, then null (retry spent). This registry is transient, outside Save(). */
-EB6_SITES <- {};
-EB6_REPORT_ORIGINAL <- OpexC70C82AccumulateLine;
-EB6_EXEC_ORIGINAL <- OpexExecuteRailPlan;
-EB6_GOODS_EXEC_ORIGINAL <- OpexV190ExecuteRailPlan;
+RAIL_SITE_REPAIR_CACHE <- {};
+RAIL_SITE_REPAIR_DIRECT_REPORT <- OpexRealizationAccumulateLine;
+OpexExecuteRailPlanBeforeSiteRepair <- OpexExecuteRailPlan;
 
-function OpexEB6Key(c)
+function OpexRailSiteRepairKey(c)
 {
   return c.kind + "|" + c.cargo + "|" + c.src + "|" + c.dst;
 }
 
-function OpexEB6Trace(c, stage, detail)
+function OpexRailSiteRepairLog(c, stage, detail)
 {
   if (DECISION_LOG) OpexDecide("RAIL_SITE_REPAIR", "stage=" + stage
       + " src=" + c.src + " dst=" + c.dst + " cargo=" + AICargo.GetCargoLabel(c.cargo)
@@ -20,7 +19,7 @@ function OpexEB6Trace(c, stage, detail)
       + " " + detail);
 }
 
-function OpexEB6Join(c, source)
+function OpexRailSiteRepairCheckJoin(c, source)
 {
   if (!("joinPlatform" in c) || c.joinPlatform == null || !("joinStationId" in c)) return false;
   local joinsB = ("joinEnd" in c) && c.joinEnd == "B";
@@ -29,11 +28,11 @@ function OpexEB6Join(c, source)
 
 /* Price only the actual platform command. The normal complete route quote
  * and cash/slot checks still run before any construction. */
-function OpexEB6Price(p, paired)
+function OpexRailSiteRepairPrice(p, paired)
 {
-  local anchor = paired ? OpexV233LStationPair(p, p.parallel) : p.anchor;
+  local anchor = paired ? OpexLongGoodsPairedPlatformAnchor(p, p.parallel) : p.anchor;
   if (anchor < 0 || !AIMap.IsValidTile(p.lead) || !AITile.IsBuildable(p.lead)) return null;
-  if (paired && !OpexV233LFlat(p.parallel.lead)) return null;
+  if (paired && !OpexLongGoodsIsFlatBuildable(p.parallel.lead)) return null;
   local station = ("stationId" in p) ? p.stationId : AIStation.STATION_NEW;
   if (station != AIStation.STATION_NEW && !AIStation.IsValidStation(station)) return null;
   local cost = AIAccounting();
@@ -43,7 +42,7 @@ function OpexEB6Price(p, paired)
   return cost.GetCosts();
 }
 
-function OpexEB6Overlaps(p, old)
+function OpexRailSiteRepairOverlaps(p, old)
 {
   if (old == null) return false;
   for (local i = 0; i < p.length; i++) {
@@ -54,18 +53,18 @@ function OpexEB6Overlaps(p, old)
   return false;
 }
 
-function OpexEB6Single(c, anchor, axis, sign, length, coverage, source, joined, retired, newTerrain)
+function OpexRailSiteRepairTrySingle(c, anchor, axis, sign, length, coverage, source, joined, retired, newTerrain)
 {
   local ux = axis == 0 ? 1 : 0, uy = axis == 0 ? 0 : 1;
-  local last = OpexV233LOffset(anchor, ux * (length - 1), uy * (length - 1));
+  local last = OpexLongGoodsOffsetTile(anchor, ux * (length - 1), uy * (length - 1));
   local leadOffset = sign > 0 ? length : -1;
-  local lead = OpexV233LOffset(anchor, ux * leadOffset, uy * leadOffset);
+  local lead = OpexLongGoodsOffsetTile(anchor, ux * leadOffset, uy * leadOffset);
   if (last < 0 || lead < 0 || !AITile.IsBuildable(lead)) return null;
   local step = axis == 0 ? 1 : AIMap.GetMapSizeX();
   local p = {anchor = anchor, length = length, step = step, lead = lead,
       direction = axis == 0 ? AIRail.RAILTRACK_NE_SW : AIRail.RAILTRACK_NW_SE,
       station_exit = sign > 0 ? last : anchor};
-  if (OpexEB6Overlaps(p, retired)) return null;
+  if (OpexRailSiteRepairOverlaps(p, retired)) return null;
   local slope = AITile.GetSlope(lead) != AITile.SLOPE_FLAT;
   for (local i = 0; i < length; i++) {
     local t = anchor + step * i;
@@ -93,12 +92,12 @@ function OpexEB6Single(c, anchor, axis, sign, length, coverage, source, joined, 
     p.stationId <- c.joinStationId;
   } else {
     local production = source || c.kind == "pax";
-    local value = OpexV233LCargoValue(anchor, step, length, c.cargo, coverage, production);
+    local value = OpexLongGoodsPlatformCargo(anchor, step, length, c.cargo, coverage, production);
     // NoAI reports acceptance in eighths for every station type.
     if (production ? value <= 0 : value < ROAD_ACCEPTANCE_FULL_UNIT) return null;
     p.cargoValue <- value;
   }
-  local price = OpexEB6Price(p, false);
+  local price = OpexRailSiteRepairPrice(p, false);
   if (price == null) return null;
   p.eb6Price <- price;
   return p;
@@ -106,39 +105,39 @@ function OpexEB6Single(c, anchor, axis, sign, length, coverage, source, joined, 
 
 /* Sleeping one game tick preserves the loop indices and the other end on the
  * VM stack. Resume this very probe with a fresh slice, even during admission. */
-function OpexEB6ContinueSlice(mark)
+function OpexRailSiteRepairYieldIfOverBudget(mark)
 {
-  if (OpexOpsMeasureEnd(mark) < V233L_SLICE_OPS) return mark;
+  if (OpexOpsMeasureEnd(mark) < LONG_GOODS_SLICE_OPS) return mark;
   AIController.Sleep(1);
   return OpexOpsMeasureBegin();
 }
 
 /* La ville desservie est celle du candidat, meme si la recherche
  * d'un quai joint sera recentree sur la gare existante. Pas de seconde plantation. */
-function OpexEB6Town(c, source)
+function OpexRailSiteRepairTown(c, source)
 {
   if (c.kind != "pax") return null;
-  return OpexRpsServedTown(source ? c.src : c.dst, c.cargo);
+  return OpexRailPassengerSiteServedTown(source ? c.src : c.dst, c.cargo);
 }
 
 /* Meme interface HasItem que la zone industrielle : pas de test de masque par ancre. */
-function OpexEB6InTown(anchor)
+function OpexRailSiteRepairInTown(anchor)
 {
   return AITile.GetTownAuthority(anchor) == this.town;
 }
 
-function OpexEB6TownAllows(c, source, p)
+function OpexRailSiteRepairTownAllows(c, source, p)
 {
-  local town = OpexEB6Town(c, source);
-  return town == null || (!OpexRpsRefuses(town) && AITile.GetTownAuthority(p.anchor) == town);
+  local town = OpexRailSiteRepairTown(c, source);
+  return town == null || (!OpexRailPassengerSiteRefuses(town) && AITile.GetTownAuthority(p.anchor) == town);
 }
 
-function OpexEB6End(c, coverage, source, length, retired, newTerrain, work)
+function OpexRailSiteRepairFindEnd(c, coverage, source, length, retired, newTerrain, work)
 {
   local center = source ? c.src : c.dst;
   local industry = AIIndustry.GetIndustryID(center);
-  local paired = OpexV233LIs(c);
-  local joined = OpexEB6Join(c, source);
+  local paired = OpexIsLongGoodsCandidate(c);
+  local joined = OpexRailSiteRepairCheckJoin(c, source);
   if (source && AIIndustry.IsValidIndustry(industry)) {
     if (OPEX_LEVEL_LIMITS && OpexIndustryPrimaryRivalServed(industry, center, coverage)) return null;
   }
@@ -147,10 +146,10 @@ function OpexEB6End(c, coverage, source, length, retired, newTerrain, work)
     area = source ? AITileList_IndustryProducing(industry, coverage)
                   : AITileList_IndustryAccepting(industry, coverage);
   else if (c.kind == "pax") {
-    local town = OpexEB6Town(c, source);
+    local town = OpexRailSiteRepairTown(c, source);
     if (town != null) {
-      if (OpexRpsRefuses(town)) return null;
-      area = {town = town, HasItem = OpexEB6InTown};
+      if (OpexRailPassengerSiteRefuses(town)) return null;
+      area = {town = town, HasItem = OpexRailSiteRepairInTown};
     }
   }
   local windows = null;
@@ -158,11 +157,11 @@ function OpexEB6End(c, coverage, source, length, retired, newTerrain, work)
   local radius = coverage + length - 1;
   if (joined) {
     if (!AIStation.IsValidStation(c.joinStationId)) return null;
-    local box = OpexV264StationRailBox(c.joinStationId);
+    local box = OpexRailStationTileBox(c.joinStationId);
     if (box == null) return null;
     local spread = AIGameSettings.GetValue("station.station_spread");
-    windows = [OpexV264SpreadWindow(box, spread, length, true),
-               OpexV264SpreadWindow(box, spread, length, false)];
+    windows = [OpexRailStationSpreadWindow(box, spread, length, true),
+               OpexRailStationSpreadWindow(box, spread, length, false)];
     center = c.joinPlatform.anchor;
     local cx = AIMap.GetTileX(center), cy = AIMap.GetTileY(center);
     radius = -1; // No rings when neither orientation fits.
@@ -174,37 +173,37 @@ function OpexEB6End(c, coverage, source, length, retired, newTerrain, work)
     }
   }
   local mark = OpexOpsMeasureBegin();
-  local stats = OpexV233LSiteStats();
+  local stats = OpexLongGoodsInitSiteStats();
   // A square ring has four sides of 2*r anchors; the centre is a singleton.
   for (local r = 0; r <= radius; r++) {
     for (local k = 0; k < (r == 0 ? 1 : 8*r); k++) {
       // Same cooperative slice as the V233L platform search; a probe is atomic.
-      mark = OpexEB6ContinueSlice(mark);
+      mark = OpexRailSiteRepairYieldIfOverBudget(mark);
       local side = r == 0 ? 0 : k / (2*r);
       local along = r == 0 ? 0 : k % (2*r) - r;
       local dx = side == 0 ? along : (side == 1 ? r : (side == 2 ? -along : -r));
       local dy = side == 0 ? -r : (side == 1 ? along : (side == 2 ? r : -along));
-      local anchor = OpexV233LOffset(center, dx, dy);
+      local anchor = OpexLongGoodsOffsetTile(center, dx, dy);
       if (anchor < 0 || !AITile.IsBuildable(anchor) || (area != null && !area.HasItem(anchor))) continue;
       if (paired && !source && AITile.GetClosestTown(anchor) != c.dstTown) continue;
       foreach (axis in [0,1]) {
-        if (joined && !OpexV264AnchorInWindow(windows[axis], AIMap.GetTileX(anchor), AIMap.GetTileY(anchor))) continue;
-        local toward = OpexV233LFunnelSign(anchor, length, axis, source ? c.dst : c.src);
+        if (joined && !OpexRailAnchorInSpreadWindow(windows[axis], AIMap.GetTileX(anchor), AIMap.GetTileY(anchor))) continue;
+        local toward = OpexLongGoodsFunnelExitSign(anchor, length, axis, source ? c.dst : c.src);
         foreach (sign in [-toward, toward]) {
-          mark = OpexEB6ContinueSlice(mark);
+          mark = OpexRailSiteRepairYieldIfOverBudget(mark);
           work.tests++;
           local p = null;
           if (paired) {
             // Swap which lane is primary. The urban funnel only tries side +1
             // with the exit pointing towards the source.
-            p = OpexV233LSiteProbe(anchor, length, axis, sign, -1, c.cargo,
+            p = OpexLongGoodsProbePlatformSite(anchor, length, axis, sign, -1, c.cargo,
                 coverage, source, industry, stats);
-            if (p == null || OpexEB6Overlaps(p, retired) || OpexEB6Overlaps(p.parallel, retired)) continue;
-            local price = OpexEB6Price(p, true);
+            if (p == null || OpexRailSiteRepairOverlaps(p, retired) || OpexRailSiteRepairOverlaps(p.parallel, retired)) continue;
+            local price = OpexRailSiteRepairPrice(p, true);
             if (price == null) continue;
             p.eb6Price <- price;
           } else {
-            p = OpexEB6Single(c, anchor, axis, sign, length, coverage, source, joined, retired, newTerrain);
+            p = OpexRailSiteRepairTrySingle(c, anchor, axis, sign, length, coverage, source, joined, retired, newTerrain);
           }
           if (p != null) return p;
         }
@@ -214,19 +213,19 @@ function OpexEB6End(c, coverage, source, length, retired, newTerrain, work)
   return null;
 }
 
-function OpexEB6Offer(catalog, c, reason, phase, old = null, failure = null)
+function OpexRailSiteRepairOffer(catalog, c, reason, phase, old = null, failure = null)
 {
   if (reason != "SITEA" && reason != "SITEB" && reason != "SITEAB" && reason != "STNFAIL") return null;
-  local key = OpexEB6Key(c);
-  if (key in EB6_SITES) {
-    if (EB6_SITES[key] == null) return null;
+  local key = OpexRailSiteRepairKey(c);
+  if (key in RAIL_SITE_REPAIR_CACHE) {
+    if (RAIL_SITE_REPAIR_CACHE[key] == null) return null;
     // A paid route supplies better evidence than an unused admission hint.
-    if (old == null) return EB6_SITES[key];
-    delete EB6_SITES[key];
+    if (old == null) return RAIL_SITE_REPAIR_CACHE[key];
+    delete RAIL_SITE_REPAIR_CACHE[key];
   }
   local mark = OpexOpsMeasureBegin();
-  local paired = OpexV233LIs(c);
-  local joint = OpexEB6Join(c, true) || OpexEB6Join(c, false);
+  local paired = OpexIsLongGoodsCandidate(c);
+  local joint = OpexRailSiteRepairCheckJoin(c, true) || OpexRailSiteRepairCheckJoin(c, false);
   local length = paired ? OpexRailPlatformLengthForWagons(c.wagons)
       : (joint ? c.joinPlatform.length : min(catalog.platformLength, c.platformLength));
   if (old != null) length = old.length;
@@ -238,99 +237,99 @@ function OpexEB6Offer(catalog, c, reason, phase, old = null, failure = null)
     // A station refused on the other end can be retained after rollback,
     // but it must still pass an independent, fresh engine command.
     if (failure != null) {
-      if (failure == "B" && OpexEB6TownAllows(c, true, old.planA)
-          && OpexEB6Price(old.planA, paired) != null) a = old.planA;
-      if (failure == "A" && OpexEB6TownAllows(c, false, old.planB)
-          && OpexEB6Price(old.planB, paired) != null) b = old.planB;
+      if (failure == "B" && OpexRailSiteRepairTownAllows(c, true, old.planA)
+          && OpexRailSiteRepairPrice(old.planA, paired) != null) a = old.planA;
+      if (failure == "A" && OpexRailSiteRepairTownAllows(c, false, old.planB)
+          && OpexRailSiteRepairPrice(old.planB, paired) != null) b = old.planB;
     }
   }
   local work = {tests = 0};
   local newTerrain = !paired && old == null && (!joint || length == c.joinPlatform.length);
-  if (a == null) a = OpexEB6End(c, catalog.railCoverage, true, length, retiredA,
+  if (a == null) a = OpexRailSiteRepairFindEnd(c, catalog.railCoverage, true, length, retiredA,
       newTerrain && reason != "SITEB", work);
-  if (a != null && b == null) b = OpexEB6End(c, catalog.railCoverage, false, length, retiredB,
+  if (a != null && b == null) b = OpexRailSiteRepairFindEnd(c, catalog.railCoverage, false, length, retiredB,
       newTerrain && reason != "SITEA", work);
   local ok = a != null && b != null;
   if (ok && paired) {
-    local distance = AIMap.DistanceManhattan(OpexV233LTariffTile(a), OpexV233LTariffTile(b));
-    ok = distance >= V233L_DISTANCE_MIN && distance <= V233L_DISTANCE_MAX;
+    local distance = AIMap.DistanceManhattan(OpexLongGoodsTariffTile(a), OpexLongGoodsTariffTile(b));
+    ok = distance >= LONG_GOODS_DISTANCE_MIN && distance <= LONG_GOODS_DISTANCE_MAX;
   }
   local offer = ok ? {plansA = [a], plansB = [b], length = length, reason = "OK", eb6Reason = reason,
-      statsA = OpexV233LSiteStats(), statsB = OpexV233LSiteStats(), slopeRelaxed = 0, pending = false} : null;
-  if (ok) EB6_SITES[key] <- offer;
-  OpexEB6Trace(c, "quote", "reason=" + reason + " phase=" + phase + " length=" + length
+      statsA = OpexLongGoodsInitSiteStats(), statsB = OpexLongGoodsInitSiteStats(), slopeRelaxed = 0, pending = false} : null;
+  if (ok) RAIL_SITE_REPAIR_CACHE[key] <- offer;
+  if (DECISION_LOG || (RAIL_BUILD_OPTIONS_MASK & 2) == 0) OpexRailSiteRepairLog(c, "quote", "reason=" + reason + " phase=" + phase + " length=" + length
       + " ok=" + (ok ? 1 : 0) + " candidates=" + work.tests
       + " a=" + (a == null ? -1 : a.anchor) + " b=" + (b == null ? -1 : b.anchor)
-      + " price_a=" + (a == null ? -1 : OpexEB6Price(a, paired))
-      + " price_b=" + (b == null ? -1 : OpexEB6Price(b, paired))
+      + " price_a=" + (a == null ? -1 : OpexRailSiteRepairPrice(a, paired))
+      + " price_b=" + (b == null ? -1 : OpexRailSiteRepairPrice(b, paired))
       + " ops=" + OpexOpsMeasureEnd(mark));
   return offer;
 }
 
 /* A positive admission is only a hint. Re-run the engine and cargo checks
  * when it is selected. For a strict join, verify the actual mother station. */
-function OpexEB6StillValid(catalog, c, p, source)
+function OpexRailSiteRepairStillValid(catalog, c, p, source)
 {
-  if (!OpexEB6TownAllows(c, source, p)) return false;
-  local paired = OpexV233LIs(c);
-  if (OpexEB6Price(p, paired) == null) return false;
-  if (OpexEB6Join(c, source))
+  if (!OpexRailSiteRepairTownAllows(c, source, p)) return false;
+  local paired = OpexIsLongGoodsCandidate(c);
+  if (OpexRailSiteRepairPrice(p, paired) == null) return false;
+  if (OpexRailSiteRepairCheckJoin(c, source))
     return ("stationId" in p) && p.stationId == c.joinStationId
         && AIRail.IsRailStationTile(c.joinPlatform.anchor)
         && AIStation.GetStationID(c.joinPlatform.anchor) == p.stationId;
   if (("stationId" in p) && p.stationId != AIStation.STATION_NEW) {
     if (paired && ("v233Airport" in p))
-      return OpexV233LJoinHost(p.stationId, c.dstTown, c.cargo).reason == "OK";
+      return OpexLongGoodsJoinHostBounds(p.stationId, c.dstTown, c.cargo).reason == "OK";
     if (!source || !paired || p.stationId != c.v233InputStation) return false;
   }
   local industry = AIIndustry.GetIndustryID(source ? c.src : c.dst);
   if (c.kind == "freight" && AIIndustry.IsValidIndustry(industry)
-      && !OpexV233LTouches(p, industry, source, catalog.railCoverage)) return false;
+      && !OpexLongGoodsPlatformTouches(p, industry, source, catalog.railCoverage)) return false;
   local production = source || c.kind == "pax";
-  local value = OpexV233LCargoValue(p.anchor, p.step, p.length, c.cargo, catalog.railCoverage, production);
+  local value = OpexLongGoodsPlatformCargo(p.anchor, p.step, p.length, c.cargo, catalog.railCoverage, production);
   return production ? value > 0 : value >= ROAD_ACCEPTANCE_FULL_UNIT;
 }
 
-function OpexEB6ValidateOffer(catalog, c, offer)
+function OpexRailSiteRepairValidate(catalog, c, offer)
 {
   if (offer == null) return null;
-  if ((!OpexV233LIs(c) || offer.length == OpexRailPlatformLengthForWagons(c.wagons))
-      && OpexEB6StillValid(catalog, c, offer.plansA[0], true)
-      && OpexEB6StillValid(catalog, c, offer.plansB[0], false)) return offer;
-  delete EB6_SITES[OpexEB6Key(c)];
-  OpexEB6Trace(c, "expired", "reason=" + offer.eb6Reason);
+  if ((!OpexIsLongGoodsCandidate(c) || offer.length == OpexRailPlatformLengthForWagons(c.wagons))
+      && OpexRailSiteRepairStillValid(catalog, c, offer.plansA[0], true)
+      && OpexRailSiteRepairStillValid(catalog, c, offer.plansB[0], false)) return offer;
+  delete RAIL_SITE_REPAIR_CACHE[OpexRailSiteRepairKey(c)];
+  OpexRailSiteRepairLog(c, "expired", "reason=" + offer.eb6Reason);
   return null;
 }
 
 /* Only admission and fresh route preparation enter here. An exact-interface
  * refresh of an existing route always uses the ordinary platform planner. */
-function OpexEB6Sites(catalog, c, phase)
+function OpexRailSiteRepairSites(catalog, c, phase)
 {
-  local key = OpexEB6Key(c);
-  if ((key in EB6_SITES) && EB6_SITES[key] != null && EB6_SITES[key].eb6Reason == "STNFAIL") {
-    local queued = OpexEB6ValidateOffer(catalog, c, EB6_SITES[key]);
+  local key = OpexRailSiteRepairKey(c);
+  if ((key in RAIL_SITE_REPAIR_CACHE) && RAIL_SITE_REPAIR_CACHE[key] != null && RAIL_SITE_REPAIR_CACHE[key].eb6Reason == "STNFAIL") {
+    local queued = OpexRailSiteRepairValidate(catalog, c, RAIL_SITE_REPAIR_CACHE[key]);
     if (queued != null) return queued;
   }
-  local result = phase == "admission" ? OpexV233LPlatformPlans(catalog, c, phase)
+  local result = phase == "admission" ? OpexLongGoodsPlatformPlans(catalog, c, phase)
                                      : OpexRailPlatformPlans(catalog, c);
   if (result.reason != "SITEA" && result.reason != "SITEB" && result.reason != "SITEAB") return result;
-  local offer = OpexEB6ValidateOffer(catalog, c, OpexEB6Offer(catalog, c, result.reason, phase));
+  local offer = OpexRailSiteRepairValidate(catalog, c, OpexRailSiteRepairOffer(catalog, c, result.reason, phase));
   return offer == null ? result : offer;
 }
 
-function OpexEB6Apply(c, plan, offer)
+function OpexRailSiteRepairApply(c, plan, offer)
 {
   plan.eb6Reason <- offer.eb6Reason;
-  EB6_SITES[OpexEB6Key(c)] = null;
-  OpexEB6Trace(c, "search", "reason=" + offer.eb6Reason + " a=" + plan.plansA[0].anchor
+  RAIL_SITE_REPAIR_CACHE[OpexRailSiteRepairKey(c)] = null;
+  OpexRailSiteRepairLog(c, "search", "reason=" + offer.eb6Reason + " a=" + plan.plansA[0].anchor
       + " b=" + plan.plansB[0].anchor + " length=" + plan.length);
 }
 
-function OpexEB6AfterExecution(catalog, c, plan, result)
+function OpexRailSiteRepairAfterExec(catalog, c, plan, result)
 {
   if ("eb6Reason" in plan) {
     if (result.ok) result.eb6Repaired <- true;
-    OpexEB6Trace(c, result.ok ? "built" : "failed", "reason=" + plan.eb6Reason
+    OpexRailSiteRepairLog(c, result.ok ? "built" : "failed", "reason=" + plan.eb6Reason
         + " outcome=" + result.reason + " iters=" + result.iterations + " ops=" + result.opcodes
         + " paid=" + result.actualCost + " station_a=" + (result.ok ? AIStation.GetStationID(result.stationA) : -1)
         + " station_b=" + (result.ok ? AIStation.GetStationID(result.stationB) : -1));
@@ -345,26 +344,21 @@ function OpexEB6AfterExecution(catalog, c, plan, result)
     // Original executor has already rolled back before this point. A valid
     // offer uses the scheduler's existing fresh-plan path, not a nested A*.
     local mark = OpexOpsMeasureBegin();
-    local offer = OpexEB6Offer(catalog, c, "STNFAIL", "execute", plan, failed);
+    local offer = OpexRailSiteRepairOffer(catalog, c, "STNFAIL", "execute", plan, failed);
     result.opcodes += OpexOpsMeasureEnd(mark);
     if (offer != null) result.reason = "REPLAN_GEOM";
   }
   return result;
 }
 
-function OpexEB6Exec(catalog, budget, c, plan)
+function OpexExecuteRailPlanSiteRepair(catalog, budget, c, plan)
 {
-  return OpexEB6AfterExecution(catalog, c, plan, EB6_EXEC_ORIGINAL(catalog, budget, c, plan));
+  return OpexRailSiteRepairAfterExec(catalog, c, plan, OpexExecuteRailPlanBeforeSiteRepair(catalog, budget, c, plan));
 }
 
-function OpexEB6GoodsExec(catalog, budget, c, plan)
+function OpexRailSiteRepairAnnualReport(line, year, profit, count, sums)
 {
-  return OpexEB6AfterExecution(catalog, c, plan, EB6_GOODS_EXEC_ORIGINAL(catalog, budget, c, plan));
-}
-
-function OpexEB6Annual(line, year, profit, count, sums)
-{
-  EB6_REPORT_ORIGINAL(line, year, profit, count, sums);
+  RAIL_SITE_REPAIR_DIRECT_REPORT(line, year, profit, count, sums);
   if (!DECISION_LOG || !("eb6Repaired" in line) || !line.eb6Repaired) return;
   // Report the last closed year and convert the profit/revenue fraction to percent.
   OpexDecide("RAIL_SITE_REPAIR", "stage=profit line=" + line.lineId + " src=" + line.originA
@@ -374,10 +368,9 @@ function OpexEB6Annual(line, year, profit, count, sums)
       + (line.lastRevenue > 0 ? (100.0 * profit / line.lastRevenue).tostring() : "unknown"));
 }
 
-function OpexEB6Bind()
+function OpexRailSiteRepairInstall()
 {
-  ::OpexC70C82AccumulateLine = DECISION_LOG ? OpexEB6Annual : EB6_REPORT_ORIGINAL;
-  ::OpexExecuteRailPlan = OpexEB6Exec;
-  ::OpexV190ExecuteRailPlan = OpexEB6GoodsExec;
+  ::OpexRealizationAccumulateLine = DECISION_LOG ? OpexRailSiteRepairAnnualReport : RAIL_SITE_REPAIR_DIRECT_REPORT;
+  ::OpexExecuteRailPlan = OpexExecuteRailPlanSiteRepair;
 }
-RAIL_SITE_BIND = OpexEB6Bind;
+RAIL_SITE_BIND = OpexRailSiteRepairInstall;

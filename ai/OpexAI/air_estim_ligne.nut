@@ -4,11 +4,11 @@
 /* Seuls les quatre debits avant ouverture de PrepareEngineStatic passent ici.
  * La demande et C121_BUILD conservent les pourcentages NoAI. Les notes apres
  * ouverture et les concurrents sont deja exprimes en octets. */
-function OpexAelExistingMonthlyBefore(rawMonthly, currentRating, competition,
+function OpexAirExistingMonthlyBeforeByLine(rawMonthly, currentRating, competition,
                                       servicePickupRate, serviceCargoRate, runwayRate)
 {
-  return OpexAelBaseExistingMonthlyBefore(rawMonthly,
-      OpexC121RatingPercentToByteMid(currentRating), competition,
+  return OpexAirExistingMonthlyBeforeBeforeByLine(rawMonthly,
+      OpexAirRatingPctToByteMid(currentRating), competition,
       servicePickupRate, serviceCargoRate, runwayRate);
 }
 
@@ -23,7 +23,7 @@ function OpexAelExistingMonthlyBefore(rawMonthly, currentRating, competition,
  * n'apprend plus rien. L'annee de construction compte au prorata : la recette
  * n'arrive qu'a la livraison, apres l'aller charge predit par C121, et
  * l'exploitation est facturee chaque jour depuis l'achat. */
-function OpexAelOpenSample(line, year, vehCount, currentRevenue)
+function OpexAirLineEstimateOpenSample(line, year, vehCount, currentRevenue)
 {
   if (!("c121RawRevenueAnnual" in line) || line.c121RawRevenueAnnual <= 0) return null;
   local n0 = ("trains0" in line) ? line.trains0 : 0;
@@ -65,12 +65,12 @@ function OpexAelOpenSample(line, year, vehCount, currentRevenue)
 /* Meme contrat que OpexEstimAccumulateLine. Les cumuls de ligne gardent leurs noms
  * pour que OpexEstimRecomputeRevenueFactors les relise au chargement ; pour l'AIR,
  * estimRevN vaut 1 (la ligne) et estimRevPred la recette brute exposee. */
-function OpexAelAccumulateLine(line, year, vehCount, currentRevenue, sums)
+function OpexEstimAccumulateLineByLine(line, year, vehCount, currentRevenue, sums)
 {
   if (!("mode" in line) || line.mode != "air")
-    return OpexAelBaseAccumulateLine(line, year, vehCount, currentRevenue, sums);
+    return OpexEstimAccumulateLineBeforeByLine(line, year, vehCount, currentRevenue, sums);
   if (!("air" in sums)) return;
-  local sample = OpexAelOpenSample(line, year, vehCount, currentRevenue);
+  local sample = OpexAirLineEstimateOpenSample(line, year, vehCount, currentRevenue);
   if (sample != null) {
     if (!("estimRevPred" in line)) { line.estimRevReal <- 0; line.estimRevPred <- 0; line.estimRevN <- 0; }
     line.estimRevReal += sample[0];
@@ -87,17 +87,17 @@ function OpexAelAccumulateLine(line, year, vehCount, currentRevenue, sums)
 /* Les autres modes gardent leur a priori et son poids ; l'AIR est publie a part,
  * avec le poids d'une ligne. Meme formule, meme invalidation du catalogue C121,
  * meme journal ESTIM_KR (line_years y compte les lignes). */
-function OpexAelPublishRevenueFactors(sums, year, phase)
+function OpexEstimPublishRevenueFactorsByLine(sums, year, phase)
 {
-  if (sums == null || !("air" in sums)) return OpexAelBasePublishRevenueFactors(sums, year, phase);
+  if (sums == null || !("air" in sums)) return OpexEstimPublishRevenueFactorsPreByLine(sums, year, phase);
   local others = {};
   foreach (m, acc in sums) if (m != "air") others.rawset(m, acc);
-  OpexAelBasePublishRevenueFactors(others, year, phase);
+  OpexEstimPublishRevenueFactorsPreByLine(others, year, phase);
   local w0 = ESTIM_K_R_PRIOR_WEIGHT;
   ESTIM_K_R_PRIOR_WEIGHT = 1.0;
   local changed = false;
   try {
-    changed = OpexAelBasePublishRevenueFactors({ air = sums.air }, year, phase);
+    changed = OpexEstimPublishRevenueFactorsPreByLine({ air = sums.air }, year, phase);
   } catch (error) {
     ESTIM_K_R_PRIOR_WEIGHT = w0;
     throw error;
@@ -114,7 +114,7 @@ function OpexAelPublishRevenueFactors(sums, year, phase)
  * dernier exercice des avions du moteur remplace, presents toute l'annee, sur la
  * recette par avion que ce modele prevoit pour la flotte en place. Sans avion
  * observe sur un exercice entier, le facteur est l'identite du modele (1). */
-function OpexAelFleetModelFactor(line, engine, modelPerPlane)
+function OpexAirLineEstimateFleetModelFactor(line, engine, modelPerPlane)
 {
   if (modelPerPlane <= 0) return 1.0;
   local today = AIDate.GetCurrentDate();
@@ -135,7 +135,7 @@ function OpexAelFleetModelFactor(line, engine, modelPerPlane)
 /* Meme contrat et memes entrees qu'OpexEstimV252Project (task_v252.nut) ; seule
  * la recette calibree change. La cle "flotte" n'est pas un mode d'ESTIM_K_R :
  * OpexEstimVProject la compte au facteur 1, deltaR journalise reste brut. */
-function OpexAelV252Project(line, vehicle, newEngine, catalog, hangar, kDec = -1)
+function OpexEstimAirRenewProjectByLine(line, vehicle, newEngine, catalog, hangar, kDec = -1)
 {
   local monthly = ("airMonthlyPax" in line && line.airMonthlyPax > 0) ? line.airMonthlyPax
       : (("monthlyPax" in line) ? line.monthlyPax : 0);
@@ -155,6 +155,8 @@ function OpexAelV252Project(line, vehicle, newEngine, catalog, hangar, kDec = -1
   local newPlane = { id = newEngine, speed = AIEngine.GetMaxSpeed(newEngine),
       capacity = newCapacity, price = AIEngine.GetPrice(newEngine),
       runningCost = AIEngine.GetRunningCost(newEngine) };
+  /* Capacite du cargo apres reamenagement, comparee a cet avion meme en flotte mixte. */
+  if ((AIR_REVIEW_FIX & 16) != 0 && newCapacity * newPlane.speed < oldCapacity * oldPlane.speed) return null;
   local count = line.vehicles.len();
   local before = OpexAirEconomics(catalog, airport, oldPlane, distance, monthly,
       false, 0, 0, 0, count);
@@ -168,24 +170,24 @@ function OpexAelV252Project(line, vehicle, newEngine, catalog, hangar, kDec = -1
   local years = AIEngine.GetMaxAge(newEngine).tofloat() / 365.0;
   if (years <= 0) return null;
   local deltaR = (after.revenueAnnual - before.revenueAnnual).tofloat() / count;
-  local k = OpexAelFleetModelFactor(line, oldEngine, before.revenueAnnual.tofloat() / count);
+  local k = OpexAirLineEstimateFleetModelFactor(line, oldEngine, before.revenueAnnual.tofloat() / count);
   return OpexEstimVProject("air", deltaR, newPlane.runningCost - oldPlane.runningCost,
       netCapital / years, netCapital, kDec, { flotte = k * deltaR });
 }
 
-function OpexAelInstall(mask)
+function OpexAirLineEstimateInstall(mask)
 {
-  if ((mask & 1) && OpexC121ExistingMonthlyBefore != OpexAelExistingMonthlyBefore) {
-    ::OpexAelBaseExistingMonthlyBefore <- OpexC121ExistingMonthlyBefore;
-    ::OpexC121ExistingMonthlyBefore = OpexAelExistingMonthlyBefore;
+  if ((mask & 1) && OpexAirExistingMonthlyBefore != OpexAirExistingMonthlyBeforeByLine) {
+    ::OpexAirExistingMonthlyBeforeBeforeByLine <- OpexAirExistingMonthlyBefore;
+    ::OpexAirExistingMonthlyBefore = OpexAirExistingMonthlyBeforeByLine;
   }
-  if ((mask & 2) && OpexEstimAccumulateLine != OpexAelAccumulateLine) {
+  if ((mask & 2) && OpexEstimAccumulateLine != OpexEstimAccumulateLineByLine) {
     ESTIM_K_R_PRIOR.air = 1.0;
     ESTIM_K_R.air = 1.0;
-    ::OpexAelBaseAccumulateLine <- OpexEstimAccumulateLine;
-    ::OpexEstimAccumulateLine = OpexAelAccumulateLine;
-    ::OpexAelBasePublishRevenueFactors <- OpexEstimPublishRevenueFactors;
-    ::OpexEstimPublishRevenueFactors = OpexAelPublishRevenueFactors;
+    ::OpexEstimAccumulateLineBeforeByLine <- OpexEstimAccumulateLine;
+    ::OpexEstimAccumulateLine = OpexEstimAccumulateLineByLine;
+    ::OpexEstimPublishRevenueFactorsPreByLine <- OpexEstimPublishRevenueFactors;
+    ::OpexEstimPublishRevenueFactors = OpexEstimPublishRevenueFactorsByLine;
   }
-  if (mask & 4) ::OpexEstimV252Project <- OpexAelV252Project;
+  if (mask & 4) ::OpexEstimAirRenewProject <- OpexEstimAirRenewProjectByLine;
 }

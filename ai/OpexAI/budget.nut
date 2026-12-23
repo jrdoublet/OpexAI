@@ -8,14 +8,90 @@
  *
  * GetOpsTillSuspend() rend le RESTE du tick courant. Un bloc de travail qui traverse des ticks se
  * compte donc : reste_au_depart + (ticks_traverses - 1) * OPS_PER_TICK + (OPS_PER_TICK - reste).
- * Le protocole 15.3 utilise script_max_opcode_till_suspend = 10000. La valeur ci-dessous
- * suppose ce budget de script ; elle ne lit pas une modification du reglage du moteur.
+ * Le protocole 15.3 utilise script_max_opcode_till_suspend = 10000. Le bit 8192 du masque de mise a l'echelle
+ * remplace ce repli au chargement du script (reglage NewgameOnly).
  *
  * Les begin()/end() imbriques partagent la mesure externe : begin() conserve sa marque,
  * end() interne rend 0, et seul end() externe impute le cout total a sa categorie.
  */
 
 OPS_PER_TICK <- 10000;
+
+/* Plafonds historiques divises par les 10000 opcodes du banc. Conversion
+ * unique au demarrage, avant toute reprise. Les reserves de fin de tick
+ * paient des operations fixes et les cadences sont deja en ticks. */
+const ASYNC_REGEN_SLICE_TICKS = 4;
+const ASYNC_REGEN_WORK_TICKS = 3;
+const AIR_PLAN_SLICE_TICKS = 18;
+const AIR_SCAN_SLICE_TICKS = 15;
+const LONG_GOODS_SLICE_TICKS = 2;
+const LONG_GOODS_SITE_TOTAL_TICKS = 24;
+const LONG_GOODS_JOIN_TOTAL_TICKS = 8;
+/* Geometrie et quartiers : les sous-phases partagent la meme marque.
+ * Leurs plafonds historiques sont des fractions de tick, au centieme pres.
+ * Conversion entiere au chargement, avant la premiere recherche. */
+SIDING_TOTAL_OPS <- 60000;
+SIDING_PREP_OPS <- 1500;
+SIDING_SOURCE_OPS <- 13000;
+SIDING_PRETRACE_OPS <- 2200;
+SIDING_FIRST_PHASE_OPS <- 45000;
+SIDING_DIRECT_OPS <- 12000;
+SIDING_SCAN_OPS <- 5500;
+SIDING_SPREAD_START_OPS <- 26000;
+SIDING_SPREAD_SCAN_OPS <- 3800;
+SIDING_LOOP_OPS <- 42000;
+SIDING_SPREAD_OPS <- 20000;
+SIDING_ATTEMPT_OPS <- 6500;
+SIDING_SHAPE_OPS <- 1800;
+SIDING_CORRIDOR_OPS <- 90000;
+BUS_DISTRICT_SEARCH_OPS <- 120000;
+BUS_DISTRICT_SITE_OPS <- 24000;
+
+const TICK_PERCENT = 100;
+const SIDING_TOTAL_TICKS = 6;
+const SIDING_PREP_TICK_PCT = 15;
+const SIDING_SOURCE_TICK_PCT = 130;
+const SIDING_PRETRACE_TICK_PCT = 22;
+const SIDING_FIRST_PHASE_TICK_PCT = 450;
+const SIDING_DIRECT_TICK_PCT = 120;
+const SIDING_SCAN_TICK_PCT = 55;
+const SIDING_SPREAD_START_TICK_PCT = 260;
+const SIDING_SPREAD_SCAN_TICK_PCT = 38;
+const SIDING_LOOP_TICK_PCT = 420;
+const SIDING_SPREAD_TICKS = 2;
+const SIDING_ATTEMPT_TICK_PCT = 65;
+const SIDING_SHAPE_TICK_PCT = 18;
+const SIDING_CORRIDOR_TICKS = 9;
+const BUS_DISTRICT_SEARCH_TICKS = 12;
+const BUS_DISTRICT_SITE_TICK_PCT = 240;
+
+function OpexScaleComputeBudgets()
+{
+  local tick = OPS_PER_TICK;
+  ASYNC_REGEN_SLICE_OPS = ASYNC_REGEN_SLICE_TICKS * tick;
+  ASYNC_REGEN_WORK_OPS = ASYNC_REGEN_WORK_TICKS * tick;
+  AIR_PLAN_SLICE_OPS = AIR_PLAN_SLICE_TICKS * tick;
+  AIR_SCAN_SLICE_OPS = AIR_SCAN_SLICE_TICKS * tick;
+  LONG_GOODS_SLICE_OPS = LONG_GOODS_SLICE_TICKS * tick;
+  LONG_GOODS_SITE_TOTAL_OPS = LONG_GOODS_SITE_TOTAL_TICKS * tick;
+  LONG_GOODS_JOIN_TOTAL_OPS = LONG_GOODS_JOIN_TOTAL_TICKS * tick;
+  SIDING_TOTAL_OPS = SIDING_TOTAL_TICKS * tick;
+  SIDING_PREP_OPS = SIDING_PREP_TICK_PCT * tick / TICK_PERCENT;
+  SIDING_SOURCE_OPS = SIDING_SOURCE_TICK_PCT * tick / TICK_PERCENT;
+  SIDING_PRETRACE_OPS = SIDING_PRETRACE_TICK_PCT * tick / TICK_PERCENT;
+  SIDING_FIRST_PHASE_OPS = SIDING_FIRST_PHASE_TICK_PCT * tick / TICK_PERCENT;
+  SIDING_DIRECT_OPS = SIDING_DIRECT_TICK_PCT * tick / TICK_PERCENT;
+  SIDING_SCAN_OPS = SIDING_SCAN_TICK_PCT * tick / TICK_PERCENT;
+  SIDING_SPREAD_START_OPS = SIDING_SPREAD_START_TICK_PCT * tick / TICK_PERCENT;
+  SIDING_SPREAD_SCAN_OPS = SIDING_SPREAD_SCAN_TICK_PCT * tick / TICK_PERCENT;
+  SIDING_LOOP_OPS = SIDING_LOOP_TICK_PCT * tick / TICK_PERCENT;
+  SIDING_SPREAD_OPS = SIDING_SPREAD_TICKS * tick;
+  SIDING_ATTEMPT_OPS = SIDING_ATTEMPT_TICK_PCT * tick / TICK_PERCENT;
+  SIDING_SHAPE_OPS = SIDING_SHAPE_TICK_PCT * tick / TICK_PERCENT;
+  SIDING_CORRIDOR_OPS = SIDING_CORRIDOR_TICKS * tick;
+  BUS_DISTRICT_SEARCH_OPS = BUS_DISTRICT_SEARCH_TICKS * tick;
+  BUS_DISTRICT_SITE_OPS = BUS_DISTRICT_SITE_TICK_PCT * tick / TICK_PERCENT;
+}
 
 /* Mesure d'opcodes sans passer par l'instance partagee OpexBudget : chaque appel cree son propre
  * "mark" local, donc aucun risque de reentrance meme dans une fonction qui ne recoit pas `budget`.

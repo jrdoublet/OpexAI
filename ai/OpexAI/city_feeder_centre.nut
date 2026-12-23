@@ -250,6 +250,43 @@ function OpexCityFeederCentreDepots(lines, town)
   return depots;
 }
 
+/* Sans facade imposee, le BFS de OpexRoadBfsPath visite les memes voisins
+ * pour toutes les destinations. Un echec laisse l'arbre complet dans la
+ * limite de noeuds, y compris les voisins du dernier noeud depile.
+ * Apres un succes l'arbre est partiel : le jeter avant tout essai de depot. */
+function OpexCentreHubPath(search, src, dst, limit)
+{
+  if (!AIRoad.IsRoadTile(src) || !AIRoad.IsRoadTile(dst)) return null;
+  local came = search.tree;
+  if (came == null) {
+    came = {};
+    came.rawset(src, src);
+    local queue = [src];
+    local width = AIMap.GetMapSizeX();
+    local dirs = [1, -1, width, -width];
+    for (local head = 0; head < queue.len() && head < limit; head++) {
+      local tile = queue[head];
+      foreach (d in dirs) {
+        local next = tile + d;
+        // IsRoadTile inclut IsValidTile (script_road.cpp:36-38).
+        if (next in came || !AIRoad.IsRoadTile(next)
+            || !AIRoad.AreRoadTilesConnected(tile, next)) continue;
+        came.rawset(next, tile);
+        if (next == dst) break;
+        queue.append(next);
+      }
+      if (dst in came) break;
+    }
+    search.tree = came;
+  }
+  if (!(dst in came)) return null;
+  search.tree = null;
+  local edges = [];
+  for (local t = dst; t != src; t = came[t])
+    edges.insert(0, { from = came[t], to = t });
+  return edges;
+}
+
 /* Proofs of one stop on existing roads, with the bounded searches of the
  * ordinary scan (OpexCityFeederScanTile): front -> hub front and back, then
  * a depot reachable both ways, else a new depot site along the path.
@@ -262,9 +299,11 @@ function OpexCityFeederCentreRoute(owner, town, tile, front, hubs)
   /* The furthest proof that failed over the hub stops: 0 path, 1 return, 2 depot. */
   local depth = 0;
   local depots = null;
+  local search = (OPS_LEAN & 64) && hubs.len() > 1 ? { tree = null } : null;
   foreach (h in hubs) {
     if (h.tile == tile || h.front == front) continue;
-    local path = OpexRoadBfsPath(front, h.front, OPEX_AIRPORT_FEEDER_MAX_BFS);
+    local path = search == null ? OpexRoadBfsPath(front, h.front, OPEX_AIRPORT_FEEDER_MAX_BFS)
+        : OpexCentreHubPath(search, front, h.front, OPEX_AIRPORT_FEEDER_MAX_BFS);
     if (path == null || path.len() == 0) {
       /* Journal only: the search budget, or a road network that does not join. */
       if (DECISION_LOG && depth == 0) route.reason = "no_path_" + OpexRoadBfsPathDiag(front,
@@ -353,19 +392,28 @@ function OpexCityFeederCentreOffers(owner)
     local projects = owner._projects;
     /* As in the ordinary reserve: an unknown portfolio is not an empty one. */
     if (projects == null) return offers;
-    local kDec = OpexC69CachedKDec();
+    local kDec = OpexGetCachedDiscountFactor();
     local ahead = {};
     if (("best" in projects) && projects.best != null)
       foreach (project in projects.best)
         if (OpexCityFeederCentreIsAir(project))
           OpexCityFeederRankAhead(owner, project, 0.0, kDec, ahead);
-    if (("candidateGroups" in projects) && projects.candidateGroups != null)
+    /* Bit 4 of air_town_shuttle: the offers the selection retained are the
+     * next openings; the rest of the catalogue has no date. A deep catalogue
+     * always costs more than the cash: 1 584 projects against 39.5 M, and
+     * every feeder refused. It is still read when nothing was retained, for
+     * its cheapest offer. */
+    local whole = !(AIR_TOWN_SHUTTLE & 4);
+    local retained = ahead.len() > 0;
+    if ((whole || !retained) && ("candidateGroups" in projects)
+        && projects.candidateGroups != null)
       foreach (key, group in projects.candidateGroups)
         foreach (project in group)
           if (OpexCityFeederCentreIsAir(project))
             OpexCityFeederRankAhead(owner, project, 0.0, kDec, ahead);
     foreach (key, entry in ahead) {
-      offers.order.append({ key = key, cost = entry.cost, rank = entry.rank });
+      if (whole || retained)
+        offers.order.append({ key = key, cost = entry.cost, rank = entry.rank });
       if (offers.cheapest == null || entry.cost < offers.cheapest) offers.cheapest = entry.cost;
     }
     offers.order.sort(OpexCityFeederCentreOfferCmp);
@@ -426,8 +474,13 @@ function OpexCityFeederCentreSpend(owner, engine, quote)
 {
   local st = OPEX_CITY_FEEDER_CENTRE;
   if (st.broke != null) return false;
-  if (!OpexCityFeederCanSpend(owner, engine, quote, false, 0.0))
+  if (!OpexCityFeederCanSpend(owner, engine, quote, false, 0.0)) {
     st.broke = st.loan ? "loan" : "cash";
+    if (DECISION_LOG) OpexDecide("CENTRE_FEEDER", "action=reserve reason=" + st.broke
+        + " quote=" + quote + " cash=" + OpexAvailableCapital()
+        + " need=" + OpexCityFeederCentreReserve(owner)
+        + " offers=" + (st.offers == null ? "none" : st.offers.order.len()));
+  }
   return st.broke == null;
 }
 
@@ -440,10 +493,10 @@ function OpexCityFeederCentreNote(action, reason, town, cargo, detail, mark)
 
 /* Ordinary plans keep the ordinary score. A centre plan has no profit gate:
  * it is admitted by its form, with rank 0 against the portfolio. */
-function OpexCityFeederCentreScore(owner, plan, engine, quote, live = 0, cycleDays = 0)
+function OpexCityFeederScore(owner, plan, engine, quote, live = 0, cycleDays = 0)
 {
   if (!("centre" in plan) || !plan.centre)
-    return OpexCityFeederCentreBaseScore(owner, plan, engine, quote, live, cycleDays);
+    return OpexCityFeederOrdinaryScore(owner, plan, engine, quote, live, cycleDays);
   plan.fundScore <- 0.0;
   plan.marginalProfit <- 0;
   plan.scoreEngine <- engine;
@@ -458,10 +511,10 @@ function OpexCityFeederCentreScore(owner, plan, engine, quote, live = 0, cycleDa
  * gates and without reading our own coverage. The recorded production is
  * the town's measured production shared by the producers of the stop's
  * catchment (OpexCityFeederMonthly). */
-function OpexCityFeederCentreAdmission(catalog, lines, plan, sourceStation, owner = null)
+function OpexCityFeederAdmission(catalog, lines, plan, sourceStation, owner = null)
 {
   if (!("centre" in plan) || !plan.centre)
-    return OpexCityFeederCentreBaseAdmission(catalog, lines, plan, sourceStation, owner);
+    return OpexCityFeederOrdinaryAdmission(catalog, lines, plan, sourceStation, owner);
   if (!OpexCityFeederEnabled() || !AITown.IsValidTown(plan.townId)
       || (plan.cargo != catalog.paxCargo && plan.cargo != catalog.mailCargo)
       || !AIMap.IsValidTile(plan.airportTile)
@@ -484,19 +537,19 @@ function OpexCityFeederCentreAdmission(catalog, lines, plan, sourceStation, owne
   return true;
 }
 
-function OpexCityFeederCentrePriority(owner, completing = false, score = null)
+function OpexCityFeederPriorityCapital(owner, completing = false, score = null)
 {
   if (!OPEX_CITY_FEEDER_CENTRE.spending)
-    return OpexCityFeederCentreBasePriority(owner, completing, score);
+    return OpexCityFeederOrdinaryPriority(owner, completing, score);
   return OpexCityFeederCentreReserve(owner);
 }
 
 /* The centre pass sizes these fleets; the ordinary extension, with
  * its profit gate, leaves them alone. */
-function OpexCityFeederCentreExpand(owner, line, hub, year)
+function OpexCityFeederExpand(owner, line, hub, year)
 {
   if (("centre" in line) && line.centre) return false;
-  return OpexCityFeederCentreBaseExpand(owner, line, hub, year);
+  return OpexCityFeederOrdinaryExpand(owner, line, hub, year);
 }
 
 /* AAAHogEx's ExistsWaiting for a town transfer route (route.nut:3012-3026):
@@ -584,7 +637,7 @@ function OpexCityFeederCentreAddVehicle(owner, line, year, action, reason, mark)
     }
   }
   OpexSaveProjectionDrop(owner, plan.recoveryTicket);
-  owner._c76BumpLayer("lines", false);
+  owner._bumpLayerRevision("lines", false);
   if (DECISION_LOG) OpexCityFeederCentreNote(action, reason, line.sourceTownId, cargo,
       " line=" + line.lineId + " vehicle=" + r.vehicle + " live=" + (live + 1), mark);
   return true;
@@ -995,22 +1048,9 @@ function OpexCityFeederCentrePass(owner, year)
 
 /* The ordinary monthly attempt, then the centre pass, from the same refleet
  * hook. The pass does not read the state of the ordinary scan. */
-function OpexCityFeederCentreTry(owner, year)
+function OpexCityFeederTry(owner, year)
 {
-  local built = OpexCityFeederCentreBaseTry(owner, year);
+  local built = OpexCityFeederOrdinaryTry(owner, year);
   OpexCityFeederCentrePass(owner, year);
   return built;
 }
-
-/* Installed at load, before the AI instance exists. Callers look these
- * names up at each call. */
-OpexCityFeederCentreBaseTry <- OpexCityFeederTry;
-OpexCityFeederCentreBaseScore <- OpexCityFeederScore;
-OpexCityFeederCentreBaseAdmission <- OpexCityFeederAdmission;
-OpexCityFeederCentreBasePriority <- OpexCityFeederPriorityCapital;
-OpexCityFeederCentreBaseExpand <- OpexCityFeederExpand;
-OpexCityFeederTry <- OpexCityFeederCentreTry;
-OpexCityFeederScore <- OpexCityFeederCentreScore;
-OpexCityFeederAdmission <- OpexCityFeederCentreAdmission;
-OpexCityFeederPriorityCapital <- OpexCityFeederCentrePriority;
-OpexCityFeederExpand <- OpexCityFeederCentreExpand;

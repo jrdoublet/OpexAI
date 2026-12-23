@@ -4,6 +4,169 @@ All notable changes to OpexAI are documented in this file. Version numbers
 follow [Semantic Versioning](https://semver.org): the major version changes
 when savegames of the previous version can no longer be loaded.
 
+## [1.0.2] - 2026-12-24
+
+OpexAI can now keep finding air routes in later years and spend spare cash on
+better aircraft and larger airports. It built much larger networks in our
+large-map tests. Internal AI version 11 (`GetVersion`). Savegames of 1.0.0 and
+1.0.1 can be loaded; after loading, the game continues with the behaviour of
+1.0.2. The seven settings and their defaults are unchanged.
+
+### Added
+
+- Air: OpexAI can now use spare cash to switch the aircraft of profitable
+  routes to a better-suited model, also while it is still repaying its loan;
+  several routes can be switched in the same month. In 1.0.1 this waited until
+  the loan was repaid (the game already renewed worn-out aircraft with the same
+  model). The aircraft are sent to a hangar and replaced by the game's
+  autoreplace, so temporary vehicle groups such as "OpexRenew 216-221" may
+  appear in OpexAI's group list.
+- Air: OpexAI can now replace one of its airports with a larger type (City,
+  Metropolitan or International) in the same town and under the same station,
+  one airport at a time, so that the route can use larger aircraft or reach
+  more passengers. The old airport is removed first (a busy airport is closed
+  until it is empty), so no second airport is added. Houses are never
+  demolished; OpexAI may level ground, clear trees or dead-end pieces of road,
+  plant trees to win the town's approval, and remove then rebuild its own
+  unused stops joined to the airport. If rebuilding fails, the station stays
+  without an airport for a while: OpexAI retries for up to about two months
+  and, if nothing works, closes the routes of that airport. A replacement is
+  only started when the game's aircraft limit leaves room for all the new
+  aircraft; once the airports are done, the new aircraft join the route one by
+  one, each starting before an old aircraft unloads and goes to a hangar to be
+  sold. If room or money runs out during this change, the route keeps its
+  remaining old aircraft for the time being. A game saved during a replacement
+  can be loaded: OpexAI then continues the replacement, or drops it and may plan
+  it again later. On Hard and Custom, a bus or truck stop that OpexAI serves at
+  the airport can be moved to a nearby drive-through stop; on Easy and Medium,
+  a replacement that would need this is not attempted. On Easy, no replacement
+  is started in a town where another company has an airport.
+
+### Changed
+
+- Air: OpexAI keeps finding new air routes in later years. From its second
+  year, its search of the map now runs in small steps shared with its other
+  tasks and looks at fewer airport pairs at a time. It also skips new links
+  between two of its existing airports when their aircraft already cover the
+  estimated demand.
+- Air: the limits of 30 new air routes per year and 250 in total are removed;
+  money and the game's aircraft limit still apply. This mostly matters on
+  large maps.
+- Road: on Hard and Custom, OpexAI can now use spare cash to add town-centre
+  bus and mail services at more of its airports, where its aircraft leave with
+  unused capacity.
+- Large maps (512x512 and 1024x1024 tiles): OpexAI builds a much larger
+  network. Long calculations that kept it busy for weeks at a time now run in
+  small steps shared with its other tasks, and construction comes back more
+  often.
+- Rail: OpexAI now checks that a factory still has enough goods to spare
+  before it looks for a long-distance rail route.
+- Several internal calculations were made cheaper in script time (railway
+  planning, air and bus reviews, savegame bookkeeping).
+- The mix of vehicles can change: in our test games starting in 1950, the
+  aircraft and airport changes led to more aircraft and fewer road vehicles on
+  average.
+- Settings: on Hard and Custom, `show_signs` alone now places fewer debug
+  signs; set `log_level` to 1 or 2 as well for the detailed yearly figures per
+  route and per vehicle.
+- With `log_level` at 1 or 2, the AI Debug window now also logs aircraft
+  renewal, airport replacement and vehicle tracking. With `log_level` at 0, an
+  unexpected error during an airport replacement can still write an error
+  line.
+- Internal names in the source code were rewritten to be readable, so script
+  error messages and the code are easier to follow. The renaming itself does
+  not change how the AI plays.
+
+### Fixed
+
+- Easy and Medium: the airport rules of these levels were only checked when a
+  route was planned, so a route planned before another company arrived could
+  still be built later. On Easy, OpexAI could thus open an airport in a town
+  where another company already had one; on Medium, it could take the last
+  airport place of a smaller town where a single other company had an airport.
+  Both rules are now checked again just before work starts on each new
+  airport. This defect was already present in 1.0.0 and 1.0.1.
+- When the game reused the number of a replaced vehicle, OpexAI could list one
+  vehicle on two routes and leave another one unlisted. When a savegame is
+  loaded, OpexAI now removes such double entries and restores the missing
+  links when it can identify the route.
+- Rail: once monorail wagons were on sale (from about 1999 in temperate games),
+  OpexAI could pick them for its ordinary railway. The depot then refused the
+  train, and OpexAI stopped opening new railway lines. It now only picks wagons
+  that run on the track it builds.
+- Rail: when no depot site could be found for a new line, OpexAI removed the
+  unfinished line and could try the same route again right away, several
+  times in a row. It now waits before retrying that route.
+- Rail: when OpexAI gave up waiting for a train to reach a depot to be
+  lengthened, the train could be left stopped in the depot.
+- Rail: on passenger lines opened the year before, OpexAI read the income of the
+  first, partial year as a full year when deciding whether to add a train, and
+  declined too often. That first income is now scaled to a full year.
+- Air: from 1960, when the small airport can no longer be built, OpexAI could no
+  longer choose aircraft for its existing small airports, so their aircraft
+  were no longer replaced by newer models.
+- Air: a crash before a route's first full yearly report could leave the route
+  empty for good. OpexAI now uses the route's forecast earnings to decide on a
+  replacement, and checks both airports before buying.
+- Road: on Hard and Custom, when OpexAI removed a new town-centre stop because
+  the rest of the service could not be built, and right away built another
+  town-centre stop on the same spot, it could stop opening bus and mail services
+  between towns and its airports and railway stations, and adding vehicles to
+  these services, for the rest of the game.
+- Large maps: construction could stall for a long time while OpexAI searched
+  after another company opened an airport, or recalculated its projects after
+  an industry opened or closed. That search now runs in steps, and an industry
+  that opens or closes only updates the listings of that industry.
+- Loading a savegame in which OpexAI has several thousand routes could exceed
+  the game's time limit for loading and stop the AI.
+
+### Known limitations
+
+- In our ten-year test games starting in 1930, last-year profit was about 1.2%
+  lower with the vehicle number fix above (100 paired games). The difference
+  is small, close to the noise of these tests, and its cause has not been
+  found yet. In games starting in 1950 we measured no difference.
+- The aircraft and airport changes paid off in our test games on 256x256 maps
+  starting in 1950 and, over twenty years, in 1930. Over twenty years in games
+  starting in 1970 or 1990, no gain was measured.
+- On large maps, construction can still pause while OpexAI updates its plans.
+- With a script opcode limit much higher than OpenTTD's default, OpexAI does
+  not yet use the extra budget to refresh its list of projects faster. In a few
+  long test games on 1024x1024 maps with such settings, the list stopped being
+  refreshed after five to six years.
+- Maps of 2048x2048 tiles: one cause of the very slow start is fixed, but this
+  size has only been tried in two-year test games, where OpexAI grew slowly.
+  Use maps of up to 1024x1024 tiles.
+- Easy and Medium: the rules about primary industries and station catchment
+  areas are checked when OpexAI plans a route and chooses its station sites,
+  and not always again just before building. If another company builds there in
+  the meantime, OpexAI can still build next to it. On Easy, the catchment rule
+  is not always applied to extensions of OpexAI's existing stations, or to its
+  town bus and mail stops when trains, aircraft and ships are all switched off.
+- On Easy and Medium, OpexAI can still build drive-through road stops in three
+  cases, although the user guide of 1.0.0 and 1.0.1 said it built none: for bus
+  and mail services, and on busy road routes, when trains, aircraft and ships
+  are all switched off; for a bus service opened for a passenger subsidy
+  (possible, though not seen in our test games); and as a truck stop that
+  restores the cargo acceptance of one of its railway stations. On these
+  levels, OpexAI adds no bus stops to airports or railway stations to widen
+  their catchment area, and its bus and mail services to them use ordinary
+  stops. The user guide has been corrected.
+- Easy and Medium were checked in ten-year games starting in 1950, including a
+  save and reload, but their profit has not been compared with Hard again.
+- OpexAI builds only ordinary, non-electrified railways. It does not use
+  electrified rail, monorail or maglev.
+- OpexAI can open many more air routes, so other companies may face more
+  competition in the same towns.
+- Ships are still experimental. Earlier texts said that OpexAI built no ships in
+  our test games; in fact it built at most one ship per game there, and only on
+  some maps.
+- Development tests used the temperate climate, default vehicles and no
+  NewGRFs: games of ten and twenty years on 256x256 maps starting in 1930,
+  1950, 1970 and 1990, and games of ten years on 512x512 and 1024x1024 maps
+  starting in 1970. Other climates, NewGRF vehicles and other combinations
+  have not been tested.
+
 ## [1.0.1] - 2026-12-21
 
 Bug fix release. Internal AI version 10 (`GetVersion`). Savegames of 1.0.0 can

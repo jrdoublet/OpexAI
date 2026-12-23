@@ -27,7 +27,7 @@ function OpexAirBuyFleetUnit(owner, line, entry, locked)
   local result = OpexAirBuyReplacement(line, AIAirport.GetHangarOfAirport(line.stationA), entry.crashEngine);
   if (result.added > 0) {
     OpexAirCadenceSumNote(line, entry.crashEngine, owner._lines);
-    if (DECISION_LOG || C52_CRASH_LOG)
+    if (DECISION_LOG || PROBE_VEHICLE_CRASH_LOG)
       OpexDecide("CRASH_REFLEET", "mode=air line=" + line.lineId + " vehicle=" + line.vehicle
           + " profit=" + entry.profit + " price=" + entry.planePrice);
   }
@@ -85,13 +85,25 @@ function OpexAirRecoverMailUnload(line)
  * restaurer de nouveau les dates avant toute commande de dechargement. */
 function OpexAirRestoreDates(owner)
 {
-  if (typeof owner._reloadC69BuildDates == "array") C69_BUILD_DATES = owner._reloadC69BuildDates;
-  if (typeof owner._reloadC75PassDates == "array") C75_PASS_DATES = owner._reloadC75PassDates;
+  if (typeof owner._reloadC69BuildDates == "array") DISCOUNT_BUILD_DATES = owner._reloadC69BuildDates;
+  if (typeof owner._reloadC75PassDates == "array") CHAIN_BUILD_PASS_DATES = owner._reloadC75PassDates;
 }
 
 function OpexAirRecoverReplacements(owner)
 {
   OpexAirRestoreDates(owner);
+  // Avant de traiter les ordres des avions en vente, retablir leurs gares.
+  if ("_airUpgradeBaseLoad" in OpexAI) OpexAirUpgradeResume(owner);
+  if (("_airportPendingSwap" in owner) && owner._airportPendingSwap != null) {
+    ::OpexLoadAirportUpgrade();
+    OpexAirUpgradeRead(owner._airportPendingSwap);
+    OpexAirUpgradeResume(owner);
+    owner._airportPendingSwap = null;
+    if (AIR_UPGRADE.ticket != null || AIR_UPGRADE.closed >= 0) {
+      owner._airportOriginalPass = owner._runNextTaskWithSlackLedger;
+      owner._runNextTaskWithSlackLedger = OpexAirUpgradeFinishPass;
+    }
+  }
   if (typeof owner._pendingLines != "array") return;
   foreach (line in owner._pendingLines) {
     if (typeof line != "table" || !("mode" in line) || line.mode != "air") continue;
@@ -133,8 +145,8 @@ function OpexAirReplacementSave()
   if (pending.len() > 0) {
     // Avant publication, le Save de base conserve toutes les lignes chargees.
     if (this._pendingLines == null) data.lines <- pending;
-    data.c69BuildDates <- C69_BUILD_DATES;
-    data.c75PassDates <- C75_PASS_DATES;
+    data.c69BuildDates <- DISCOUNT_BUILD_DATES;
+    data.c75PassDates <- CHAIN_BUILD_PASS_DATES;
   }
   return data;
 }
@@ -147,44 +159,6 @@ function OpexAirCrashStillFundable(owner, line, entry, mailPlanes, liveCount)
       && (mailPlanes > 0 || liveCount < OpexAirCadenceCap(line, owner._catalog, owner._lines))
       && OpexAirCadenceSumAllows("" + line.lineId, line.stationA, line.stationB,
                                  entry.crashEngine, owner._lines);
-}
-
-OpexAirOrdinaryPaxWant <- OpexAirMailPaxWant;
-function OpexAirPaxWantAfterCrash(line, catalog, routesIndex)
-{
-  if (("airCrash" in line) && line.airCrash.missing > 0) {
-    local quote = OpexAirCrashQuote(line, catalog);
-    if (quote != null) return { count = 1, price = quote.planePrice, have = quote.baseVehicles };
-  }
-  return OpexAirOrdinaryPaxWant(line, catalog, routesIndex);
-}
-
-OpexAirOrdinaryLineHealth <- OpexUpdateAirLineHealth;
-function OpexAirCrashLineHealth(line, year, anchor, profit)
-{
-  if (line.vehCount > 0) OpexAirObserveCrashEarnings(this, line, profit, line.lastRevenue, line.vehCount);
-  OpexAirOrdinaryLineHealth(line, year, anchor, profit);
-}
-
-/* Une VM neuve par compagnie et par chargement. Aucun appel de commande a travers call/acall/pcall. */
-function OpexAirConfigureReplacement()
-{
-  OpexAI.Start <- OpexAirStart;
-  OpexAI._reconcileAfterLoad <- OpexAirReconcileReplacements;
-  OpexAI._onVehicleCrashed <- OpexAirCrashEvent;
-  OpexAI._resizeAirFleets <- OpexAirResizeAfterCrash;
-  OpexAI._tryBuildFleetProject <- OpexAirBuildFleetAfterCrash;
-  ::OpexProjectFromFleet = OpexAirCrashProject;
-  ::OpexAirMailPaxWant = OpexAirPaxWantAfterCrash;
-  ::OpexUpdateAirLineHealth = OpexAirCrashLineHealth;
-  OpexAI._triggerScrapLine <- OpexAirTriggerScrapUnload;
-  OpexAI._scrapDeadLines <- OpexAirScrapWithUnload;
-  OpexAI._dispatchV252AirEngineRefresh <- OpexAirRefreshDuringUnload;
-  ::OpexReviewReconcileAfterLoad = OpexAirReviewReconcileAfterLoad;
-  ::OpexAirMailAdvance = OpexAirUnloadAdvance;
-  ::OpexAirMailAbort = OpexAirUnloadAbort;
-  ::OpexAirMailActionClear = OpexAirUnloadActionClear;
-  ::OpexAirAddPlane = OpexAirAddPlaneSelected;
 }
 
 function OpexAirSelectReplacement(owner)

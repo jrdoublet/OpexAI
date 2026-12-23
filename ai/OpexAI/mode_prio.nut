@@ -44,7 +44,7 @@ function OpexModePrioEnabled()
   /* Le vivier en tranches (grandes cartes) ne livre pas le vivier rail dans
    * la passe qui le demande. */
   return MODE_AIR && MODE_RAIL
-      && V276_CAND_SLICES <= 0;
+      && CANDIDATE_SLICES_MODE <= 0;
 }
 
 function OpexModePrioStartYear()
@@ -74,7 +74,7 @@ function OpexModePrioAwaitsRailPool()
 function OpexModePrioPoolPassBegin()
 {
   MODE_PRIO_POOL_PASS = true;
-  C121_CATALOG_FIRST_YEAR_ACTIVE = false;
+  OPEX_AIR_CAT_FIRST_YEAR_ACTIVE = false;
 }
 
 /* La passe s'est terminee sans trancher (aucune selection atteinte) : regime historique. */
@@ -94,7 +94,7 @@ function OpexModePrioReturn(project)
   local profit = project.profitAnnual;
   local capital = OpexProjectFinanceCapital(project);
   if (project.mode == "air") {
-    if (OpexC121ProjectHasRealization(project) && ESTIM_K_R.air > 0 && ("revenueAnnual" in project))
+    if (OpexAirProjectUsesRealization(project) && ESTIM_K_R.air > 0 && ("revenueAnnual" in project))
       profit = (profit - project.revenueAnnual * (ESTIM_K_R.air - 1.0) / ESTIM_K_R.air).tointeger();
     if (("decisionFinanceCapital" in project) && project.decisionFinanceCapital > 0)
       capital = project.decisionFinanceCapital;
@@ -110,10 +110,10 @@ function OpexModePrioSet(state, reason, railReturn, capitalBudget)
   MODE_PRIO_STATE = state;
   /* Meme transition que la premiere liaison AIR sous EB-14 (task_air.nut) : le rail
    * redevient finance au passage en cours. */
-  if (state == MODE_PRIO_RAIL) C121_CATALOG_FIRST_YEAR_ACTIVE = false;
+  if (state == MODE_PRIO_RAIL) OPEX_AIR_CAT_FIRST_YEAR_ACTIVE = false;
   /* L'air l'emporte pendant la passe du vivier rail : la premiere annee AIR reprend, la
    * selection de cette passe ne finance que l'air. */
-  if (state == MODE_PRIO_AIR && MODE_PRIO_POOL_PASS) C121_CATALOG_FIRST_YEAR_ACTIVE = true;
+  if (state == MODE_PRIO_AIR && MODE_PRIO_POOL_PASS) OPEX_AIR_CAT_FIRST_YEAR_ACTIVE = true;
   if (FAIR_PLAY_COURTESY) return;
   local date = AIDate.GetCurrentDate();
   OpexDiagLog("OPEX " + AIDate.GetYear(date) + "-" + AIDate.GetMonth(date) + "-"
@@ -130,7 +130,7 @@ function OpexModePrioObserve(alternatives, capitalBudget, railPool)
 {
   if (MODE_PRIO_STATE == MODE_PRIO_AIR || MODE_PRIO_STATE == MODE_PRIO_RAIL) return;
   if (!OpexModePrioEnabled() || !OpexModePrioStartYear()) return;
-  if (!C121_CATALOG_FIRST_YEAR_ACTIVE && !MODE_PRIO_POOL_PASS) return;
+  if (!OPEX_AIR_CAT_FIRST_YEAR_ACTIVE && !MODE_PRIO_POOL_PASS) return;
   local bestAir = -1;
   local bestRail = 0;
   foreach (project in alternatives) {

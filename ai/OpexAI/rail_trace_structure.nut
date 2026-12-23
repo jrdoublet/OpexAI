@@ -51,11 +51,11 @@ function OpexTraceStructureNext(previous, current)
 
 /* Copie de OpexV284Trace (task_v284.nut) ; seule la lecture d'une tete d'ouvrage
  * change (OpexTraceStructureNext). */
-function OpexV284TraceStructure(line, mainAtSwitch = false)
+function OpexRailGrowTraceStructure(line, mainAtSwitch = false)
 {
   if (!("platformA" in line) || line.platformA == null) return null;
-  local lead = OpexC41RailApproachLead(line.platformA, line.stationA);
-  if (lead == null) return OpexV284TraceStop(line, mainAtSwitch, "lead", line.stationA);
+  local lead = OpexRailApproachLead(line.platformA, line.stationA);
+  if (lead == null) return OpexRailGrowTraceAbort(line, mainAtSwitch, "lead", line.stationA);
   local tiles = [line.stationA, lead];
   local visited = {};
   local previous = line.stationA;
@@ -64,14 +64,14 @@ function OpexV284TraceStructure(line, mainAtSwitch = false)
   local targetId = mainAtSwitch ? AIStation.GetStationID(line.stationB) : -1;
   for (local step = 0; step < 2000; step++) {
     if (current == line.stationB) return tiles;
-    if (current in visited) return OpexV284TraceStop(line, mainAtSwitch, "cycle", current);
+    if (current in visited) return OpexRailGrowTraceAbort(line, mainAtSwitch, "cycle", current);
     visited.rawset(current, true);
     local next = null;
     if (AITile.GetOwner(current) != AICompany.ResolveCompanyID(AICompany.COMPANY_SELF))
-      return OpexV284TraceStop(line, mainAtSwitch, "foreign", current);
+      return OpexRailGrowTraceAbort(line, mainAtSwitch, "foreign", current);
     if (AIBridge.IsBridgeTile(current) || AITunnel.IsTunnelTile(current)) {
       local crossing = OpexTraceStructureNext(previous, current);
-      if (crossing.next == null) return OpexV284TraceStop(line, mainAtSwitch, crossing.issue, current);
+      if (crossing.next == null) return OpexRailGrowTraceAbort(line, mainAtSwitch, crossing.issue, current);
       next = crossing.next;
     } else {
       local candidates = 0;
@@ -96,18 +96,18 @@ function OpexV284TraceStructure(line, mainAtSwitch = false)
         /* rail_siding_shape : a une aiguille hors axe, la voie principale est
          * la suite qui n'est pas une piece d'embranchement connue. */
         if (mainAtSwitch && candidates == 2 && ("branches" in line))
-          straight = OpexRSShapeMainOf(line.branches, firstCandidate, next, straight);
-        if (candidates != 2 || straight == null) return OpexV284TraceStop(line, mainAtSwitch, "junction", current);
+          straight = OpexSidingShapeMainOf(line.branches, firstCandidate, next, straight);
+        if (candidates != 2 || straight == null) return OpexRailGrowTraceAbort(line, mainAtSwitch, "junction", current);
         next = straight;
       }
     }
-    if (next == null) return OpexV284TraceStop(line, mainAtSwitch, "dead_end", current);
+    if (next == null) return OpexRailGrowTraceAbort(line, mainAtSwitch, "dead_end", current);
     previous = current; current = next; tiles.append(current);
   }
-  return OpexV284TraceStop(line, mainAtSwitch, "length", current);
+  return OpexRailGrowTraceAbort(line, mainAtSwitch, "length", current);
 }
 
 function OpexTraceStructureInstall()
 {
-  ::OpexV284Trace = OpexV284TraceStructure;
+  ::OpexRailGrowTraceTrack = OpexRailGrowTraceStructure;
 }

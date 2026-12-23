@@ -3,13 +3,13 @@
 /* V278 : v278_air_lazy_sites vaut 2 (auto) au defaut, actif des 1024x1024 tuiles.
  * Les courses C83 et les appels synchrones conservent le pipeline historique.
  * Aucun etat n'est ajoute a Save(). */
-function OpexV278LazyEnabled(ctx)
+function OpexAirLazyEnabled(ctx)
 {
   return ctx.sliced && ctx.targetTownId < 0;
 }
 
 /* Copie superficielle explicite : pas de closure capturant des locales. */
-function OpexV278CopyContext(ctx)
+function OpexAirLazyCopyContext(ctx)
 {
   local out = {};
   foreach (key, value in ctx) out.rawset(key, value);
@@ -20,7 +20,7 @@ function OpexV278CopyContext(ctx)
  * chantier). Comparer leurs champs exacts, pas seulement un nombre de routes.
  * La validite des StationID est couverte par le tick : l'index seul est refait
  * a un nouveau tick, le reste de Prepare reste un snapshot de scan. */
-function OpexV278LinesSignature(lines)
+function OpexAirLazyLinesSignature(lines)
 {
   local signature = "";
   if (lines == null) return "null";
@@ -31,21 +31,21 @@ function OpexV278LinesSignature(lines)
   return signature;
 }
 
-function OpexV278RestorePrepare(ctx)
+function OpexAirLazyRestorePrepare(ctx)
 {
   local state = ctx.resumeState;
   if (!("v278Prepare" in state)) return false;
   local memo = state.v278Prepare;
   if (memo.catalog != ctx.catalog) return false;
   foreach (key, value in memo.fields) ctx.rawset(key, value);
-  local signature = OpexV278LinesSignature(ctx.lines);
-  if (memo.lines != signature || memo.epoch != V278_AIR_EPOCH
+  local signature = OpexAirLazyLinesSignature(ctx.lines);
+  if (memo.lines != signature || memo.epoch != OPEX_AIR_LAZY_SITE_EPOCH
       || memo.tick != AIController.GetTick()) {
     local tick = AIController.GetTick();
-    ctx.hubIndex = OpexV278HubIndex(ctx.lines);
+    ctx.hubIndex = OpexAirLazyHubIndex(ctx.lines);
     memo.fields.hubIndex = ctx.hubIndex;
     memo.lines = signature;
-    memo.epoch = V278_AIR_EPOCH;
+    memo.epoch = OPEX_AIR_LAZY_SITE_EPOCH;
     memo.tick = AIController.GetTick() == tick ? tick : -1;
   }
   ctx.infrastructureMaintenance = AIGameSettings.GetValue("economy.infrastructure_maintenance") != 0;
@@ -56,12 +56,12 @@ function OpexV278RestorePrepare(ctx)
   ctx.perfProbesCount = state.perfProbesCount;
   ctx.perfCheapSkip = state.perfCheapSkip;
   ctx.perfSitesFound = state.perfSitesFound;
-  C121_AIR_PLAN_PERF = state.c121PlanPerf;
-  C121_AIR_ENDPOINT_CACHE = state.c121EndpointCache;
+  OPEX_AIR_PLAN_PERF_STATS = state.c121PlanPerf;
+  OPEX_AIR_ENDPOINT_CACHE = state.c121EndpointCache;
   return true;
 }
 
-function OpexV278HubIndex(lines)
+function OpexAirLazyHubIndex(lines)
 {
   if (lines == null) return null;
   local index = { routes = {}, pairs = {} };
@@ -79,14 +79,14 @@ function OpexV278HubIndex(lines)
   return index;
 }
 
-function OpexV278StorePrepare(ctx)
+function OpexAirLazyStorePrepare(ctx)
 {
   local fields = {};
   foreach (key in ["combos", "servedDiag", "hubIndex", "c83TopTownIds", "towns", "limit",
       "c78Year", "c78Gen", "stationLimitedTowns", "infrastructureMaintenance"])
     fields.rawset(key, ctx[key]);
   ctx.resumeState.v278Prepare <- { catalog = ctx.catalog, fields = fields,
-      lines = OpexV278LinesSignature(ctx.lines), epoch = V278_AIR_EPOCH,
+      lines = OpexAirLazyLinesSignature(ctx.lines), epoch = OPEX_AIR_LAZY_SITE_EPOCH,
       tick = -1 };
 }
 
@@ -94,26 +94,26 @@ function OpexV278StorePrepare(ctx)
  * par popB. Maximum global popA*popB, puis indices croissants. Conversion
  * float AVANT multiplication (pas de debordement entier sur les grandes villes).
  * O(n) memoire, O(log n) par paire, aucun tableau O(n^2). */
-function OpexV278PairBefore(a, b)
+function OpexAirLazyPairBefore(a, b)
 {
   if (a.potential != b.potential) return a.potential > b.potential;
   return a.a != b.a ? a.a < b.a : a.b < b.b;
 }
 
-function OpexV278HeapPush(heap, item)
+function OpexAirLazyHeapPush(heap, item)
 {
   heap.append(item);
   local at = heap.len() - 1;
   while (at > 0) {
     local up = (at - 1) / 2;
-    if (!OpexV278PairBefore(item, heap[up])) break;
+    if (!OpexAirLazyPairBefore(item, heap[up])) break;
     heap[at] = heap[up];
     at = up;
   }
   heap[at] = item;
 }
 
-function OpexV278HeapPop(heap)
+function OpexAirLazyHeapPop(heap)
 {
   local first = heap[0];
   local last = heap.pop();
@@ -121,8 +121,8 @@ function OpexV278HeapPop(heap)
   local at = 0;
   while (at * 2 + 1 < heap.len()) {
     local down = at * 2 + 1;
-    if (down + 1 < heap.len() && OpexV278PairBefore(heap[down + 1], heap[down])) down++;
-    if (!OpexV278PairBefore(heap[down], last)) break;
+    if (down + 1 < heap.len() && OpexAirLazyPairBefore(heap[down + 1], heap[down])) down++;
+    if (!OpexAirLazyPairBefore(heap[down], last)) break;
     heap[at] = heap[down];
     at = down;
   }
@@ -130,12 +130,12 @@ function OpexV278HeapPop(heap)
   return first;
 }
 
-function OpexV278Pair(towns, a, b)
+function OpexAirLazyBuildPair(towns, a, b)
 {
   return { a = a, b = b, potential = towns[a].pop.tofloat() * towns[b].pop };
 }
 
-function OpexV278LazyState(ctx, comboIndex)
+function OpexAirLazyInitState(ctx, comboIndex)
 {
   local state = ctx.resumeState;
   if ("v278Lazy" in state) return state.v278Lazy;
@@ -150,7 +150,7 @@ function OpexV278LazyState(ctx, comboIndex)
   local towns = OpexAirSortedTowns(pool);
   local heap = [];
   for (local a = 0; a + 1 < towns.len(); a++)
-    OpexV278HeapPush(heap, OpexV278Pair(towns, a, a + 1));
+    OpexAirLazyHeapPush(heap, OpexAirLazyBuildPair(towns, a, a + 1));
   local lazy = { towns = towns, heap = heap, sites = [], byTown = {},
       covered = 0, end = towns.len() < 8 ? towns.len() : 8,
       scan = null, probes = { left = AIR_MAX_SITE_PROBES, townsLeft = ctx.limit,
@@ -162,7 +162,7 @@ function OpexV278LazyState(ctx, comboIndex)
 
 /* Checkpoint de recherche independant : FindSites garde ses contrats de yield,
  * scanIndex/rankIndex, sondes, filtres et budget GLOBAL de sondage par combo. */
-function OpexV278ExtendSites(ctx, comboIndex, combo, airport, plane, lazy)
+function OpexAirLazyExtendSites(ctx, comboIndex, combo, airport, plane, lazy)
 {
   if (lazy.covered >= lazy.end) return true;
   if (lazy.scan == null) {
@@ -176,7 +176,7 @@ function OpexV278ExtendSites(ctx, comboIndex, combo, airport, plane, lazy)
         perfSitesFound = ctx.perfSitesFound,
         a = 0, b = 1, totalOps = 0 };
   }
-  local work = OpexV278CopyContext(ctx);
+  local work = OpexAirLazyCopyContext(ctx);
   work.towns = lazy.towns;
   work.v278ScanEnd <- lazy.end;
   work.resumeState = lazy.scan;
@@ -203,7 +203,7 @@ function OpexV278ExtendSites(ctx, comboIndex, combo, airport, plane, lazy)
   return true;
 }
 
-function OpexV278Checkpoint(ctx)
+function OpexAirLazyCheckpoint(ctx)
 {
   local state = ctx.resumeState;
   state.bestPlan = ctx.bestPlan;
@@ -216,31 +216,31 @@ function OpexV278Checkpoint(ctx)
   return false;
 }
 
-function OpexV278BudgetSpent(ctx)
+function OpexAirLazyBudgetSpent(ctx)
 {
   return (ctx.opsBudget > 0 && OpexAirCalcDeltaOps(ctx.t0_all, ctx.l0_all) >= ctx.opsBudget)
       || (ctx.deadlineTick > 0 && AIController.GetTick() >= ctx.deadlineTick);
 }
 
-function OpexV278LazySites(ctx, comboIndex, combo, airport, plane)
+function OpexAirLazyFindSites(ctx, comboIndex, combo, airport, plane)
 {
-  local lazy = OpexV278LazyState(ctx, comboIndex);
+  local lazy = OpexAirLazyInitState(ctx, comboIndex);
   ctx.sites = lazy.sites;
   ctx.resumeState.combo = comboIndex;
-  if (!OpexV278ExtendSites(ctx, comboIndex, combo, airport, plane, lazy))
-    return OpexV278Checkpoint(ctx);
+  if (!OpexAirLazyExtendSites(ctx, comboIndex, combo, airport, plane, lazy))
+    return OpexAirLazyCheckpoint(ctx);
   ctx.resumeState.sites = lazy.sites;
   return true;
 }
 
-function OpexV278LazyPairs(ctx, comboIndex, combo, airport, plane, minDist)
+function OpexAirLazyEvalPairs(ctx, comboIndex, combo, airport, plane, minDist)
 {
   local lazy = ctx.resumeState.v278Lazy;
   if (lazy.pairsDone) return true;
   ctx.v278ExtendingPairs <- true;
   local progress = false;
   while (lazy.heap.len() > 0) {
-    if (progress && OpexV278BudgetSpent(ctx)) return OpexV278Checkpoint(ctx);
+    if (progress && OpexAirLazyBudgetSpent(ctx)) return OpexAirLazyCheckpoint(ctx);
     local pair = lazy.heap[0];
     /* Le sommet global commande l'extension AVANT toute paire inferieure.
      * On ne depile rien avant la fin de la recherche des deux extremites. */
@@ -248,11 +248,11 @@ function OpexV278LazyPairs(ctx, comboIndex, combo, airport, plane, minDist)
       lazy.end = ((pair.b / 8) + 1) * 8;
       if (lazy.end > lazy.towns.len()) lazy.end = lazy.towns.len();
     }
-    if (!OpexV278ExtendSites(ctx, comboIndex, combo, airport, plane, lazy))
-      return OpexV278Checkpoint(ctx);
-    pair = OpexV278HeapPop(lazy.heap);
+    if (!OpexAirLazyExtendSites(ctx, comboIndex, combo, airport, plane, lazy))
+      return OpexAirLazyCheckpoint(ctx);
+    pair = OpexAirLazyHeapPop(lazy.heap);
     if (pair.b + 1 < lazy.towns.len())
-      OpexV278HeapPush(lazy.heap, OpexV278Pair(lazy.towns, pair.a, pair.b + 1));
+      OpexAirLazyHeapPush(lazy.heap, OpexAirLazyBuildPair(lazy.towns, pair.a, pair.b + 1));
     progress = true;
     local townA = lazy.towns[pair.a].id;
     local townB = lazy.towns[pair.b].id;
@@ -261,11 +261,11 @@ function OpexV278LazyPairs(ctx, comboIndex, combo, airport, plane, minDist)
     local siteB = lazy.byTown[townB];
     local tick = AIController.GetTick();
     local left = AIController.GetOpsTillSuspend();
-    local valid = OpexV278SiteOk(siteA, airport, plane, ctx.stationLimitedTowns)
-        && OpexV278SiteOk(siteB, airport, plane, ctx.stationLimitedTowns);
+    local valid = OpexAirLazyCheckSiteOk(siteA, airport, plane, ctx.stationLimitedTowns)
+        && OpexAirLazyCheckSiteOk(siteB, airport, plane, ctx.stationLimitedTowns);
     ctx.perfOpsEval += OpexAirCalcDeltaOps(tick, left);
     if (!valid) continue;
-    local work = OpexV278CopyContext(ctx);
+    local work = OpexAirLazyCopyContext(ctx);
     work.sliced = false;
     work.resumeState = null;
     work.sites = [siteA, siteB];
@@ -282,11 +282,11 @@ function OpexV278LazyPairs(ctx, comboIndex, combo, airport, plane, minDist)
   }
   /* Meme un vivier sans paire doit fournir tous les sites aux bras hubs. */
   lazy.end = lazy.towns.len();
-  if (!OpexV278ExtendSites(ctx, comboIndex, combo, airport, plane, lazy))
-    return OpexV278Checkpoint(ctx);
+  if (!OpexAirLazyExtendSites(ctx, comboIndex, combo, airport, plane, lazy))
+    return OpexAirLazyCheckpoint(ctx);
   lazy.pairsDone = true;
   ctx.sites = lazy.sites;
   ctx.resumeState.sites = lazy.sites;
-  if (OpexV278BudgetSpent(ctx)) return OpexV278Checkpoint(ctx);
+  if (OpexAirLazyBudgetSpent(ctx)) return OpexAirLazyCheckpoint(ctx);
   return true;
 }

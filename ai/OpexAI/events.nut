@@ -4,10 +4,10 @@
 /* Compte avant toute branche de _processEvents : les continue existants ne doivent jamais
  * rendre un evenement invisible. Les conversions restent limitees au seul ID necessaire pour
  * dedoublonner ET_VEHICLE_UNPROFITABLE dans la fenetre annuelle. */
-function OpexC52EventExposureObserve(event, eventType)
+function OpexObserveEventExposure(event, eventType)
 {
-  if (!C52_EVENT_EXPOSURE_PROBE || C52_EVENT_EXPOSURE_LEDGER == null) return;
-  local entry = C52_EVENT_EXPOSURE_LEDGER;
+  if (!PROBE_EVENT_EXPOSURE || EVENT_EXPOSURE_LEDGER == null) return;
+  local entry = EVENT_EXPOSURE_LEDGER;
   if (eventType == AIEvent.ET_VEHICLE_CRASHED) {
     entry.vehicle_crashed++;
     local crash = AIEventVehicleCrashed.Convert(event);
@@ -45,25 +45,35 @@ function OpexAI::_markDirty(reason, catalogLayers = null, candidateLayers = null
 {
   {
     if (reason == "industry_open" || reason == "industry_close") {
-      this._c76BumpLayer("industries", true);
+      this._bumpLayerRevision("industries", true);
     } else if (reason == "town_founded") {
-      this._c76BumpLayer("towns", true);
+      this._bumpLayerRevision("towns", true);
     } else if (reason == "engine_available" && affectedMode != null) {
-      this._c76BumpLayer("engines." + affectedMode, true);
+      this._bumpLayerRevision("engines." + affectedMode, true);
     }
   }
   {
     if (reason == "town_founded" && affectedId >= 0)
-      C121_CATALOG_TOWN_REV.rawset(affectedId,
-          (affectedId in C121_CATALOG_TOWN_REV ? C121_CATALOG_TOWN_REV[affectedId] : 0) + 1);
+      OPEX_AIR_CAT_TOWN_REV.rawset(affectedId,
+          (affectedId in OPEX_AIR_CAT_TOWN_REV ? OPEX_AIR_CAT_TOWN_REV[affectedId] : 0) + 1);
     /* Le prochain refresh compare les listes de moteurs par type d'aeroport. */
+  }
+  if (CATALOG_EARLY_LAYERS != null && this._c76Revisions != null) {
+    local key = reason == "engine_available" && (affectedMode == "rail" || affectedMode == "road")
+        ? "engines." + affectedMode
+        : (reason == "industry_open" || reason == "industry_close" ? "industries" : null);
+    if (key != null) {
+      this._po01cPending = true;
+      if (DECISION_LOG) OpexDecide("PO01C_EVENT", "layer=" + key
+          + " revision=" + this._getLayerRevision(key) + " reason=" + reason + " id=" + affectedId);
+    }
   }
   /* C77 alimente en permanence la file reactive ; C76 suit ses propres revisions ci-dessus. */
   if (this._staleness == null) return;
   local revisionBumped = false;
-  if (C39_DECISION_DELTA_PROBE && !this._staleness.topBeforeCaptured) {
+  if (PROBE_DECISION_DELTA && !this._staleness.topBeforeCaptured) {
     this._ensureSelection();
-    this._staleness.topBefore = OpexC39ProjectSignature(this._projects);
+    this._staleness.topBefore = OpexFormatBestProjectSig(this._projects);
     this._staleness.topBeforeCaptured = true;
   }
   if (catalogLayers != null) {
@@ -121,12 +131,12 @@ function OpexAI::_markDirty(reason, catalogLayers = null, candidateLayers = null
       if (affectedMode != null) this._staleness.engineModes.rawset("" + affectedId, affectedMode);
     }
   }
-  OpexC39Log("C39_DIRTY", "reason=" + reason + " catalog=" + (catalogLayers != null ? catalogLayers.len() : 0)
+  OpexLogCatalogueProbe("C39_DIRTY", "reason=" + reason + " catalog=" + (catalogLayers != null ? catalogLayers.len() : 0)
              + " candidates=" + (candidateLayers != null ? candidateLayers.len() : 0)
              + " portfolio=" + (portfolio ? 1 : 0) + " selection=" + (selection ? 1 : 0)
              + " id=" + affectedId);
-  if (C41_REVISION_PROBE && revisionBumped) {
-    OpexC39Log("C41_REVISION", OpexC41RevisionSnapshot(this._staleness.revisions));
+  if (PROBE_LAYER_REVISIONS && revisionBumped) {
+    OpexLogCatalogueProbe("C41_REVISION", OpexFormatLayerRevisions(this._staleness.revisions));
   }
   if (targetedRelevant && candidateLayers != null) {
     local targeted = affectedId >= 0 && (affectedKind == "town" || affectedKind == "industry")
@@ -140,7 +150,7 @@ function OpexAI::_markDirty(reason, catalogLayers = null, candidateLayers = null
       modes.append(layer);
     }
     if (shouldRoute && modes.len() > 0) {
-      this._c77EnqueueEntity(modes, targeted ? affectedKind : null,
+      this._enqueueEntityRefresh(modes, targeted ? affectedKind : null,
                              targeted ? affectedId : -1, targeted, reason);
     }
   }
@@ -150,7 +160,7 @@ function OpexAI::_markDirty(reason, catalogLayers = null, candidateLayers = null
  * diagnostic le resultat auquel les futures invalidations devront etre comparees. */
 function OpexAI::_logStalenessRefresh(reason)
 {
-  if (!C39_INVALIDATION_PROBE || this._staleness == null) return;
+  if (!PROBE_POOL_INVALIDATION || this._staleness == null) return;
   local cat = "";
   foreach (layer in ["cargos", "towns", "industries", "rail", "road", "air", "water"]) {
     if (!this._staleness.catalog[layer]) continue;
@@ -180,28 +190,28 @@ function OpexAI::_logStalenessRefresh(reason)
   foreach (key, value in this._staleness.industries) industries++;
   local engines = 0;
   foreach (key, value in this._staleness.engines) engines++;
-  local top = OpexC39ProjectSignature(this._projects);
+  local top = OpexFormatBestProjectSig(this._projects);
   local topBefore = this._staleness.topBeforeCaptured ? this._staleness.topBefore : top;
   local topChanged = topBefore != top;
   local waterAgeDays = this._staleness.waterCatalogDirtyDate >= 0
       ? AIDate.GetCurrentDate() - this._staleness.waterCatalogDirtyDate : -1;
-  OpexC39Log("C39_REFRESH", "reason=" + reason + " events=" + this._staleness.events
+  OpexLogCatalogueProbe("C39_REFRESH", "reason=" + reason + " events=" + this._staleness.events
              + " cat=" + cat + " cand=" + cand + " portfolio=" + (this._staleness.portfolio ? 1 : 0)
              + " selection=" + (this._staleness.selection ? 1 : 0) + " towns=" + towns
              + " industries=" + industries + " engines=" + engines + " top=" + top);
-  if (C39_DECISION_DELTA_PROBE && this._staleness.events > 0) {
-    OpexC39Log("C39_DECISION_DELTA", "events=" + this._staleness.events + " top_before="
+  if (PROBE_DECISION_DELTA && this._staleness.events > 0) {
+    OpexLogCatalogueProbe("C39_DECISION_DELTA", "events=" + this._staleness.events + " top_before="
                + topBefore + " top_after=" + top + " top_changed=" + (topChanged ? 1 : 0));
     foreach (engine, mode in this._staleness.engineModes) {
-      OpexC39Log("C39_ENGINE_DELTA", "engine=" + engine + " mode=" + mode + " retained="
-                 + (OpexC39CatalogUsesEngine(this._catalog, engine.tointeger(), mode) ? 1 : 0)
+      OpexLogCatalogueProbe("C39_ENGINE_DELTA", "engine=" + engine + " mode=" + mode + " retained="
+                 + (OpexCatalogContainsEngine(this._catalog, engine.tointeger(), mode) ? 1 : 0)
                  + " top_changed=" + (topChanged ? 1 : 0));
-      if (C39_AIR_REASON_PROBE && mode == "air") {
+      if (PROBE_AIR_ENGINE_REASON && mode == "air") {
         local engineId = engine.tointeger();
         local planeType = AIEngine.IsValidEngine(engineId) ? AIEngine.GetPlaneType(engineId) : -1;
         local capacity = AIEngine.IsValidEngine(engineId) ? AIEngine.GetCapacity(engineId) : -1;
-        OpexC39Log("C39_AIR_ENGINE_REASON", "engine=" + engine + " reason="
-                   + OpexC39AirEngineReason(this._catalog, engineId) + " plane_type="
+        OpexLogCatalogueProbe("C39_AIR_ENGINE_REASON", "engine=" + engine + " reason="
+                   + OpexDiagnoseUnusedAirEngine(this._catalog, engineId) + " plane_type="
                    + planeType + " capacity=" + capacity);
       }
     }
@@ -209,14 +219,14 @@ function OpexAI::_logStalenessRefresh(reason)
   /* C41.0 : le rebuild historique vient effectivement de refaire tout le catalogue et le
    * portefeuille ; il peut donc acquitter toutes les couches. Les micro-taches futures ne
    * copieront que leurs propres revisions. */
-  if (C41_REVISION_PROBE) {
+  if (PROBE_LAYER_REVISIONS) {
     /* C41.12 : publier AVANT de remettre les dates a blanc. Seules les revisions reellement
      * marquees ont un horodatage >= 0 ; une invalidation prefiltree n'est pas un faux age. */
-    if (C41_STALENESS_LEDGER) {
+    if (LEDGER_STALENESS_ENABLED) {
       foreach (layer in ["cargos", "towns", "industries", "rail", "road", "air", "water"]) {
         local since = this._staleness.dirtySince.catalog[layer];
         if (since >= 0) {
-          OpexC41StalenessLog("C41_STALENESS_ACK", "layer=catalog." + layer + " method=full"
+          OpexLogLayerStalenessProbe("C41_STALENESS_ACK", "layer=catalog." + layer + " method=full"
                               + " revision=" + this._staleness.revisions.catalog[layer]
                               + " age_days=" + (AIDate.GetCurrentDate() - since));
         }
@@ -224,18 +234,18 @@ function OpexAI::_logStalenessRefresh(reason)
       foreach (layer in ["rail", "road", "air", "water"]) {
         local since = this._staleness.dirtySince.candidates[layer];
         if (since >= 0) {
-          OpexC41StalenessLog("C41_STALENESS_ACK", "layer=candidates." + layer + " method=full"
+          OpexLogLayerStalenessProbe("C41_STALENESS_ACK", "layer=candidates." + layer + " method=full"
                               + " revision=" + this._staleness.revisions.candidates[layer]
                               + " age_days=" + (AIDate.GetCurrentDate() - since));
         }
       }
       if (this._staleness.dirtySince.portfolio >= 0) {
-        OpexC41StalenessLog("C41_STALENESS_ACK", "layer=portfolio method=full revision="
+        OpexLogLayerStalenessProbe("C41_STALENESS_ACK", "layer=portfolio method=full revision="
                             + this._staleness.revisions.portfolio + " age_days="
                             + (AIDate.GetCurrentDate() - this._staleness.dirtySince.portfolio));
       }
       if (this._staleness.dirtySince.selection >= 0) {
-        OpexC41StalenessLog("C41_STALENESS_ACK", "layer=selection method=full revision="
+        OpexLogLayerStalenessProbe("C41_STALENESS_ACK", "layer=selection method=full revision="
                             + this._staleness.revisions.selection + " age_days="
                             + (AIDate.GetCurrentDate() - this._staleness.dirtySince.selection));
       }
@@ -253,8 +263,8 @@ function OpexAI::_logStalenessRefresh(reason)
     this._staleness.acknowledged.portfolio = this._staleness.revisions.portfolio;
     this._staleness.acknowledged.selection = this._staleness.revisions.selection;
     if (this._staleness.events > 0) {
-      OpexC39Log("C41_ACK", "reason=" + reason + " "
-                 + OpexC41RevisionSnapshot(this._staleness.acknowledged)
+      OpexLogCatalogueProbe("C41_ACK", "reason=" + reason + " "
+                 + OpexFormatLayerRevisions(this._staleness.acknowledged)
                  + " water_staleness_age_days=" + waterAgeDays);
     }
   }
@@ -337,8 +347,8 @@ function OpexAI::_processEvents()
     if (event == null) continue;
     if (backlog) eventCount++;
     local eventType = event.GetEventType();
-    if (C52_EVENT_EXPOSURE_PROBE) OpexC52EventExposureObserve(event, eventType);
-    if (C39_INVALIDATION_PROBE) OpexC76ObserveEvent(eventType);
+    if (PROBE_EVENT_EXPOSURE) OpexObserveEventExposure(event, eventType);
+    if (PROBE_POOL_INVALIDATION) OpexLayerRegenObserveEvent(eventType);
 
     local spEv = PROBE_SPAN_TRACE ? OpexSpanBegin(OpexSpanEventKind(eventType)) : null;
     if (eventType == AIEvent.ET_VEHICLE_CRASHED) {

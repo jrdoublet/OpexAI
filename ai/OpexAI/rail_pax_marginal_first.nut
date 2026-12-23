@@ -3,23 +3,6 @@
 
 /* En densification voyageurs, ESTIM finance la deuxieme rame et son
  * evitement au devis complet. Les extensions gardent le plancher de flotte. */
-OpexPaxFirstScan <- OpexRailDensifyPaxSelect;
-OpexPaxFirstFunds <- OpexRailDensifyFunds;
-
-function OpexRailPaxFirstFunds(owner, line, cost)
-{
-  if (line == null
-      || !("kind" in line) || line.kind != "pax" || OpexRailLoopLiveVehicles(line).len() != 1
-      || (line.lineId in owner._v284State.loops))
-    return ::OpexPaxFirstFunds(owner, line, cost);
-  local cash = ::OpexAvailableCapital();
-  local ok = cost >= 0 && cash >= cost;
-  if (DECISION_LOG)
-    OpexRailDensifyLog(line, "pax_first_quote", "stage=" + (OpexV284Busy(owner) ? "depot" : "begin")
-        + " cash=" + cash + " cost=" + cost + " ok=" + (ok ? 1 : 0)
-        + " released=" + (ok && cash < cost + ::RAIL_FILL_RESERVE ? 1 : 0));
-  return ok;
-}
 
 /* Memoriser le plafond exact lu par le selecteur, y compris si le tick
  * change pendant le crible. La caisse renvoyee est inchangee. */
@@ -37,7 +20,7 @@ function OpexRailPaxFirstEval(line, live, waiting)
   return ev;
 }
 
-function OpexRailPaxFirstScan(owner, year)
+function OpexRailDensifyPaxSelect(owner, year)
 {
   // Masquer la reserve dans cette passe seulement. Eval la retablit pour les
   // extensions avant classement, meme si le crible est suspendu.
@@ -47,6 +30,3 @@ function OpexRailPaxFirstScan(owner, year)
       RAIL_FILL_RESERVE = 0 };
   return scan.run(owner, year);
 }
-
-OpexRailDensifyPaxSelect = OpexRailPaxFirstScan;
-OpexRailDensifyFunds = OpexRailPaxFirstFunds;

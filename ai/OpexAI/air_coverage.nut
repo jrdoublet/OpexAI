@@ -3,33 +3,33 @@
 /* Module AIR extrait de builder_air.nut (R11) : caches, couverture, catchment et shadow de demande B9/C118/C121. */
 /* Generation transitoire : les curseurs gardent leur table entre tranches,
  * mais pas le droit de reutiliser une geometrie/concurrence invalidee. */
-C121_CATALOG_ENDPOINT_EPOCH <- 0;
+OPEX_AIR_ENDPOINT_EPOCH <- 0;
 
-function OpexC121InvalidateEndpointGeometry()
+function OpexAirInvalidateEndpointGeo()
 {
-  C121_CATALOG_ENDPOINT_EPOCH++;
-  AIR_C121_STATION_COVERAGE_CACHE.clear();
+  OPEX_AIR_ENDPOINT_EPOCH++;
+  OPEX_AIR_STATION_COVER_CACHE.clear();
 }
 
 function OpexAirResetSiteCache(invalidateGeometry = true)
 {
-  if (V278_AIR_LAZY_SITES) OpexV278InvalidateSites();
+  if (OPEX_AIR_LAZY_SITES_ENABLED) OpexAirLazyInvalidateSites();
   AIR_SITE_CACHE.clear();
-  AIR_771_WAIT_TOWNS.clear();
+  OPEX_AIR_SLOT_WAIT_TOWNS.clear();
   AIR_STATION_COVERAGE_TOWN_CACHE.clear();
-  AIR_C121_STATION_COVERAGE_CACHE.clear();
-  if (invalidateGeometry) OpexC121InvalidateEndpointGeometry();
+  OPEX_AIR_STATION_COVER_CACHE.clear();
+  if (invalidateGeometry) OpexAirInvalidateEndpointGeo();
   AIR_STATION_COVERAGE_HITS = 0;
   AIR_STATION_COVERAGE_MISSES = 0;
-  if (invalidateGeometry) OpexAir0310InvalidateSiteValidity();
-  if (V279_LARGE_MAP) OPEX_AIR_SITE_EPOCH++;
+  if (invalidateGeometry) OpexAirInvalidateSiteValidity();
+  if (LARGE_MAP_SITE_CACHE) OPEX_AIR_SITE_EPOCH++;
 }
 
 function OpexAirResetStationCoverageTownCache()
 {
   AIR_STATION_COVERAGE_TOWN_CACHE.clear();
-  AIR_C121_STATION_COVERAGE_CACHE.clear();
-  OpexC121InvalidateEndpointGeometry();
+  OPEX_AIR_STATION_COVER_CACHE.clear();
+  OpexAirInvalidateEndpointGeo();
 }
 
 /* V122 : validite OpexAirSiteStillBuildable par cle keyA/keyB.
@@ -43,32 +43,32 @@ function OpexAirResetStationCoverageTownCache()
  * reelle possible) puis BuildAirport : echec AFAIL/BFAIL, sans aeroport
  * laisse par l'echec de pose ; rollback de A si B echoue ensuite, sauf
  * infrastructure_maintenance a 0. */
-function OpexAir0310SiteValidityMonth()
+function OpexAirSiteValidityMonth()
 {
   local date = AIDate.GetCurrentDate();
   return AIDate.GetYear(date) * 12 + AIDate.GetMonth(date);
 }
 
-function OpexAir0310InvalidateSiteValidity()
+function OpexAirInvalidateSiteValidity()
 {
-  if (V278_AIR_LAZY_SITES) OpexV278InvalidateSites();
-  AIR0310_SITE_VALIDITY_STATE = null;
-  if (V279_LARGE_MAP) OPEX_AIR_SITE_EPOCH++;
+  if (OPEX_AIR_LAZY_SITES_ENABLED) OpexAirLazyInvalidateSites();
+  OPEX_AIR_SITE_VALIDITY_STATE = null;
+  if (LARGE_MAP_SITE_CACHE) OPEX_AIR_SITE_EPOCH++;
 }
 
-function OpexAir0310SiteValidityBegin(stationLimitedTowns)
+function OpexAirBeginSiteValidity(stationLimitedTowns)
 {
-  local month = OpexAir0310SiteValidityMonth();
-  local state = AIR0310_SITE_VALIDITY_STATE;
+  local month = OpexAirSiteValidityMonth();
+  local state = OPEX_AIR_SITE_VALIDITY_STATE;
   if (state == null || state.month != month) {
     state = { month = month, entries = {}, limited = {} };
-    AIR0310_SITE_VALIDITY_STATE = state;
+    OPEX_AIR_SITE_VALIDITY_STATE = state;
   }
   foreach (townId, ignored in state.limited) stationLimitedTowns.rawset(townId, true);
   return state;
 }
 
-function OpexAir0310SiteValidityOk(state, key, site, airport, plane, reuse, stationLimitedTowns)
+function OpexAirCheckSiteValidity(state, key, site, airport, plane, reuse, stationLimitedTowns)
 {
   if (key in state.entries) return state.entries[key];
   local ok = OpexAirSiteStillBuildable(site, airport, plane, reuse, stationLimitedTowns);
@@ -90,12 +90,12 @@ function OpexAir0310SiteValidityOk(state, key, site, airport, plane, reuse, stat
  * forcer la recherche d'une alternative dans cette meme ville et pour ce meme type d'aeroport. */
 function OpexAirInvalidateCachedSite(site, airport)
 {
-  if (V278_AIR_LAZY_SITES) OpexV278InvalidateSites();
+  if (OPEX_AIR_LAZY_SITES_ENABLED) OpexAirLazyInvalidateSites();
   if (site == null) return;
   local key = site.town.id + "_" + airport.type;
   if (key in AIR_SITE_CACHE && AIR_SITE_CACHE[key] == site.anchor) {
     delete AIR_SITE_CACHE[key];
-    if (V279_LARGE_MAP) OPEX_AIR_SITE_EPOCH++;
+    if (LARGE_MAP_SITE_CACHE) OPEX_AIR_SITE_EPOCH++;
   }
 }
 
@@ -103,37 +103,37 @@ function OpexAirInvalidateCachedSite(site, airport)
  * automatique au milieu du predicat interdit de memoriser sa reponse.
  * Les chantiers de tous les modes appellent deja InvalidateSiteValidity ;
  * ResetSiteCache(false) et l'echec d'une ancre invalident aussi ce memo. */
-function OpexV278InvalidateSites()
+function OpexAirLazyInvalidateSites()
 {
-  V278_AIR_VALIDITY = null;
-  V278_AIR_EPOCH++;
+  OPEX_AIR_LAZY_VALIDITY_MEMO = null;
+  OPEX_AIR_LAZY_SITE_EPOCH++;
 }
 
-function OpexV278SiteKey(site, airport)
+function OpexAirLazySiteKey(site, airport)
 {
   return airport.type + "|" + site.anchor + "|" + site.town.id + "|-1";
 }
 
-function OpexV278SiteMemo()
+function OpexAirLazyGetSiteMemo()
 {
   local tick = AIController.GetTick();
-  if (V278_AIR_VALIDITY == null || V278_AIR_VALIDITY.tick != tick)
-    V278_AIR_VALIDITY = { tick = tick, entries = {} };
-  return V278_AIR_VALIDITY;
+  if (OPEX_AIR_LAZY_VALIDITY_MEMO == null || OPEX_AIR_LAZY_VALIDITY_MEMO.tick != tick)
+    OPEX_AIR_LAZY_VALIDITY_MEMO = { tick = tick, entries = {} };
+  return OPEX_AIR_LAZY_VALIDITY_MEMO;
 }
 
-function OpexV278SiteOk(site, airport, plane, limited)
+function OpexAirLazyCheckSiteOk(site, airport, plane, limited)
 {
   if (limited.len() > 0) {
     local slotTownId = OpexAirSlotTownId(site.anchor);
     if ((slotTownId >= 0 ? slotTownId : site.town.id) in limited) return false;
   }
-  local memo = OpexV278SiteMemo();
-  local key = OpexV278SiteKey(site, airport);
+  local memo = OpexAirLazyGetSiteMemo();
+  local key = OpexAirLazySiteKey(site, airport);
   if ((key in memo.entries) && AIController.GetTick() == memo.tick
-      && V278_AIR_VALIDITY == memo) return memo.entries[key];
+      && OPEX_AIR_LAZY_VALIDITY_MEMO == memo) return memo.entries[key];
   local ok = OpexAirSiteStillBuildable(site, airport, plane, false, limited);
-  if (AIController.GetTick() == memo.tick && V278_AIR_VALIDITY == memo)
+  if (AIController.GetTick() == memo.tick && OPEX_AIR_LAZY_VALIDITY_MEMO == memo)
     memo.entries.rawset(key, ok);
   return ok;
 }
@@ -141,12 +141,12 @@ function OpexV278SiteOk(site, airport, plane, limited)
 /* FindSite a deja prouve nearest-town, footprint et BuildAirport/terrassement.
  * Completer les deux gardes propres a StillBuildable, apres ajout du slot C83.
  * Ne rien memoriser si la recherche a traverse un tick. */
-function OpexV278RememberFoundSite(site, airport, started)
+function OpexAirLazyRememberSite(site, airport, started)
 {
   if (AIController.GetTick() != started || OpexAirRecoveryOwnsAirport(site.anchor)) return;
-  local memo = OpexV278SiteMemo();
+  local memo = OpexAirLazyGetSiteMemo();
   if (AIController.GetTick() == started)
-    memo.entries.rawset(OpexV278SiteKey(site, airport), true);
+    memo.entries.rawset(OpexAirLazySiteKey(site, airport), true);
 }
 
 /* Distance euclidienne exacte a vol d'oiseau pour la cinematique et le paiement aerien :
@@ -178,7 +178,7 @@ function OpexAirDistanceToRect(tile, anchor, width, height)
 /* B9/G4 mesure uniquement : appartenance au catchment reel d'une emprise.
  * OpenTTD etend TileArea(width,height) de radius sur X et Y independamment ;
  * ce n'est pas le losange Manhattan utilise ailleurs pour le classement. */
-function OpexAirB9TileInExpandedRect(tile, anchor, width, height, radius)
+function OpexAirTileInExpandedRect(tile, anchor, width, height, radius)
 {
   if (!AIMap.IsValidTile(tile) || !AIMap.IsValidTile(anchor)) return false;
   local x = AIMap.GetTileX(tile);
@@ -204,7 +204,7 @@ function OpexAirAirportCatchmentProduction(airportTile, airportType, cargo)
   return AITile.GetCargoProduction(airportTile, cargo, w, h, radius);
 }
 
-function OpexC118EngineFitsPlan(plan, plane)
+function OpexAirEngineFitsPlan(plan, plane)
 {
   if (plan == null || plane == null) return false;
   if (("reuseA" in plan) && plan.reuseA && AIAirport.IsAirportTile(plan.siteA.anchor)
@@ -396,7 +396,7 @@ function OpexAirJoinedAllSelect(airportTile, airport, town, paxCargo, stationId,
         ok = AIRoad.BuildDriveThroughRoadStation(tile, front, AIRoad.ROADVEHTYPE_BUS, stationId);
       }
       if (!ok) continue;
-      OpexAir0310InvalidateSiteValidity();
+      OpexAirInvalidateSiteValidity();
       if (DECISION_LOG) {
         OpexDecide("AIR_JOINED_STOP", "station=" + stationId + " town=" + town.id + " tile=" + tile
             + " val=" + marginal + " mode=all");
@@ -426,7 +426,7 @@ function OpexAirJoinedAllSelect(airportTile, airport, town, paxCargo, stationId,
  * Meme geometrie, meme tri et meme anti-chevauchement que le chantier reel,
  * mais aucun ordre n'est execute. Le AITestMode ne sert qu'a eliminer les
  * orientations impossibles ; AIAccounting imbrique jette leur cout simule. */
-function OpexAirB9PredictJoinedStops(site, airport, town, paxCargo)
+function OpexAirPredictJoinedStops(site, airport, town, paxCargo)
 {
   if (AIR_JOINED_STOP_LIMIT <= 0
       || site == null || town == null || paxCargo < 0) return [];
@@ -437,7 +437,7 @@ function OpexAirB9PredictJoinedStops(site, airport, town, paxCargo)
 /* Production mensuelle de LA ville couverte par l'union pre-build.
  * stationId >= 0 : union exacte d'un hub existant.
  * stationId < 0  : union geometrique aeroport + stops predicts du site neuf. */
-function OpexAirB9TownCoverageTiles(town, airportTile, airportType, stopTiles, stationId = -1)
+function OpexAirTownCoverageTiles(town, airportTile, airportType, stopTiles, stationId = -1)
 {
   local coverageTiles = AITileList();
   if (town == null || !AITown.IsValidTown(town.id)) return coverageTiles;
@@ -482,7 +482,7 @@ function OpexAirB9TownCoverageTiles(town, airportTile, airportType, stopTiles, s
 /* NoAI expose le rating gare+cargo en pourcentage via ToPercent8(byte).
  * Inverser l'intervalle exact et prendre son milieu minimise l'erreur rendue
  * inevitable par l'API (au plus quelques points sur 255), sans calibration. */
-function OpexC121RatingPercentToByteMid(pct)
+function OpexAirRatingPctToByteMid(pct)
 {
   if (pct < 0) return 0;
   if (pct > 100) pct = 100;
@@ -497,16 +497,16 @@ function OpexC121RatingPercentToByteMid(pct)
 /* Topologie exacte d'une gare existante. Le filtrage ville/cargo est deja fait
  * sur `weights` par B9 ; refaire GetCargoProduction + GetClosestTown ici serait
  * redondant et multipliait le cout par endpoint et cargo. */
-function OpexC121StationCoverageTiles(stationId)
+function OpexAirStationCoverageTiles(stationId)
 {
   local empty = [];
   if (!AIStation.IsValidStation(stationId)) return empty;
-  if (stationId in AIR_C121_STATION_COVERAGE_CACHE) return AIR_C121_STATION_COVERAGE_CACHE[stationId];
+  if (stationId in OPEX_AIR_STATION_COVER_CACHE) return OPEX_AIR_STATION_COVER_CACHE[stationId];
 
   local out = [];
   local tiles = AITileList_StationCoverage(stationId);
   foreach (tile, value in tiles) out.append(tile);
-  AIR_C121_STATION_COVERAGE_CACHE.rawset(stationId, out);
+  OPEX_AIR_STATION_COVER_CACHE.rawset(stationId, out);
   return out;
 }
 
@@ -519,7 +519,7 @@ function OpexC121StationCoverageTiles(stationId)
  * B9 groupe ici les tuiles productrices par (somme,max) des ratings des gares
  * EXISTANTES concurrentes. La gare candidate est exclue si elle est reutilisee
  * car son rating projete la remplacera dans OpexC121StationAllocatedMonthly(). */
-function OpexC121StationCompetitionBuckets(town, cargo, cargoTiles, candidateStationId = -1)
+function OpexAirStationCompeteBuckets(town, cargo, cargoTiles, candidateStationId = -1)
 {
   local result = { buckets = [], totalWeight = 0, competingWeight = 0, competingStations = 0 };
   if (town == null || !AITown.IsValidTown(town.id) || cargo < 0 || cargoTiles == null) return result;
@@ -556,7 +556,7 @@ function OpexC121StationCompetitionBuckets(town, cargo, cargoTiles, candidateSta
     if (st == candidateStationId || !AIStation.HasCargoRating(st, cargo)) continue;
     local pct = AIStation.GetCargoRating(st, cargo);
     if (pct < 0) continue;
-    local rating = OpexC121RatingPercentToByteMid(pct);
+    local rating = OpexAirRatingPctToByteMid(pct);
     if (rating <= 0) continue;
     local loc = AIStation.GetLocation(st);
     if (!AIMap.IsValidTile(loc)) continue;
@@ -568,7 +568,7 @@ function OpexC121StationCompetitionBuckets(town, cargo, cargoTiles, candidateSta
     if (sx + reach < minX || sx - reach > maxX || sy + reach < minY || sy - reach > maxY) continue;
 
     local touched = false;
-    foreach (tile in OpexC121StationCoverageTiles(st)) {
+    foreach (tile in OpexAirStationCoverageTiles(st)) {
       if (!cargoTiles.HasItem(tile)) continue;
       local sum = (tile in sums) ? sums[tile] : 0;
       sums.rawset(tile, sum + rating);
@@ -599,7 +599,7 @@ function OpexC121StationCompetitionBuckets(town, cargo, cargoTiles, candidateSta
  * Avec d'autres gares de la meme compagnie :
  *   (max(r,m)+1)/256 * r/(r+S).
  * Aucune constante ajustee aux seeds n'intervient. */
-function OpexC121StationAllocatedMonthly(rawMonthly, rating, competition)
+function OpexAirStationAllocMonthly(rawMonthly, rating, competition)
 {
   if (rawMonthly <= 0.0 || rating <= 0) return 0.0;
   if (competition == null || !("totalWeight" in competition)
@@ -619,7 +619,7 @@ function OpexC121StationAllocatedMonthly(rawMonthly, rating, competition)
   return rawMonthly.tofloat() * weighted / competition.totalWeight.tofloat();
 }
 
-function OpexAirB9TownUnionMonthly(town, airportTile, airportType, cargo, stopTiles,
+function OpexAirTownUnionMonthly(town, airportTile, airportType, cargo, stopTiles,
                                   stationId = -1, sharedCoverageTiles = null)
 {
   local out = {
@@ -638,7 +638,7 @@ function OpexAirB9TownUnionMonthly(town, airportTile, airportType, cargo, stopTi
 
   local geometry = sharedCoverageTiles;
   if (geometry == null) {
-    geometry = OpexAirB9TownCoverageTiles(
+    geometry = OpexAirTownCoverageTiles(
         town, airportTile, airportType, stopTiles, stationId);
   }
   local cargoTiles = AITileList();
@@ -655,7 +655,7 @@ function OpexAirB9TownUnionMonthly(town, airportTile, airportType, cargo, stopTi
   townOwned.KeepValue(town.id);
   cargoTiles.KeepList(townOwned);
   foreach (tile, producedHere in cargoTiles) out.coveredTiles += producedHere;
-  out.competition = OpexC121StationCompetitionBuckets(town, cargo, cargoTiles, stationId);
+  out.competition = OpexAirStationCompeteBuckets(town, cargo, cargoTiles, stationId);
   local usable = out.coveredTiles;
   if (out.townTiles > 0 && usable > out.townTiles) usable = out.townTiles;
   if (out.townTiles > 0) out.monthly = (out.produced * usable) / out.townTiles;
@@ -664,17 +664,17 @@ function OpexAirB9TownUnionMonthly(town, airportTile, airportType, cargo, stopTi
 
 /* Metadonnees separees de la cle physique : remplacer une entree perimee
  * plutot qu'accumuler une entree par revision pendant un long scan. */
-function OpexC121EndpointCacheStamp(townId, stationId)
+function OpexAirEndpointCacheStamp(townId, stationId)
 {
   return {
-    town = townId in C121_CATALOG_TOWN_REV ? C121_CATALOG_TOWN_REV[townId] : 0,
-    station = stationId in C121_CATALOG_STATION_REV ? C121_CATALOG_STATION_REV[stationId] : 0,
-    geometry = C121_CATALOG_ENDPOINT_EPOCH,
+    town = townId in OPEX_AIR_CAT_TOWN_REV ? OPEX_AIR_CAT_TOWN_REV[townId] : 0,
+    station = stationId in OPEX_AIR_CAT_STATION_REV ? OPEX_AIR_CAT_STATION_REV[stationId] : 0,
+    geometry = OPEX_AIR_ENDPOINT_EPOCH,
     date = AIDate.GetCurrentDate(),
   };
 }
 
-function OpexC121EndpointCacheFresh(result, stamp)
+function OpexAirEndpointCacheFresh(result, stamp)
 {
   if (!("catalogStamp" in result)) return false;
   local old = result.catalogStamp;
@@ -683,7 +683,7 @@ function OpexC121EndpointCacheFresh(result, stamp)
       && stamp.date - old.date < 365;
 }
 
-function OpexAirB9DemandShadowEndpointCargo(catalog, plan, site, reused, cargo,
+function OpexAirDemandEndpointCargo(catalog, plan, site, reused, cargo,
                                            stopTiles = null, sharedCoverageTiles = null)
 {
   local result = {
@@ -702,28 +702,28 @@ function OpexAirB9DemandShadowEndpointCargo(catalog, plan, site, reused, cargo,
   local cacheStamp = null;
   local cached = null;
   local forceRefresh = false;
-  if (C121_AIR_ENDPOINT_CACHE != null) {
+  if (OPEX_AIR_ENDPOINT_CACHE != null) {
     local anchorKey = ("anchor" in site) ? site.anchor : -1;
     local townKey = ("town" in site) && site.town != null && ("id" in site.town) ? site.town.id : -1;
     local routesKey = reused && ("routes" in site) ? site.routes : 0;
     local stationKey = reused && ("stationId" in site) ? site.stationId : -1;
     cacheKey = cargo + "|" + airportType + "|" + anchorKey + "|" + townKey
         + "|" + (reused ? 1 : 0) + "|" + routesKey + "|" + stationKey;
-    cacheStamp = OpexC121EndpointCacheStamp(townKey, stationKey);
+    cacheStamp = OpexAirEndpointCacheStamp(townKey, stationKey);
     forceRefresh = ("c121CatalogRefreshEndpoints" in plan) && plan.c121CatalogRefreshEndpoints;
-    if (cacheKey in C121_AIR_ENDPOINT_CACHE) cached = C121_AIR_ENDPOINT_CACHE[cacheKey];
+    if (cacheKey in OPEX_AIR_ENDPOINT_CACHE) cached = OPEX_AIR_ENDPOINT_CACHE[cacheKey];
     if (!forceRefresh && cached != null
-      && (cacheStamp == null || OpexC121EndpointCacheFresh(cached, cacheStamp))) {
-      if (C121_AIR_PLAN_PERF != null) C121_AIR_PLAN_PERF.endpointHits++;
+      && (cacheStamp == null || OpexAirEndpointCacheFresh(cached, cacheStamp))) {
+      if (OPEX_AIR_PLAN_PERF_STATS != null) OPEX_AIR_PLAN_PERF_STATS.endpointHits++;
       return cached;
     }
-    if (C121_AIR_PLAN_PERF != null) C121_AIR_PLAN_PERF.endpointMisses++;
+    if (OPEX_AIR_PLAN_PERF_STATS != null) OPEX_AIR_PLAN_PERF_STATS.endpointMisses++;
   }
   /* airportOnly ne sert qu'au log/probe B9. Le recalculer dans le shadow
    * C121 pur doublait le scan geometrique pour chaque cargo et extremite. */
   local airportOnly = { monthly = 0 };
   if (AIR_CATCHMENT_PROBE) {
-    airportOnly = OpexAirB9TownUnionMonthly(
+    airportOnly = OpexAirTownUnionMonthly(
         site.town, site.anchor, airportType, cargo, [], -1);
   }
   local stops = stopTiles == null ? [] : stopTiles;
@@ -734,18 +734,18 @@ function OpexAirB9DemandShadowEndpointCargo(catalog, plan, site, reused, cargo,
     /* Les arrets reels sont choisis sur les passagers. Le MAIL doit reutiliser
      * exactement cette meme geometrie de station, pas choisir ses propres stops. */
     local tPredict0 = AIController.GetTick();
-    stops = OpexAirB9PredictJoinedStops(site, plan.airport, site.town, catalog.paxCargo);
+    stops = OpexAirPredictJoinedStops(site, plan.airport, site.town, catalog.paxCargo);
     result.predictTicks = AIController.GetTick() - tPredict0;
   }
   local coverageTiles = sharedCoverageTiles;
   if (coverageTiles == null) {
     local tCoverage0 = AIController.GetTick();
-    coverageTiles = OpexAirB9TownCoverageTiles(
+    coverageTiles = OpexAirTownCoverageTiles(
         site.town, site.anchor, airportType, stops, stationId);
     result.coverageTicks = AIController.GetTick() - tCoverage0;
   }
   local tUnion0 = AIController.GetTick();
-  local union = OpexAirB9TownUnionMonthly(
+  local union = OpexAirTownUnionMonthly(
       site.town, site.anchor, airportType, cargo, stops, stationId, coverageTiles);
   result.unionTicks = AIController.GetTick() - tUnion0;
   local routeDiv = reused && ("routes" in site) ? site.routes + 1 : 1;
@@ -761,19 +761,19 @@ function OpexAirB9DemandShadowEndpointCargo(catalog, plan, site, reused, cargo,
   result.stopTiles = stops;
   result.coverageTiles = coverageTiles;
   if (cacheStamp != null) result.catalogStamp <- cacheStamp;
-  if (cacheKey != null) C121_AIR_ENDPOINT_CACHE.rawset(cacheKey, result);
+  if (cacheKey != null) OPEX_AIR_ENDPOINT_CACHE.rawset(cacheKey, result);
   return result;
 }
 
-function OpexAirB9DemandShadowEndpoint(catalog, plan, site, reused)
+function OpexAirDemandEndpoint(catalog, plan, site, reused)
 {
-  return OpexAirB9DemandShadowEndpointCargo(
+  return OpexAirDemandEndpointCargo(
       catalog, plan, site, reused, catalog.paxCargo, null);
 }
 
 /* C121 : observation O(1) du rating gare+cargo deja en place.
  * Elle ne sert qu'aux hubs reutilises ; une gare neuve n'a pas encore de rating. */
-function OpexC121ExistingStationRating(site, reused, cargo)
+function OpexAirExistingStationRating(site, reused, cargo)
 {
   if (!reused || site == null || cargo < 0) return -1;
   local stationId = ("stationId" in site) ? site.stationId : -1;
@@ -785,7 +785,7 @@ function OpexC121ExistingStationRating(site, reused, cargo)
   return AIStation.GetCargoRating(stationId, cargo);
 }
 
-function OpexAirB9DemandShadow(catalog, plan)
+function OpexAirDemandShadow(catalog, plan)
 {
   if (plan == null
       || !("siteA" in plan) || !("siteB" in plan)) return null;
@@ -793,12 +793,12 @@ function OpexAirB9DemandShadow(catalog, plan)
   local reuseB = ("reuseB" in plan) && plan.reuseB;
   local tA0 = AIController.GetTick();
   local oA0 = AIController.GetOpsTillSuspend();
-  local a = OpexAirB9DemandShadowEndpoint(catalog, plan, plan.siteA, reuseA);
+  local a = OpexAirDemandEndpoint(catalog, plan, plan.siteA, reuseA);
   local tA1 = AIController.GetTick();
   local oA1 = AIController.GetOpsTillSuspend();
   local tB0 = tA1;
   local oB0 = oA1;
-  local b = OpexAirB9DemandShadowEndpoint(catalog, plan, plan.siteB, reuseB);
+  local b = OpexAirDemandEndpoint(catalog, plan, plan.siteB, reuseB);
   local tB1 = AIController.GetTick();
   local oB1 = AIController.GetOpsTillSuspend();
   local shadowMonthly = a.unionAllocated + b.unionAllocated;
@@ -806,20 +806,20 @@ function OpexAirB9DemandShadow(catalog, plan)
   local mailCargo = ("mailCargo" in catalog) ? catalog.mailCargo : -1;
   local tMa0 = tB1;
   local oMa0 = oB1;
-  local ma = OpexAirB9DemandShadowEndpointCargo(
+  local ma = OpexAirDemandEndpointCargo(
       catalog, plan, plan.siteA, reuseA, mailCargo, a.stopTiles, a.coverageTiles);
   local tMa1 = AIController.GetTick();
   local oMa1 = AIController.GetOpsTillSuspend();
   local tMb0 = tMa1;
   local oMb0 = oMa1;
-  local mb = OpexAirB9DemandShadowEndpointCargo(
+  local mb = OpexAirDemandEndpointCargo(
       catalog, plan, plan.siteB, reuseB, mailCargo, b.stopTiles, b.coverageTiles);
   local tMb1 = AIController.GetTick();
   local oMb1 = AIController.GetOpsTillSuspend();
-  local currentPaxRatingA = OpexC121ExistingStationRating(plan.siteA, reuseA, catalog.paxCargo);
-  local currentPaxRatingB = OpexC121ExistingStationRating(plan.siteB, reuseB, catalog.paxCargo);
-  local currentMailRatingA = OpexC121ExistingStationRating(plan.siteA, reuseA, mailCargo);
-  local currentMailRatingB = OpexC121ExistingStationRating(plan.siteB, reuseB, mailCargo);
+  local currentPaxRatingA = OpexAirExistingStationRating(plan.siteA, reuseA, catalog.paxCargo);
+  local currentPaxRatingB = OpexAirExistingStationRating(plan.siteB, reuseB, catalog.paxCargo);
+  local currentMailRatingA = OpexAirExistingStationRating(plan.siteA, reuseA, mailCargo);
+  local currentMailRatingB = OpexAirExistingStationRating(plan.siteB, reuseB, mailCargo);
   plan.c121Demand <- {
     paxA = a.unionAllocated, paxB = b.unionAllocated,
     mailA = ma.unionAllocated, mailB = mb.unionAllocated,
@@ -866,7 +866,7 @@ function OpexAirB9DemandShadow(catalog, plan)
   return shadowMonthly;
 }
 
-function OpexC121PrepareDemandShadow(catalog, plan, lines = null)
+function OpexAirPrepareDemandShadow(catalog, plan, lines = null)
 {
   if (plan == null) return null;
   /* En mode causal, la generation du projet a deja paye ce calcul avant le
@@ -879,9 +879,9 @@ function OpexC121PrepareDemandShadow(catalog, plan, lines = null)
   }
   local tick0 = AIController.GetTick();
   local ops0 = AIController.GetOpsTillSuspend();
-  local value = OpexAirB9DemandShadow(catalog, plan);
-  plan.c121ServiceA <- OpexC121ExistingStationService(catalog, plan.siteA, lines);
-  plan.c121ServiceB <- OpexC121ExistingStationService(catalog, plan.siteB, lines);
+  local value = OpexAirDemandShadow(catalog, plan);
+  plan.c121ServiceA <- OpexAirExistingStationService(catalog, plan.siteA, lines);
+  plan.c121ServiceB <- OpexAirExistingStationService(catalog, plan.siteB, lines);
   local tick1 = AIController.GetTick();
   local ops1 = AIController.GetOpsTillSuspend();
   plan.c121DemandTicks <- tick1 - tick0;
@@ -931,7 +931,7 @@ function OpexAirCatchmentProbeEndpoint(catalog, stationId, airportTile, townId,
     if (AITile.GetClosestTown(coverageTile) == townId) {
       townUnionPaxTiles += paxHere;
       townUnionMailTiles += mailHere;
-      if (OpexAirB9TileInExpandedRect(
+      if (OpexAirTileInExpandedRect(
           coverageTile, airportTile, w, h, airportRadius)) {
         townAirportPaxTiles += paxHere;
         townAirportMailTiles += mailHere;
@@ -977,7 +977,7 @@ function OpexAirCatchmentProbeEndpoint(catalog, stationId, airportTile, townId,
   local rawMinusTrue = reused ? 0 : rawJoinedPax - marginalPax;
   local modelMinusTrue = reused ? 0 : modelJoinedPax - marginalPax;
   local rectDistance = OpexAirDistanceToRect(townTile, airportTile, w, h);
-  local townCenterInAirport = OpexAirB9TileInExpandedRect(
+  local townCenterInAirport = OpexAirTileInExpandedRect(
       townTile, airportTile, w, h, airportRadius);
   local airportCenter = airportTile + AIMap.GetTileIndex(w / 2, h / 2);
   local left = AIController.GetOpsTillSuspend();

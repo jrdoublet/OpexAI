@@ -100,7 +100,7 @@ function OpexAirReconcileActualBuild(catalog, plan, result)
    * C121_AIR_ENGINE_CAPACITY_OBS : reutiliser donc le meme modele C121, flotte
    * figee au nombre effectivement construit. */
   local economics = ("c121Demand" in plan)
-      ? OpexC121EngineEconomics(catalog, plan, plan.plane, actualPlanes)
+      ? OpexAirEngineEconomics(catalog, plan, plan.plane, actualPlanes)
       : OpexAirEconomics(catalog, plan.airport, plan.plane, plan.distance, monthlyPax,
           AIGameSettings.GetValue("economy.infrastructure_maintenance") != 0,
           0, newAirports, 0, actualPlanes);

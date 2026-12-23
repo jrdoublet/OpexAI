@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 jrdoublet
 /* C65 : deplace depuis main.nut (passe 1, deplacement pur, aucun corps retouche). */
-require("air_flotte1_shadow.nut");
+require("air_fleet_shadow_probe.nut");
 /* Tous les appels ci-dessous sont sous R1_R3_TEST_ONLY, declare dans le module
  * de selection deja charge. Aucun nouveau membre de classe ni reglage commun. */
-function OpexR1R3FleetTrace(ai, project, rank, phase, reason, added = "unknown", replaced = "unknown")
+function OpexSelectTraceFleet(ai, project, rank, phase, reason, added = "unknown", replaced = "unknown")
 {
   local entry = project.payload;
   local line = entry.line;
@@ -18,9 +18,9 @@ function OpexR1R3FleetTrace(ai, project, rank, phase, reason, added = "unknown",
       valid++;
     }
   }
-  OpexR1R3Log("mechanism=R1 phase=" + phase
+  OpexSelectTraceLog("mechanism=R1 phase=" + phase
       + " id=" + (("r1r3Id" in project) ? project.r1r3Id : "unknown")
-      + " pass=" + R1_R3_TEST_PASS + " cycle=" + ai._taskCycle + " rank=" + rank
+      + " pass=" + SELECT_TRACE_PASS + " cycle=" + ai._taskCycle + " rank=" + rank
       + " line=" + (line != null && ("lineId" in line) ? line.lineId : -1)
       + " reason=" + reason + " want=" + entry.want
       + " base=" + (("baseVehicles" in entry) ? entry.baseVehicles : "unknown")
@@ -32,11 +32,11 @@ function OpexR1R3FleetTrace(ai, project, rank, phase, reason, added = "unknown",
       + " cash=" + AICompany.GetBankBalance(AICompany.COMPANY_SELF));
 }
 
-function OpexR1R3AirTrace(ai, project, rank, phase, reason, before, after,
+function OpexSelectTraceAir(ai, project, rank, phase, reason, before, after,
     built, threshold, finance = null, available = null, extra = "")
 {
   local plan = project.payload;
-  OpexR1R3Log("mechanism=R3 phase=" + phase + " pass=" + R1_R3_TEST_PASS
+  OpexSelectTraceLog("mechanism=R3 phase=" + phase + " pass=" + SELECT_TRACE_PASS
       + " cycle=" + ai._taskCycle + " rank=" + rank
       + " id=" + OpexProjectAttemptKey(project)
       + " src=" + plan.siteA.town.tile + " dst=" + plan.siteB.town.tile
@@ -48,11 +48,11 @@ function OpexR1R3AirTrace(ai, project, rank, phase, reason, before, after,
       + " bypass_after=" + (after ? 1 : 0) + extra);
 }
 
-function OpexAI::_c63RecordPassAndProbe(builtCount, best, passDiscards, railSearching)
+function OpexAI::_recordInvestPassAndProbe(builtCount, best, passDiscards, railSearching)
 {
-  if (!C63_INVEST_PROBE) return;
-  OpexC63NotePass(builtCount, best, passDiscards, railSearching, this._projects);
-  local kind = (C63_INVEST_LEDGER != null) ? C63_INVEST_LEDGER.lastKind : "";
+  if (!PROBE_INVEST_LEDGER_ENABLED) return;
+  OpexInvestLedgerNotePass(builtCount, best, passDiscards, railSearching, this._projects);
+  local kind = (INVEST_OPPORTUNITY_LEDGER != null) ? INVEST_OPPORTUNITY_LEDGER.lastKind : "";
   local emptyNow = (kind == "absent" || kind == "unaffordable");
   if (emptyNow && this._projects != null) {
     local curDate = AIDate.GetCurrentDate();
@@ -63,7 +63,7 @@ function OpexAI::_c63RecordPassAndProbe(builtCount, best, passDiscards, railSear
           ? this._projects.generationStage : this._generationStage;
       local cargo = ("freightCargo" in this._projects && this._projects.freightCargo != null)
           ? this._projects.freightCargo : -1;
-      OpexC63RecordEmptyProbe(this._projects, stage, cargo, this._abandonedPairs);
+      OpexInvestLedgerRecordEmpty(this._projects, stage, cargo, this._abandonedPairs);
     }
   }
   this._lastBestCount = emptyNow ? 0 : 1;
@@ -202,7 +202,24 @@ function OpexAI::_purgeSubsidyFromProjects(subId)
   return removed;
 }
 /* C38 etape 2 : une croissance de flotte est une tentative synchrone de portefeuille. */
-function OpexAI::_tryBuildFleetProject(year, project, rank, passDiscards, builtKeys = null)
+function OpexAI::_tryBuildFleetProject(year, project, rank, discards, builtKeys = null)
+{
+  local pass = OPEX_FLOOR_PASS;
+  local line = project != null ? project.payload.line : null;
+  if (pass == null || line == null || !(line in pass.members))
+    return this._buildFleetUnits(year, project, rank, discards, builtKeys);
+  local before = "vehCount" in line ? line.vehCount : 0;
+  local result = this._buildFleetUnits(year, project, rank, discards, builtKeys);
+  local after = "vehCount" in line ? line.vehCount : 0;
+  if (before != after) {
+    // Rebuild on an eligibility change to keep profit additions in line order.
+    if (before <= 0 || after <= 0) OPEX_FLOOR_PASS = null;
+    else pass.totals[line.mode][0].vehCount += (after - before) * pass.members[line];
+  }
+  return result;
+}
+
+function OpexAI::_buildFleetUnits(year, project, rank, passDiscards, builtKeys = null)
 {
   if (project == null) return { outcome = "no_candidate", discards = passDiscards };
   local i = rank;
@@ -210,13 +227,13 @@ function OpexAI::_tryBuildFleetProject(year, project, rank, passDiscards, builtK
    * test de tresorerie du portefeuille, sans droit de tirage anticipe. */
   local entry = project.payload;
   local line = entry.line;
-  if (R1_R3_TEST_ONLY) OpexR1R3FleetTrace(this, project, i, "execute", "entry");
+  if (SELECT_TRACE_TEST_ONLY) OpexSelectTraceFleet(this, project, i, "execute", "entry");
   /* B8 / G10 : un projet flotte peut devenir stale entre son calcul (ou un cache portefeuille)
    * et son execution. Revalider ici, au dernier site avant OpexAirAddPlane, garantit qu'aucun
    * capital n'est depense sur une ligne qui a entre-temps commence sa liquidation. */
   if (line == null || (("scrapping" in line) && line.scrapping)) {
-    if (R1_R3_TEST_ONLY) OpexR1R3FleetTrace(this, project, i, "result", "line_scrapping", 0, 0);
-    if (DECISION_LOG || C63_INVEST_PROBE || MONTHLY_FUNNEL) {
+    if (SELECT_TRACE_TEST_ONLY) OpexSelectTraceFleet(this, project, i, "result", "line_scrapping", 0, 0);
+    if (DECISION_LOG || PROBE_INVEST_LEDGER_ENABLED || MONTHLY_FUNNEL) {
       passDiscards.append({ rank = i, mode = "fleet", src = project.src, dst = project.dst,
                             reason = "line_scrapping", extra = "" });
     }
@@ -231,8 +248,8 @@ function OpexAI::_tryBuildFleetProject(year, project, rank, passDiscards, builtK
    * Refuser le snapshot caduc plutot que financer deux fois sa demande. */
   local liveCount = ("vehCount" in line) ? line.vehCount : line.vehicles.len();
   if (("baseVehicles" in entry) && liveCount != entry.baseVehicles) {
-    if (R1_R3_TEST_ONLY) OpexR1R3FleetTrace(this, project, i, "result", "fleet_stale", 0, 0);
-    if (DECISION_LOG || C63_INVEST_PROBE || MONTHLY_FUNNEL)
+    if (SELECT_TRACE_TEST_ONLY) OpexSelectTraceFleet(this, project, i, "result", "fleet_stale", 0, 0);
+    if (DECISION_LOG || PROBE_INVEST_LEDGER_ENABLED || MONTHLY_FUNNEL)
       passDiscards.append({ rank = i, mode = "fleet", src = project.src, dst = project.dst,
                             reason = "fleet_stale", extra = "" });
     return { outcome = "rejected", discards = passDiscards };
@@ -244,7 +261,7 @@ function OpexAI::_tryBuildFleetProject(year, project, rank, passDiscards, builtK
   if (mailPlanes > 0 && liveCount + mailPlanes >= mailCap) {
     /* Le portefeuille a retenu ce renfort pax : demander la vente d'un postal. */
     OpexAirMailPaxBlocked(line, this._catalog, mailRoutes, liveCount, mailCap);
-    if (DECISION_LOG || C63_INVEST_PROBE || MONTHLY_FUNNEL)
+    if (DECISION_LOG || PROBE_INVEST_LEDGER_ENABLED || MONTHLY_FUNNEL)
       passDiscards.append({ rank = i, mode = "fleet", src = project.src, dst = project.dst,
                             reason = "air_mail_cap", extra = "" });
     return { outcome = "rejected", discards = passDiscards };
@@ -252,17 +269,20 @@ function OpexAI::_tryBuildFleetProject(year, project, rank, passDiscards, builtK
   /* Le projet peut attendre dans le vivier. Reprendre le rendement marginal
    * du prochain avion avec la flotte, la concurrence et le prix courants,
    * avant tout debit. Aucun achat sur une estimation devenue obsolete. */
+  local crashReplacement = "crashEngine" in entry;
+  if (crashReplacement && !OpexAirCrashStillFundable(this, line, entry, mailPlanes, liveCount))
+    return { outcome = "rejected", discards = passDiscards };
   if (("v161BaseVehicles" in entry)) {
     local liveIndex = OpexAirBuildRoutesIndex(this._lines);
-    local currentMargin = OpexV161NextMarginal(line, this._catalog, liveCount,
-        OpexV161NeighbourCount(line, liveIndex));
+    local currentMargin = OpexAirMarginalNextPlane(line, this._catalog, liveCount,
+        OpexAirHubNeighbourCount(line, liveIndex));
     if (currentMargin == null || currentMargin.engine != entry.v161Engine
         || currentMargin.price != entry.planePrice
         || currentMargin.profit != entry.v161Profit
         || currentMargin.revenue != entry.v161DeltaR
         || currentMargin.running != entry.v161DeltaE
         || currentMargin.amort != entry.v161DeltaA) {
-      if (DECISION_LOG || C63_INVEST_PROBE || MONTHLY_FUNNEL)
+      if (DECISION_LOG || PROBE_INVEST_LEDGER_ENABLED || MONTHLY_FUNNEL)
         passDiscards.append({ rank = i, mode = "fleet", src = project.src, dst = project.dst,
                               reason = "fleet_marginal_stale", extra = "" });
       return { outcome = "rejected", discards = passDiscards };
@@ -275,14 +295,14 @@ function OpexAI::_tryBuildFleetProject(year, project, rank, passDiscards, builtK
   local need = entry.planePrice;
   local money = AICompany.GetBankBalance(AICompany.COMPANY_SELF);
   if (money < need) {
-    if (R1_R3_TEST_ONLY) OpexR1R3FleetTrace(this, project, i, "result", "insufficient_cash", 0, 0);
-    if (C50_CHRONOLOGY_PROBE) this._logC50CashRefusal("fleet", i, project.capital, project.profitAnnual, project.roi, project.src, project.dst, need, money);
-    if (DECISION_LOG || C63_INVEST_PROBE || MONTHLY_FUNNEL) passDiscards.append({ rank = i, mode = "fleet", src = project.src, dst = project.dst, reason = "insufficient_cash", extra = "" });
+    if (SELECT_TRACE_TEST_ONLY) OpexSelectTraceFleet(this, project, i, "result", "insufficient_cash", 0, 0);
+    if (PROBE_CHRONOLOGY_ENABLED) this._logDedupedCashRefusal("fleet", i, project.capital, project.profitAnnual, project.roi, project.src, project.dst, need, money);
+    if (DECISION_LOG || PROBE_INVEST_LEDGER_ENABLED || MONTHLY_FUNNEL) passDiscards.append({ rank = i, mode = "fleet", src = project.src, dst = project.dst, reason = "insufficient_cash", extra = "" });
     return { outcome = "rejected", discards = passDiscards };
   }
   local plannedFull = ("capital" in project && project.capital > 0)
       ? project.capital : (entry.planePrice * entry.want);
-  local costs = C63_INVEST_PROBE ? AIAccounting() : null;
+  local costs = PROBE_INVEST_LEDGER_ENABLED ? AIAccounting() : null;
   local c121HaveBefore = ("vehCount" in line) ? line.vehCount
       : (("vehicles" in line) ? line.vehicles.len() : 0);
   local c121TrackMarginal = ("targetAirPlanes" in line)
@@ -296,17 +316,17 @@ function OpexAI::_tryBuildFleetProject(year, project, rank, passDiscards, builtK
   local replaced = 0;
   /* Sonde passive uniquement si probes bit 23, apres les gardes de caisse
    * et juste avant l'achat (pas de selection/revalidation supplementaire). */
-  local airF1Event = AIR_FLOTTE1_SHADOW
-      ? OpexAirF1Before(this, "reinforce", line.lineId, entry.planePrice,
+  local airF1Event = OPEX_AIR_FLEET_SHADOW_PROBE
+      ? OpexAirFleetShadowBefore(this, "reinforce", line.lineId, entry.planePrice,
                         project, i, -1, -1, builtKeys) : null;
-  if (airF1Event != null) OpexAirF1Ready(airF1Event);
+  if (airF1Event != null) OpexAirFleetShadowReady(airF1Event);
   for (local k = 0; k < entry.want; k++) {
     /* The revalidated V161 quote explicitly names its live engine. */
     local locked = ("v161Engine" in entry) ? entry.v161Engine : null;
-    local grown = OpexAirAddPlane(line, this._catalog, this._lines, locked);
-    if (R1_R3_TEST_ONLY) OpexR1R3Log("mechanism=R1 phase=api_result id="
+    local grown = OpexAirBuyFleetUnit(this, line, entry, locked);
+    if (SELECT_TRACE_TEST_ONLY) OpexSelectTraceLog("mechanism=R1 phase=api_result id="
         + (("r1r3Id" in project) ? project.r1r3Id : "unknown")
-        + " pass=" + R1_R3_TEST_PASS + " cycle=" + this._taskCycle + " rank=" + i
+        + " pass=" + SELECT_TRACE_PASS + " cycle=" + this._taskCycle + " rank=" + i
         + " unit=" + k + " added=" + grown.added
         + " reason=" + (("reason" in grown) ? grown.reason : "unknown"));
     if (("reason" in grown) && (grown.reason == "REEEQUIP_WAIT" || grown.reason == "REPLACE" || grown.reason == "REEEQUIP_FAIL" || grown.reason == "REEEQUIP_ABORT")) {
@@ -318,6 +338,12 @@ function OpexAI::_tryBuildFleetProject(year, project, rank, passDiscards, builtK
       break;
     }
     if (grown.added <= 0) break;
+    if (DECISION_LOG && line.vehicles.len() > 0) {
+      local delivered = line.vehicles.top();
+      if (AIVehicle.IsValidVehicle(delivered)) OpexDecide("AIR_FLEET_DELIVERY",
+          "line=" + line.lineId + " veh=" + delivered + " engine=" + AIVehicle.GetEngineType(delivered)
+          + " planes=" + line.vehicles.len() + " crash=" + ("crashEngine" in entry));
+    }
     added += grown.added;
     local haveNow = (("vehCount" in line) ? line.vehCount : 0) + grown.added;
     line.vehCount <- haveNow;
@@ -325,32 +351,32 @@ function OpexAI::_tryBuildFleetProject(year, project, rank, passDiscards, builtK
     if (AICompany.GetBankBalance(AICompany.COMPANY_SELF) < need) break;
   }
   local actual = (costs != null) ? costs.GetCosts() : 0;
-  if (R1_R3_TEST_ONLY) OpexR1R3FleetTrace(this, project, i, "result",
+  if (SELECT_TRACE_TEST_ONLY) OpexSelectTraceFleet(this, project, i, "result",
       added + replaced > 0 ? "built" : "fleet_grow_failed", added, replaced);
   if (added + replaced <= 0) {
-    if (airF1Event != null) OpexAirF1After(airF1Event, "failed", added, replaced);
-    if (C63_INVEST_PROBE) OpexC63RecordSpend("fleet", plannedFull, actual, false);
-    if (DECISION_LOG || C63_INVEST_PROBE || MONTHLY_FUNNEL) {
+    if (airF1Event != null) OpexAirFleetShadowAfter(airF1Event, "failed", added, replaced);
+    if (PROBE_INVEST_LEDGER_ENABLED) OpexInvestLedgerRecordSpend("fleet", plannedFull, actual, false);
+    if (DECISION_LOG || PROBE_INVEST_LEDGER_ENABLED || MONTHLY_FUNNEL) {
       passDiscards.append({ rank = i, mode = "fleet", src = project.src, dst = project.dst, reason = "fleet_grow_failed", extra = "" });
     }
     return { outcome = "rejected", discards = passDiscards };
   }
-  if (airF1Event != null) OpexAirF1After(airF1Event, "built", added, replaced);
+  if (airF1Event != null) OpexAirFleetShadowAfter(airF1Event, "built", added, replaced);
   if (added > 0 || replaced > 0) {
     local plannedAdded = entry.planePrice * (added + replaced);
-    OpexEB7RecordSpend("air", "vehBuy", plannedAdded);
+    OpexRecordCapexSpend("air", "vehBuy", plannedAdded);
   }
-  if (C63_INVEST_PROBE) {
+  if (PROBE_INVEST_LEDGER_ENABLED) {
     local plannedAdded = entry.planePrice * (added + replaced);
     if (plannedAdded > plannedFull) plannedAdded = plannedFull;
-    OpexC63RecordSpend("fleet", plannedAdded, actual, true);
+    OpexInvestLedgerRecordSpend("fleet", plannedAdded, actual, true);
     local missed = plannedFull - plannedAdded;
-    if (missed > 0) OpexC63RecordSpend("fleet", missed, 0, false);
+    if (missed > 0) OpexInvestLedgerRecordSpend("fleet", missed, 0, false);
   }
 
   line.lastAirFleetYear <- year;
   line.lastAirFleetDate <- AIDate.GetCurrentDate();
-  if (c121TrackMarginal && line.vehCount > c121HaveBefore) {
+  if (!crashReplacement && c121TrackMarginal && line.vehCount > c121HaveBefore) {
     line.c121MarginalBaselineProfit <- c121BaselineProfit;
     line.c121MarginalBaselineRevenue <- c121BaselineRevenue;
     line.c121MarginalBaselineVehicles <- c121HaveBefore;
@@ -359,8 +385,8 @@ function OpexAI::_tryBuildFleetProject(year, project, rank, passDiscards, builtK
      * report year+2. */
     line.c121MarginalObserveYear <- year + 2;
   }
-  if (C50_CHRONOLOGY_PROBE) {
-    OpexC50ChronologyLog("phase=fleet_built mode=air line=" + line.lineId
+  if (PROBE_CHRONOLOGY_ENABLED) {
+    OpexLogChronologyProbe("phase=fleet_built mode=air line=" + line.lineId
         + " added=" + added + " total=" + line.vehCount + " want=" + entry.want
         + " cash_after=" + AICompany.GetBankBalance(AICompany.COMPANY_SELF));
   }
@@ -397,9 +423,9 @@ function OpexAI::_tryBuildFleetProject(year, project, rank, passDiscards, builtK
  * OpexAvailableCapital() pour sa propre ligne de journal (capital=) ; le lui laisser passer evite
  * de le recalculer ici. L'appel depuis la tache `catalog` (qui n'emet aucun log) continue de le
  * calculer lui-meme en laissant capital a null. */
-function OpexAI::_c39StampFinanceable(capital = null, isProjectsTurn = false)
+function OpexAI::_stampProjectsFinanceable(capital = null, isProjectsTurn = false)
 {
-  if (!C39_PROJECTS_CADENCE_PROBE) return 0;
+  if (!PROBE_PROJECTS_CADENCE) return 0;
   local available = (capital != null) ? capital : OpexAvailableCapital();
   local date = AIDate.GetCurrentDate();
   local stamped = {};
@@ -433,9 +459,9 @@ function OpexAI::_c39StampFinanceable(capital = null, isProjectsTurn = false)
  * sous la sonde et en retournant le projet/rang pour expliquer la decision locale.
  * Aucun scan carte : au plus PROJECT_TOP_K projets deja finances et leurs ancres
  * physiques deja calculees. */
-function OpexC122ThreatFundedMatch(projects, lines, townId)
+function OpexAirThreatFundedMatch(projects, lines, townId)
 {
-  if (!C122_AIR_THREAT_PROBE || projects == null || !("best" in projects)
+  if (!OPEX_AIR_THREAT_PROBE || projects == null || !("best" in projects)
       || projects.best == null || lines == null) return null;
   local limit = projects.best.len() < PROJECT_TOP_K ? projects.best.len() : PROJECT_TOP_K;
   for (local i = 0; i < limit; i++) {
@@ -458,18 +484,18 @@ function OpexC122ThreatFundedMatch(projects, lines, townId)
   return null;
 }
 
-function OpexC122ThreatLog(fields)
+function OpexAirThreatLog(fields)
 {
-  if (!C122_AIR_THREAT_PROBE) return;
+  if (!OPEX_AIR_THREAT_PROBE) return;
   local date = AIDate.GetCurrentDate();
   OpexDiagLog("C1224_THREAT date=" + date + " " + fields);
 }
 
-function OpexC122ThreatRegister(ai, townId, previous)
+function OpexAirThreatRegister(ai, townId, previous)
 {
-  if (!C122_AIR_THREAT_PROBE || ai == null || townId < 0) return;
-  if (townId in C122_AIR_THREAT_WATCH) return;
-  local match = OpexC122ThreatFundedMatch(ai._projects, ai._lines, townId);
+  if (!OPEX_AIR_THREAT_PROBE || ai == null || townId < 0) return;
+  if (townId in OPEX_AIR_THREAT_WATCH) return;
+  local match = OpexAirThreatFundedMatch(ai._projects, ai._lines, townId);
   local head = (ai._projects != null && ("best" in ai._projects)
       && ai._projects.best != null && ai._projects.best.len() > 0)
       ? ai._projects.best[0] : null;
@@ -483,9 +509,9 @@ function OpexC122ThreatRegister(ai, townId, previous)
   local blockerScore = (blocker != null && ("fundScore" in blocker)) ? blocker.fundScore : 0.0;
   local finance = project != null ? OpexProjectFinanceCapital(project) : -1;
   local today = AIDate.GetCurrentDate();
-  C122_AIR_THREAT_SEQ++;
-  C122_AIR_THREAT_WATCH.rawset(townId, {
-    seq = C122_AIR_THREAT_SEQ,
+  OPEX_AIR_THREAT_SEQ++;
+  OPEX_AIR_THREAT_WATCH.rawset(townId, {
+    seq = OPEX_AIR_THREAT_SEQ,
     detected = today,
     rank = rank,
     projectKey = projectKey,
@@ -494,7 +520,7 @@ function OpexC122ThreatRegister(ai, townId, previous)
     funded = match != null,
     attempts = 0,
   });
-  OpexC122ThreatLog("phase=detected seq=" + C122_AIR_THREAT_SEQ
+  OpexAirThreatLog("phase=detected seq=" + OPEX_AIR_THREAT_SEQ
       + " town=" + townId + " previous=" + previous + " remaining=1"
       + " funded=" + (match != null ? 1 : 0) + " rank=" + rank
       + " project=" + projectKey + " finance=" + finance
@@ -506,12 +532,12 @@ function OpexC122ThreatRegister(ai, townId, previous)
 /* La menace peut preceder la regeneration C77 qui cree le projet actionnable.
  * Rejouer seulement PROJECT_TOP_K permet de dater cette transition sans scan
  * carte/site/moteur et sans modifier l'ordre du portefeuille. */
-function OpexC122ThreatRefreshFunded(ai, townId)
+function OpexAirThreatRefreshFunded(ai, townId)
 {
-  if (!C122_AIR_THREAT_PROBE || ai == null || !(townId in C122_AIR_THREAT_WATCH)) return;
-  local watch = C122_AIR_THREAT_WATCH[townId];
+  if (!OPEX_AIR_THREAT_PROBE || ai == null || !(townId in OPEX_AIR_THREAT_WATCH)) return;
+  local watch = OPEX_AIR_THREAT_WATCH[townId];
   if (watch.funded) return;
-  local match = OpexC122ThreatFundedMatch(ai._projects, ai._lines, townId);
+  local match = OpexAirThreatFundedMatch(ai._projects, ai._lines, townId);
   if (match == null) return;
   local project = match.project;
   local head = (ai._projects != null && ("best" in ai._projects)
@@ -524,7 +550,7 @@ function OpexC122ThreatRefreshFunded(ai, townId)
   watch.blockerKey = blocker != null ? OpexProjectAttemptKey(blocker) : "none";
   watch.blockerMode = (blocker != null && ("mode" in blocker)) ? blocker.mode : "none";
   local today = AIDate.GetCurrentDate();
-  OpexC122ThreatLog("phase=funded seq=" + watch.seq + " town=" + townId
+  OpexAirThreatLog("phase=funded seq=" + watch.seq + " town=" + townId
       + " days=" + (today - watch.detected) + " rank=" + match.rank
       + " project=" + watch.projectKey + " finance=" + OpexProjectFinanceCapital(project)
       + " available=" + OpexAvailableCapital()
@@ -533,39 +559,39 @@ function OpexC122ThreatRefreshFunded(ai, townId)
       + " blocker_score=" + ((blocker != null && ("fundScore" in blocker)) ? blocker.fundScore : 0.0));
 }
 
-function OpexC122ThreatClose(townId, previous, ownPresent, ownCount)
+function OpexAirThreatClose(townId, previous, ownPresent, ownCount)
 {
-  if (!C122_AIR_THREAT_PROBE || !(townId in C122_AIR_THREAT_WATCH)) return;
-  local watch = C122_AIR_THREAT_WATCH[townId];
+  if (!OPEX_AIR_THREAT_PROBE || !(townId in OPEX_AIR_THREAT_WATCH)) return;
+  local watch = OPEX_AIR_THREAT_WATCH[townId];
   local today = AIDate.GetCurrentDate();
   local claimed = (previous == 11) ? (ownCount >= 2) : ownPresent;
-  OpexC122ThreatLog("phase=closed seq=" + watch.seq + " town=" + townId
+  OpexAirThreatLog("phase=closed seq=" + watch.seq + " town=" + townId
       + " result=" + (claimed ? "opex_claimed" : "competitor_monopoly")
       + " previous=" + previous + " remaining=0 own=" + (ownPresent ? 1 : 0)
       + " days=" + (today - watch.detected) + " funded=" + (watch.funded ? 1 : 0)
       + " rank=" + watch.rank + " project=" + watch.projectKey
       + " attempts=" + watch.attempts + " retries=0"
       + " blocker_mode=" + watch.blockerMode + " blocker=" + watch.blockerKey);
-  delete C122_AIR_THREAT_WATCH[townId];
+  delete OPEX_AIR_THREAT_WATCH[townId];
 }
 
-function OpexC122ThreatCancel(townId, reason)
+function OpexAirThreatCancel(townId, reason)
 {
-  if (!C122_AIR_THREAT_PROBE || !(townId in C122_AIR_THREAT_WATCH)) return;
-  local watch = C122_AIR_THREAT_WATCH[townId];
+  if (!OPEX_AIR_THREAT_PROBE || !(townId in OPEX_AIR_THREAT_WATCH)) return;
+  local watch = OPEX_AIR_THREAT_WATCH[townId];
   local today = AIDate.GetCurrentDate();
-  OpexC122ThreatLog("phase=closed seq=" + watch.seq + " town=" + townId
+  OpexAirThreatLog("phase=closed seq=" + watch.seq + " town=" + townId
       + " result=" + reason + " days=" + (today - watch.detected)
       + " funded=" + (watch.funded ? 1 : 0) + " rank=" + watch.rank
       + " attempts=" + watch.attempts + " retries=0 project=" + watch.projectKey
       + " blocker_mode=" + watch.blockerMode + " blocker=" + watch.blockerKey);
-  delete C122_AIR_THREAT_WATCH[townId];
+  delete OPEX_AIR_THREAT_WATCH[townId];
 }
 
-function OpexC122ThreatProjectTowns(project)
+function OpexAirThreatProjectTowns(project)
 {
   local towns = [];
-  if (!C122_AIR_THREAT_PROBE || project == null || !("mode" in project)
+  if (!OPEX_AIR_THREAT_PROBE || project == null || !("mode" in project)
       || project.mode != "air" || !("payload" in project) || project.payload == null) return towns;
   local plan = project.payload;
   local reuseA = ("reuseA" in plan) && plan.reuseA;
@@ -573,12 +599,12 @@ function OpexC122ThreatProjectTowns(project)
   if (("siteA" in plan) && plan.siteA != null && !reuseA
       && ("anchor" in plan.siteA)) {
     local townA = OpexAirSlotTownId(plan.siteA.anchor);
-    if (townA in C122_AIR_THREAT_WATCH) towns.append(townA);
+    if (townA in OPEX_AIR_THREAT_WATCH) towns.append(townA);
   }
   if (("siteB" in plan) && plan.siteB != null && !reuseB
       && ("anchor" in plan.siteB)) {
     local townB = OpexAirSlotTownId(plan.siteB.anchor);
-    if (townB in C122_AIR_THREAT_WATCH) {
+    if (townB in OPEX_AIR_THREAT_WATCH) {
       local duplicate = false;
       foreach (id in towns) if (id == townB) duplicate = true;
       if (!duplicate) towns.append(townB);
@@ -587,14 +613,14 @@ function OpexC122ThreatProjectTowns(project)
   return towns;
 }
 
-function OpexC122ThreatNoteAttempt(project, rank, builtBefore)
+function OpexAirThreatNoteAttempt(project, rank, builtBefore)
 {
-  if (!C122_AIR_THREAT_PROBE) return;
-  local towns = OpexC122ThreatProjectTowns(project);
+  if (!OPEX_AIR_THREAT_PROBE) return;
+  local towns = OpexAirThreatProjectTowns(project);
   foreach (townId in towns) {
-    local watch = C122_AIR_THREAT_WATCH[townId];
+    local watch = OPEX_AIR_THREAT_WATCH[townId];
     watch.attempts++;
-    OpexC122ThreatLog("phase=attempt seq=" + watch.seq + " town=" + townId
+    OpexAirThreatLog("phase=attempt seq=" + watch.seq + " town=" + townId
         + " rank=" + rank + " built_before=" + builtBefore
         + " attempt=" + watch.attempts + " project=" + OpexProjectAttemptKey(project)
         + " finance=" + OpexProjectFinanceCapital(project)
@@ -602,9 +628,9 @@ function OpexC122ThreatNoteAttempt(project, rank, builtBefore)
   }
 }
 
-function OpexC122ThreatNoteOutcome(project, rank, attempt)
+function OpexAirThreatNoteOutcome(project, rank, attempt)
 {
-  if (!C122_AIR_THREAT_PROBE) return;
+  if (!OPEX_AIR_THREAT_PROBE) return;
   local reason = "none";
   local detail = "";
   local error = 0;
@@ -619,10 +645,10 @@ function OpexC122ThreatNoteOutcome(project, rank, attempt)
       break;
     }
   }
-  local towns = OpexC122ThreatProjectTowns(project);
+  local towns = OpexAirThreatProjectTowns(project);
   foreach (townId in towns) {
-    local watch = C122_AIR_THREAT_WATCH[townId];
-    OpexC122ThreatLog("phase=outcome seq=" + watch.seq + " town=" + townId
+    local watch = OPEX_AIR_THREAT_WATCH[townId];
+    OpexAirThreatLog("phase=outcome seq=" + watch.seq + " town=" + townId
       + " rank=" + rank + " outcome=" + attempt.outcome
         + " reason=" + reason + " detail=" + detail + " error=" + error
         + " project=" + OpexProjectAttemptKey(project)
@@ -633,7 +659,7 @@ function OpexC122ThreatNoteOutcome(project, rank, attempt)
 /* Trace rare, commune aux deux bras, independante des sondes portefeuille
  * couteuses. --script-debug permet au banc de collecter les intentions et les
  * suppressions ; aucune nouvelle horloge, file ou donnee de Save/Load. */
-function OpexC83ReactionLog(townId, action)
+function OpexAirSlotReactionLog(townId, action)
 {
   if (!OpexProbeText()) return;
   local date = AIDate.GetCurrentDate();
@@ -648,15 +674,15 @@ function OpexC83ReactionLog(townId, action)
  * deja present), afin de reagir aussi si notre aeroport disparait alors que le
  * total reste a un slot. La regeneration C77 est ciblee sur UNE ville et sa cle
  * reactive assure la coalescence. */
-function OpexAI::_c83WatchAirSlotTransitions()
+function OpexAI::_watchAirSlotTransitions()
 {
-  if (this._catalog == null || !OpexAirC83SlotSignalEnabled()) return 0;
+  if (this._catalog == null || !OpexAirSlotSignalEnabled()) return 0;
   if (this._c83SlotWatch == null || typeof this._c83SlotWatch != "table") {
     this._c83SlotWatch = {};
   }
 
   local enqueued = 0;
-  local watched = OpexAirC83WatchTowns(this._catalog.towns);
+  local watched = OpexAirWatchTownSlots(this._catalog.towns);
   local watchedIds = {};
   /* C83.1 : "present" doit signifier qu'Opex occupe physiquement un slot de
    * CETTE ville, pas seulement qu'une origine commerciale de ligne est proche.
@@ -679,13 +705,13 @@ function OpexAI::_c83WatchAirSlotTransitions()
     local previous = (town.id in this._c83SlotWatch) ? this._c83SlotWatch[town.id] : 2;
     this._c83SlotWatch.rawset(town.id, state);
 
-    if (previous == 1 && remaining > 1) OpexC122ThreatCancel(town.id, "threat_cleared");
-    else if (previous == 1 && ownPresent && remaining > 0) OpexC122ThreatCancel(town.id, "opex_served");
+    if (previous == 1 && remaining > 1) OpexAirThreatCancel(town.id, "threat_cleared");
+    else if (previous == 1 && ownPresent && remaining > 0) OpexAirThreatCancel(town.id, "opex_served");
 
-    if (previous == 1 && remaining == 0 && C78_SLOT_INTERCEPT_PROBE) {
-      OpexC78SlotLog("phase=" + (ownPresent ? "c83_slot_claimed" : "c83_slot_lost")
+    if (previous == 1 && remaining == 0 && PROBE_AIR_SLOT_INTERCEPT) {
+      OpexLogAirSlotEvent("phase=" + (ownPresent ? "c83_slot_claimed" : "c83_slot_lost")
           + " town=" + town.id + " previous=1 remaining=0 own=" + (ownPresent ? 1 : 0));
-    } else if (C78_SLOT_INTERCEPT_PROBE && remaining == 0 && (previous == 11 || previous == 2)) {
+    } else if (PROBE_AIR_SLOT_INTERCEPT && remaining == 0 && (previous == 11 || previous == 2)) {
       local ownCount = ownPresent ? 1 : 0;
       if (previous == 11) {
         local closureCounts = OpexAirOwnSlotTownCounts();
@@ -693,7 +719,7 @@ function OpexAI::_c83WatchAirSlotTransitions()
       }
       local claimed = (previous == 11) ? (ownCount >= 2) : ownPresent;
       local jump = (previous == 2) ? " jump=1" : "";
-      OpexC78SlotLog("phase=" + (claimed ? "c83_slot_claimed" : "c83_slot_lost")
+      OpexLogAirSlotEvent("phase=" + (claimed ? "c83_slot_claimed" : "c83_slot_lost")
           + " town=" + town.id + " previous=" + previous + " remaining=0 own=" + (ownPresent ? 1 : 0) + jump);
     }
 
@@ -703,12 +729,12 @@ function OpexAI::_c83WatchAirSlotTransitions()
         local threatClosureCounts = OpexAirOwnSlotTownCounts();
         ownCountForThreat = (town.id in threatClosureCounts) ? threatClosureCounts[town.id] : 0;
       }
-      OpexC122ThreatClose(town.id, previous, ownPresent, ownCountForThreat);
+      OpexAirThreatClose(town.id, previous, ownPresent, ownCountForThreat);
     }
 
     if (state == 1) {
-      OpexC122ThreatRegister(this, town.id, previous);
-      OpexC122ThreatRefreshFunded(this, town.id);
+      OpexAirThreatRegister(this, town.id, previous);
+      OpexAirThreatRefreshFunded(this, town.id);
     }
     if (state != 1 || previous == 1) continue;
     local alreadyFunded = false;
@@ -726,23 +752,23 @@ function OpexAI::_c83WatchAirSlotTransitions()
       }
     }
     if (alreadyFunded) {
-      if (C78_SLOT_INTERCEPT_PROBE) {
-        OpexC78SlotLog("phase=c83_slot_watch town=" + town.id
+      if (PROBE_AIR_SLOT_INTERCEPT) {
+        OpexLogAirSlotEvent("phase=c83_slot_watch town=" + town.id
             + " previous=" + previous + " remaining=1 action=already_funded");
       }
       continue;
     }
-    if (this._c77EnqueueEntity(["air"], "town", town.id, true, "c83_slot_race")) {
-      OpexC83ReactionLog(town.id, "enqueued");
+    if (this._enqueueEntityRefresh(["air"], "town", town.id, true, "c83_slot_race")) {
+      OpexAirSlotReactionLog(town.id, "enqueued");
       enqueued++;
-      if (C78_SLOT_INTERCEPT_PROBE) {
-        OpexC78SlotLog("phase=c83_slot_watch town=" + town.id
+      if (PROBE_AIR_SLOT_INTERCEPT) {
+        OpexLogAirSlotEvent("phase=c83_slot_watch town=" + town.id
             + " previous=" + previous + " remaining=1 action=targeted_regen");
       }
     } else {
-      OpexC83ReactionLog(town.id, "enqueue_failed");
-      if (C78_SLOT_INTERCEPT_PROBE) {
-        OpexC78SlotLog("phase=c83_slot_watch town=" + town.id
+      OpexAirSlotReactionLog(town.id, "enqueue_failed");
+      if (PROBE_AIR_SLOT_INTERCEPT) {
+        OpexLogAirSlotEvent("phase=c83_slot_watch town=" + town.id
             + " previous=" + previous + " remaining=1 action=enqueue_failed");
       }
     }
@@ -753,16 +779,16 @@ function OpexAI::_c83WatchAirSlotTransitions()
     if (!(townId in watchedIds)) departed.append(townId);
   }
   foreach (townId in departed) {
-    OpexC122ThreatCancel(townId, "left_top_k");
+    OpexAirThreatCancel(townId, "left_top_k");
     delete this._c83SlotWatch[townId];
   }
   return enqueued;
 }
 
 /* C78 etape 2 : journalisation passive d'une tentative de construction d'un projet. */
-function OpexC78LogBuild(year, rank, mode, project, attempt, passDiscards, discardsLenBefore)
+function OpexAirSlotLogBuildAttempt(year, rank, mode, project, attempt, passDiscards, discardsLenBefore)
 {
-  if (!C69_BOTTLENECK_PROBE) return;
+  if (!PROBE_BOTTLENECK_ENABLED) return;
   local outcome = (attempt != null && ("outcome" in attempt)) ? attempt.outcome : "-";
   local reason = "-";
   local detail = "-";
@@ -778,7 +804,7 @@ function OpexC78LogBuild(year, rank, mode, project, attempt, passDiscards, disca
   } else if (attempt != null && ("reason" in attempt) && attempt.reason != null && attempt.reason != "") {
     reason = attempt.reason;
   }
-  local towns = OpexC78ProjectTowns(project);
+  local towns = OpexAirSlotProjectTowns(project);
   local pP = (project != null && ("profitAnnual" in project)) ? project.profitAnnual : 0;
   local pC = (project != null) ? OpexProjectFinanceCapital(project) : 0;
   local fields = "year=" + year + " rank=" + rank + " mode=" + mode
@@ -787,12 +813,12 @@ function OpexC78LogBuild(year, rank, mode, project, attempt, passDiscards, disca
                + " P=" + pP + " C=" + pC
                + " outcome=" + outcome + " reason=" + reason
                + " detail=" + detail + " error=" + error;
-  OpexC78Log("C78_BUILD", fields);
+  OpexLogAirSlotProbe("C78_BUILD", fields);
 }
 
 /* C75 bis : seuls les modes qui ouvrent une ligne sont eligibles. La liste
  * explicite evite qu'un futur mode de maintenance beneficie du bypass par defaut. */
-function OpexC75KPassBypassIsNewLine(project)
+function OpexChainBypassIsLineOpening(project)
 {
   if (project == null || !("mode" in project)) return false;
   return project.mode == "air" || project.mode == "rail"
@@ -817,7 +843,7 @@ function OpexAI::_projectsRankOfAttemptKey(key)
 /* C39.5b : entry porte since/topSince/turns/topTurns (cf. _c39StampFinanceable) au lieu
  * d'une date seule, pour separer cadence, file d'attente par rang et concurrence caisse.
  * L'appelant garde C39_PROJECTS_CADENCE_PROBE. */
-function OpexAI::_c39LogProjectBuilt(key, mode, rank, railSearchFlag)
+function OpexAI::_logProjectBuildLatency(key, mode, rank, railSearchFlag)
 {
   local entry = (key in this._c39FinanceableSince) ? this._c39FinanceableSince[key] : null;
   local daysSinceFinanceable = (entry != null)
@@ -826,7 +852,7 @@ function OpexAI::_c39LogProjectBuilt(key, mode, rank, railSearchFlag)
       ? AIDate.GetCurrentDate() - entry.topSince : -1;
   local turnsSinceFinanceable = (entry != null) ? entry.turns : -1;
   local turnsSinceTop = (entry != null && entry.topSince != -1) ? entry.topTurns : -1;
-  OpexC39ProjectsCadenceLog("phase=built mode=" + mode + " rank=" + rank
+  OpexLogProjectsCadenceProbe("phase=built mode=" + mode + " rank=" + rank
       + " days_since_financeable=" + daysSinceFinanceable + " days_since_top=" + daysSinceTop
       + " turns_since_financeable=" + turnsSinceFinanceable + " turns_since_top=" + turnsSinceTop
       + " rail_search=" + railSearchFlag + " capital_after=" + OpexAvailableCapital());
@@ -838,16 +864,16 @@ function OpexAI::_c39LogProjectBuilt(key, mode, rank, railSearchFlag)
 function OpexAI::_recordPortfolioProjectBuilt(project, rank, c75BuiltKeys, c69BuiltProjects)
 {
   if (DECISION_LOG && project != null && project.mode == "rail")
-    OpexEB14RailTraceProject(project, "built", rank, this._nextLineId - 1);
+    OpexAsyncLogBandProject(project, "built", rank, this._nextLineId - 1);
   /* Autopsie C115/C121 : tracer UNE premiere construction de nouvelle ligne AIR,
    * uniquement APRES son succes physique. Ainsi aucune allocation, boucle ou chaine de
    * diagnostic ne peut modifier la decision que ce snapshot cherche a expliquer. Les
    * consequences futures sont mesurees dans le jumeau non instrumente. */
-  if (C121_AUTOPSY_TEST_ONLY && !C121_AUTOPSY_DONE && project != null && project.mode == "air") {
-    C121_AUTOPSY_DONE = true;
-    C121_AUTOPSY_SELECTION_SEQ++;
-    local autopsySeq = C121_AUTOPSY_SELECTION_SEQ;
-    OpexC121AutopsyLog("BUILD_SNAPSHOT", "seq=" + autopsySeq + " rank=" + rank
+  if (OPEX_AIR_AUTOPSY_TEST_ONLY && !OPEX_AIR_AUTOPSY_DONE && project != null && project.mode == "air") {
+    OPEX_AIR_AUTOPSY_DONE = true;
+    OPEX_AIR_AUTOPSY_SELECT_SEQ++;
+    local autopsySeq = OPEX_AIR_AUTOPSY_SELECT_SEQ;
+    OpexAirAutopsyLog("BUILD_SNAPSHOT", "seq=" + autopsySeq + " rank=" + rank
         + " key=" + OpexProjectAttemptKey(project) + " line=" + (this._nextLineId - 1)
         + " cash_after=" + AICompany.GetBankBalance(AICompany.COMPANY_SELF)
         + " available_after=" + OpexAvailableCapital()
@@ -856,43 +882,43 @@ function OpexAI::_recordPortfolioProjectBuilt(project, rank, c75BuiltKeys, c69Bu
     if (this._projects != null && "best" in this._projects && this._projects.best != null) {
       local autopsyN = this._projects.best.len() < 8 ? this._projects.best.len() : 8;
       for (local autopsyI = 0; autopsyI < autopsyN; autopsyI++) {
-        OpexC121AutopsyLog("POST_CAND",
-            OpexC121AutopsyProjectFields(this._projects.best[autopsyI], autopsyI, autopsySeq));
+        OpexAirAutopsyLog("POST_CAND",
+            OpexAirAutopsyProjectFields(this._projects.best[autopsyI], autopsyI, autopsySeq));
       }
     }
   }
-  if (C39_PROJECTS_CADENCE_PROBE) {
-    this._c39LogProjectBuilt(OpexProjectAttemptKey(project), project.mode, rank,
+  if (PROBE_PROJECTS_CADENCE) {
+    this._logProjectBuildLatency(OpexProjectAttemptKey(project), project.mode, rank,
                              this._railSearch != null ? 1 : 0);
   }
-  if (C50_CHRONOLOGY_PROBE) {
+  if (PROBE_CHRONOLOGY_ENABLED) {
     local lineId;
     if (project.mode == "fleet") {
       lineId = ("payload" in project && "line" in project.payload && "lineId" in project.payload.line) ? project.payload.line.lineId : -1;
     } else {
       lineId = this._nextLineId - 1;
     }
-    OpexC50ChronologyLog("phase=project_built mode=" + project.mode + " rank=" + rank + " line=" + lineId
+    OpexLogChronologyProbe("phase=project_built mode=" + project.mode + " rank=" + rank + " line=" + lineId
         + " cost=" + project.capital + " profit=" + project.profitAnnual + " roi=" + project.roi
         + " cash_after=" + AICompany.GetBankBalance(AICompany.COMPANY_SELF)
         + " available=" + OpexAvailableCapital());
   }
-  c75BuiltKeys[OpexC69AttemptKey(project)] <- true;
+  c75BuiltKeys[OpexCandidateOrProjectKey(project)] <- true;
   c69BuiltProjects.append(project);
 }
 
 /* C78 : ligne commune air_attempt/air_outcome ; l'appelant garde C78_SLOT_INTERCEPT_PROBE. */
-function OpexAI::_c78LogAirSlotLine(phase, project, rank, tail)
+function OpexAI::_logAirSlotAttemptLine(phase, project, rank, tail)
 {
   local c78Plan = project.payload;
   local c78AirportType = (("airport" in c78Plan) && c78Plan.airport != null
       && ("type" in c78Plan.airport)) ? c78Plan.airport.type : -1;
-  OpexC78SlotLog("phase=" + phase + " pass=" + C78_SLOT_PASS_COUNTER
+  OpexLogAirSlotEvent("phase=" + phase + " pass=" + OPEX_AIR_SLOT_PROBE_PASSES
       + " cycle=" + this._taskCycle + " tick=" + AIController.GetTick()
-      + " rank=" + rank + " townA=" + OpexC78AirSlotTown(c78Plan.siteA, c78AirportType)
-      + " townB=" + OpexC78AirSlotTown(c78Plan.siteB, c78AirportType)
-      + " closestA=" + OpexC78AirPhysicalTown(c78Plan.siteA)
-      + " closestB=" + OpexC78AirPhysicalTown(c78Plan.siteB)
+      + " rank=" + rank + " townA=" + OpexAirSlotEffectiveTown(c78Plan.siteA, c78AirportType)
+      + " townB=" + OpexAirSlotEffectiveTown(c78Plan.siteB, c78AirportType)
+      + " closestA=" + OpexAirSlotPhysicalTown(c78Plan.siteA)
+      + " closestB=" + OpexAirSlotPhysicalTown(c78Plan.siteB)
       + " src=" + project.src + " dst=" + project.dst
       + " defensive_claims=" + (("defensiveSlotClaims" in project) ? project.defensiveSlotClaims : -1)
       + " defensive_competitor_claims=" + (("defensiveCompetitorClaims" in project) ? project.defensiveCompetitorClaims : -1)
@@ -914,7 +940,7 @@ function OpexAI::_consumeResumableRailAtPassStart(year, passDiscards, c49Best, c
     return false;
   }
   local railCandidate = this._railSearch.candidate;
-  local c78DiscardsLenRail = (C69_BOTTLENECK_PROBE && passDiscards != null) ? passDiscards.len() : 0;
+  local c78DiscardsLenRail = (PROBE_BOTTLENECK_ENABLED && passDiscards != null) ? passDiscards.len() : 0;
   local dtraceRail = DECISION_LOG && OpexEstimDTraceActive();
   local dtraceRailCash = dtraceRail ? AICompany.GetBankBalance(AICompany.COMPANY_SELF) : -1;
   local railResult = this._consumeRailSearch(year);
@@ -939,7 +965,7 @@ function OpexAI::_consumeResumableRailAtPassStart(year, passDiscards, c49Best, c
         outcome == "built" ? this._nextLineId - 1 : -1);
   }
   if ((outcome == "failed" || outcome == "cash")
-      && (DECISION_LOG || C49_SCARCITY_LEDGER || C63_INVEST_PROBE || MONTHLY_FUNNEL)) {
+      && (DECISION_LOG || LEDGER_SCARCITY_ENABLED || PROBE_INVEST_LEDGER_ENABLED || MONTHLY_FUNNEL)) {
     local failKey = "rail|" + railCandidate.src + "|" + railCandidate.dst + "|"
         + railCandidate.cargo + "|" + railCandidate.kind;
     local failRank = this._projectsRankOfAttemptKey(failKey);
@@ -947,7 +973,7 @@ function OpexAI::_consumeResumableRailAtPassStart(year, passDiscards, c49Best, c
                           dst = railCandidate.dst, reason = railResult.reason,
                           extra = "", error = railResult.error });
   }
-  if (C69_BOTTLENECK_PROBE) {
+  if (PROBE_BOTTLENECK_ENABLED) {
     /* C78 etape 2 : rang et projet du classement, recherches sous sonde seulement. */
     local c78Rank = -1;
     local c78Project = null;
@@ -964,10 +990,10 @@ function OpexAI::_consumeResumableRailAtPassStart(year, passDiscards, c49Best, c
       }
     }
     local projToLog = (c78Project != null) ? c78Project : { mode = "rail", payload = railCandidate, profitAnnual = (("profitAnnual" in railCandidate) ? railCandidate.profitAnnual : 0), budgetCapital = (("capital" in railCandidate) ? railCandidate.capital : 0) };
-    OpexC78LogBuild(year, c78Rank, "rail", projToLog, railResult, passDiscards, c78DiscardsLenRail);
+    OpexAirSlotLogBuildAttempt(year, c78Rank, "rail", projToLog, railResult, passDiscards, c78DiscardsLenRail);
   }
   if (outcome == "cash") return false;
-  if (C39_PROJECTS_CADENCE_PROBE && outcome == "built") {
+  if (PROBE_PROJECTS_CADENCE && outcome == "built") {
     /* railCandidate est le payload brut, pas le projet : il n'a pas de slot mode, donc
      * OpexProjectAttemptKey() produirait la cle incompatible unknown|... au lieu de rail|.... */
     local key = "rail|" + railCandidate.src + "|" + railCandidate.dst + "|"
@@ -975,29 +1001,29 @@ function OpexAI::_consumeResumableRailAtPassStart(year, passDiscards, c49Best, c
     local railRank = this._projectsRankOfAttemptKey(key);
     /* C39.5b : meme forme d'entry que les 5 sites generiques ; la cle reste construite a la
      * main (commentaire ci-dessus), seul le contenu lu change. */
-    this._c39LogProjectBuilt(key, "rail", railRank, 1);
+    this._logProjectBuildLatency(key, "rail", railRank, 1);
   }
   this._railSearch = null;
   if (outcome != "built") return false;
   if (DECISION_LOG && railCandidate != null
       && ("eb14Low" in railCandidate)) {
     local eb14Project = { payload = railCandidate };
-    OpexEB14RailTraceProject(eb14Project, "built", -1, this._nextLineId - 1);
+    OpexAsyncLogBandProject(eb14Project, "built", -1, this._nextLineId - 1);
   }
-  c75BuiltKeys[OpexC69AttemptKey(railCandidate)] <- true;
+  c75BuiltKeys[OpexCandidateOrProjectKey(railCandidate)] <- true;
   c69BuiltProjects.append(railCandidate);
-  if (C50_CHRONOLOGY_PROBE && railCandidate != null) {
+  if (PROBE_CHRONOLOGY_ENABLED && railCandidate != null) {
     local railRank = this._projectsRankOfAttemptKey("rail|" + railCandidate.src + "|"
         + railCandidate.dst + "|" + railCandidate.cargo + "|" + railCandidate.kind);
     local railCost = ("capital" in railCandidate) ? railCandidate.capital : 0;
     local railProf = ("profitAnnual" in railCandidate) ? railCandidate.profitAnnual : 0;
     local railRoi = ("roi" in railCandidate) ? railCandidate.roi : 0;
-    OpexC50ChronologyLog("phase=project_built mode=rail rank=" + railRank + " line=" + (this._nextLineId - 1)
+    OpexLogChronologyProbe("phase=project_built mode=rail rank=" + railRank + " line=" + (this._nextLineId - 1)
         + " cost=" + railCost + " profit=" + railProf + " roi=" + railRoi
         + " cash_after=" + AICompany.GetBankBalance(AICompany.COMPANY_SELF)
         + " available=" + OpexAvailableCapital());
   }
-  if (C49_SCARCITY_LEDGER && c49Best != null) {
+  if (LEDGER_SCARCITY_ENABLED && c49Best != null) {
     for (local i = 0; i < c49Best.len(); i++) {
       local project = c49Best[i];
       if (project != null && project.mode == "rail" && project.payload.src == railCandidate.src
@@ -1017,27 +1043,27 @@ function OpexAI::_finalizeProjectsPassDiagnostics(builtCount, c49Best, c49BuiltR
     c49AttemptedRanks, passDiscards, c73Cash, c73Avail, funnelAttempted, withC78Exit,
     c75StopReason)
 {
-  if (C49_SCARCITY_LEDGER) this._recordC49ScarcityPass(c49Best, c49BuiltRanks, c49AttemptedRanks, passDiscards);
-  if (C63_INVEST_PROBE) {
+  if (LEDGER_SCARCITY_ENABLED) this._recordCapitalScarcityPass(c49Best, c49BuiltRanks, c49AttemptedRanks, passDiscards);
+  if (PROBE_INVEST_LEDGER_ENABLED) {
     local railSearching = this._railSearch != null && this._railSearch.phase == "search";
-    this._c63RecordPassAndProbe(builtCount, c49Best, passDiscards, railSearching);
+    this._recordInvestPassAndProbe(builtCount, c49Best, passDiscards, railSearching);
   }
-  if (C69_BOTTLENECK_PROBE) {
+  if (PROBE_BOTTLENECK_ENABLED) {
     local built = builtCount > 0;
     local empty = (c49Best == null || c49Best.len() == 0);
-    OpexC73RecordPass(built, empty, c73Cash, c73Avail);
-    if (withC78Exit && C78_SLOT_INTERCEPT_PROBE) {
+    OpexPoolPipelineRecordPass(built, empty, c73Cash, c73Avail);
+    if (withC78Exit && PROBE_AIR_SLOT_INTERCEPT) {
       local c78ExitStop = c75StopReason;
       if (c78ExitStop == null && builtCount > 0) {
         c78ExitStop = "list_end";
       }
-      OpexC78SlotLog("phase=projects_exit pass=" + C78_SLOT_PASS_COUNTER
+      OpexLogAirSlotEvent("phase=projects_exit pass=" + OPEX_AIR_SLOT_PROBE_PASSES
           + " cycle=" + this._taskCycle + " tick=" + AIController.GetTick()
           + " built_count=" + builtCount
           + " stop=" + (c78ExitStop != null ? c78ExitStop : "none"));
     }
-    if (withC78Exit && C78_SLOT_INTERCEPT_PROBE && builtCount > 0) {
-      OpexC78SlotLog("phase=build pass=" + C78_SLOT_PASS_COUNTER
+    if (withC78Exit && PROBE_AIR_SLOT_INTERCEPT && builtCount > 0) {
+      OpexLogAirSlotEvent("phase=build pass=" + OPEX_AIR_SLOT_PROBE_PASSES
           + " cycle=" + this._taskCycle + " tick=" + AIController.GetTick()
           + " built_count=" + builtCount);
     }
@@ -1047,7 +1073,7 @@ function OpexAI::_finalizeProjectsPassDiagnostics(builtCount, c49Best, c49BuiltR
 
 /* C75 : resout le motif d'arret de fin de passe, alimente C49/C75 et le retourne
  * (il sert ensuite a la sonde PROJECTS_COST). */
-function OpexAI::_finalizeC75PassOutcome(year, builtCount, c75KPassData, c75StopReason,
+function OpexAI::_finalizeChainBuildPass(year, builtCount, c75KPassData, c75StopReason,
                                          c80DiscardsThisPass)
 {
   if (builtCount > 0 && c75StopReason == null) {
@@ -1057,19 +1083,19 @@ function OpexAI::_finalizeC75PassOutcome(year, builtCount, c75KPassData, c75Stop
       c75StopReason = "list_end";
     }
   }
-  if (C49_SCARCITY_LEDGER && this._c49ScarcityLedger != null && builtCount > 0) {
+  if (LEDGER_SCARCITY_ENABLED && this._c49ScarcityLedger != null && builtCount > 0) {
     if (c75StopReason == "k_pass") this._c49ScarcityLedger.stop_k_pass++;
     else if (c75StopReason == "cash") this._c49ScarcityLedger.stop_cash++;
     else if (c75StopReason == "rail_search") this._c49ScarcityLedger.stop_rail_search++;
     else if (c75StopReason == "list_end") this._c49ScarcityLedger.stop_list_end++;
     else this._c49ScarcityLedger.stop_other++;
   }
-  if (builtCount > 0) OpexC75BypassRecordStop(c75StopReason);
-  OpexC75RecordPassOutcome(year, builtCount, c75KPassData, c75StopReason);
-  if (c75StopReason == "cash") ::V249_CASH_STOP = true;
-  if (c75StopReason == "cash") ::V252_CASH_STOP = true;
+  if (builtCount > 0) OpexChainBypassRecordStop(c75StopReason);
+  OpexChainBuildRecordOutcome(year, builtCount, c75KPassData, c75StopReason);
+  if (c75StopReason == "cash") ::STATUE_CASH_STOP_ACTIVE = true;
+  if (c75StopReason == "cash") ::OPEX_AIR_RENEW_CASH_STOP = true;
   if (c75StopReason == "cash") ::PUB_CASH_STOP = true;
-  OpexEB7MonthlyReconciliation();
+  OpexLogMonthlyCapexReport();
   return c75StopReason;
 }
 
@@ -1079,11 +1105,26 @@ function OpexAI::_ensureSelection()
   OpexEnsureSelection(this);
 }
 
+/* L'index de profit ne doit retenir aucune ligne au-dela de la passe,
+ * meme en cas d'erreur dans le constructeur ou dans la politique de cadence. */
 function OpexAI::_tryBuildProjects(year)
+{
+  OPEX_FLOOR_PASS = null;
+  try {
+    local result = this._floorProjects(year);
+    OPEX_FLOOR_PASS = null;
+    return result;
+  } catch (error) {
+    OPEX_FLOOR_PASS = null;
+    throw error;
+  }
+}
+
+function OpexAI::_floorProjects(year)
 {
   local spPass = PROBE_SPAN_TRACE ? OpexSpanBegin("projects.pass") : null;
   this._ensureSelection();
-  if (R1_R3_TEST_ONLY) R1_R3_TEST_PASS++;
+  if (SELECT_TRACE_TEST_ONLY) SELECT_TRACE_PASS++;
   local c75KPassData = null;
   local c75StopReason = null;
   local c75BuiltKeys = {};
@@ -1094,12 +1135,12 @@ function OpexAI::_tryBuildProjects(year)
   local c121AirBuilt = 0;
   local c121AirChained = 0;
   local c121DeadSkipped = 0;
-  OpexC75BypassEnsureYear(year);
+  OpexChainBypassEnsureYear(year);
   {
     local now = AIDate.GetCurrentDate();
-    OpexC75RecordPassDate(now);
-    c75KPassData = OpexC75ComputeKPass(now);
-    if (C75_YEAR_LEDGER != null) C75_YEAR_LEDGER.passes++;
+    OpexChainBuildRecordPassDate(now);
+    c75KPassData = OpexComputeChainBuildFactor(now);
+    if (CHAIN_BUILD_YEAR_LEDGER != null) CHAIN_BUILD_YEAR_LEDGER.passes++;
   }
   if (spPass != null) {
     local beginCash = AICompany.GetBankBalance(AICompany.COMPANY_SELF);
@@ -1114,7 +1155,7 @@ function OpexAI::_tryBuildProjects(year)
    * puis reevaluer le petit portefeuille deja finance avant toute depense. */
   if (this._projects != null) {
     local c83TargetedRegens = 0;
-    c83TargetedRegens = this._c83WatchAirSlotTransitions();
+    c83TargetedRegens = this._watchAirSlotTransitions();
     if (spPass != null && c83TargetedRegens > 0) {
       OpexSpanEvent("projects_stop", "reason=c83_preempt");
       OpexSpanEnd(spPass);
@@ -1125,10 +1166,10 @@ function OpexAI::_tryBuildProjects(year)
 
   local c73Cash = 0;
   local c73Avail = 0;
-  if (C69_BOTTLENECK_PROBE) {
+  if (PROBE_BOTTLENECK_ENABLED) {
     c73Cash = AICompany.GetBankBalance(AICompany.COMPANY_SELF);
     c73Avail = OpexAvailableCapital();
-    if (C78_SLOT_INTERCEPT_PROBE) this._c78SlotOnProjectsPass();
+    if (PROBE_AIR_SLOT_INTERCEPT) this._probeAirSlotOnPass();
   }
   local c49Best = null;
   local c49BuiltRanks = null;
@@ -1137,19 +1178,19 @@ function OpexAI::_tryBuildProjects(year)
    * Ne pas le remettre a zero ici : la passe suivante doit alors re-elire le
    * portefeuille avec la nouvelle memoire d'abandon. */
   c49Best = (this._projects != null && this._projects.best != null) ? this._projects.best : null;
-  if (C49_SCARCITY_LEDGER) {
+  if (LEDGER_SCARCITY_ENABLED) {
     c49BuiltRanks = {};
     c49AttemptedRanks = {};
   }
   local anchor = AIMap.GetTileIndex(1, 1);
   local yy = year % 100;
   local builtCount = 0;
-  if (AIR_FLOTTE1_SHADOW) AIR_FLOTTE1_RAIL_PATH = {};
+  if (OPEX_AIR_FLEET_SHADOW_PROBE) OPEX_AIR_FLEET_SHADOW_RAIL = {};
   local funnelAttempted = 0;
   local passDiscards = [];
   local c69BuiltProjects = [];
   local c69PassProjects = null;
-  if (C69_BOTTLENECK_PROBE && this._projects != null) {
+  if (PROBE_BOTTLENECK_ENABLED && this._projects != null) {
     /* Instantane : OpexReselectProjects remplace projects.best en place pendant la passe. */
     c69PassProjects = {
       best = ("best" in this._projects) ? this._projects.best : null,
@@ -1164,12 +1205,12 @@ function OpexAI::_tryBuildProjects(year)
    * que la fenetre ou l'A* rail est en vol, pas la phase "build" (deja couverte par
    * _consumeRailSearch/C41.47) ni un upgrade. Rien n'est coupe : fallthroughAttempted/Built
    * comptent ce que la boucle ci-dessous fait DEJA des candidats non-rail. */
-  local fallthroughProbeActive = C41_PROJECTS_FALLTHROUGH_PROBE && this._railSearch != null
+  local fallthroughProbeActive = PROBE_PROJECTS_FALLTHROUGH && this._railSearch != null
       && this._railSearch.kind == "primary" && this._railSearch.phase == "search";
   local fallthroughAttempted = 0;
   local fallthroughBuilt = 0;
   if (fallthroughProbeActive) {
-    OpexC41ProjectsFallthroughLog("phase=entry invalidated="
+    OpexLogProjectsFallthrough("phase=entry invalidated="
         + (this._portfolioInvalidated ? 1 : 0) + " best_len="
         + ((this._projects != null) ? this._projects.best.len() : -1));
   }
@@ -1192,8 +1233,8 @@ function OpexAI::_tryBuildProjects(year)
       && !("c77DefensiveDeferred" in this._railSearch);
   if (c77DeferCompletedRail) {
     this._railSearch.c77DefensiveDeferred <- true;
-    if (C78_SLOT_INTERCEPT_PROBE) {
-      OpexC78SlotLog("phase=defensive_priority pass=" + C78_SLOT_PASS_COUNTER
+    if (PROBE_AIR_SLOT_INTERCEPT) {
+      OpexLogAirSlotEvent("phase=defensive_priority pass=" + OPEX_AIR_SLOT_PROBE_PASSES
           + " cycle=" + this._taskCycle + " tick=" + AIController.GetTick()
           + " action=defer_rail finance=" + OpexProjectFinanceCapital(c77DefensiveHead)
           + " available=" + OpexAvailableCapital());
@@ -1202,7 +1243,7 @@ function OpexAI::_tryBuildProjects(year)
 
   /* La preparation rail cede la passe si l'AIR est financable, et depose un A*
    * termine avant que la consommation historique ne le construise. */
-  if ((MODE_AIR && MODE_RAIL)) this._c121RailPrepOnPassStart();
+  if ((MODE_AIR && MODE_RAIL)) this._airYearPrepOnPassStart();
 
   {
     /* A4 : un A* termine au tour precedent a depose un railPlan sur le candidat stocke. On le
@@ -1237,25 +1278,25 @@ function OpexAI::_tryBuildProjects(year)
     local project = this._projects.best[i];
     if (project == null) continue;
     local c121LiveOpp = null;
-    if ((OpexC69AttemptKey(project) in c75BuiltKeys)) {
+    if ((OpexCandidateOrProjectKey(project) in c75BuiltKeys)) {
       if (DECISION_LOG) OpexEstimDTraceSkip(project, i, "already_built_in_pass");
-      if (AIR_FLOTTE1_SHADOW && project.mode == "rail")
-        OpexAirF1RailPath(project, i, "skipped", "already_built_in_pass");
+      if (OPEX_AIR_FLEET_SHADOW_PROBE && project.mode == "rail")
+        OpexAirFleetShadowRailPath(project, i, "skipped", "already_built_in_pass");
       continue;
     }
     // V261 point 6 : pas de chantier dont les vehicules ne tiendraient pas sous le plafond.
     if (!OpexModeVehicleRoom(project.mode, OpexTensionProjectVehicleCount(project))) {
       if (DECISION_LOG) OpexEstimDTraceSkip(project, i, "mode_vehicle_limit");
-      if (AIR_FLOTTE1_SHADOW && project.mode == "rail")
-        OpexAirF1RailPath(project, i, "skipped", "mode_vehicle_limit");
+      if (OPEX_AIR_FLEET_SHADOW_PROBE && project.mode == "rail")
+        OpexAirFleetShadowRailPath(project, i, "skipped", "mode_vehicle_limit");
       continue;
     }
     local r1r3BypassBefore = false;
     local r1r3Threshold = 0;
-    if (R1_R3_TEST_ONLY && project.mode == "air") {
+    if (SELECT_TRACE_TEST_ONLY && project.mode == "air") {
       r1r3BypassBefore = c75BypassConsumed;
       r1r3Threshold = c75KPassData != null ? c75KPassData.K_pass : 0;
-      OpexR1R3AirTrace(this, project, i, "examine", "entry", r1r3BypassBefore,
+      OpexSelectTraceAir(this, project, i, "examine", "entry", r1r3BypassBefore,
           r1r3BypassBefore, builtCount, r1r3Threshold);
     }
 
@@ -1265,11 +1306,11 @@ function OpexAI::_tryBuildProjects(year)
     if (project.mode == "air"
         && !OpexAirBatchPlanStillLive(project.payload, this._lines)) {
       if (DECISION_LOG) OpexEstimDTraceSkip(project, i, "batch_plan_dead");
-      if (R1_R3_TEST_ONLY) OpexR1R3AirTrace(this, project, i, "reject", "batch_plan_dead",
+      if (SELECT_TRACE_TEST_ONLY) OpexSelectTraceAir(this, project, i, "reject", "batch_plan_dead",
           r1r3BypassBefore, r1r3BypassBefore, builtCount, r1r3Threshold);
       if (c121FirstYearAirBatch) c121DeadSkipped++;
-      if (DECISION_LOG || C63_INVEST_PROBE || MONTHLY_FUNNEL || C78_SLOT_INTERCEPT_PROBE
-          || C122_AIR_THREAT_PROBE) {
+      if (DECISION_LOG || PROBE_INVEST_LEDGER_ENABLED || MONTHLY_FUNNEL || PROBE_AIR_SLOT_INTERCEPT
+          || OPEX_AIR_THREAT_PROBE) {
         local plan = project.payload;
         passDiscards.append({ rank = i, mode = "air", src = plan.siteA.town.tile,
                               dst = plan.siteB.town.tile, reason = "batch_plan_dead", extra = "" });
@@ -1290,28 +1331,28 @@ function OpexAI::_tryBuildProjects(year)
             c75BypassThisProject = true;
             c121ChainAttempt = true;
           }
-        } else if (OpexC75KPassBypassIsNewLine(project)) {
+        } else if (OpexChainBypassIsLineOpening(project)) {
           availCap = OpexAvailableCapital();
           if (projCap <= availCap) {
-            OpexC75BypassRecordEligible(year, project, projCap, availCap, c75KPass,
+            OpexChainBypassRecordEligible(year, project, projCap, availCap, c75KPass,
                                         builtCount, c75BypassConsumed);
             if (!c75BypassConsumed) {
               c75BypassThisProject = true;
-              c75BypassConsumed = true;
-              if (R1_R3_TEST_ONLY && project.mode == "air") OpexR1R3AirTrace(this, project, i,
+              c75BypassConsumed = CHAIN_SINGLE_BYPASS;
+              if (SELECT_TRACE_TEST_ONLY && project.mode == "air") OpexSelectTraceAir(this, project, i,
                 "consume", "eligible", false, c75BypassConsumed, builtCount, c75KPass, projCap, availCap);
-              OpexC75BypassRecordConsumed(year, project, projCap, availCap, c75KPass, builtCount);
+              OpexChainBypassRecordConsumed(year, project, projCap, availCap, c75KPass, builtCount);
             }
           }
         }
           if (!c75BypassThisProject) {
             c75StopReason = (availCap >= 0 && projCap > availCap) ? "cash" : "k_pass";
             if (DECISION_LOG) OpexEstimDTraceSkip(project, i, c75StopReason);
-            if (R1_R3_TEST_ONLY && project.mode == "air") OpexR1R3AirTrace(this, project, i,
+            if (SELECT_TRACE_TEST_ONLY && project.mode == "air") OpexSelectTraceAir(this, project, i,
               "stop", c75StopReason, c75BypassConsumed, c75BypassConsumed,
               builtCount, c75KPass, projCap, availCap >= 0 ? availCap : null);
-          if (C78_SLOT_INTERCEPT_PROBE) {
-            OpexC78SlotLog("phase=pass_stop pass=" + C78_SLOT_PASS_COUNTER
+          if (PROBE_AIR_SLOT_INTERCEPT) {
+            OpexLogAirSlotEvent("phase=pass_stop pass=" + OPEX_AIR_SLOT_PROBE_PASSES
                 + " cycle=" + this._taskCycle + " tick=" + AIController.GetTick()
                 + " reason=" + c75StopReason + " next_rank=" + i + " next_mode=" + project.mode
                 + " finance=" + projCap + " threshold=" + c75KPass
@@ -1323,22 +1364,22 @@ function OpexAI::_tryBuildProjects(year)
       if (availCap < 0) availCap = OpexAvailableCapital();
       if (projCap > availCap) {
         c75StopReason = "cash";
-        if (R1_R3_TEST_ONLY && project.mode == "air") OpexR1R3AirTrace(this, project, i,
+        if (SELECT_TRACE_TEST_ONLY && project.mode == "air") OpexSelectTraceAir(this, project, i,
             "cash_note", "cash", c75BypassConsumed, c75BypassConsumed,
             builtCount, c75KPass, projCap, availCap);
-        if (C78_SLOT_INTERCEPT_PROBE) {
-          OpexC78SlotLog("phase=pass_stop pass=" + C78_SLOT_PASS_COUNTER
+        if (PROBE_AIR_SLOT_INTERCEPT) {
+          OpexLogAirSlotEvent("phase=pass_stop pass=" + OPEX_AIR_SLOT_PROBE_PASSES
               + " cycle=" + this._taskCycle + " tick=" + AIController.GetTick()
               + " reason=cash next_rank=" + i + " next_mode=" + project.mode
               + " finance=" + projCap + " available=" + availCap);
         }
       }
       {
-        if (OpexC80ProjectBelowMarginalFloor(this._lines, project)) {
+        if (OpexProjectBelowMarginalFloor(this._lines, project)) {
           if (DECISION_LOG) OpexEstimDTraceSkip(project, i, "c80_marginal_floor");
           c80DiscardsThisPass++;
-          if (C69_BOTTLENECK_PROBE) {
-            OpexC80RecordMarginalDiscard(year, i, project);
+          if (PROBE_BOTTLENECK_ENABLED) {
+            OpexRecordMarginalFloorDiscard(year, i, project);
           }
           continue;
         }
@@ -1354,24 +1395,24 @@ function OpexAI::_tryBuildProjects(year)
     if (MONTHLY_FUNNEL) funnelAttempted++;
 
     if (mode == "fleet") {
-      if (C49_SCARCITY_LEDGER) c49AttemptedRanks.rawset(i, true);
-      local c78DiscardsLen = (C69_BOTTLENECK_PROBE && passDiscards != null) ? passDiscards.len() : 0;
+      if (LEDGER_SCARCITY_ENABLED) c49AttemptedRanks.rawset(i, true);
+      local c78DiscardsLen = (PROBE_BOTTLENECK_ENABLED && passDiscards != null) ? passDiscards.len() : 0;
       local attempt = this._tryBuildFleetProject(year, project, i, passDiscards, c75BuiltKeys);
       passDiscards = attempt.discards;
       if (dtraceActive) OpexEstimDTraceAttempt(project, i, attempt, passDiscards,
           -1, dtraceCash, project.payload.line.lineId);
-      if (C69_BOTTLENECK_PROBE) OpexC78LogBuild(year, i, mode, project, attempt, passDiscards, c78DiscardsLen);
-      if (C49_SCARCITY_LEDGER && attempt.outcome == "built") c49BuiltRanks.rawset(i, true);
+      if (PROBE_BOTTLENECK_ENABLED) OpexAirSlotLogBuildAttempt(year, i, mode, project, attempt, passDiscards, c78DiscardsLen);
+      if (LEDGER_SCARCITY_ENABLED && attempt.outcome == "built") c49BuiltRanks.rawset(i, true);
       if (fallthroughProbeActive) {
         fallthroughAttempted++;
         if (attempt.outcome == "built") fallthroughBuilt++;
       }
       if (attempt.outcome == "pending") {
-        if (C49_SCARCITY_LEDGER && this._c49ScarcityLedger != null) {
+        if (LEDGER_SCARCITY_ENABLED && this._c49ScarcityLedger != null) {
           this._c49ScarcityLedger.stop_rail_search++;
         }
-        if (C78_SLOT_INTERCEPT_PROBE) {
-          OpexC78SlotLog("phase=pass_stop pass=" + C78_SLOT_PASS_COUNTER
+        if (PROBE_AIR_SLOT_INTERCEPT) {
+          OpexLogAirSlotEvent("phase=pass_stop pass=" + OPEX_AIR_SLOT_PROBE_PASSES
               + " cycle=" + this._taskCycle + " tick=" + AIController.GetTick()
               + " reason=rail_search blocker_rank=" + i + " blocker_mode=fleet"
               + " built_before=" + builtCount);
@@ -1386,8 +1427,8 @@ function OpexAI::_tryBuildProjects(year)
             c49AttemptedRanks, passDiscards, c73Cash, c73Avail, funnelAttempted, false,
             c75StopReason);
         if (builtCount > 0) {
-          OpexC75BypassRecordStop("rail_search");
-          OpexC75RecordPassOutcome(year, builtCount, c75KPassData, "rail_search");
+          OpexChainBypassRecordStop("rail_search");
+          OpexChainBuildRecordOutcome(year, builtCount, c75KPassData, "rail_search");
         }
         if (spPass != null) {
           OpexSpanEvent("projects_stop", "reason=rail_search");
@@ -1405,22 +1446,22 @@ function OpexAI::_tryBuildProjects(year)
     }
 
     if (mode == "air") {
-      if (C49_SCARCITY_LEDGER) c49AttemptedRanks.rawset(i, true);
-      local c78DiscardStart = C78_SLOT_INTERCEPT_PROBE ? passDiscards.len() : 0;
-      local c78DiscardsLen = (C69_BOTTLENECK_PROBE && passDiscards != null) ? passDiscards.len() : 0;
-      if (C78_SLOT_INTERCEPT_PROBE) {
-        this._c78LogAirSlotLine("air_attempt", project, i,
+      if (LEDGER_SCARCITY_ENABLED) c49AttemptedRanks.rawset(i, true);
+      local c78DiscardStart = PROBE_AIR_SLOT_INTERCEPT ? passDiscards.len() : 0;
+      local c78DiscardsLen = (PROBE_BOTTLENECK_ENABLED && passDiscards != null) ? passDiscards.len() : 0;
+      if (PROBE_AIR_SLOT_INTERCEPT) {
+        this._logAirSlotAttemptLine("air_attempt", project, i,
             " finance=" + OpexProjectFinanceCapital(project)
             + " available=" + OpexAvailableCapital() + " built_before=" + liveBuiltCount);
       }
-      OpexC122ThreatNoteAttempt(project, i, liveBuiltCount);
-      local r1r3DiscardStart = R1_R3_TEST_ONLY ? passDiscards.len() : 0;
-      local r1r3LinesBefore = R1_R3_TEST_ONLY ? this._lines.len() : 0;
-      if (R1_R3_TEST_ONLY) OpexR1R3AirTrace(this, project, i, "attempt", "executor",
+      OpexAirThreatNoteAttempt(project, i, liveBuiltCount);
+      local r1r3DiscardStart = SELECT_TRACE_TEST_ONLY ? passDiscards.len() : 0;
+      local r1r3LinesBefore = SELECT_TRACE_TEST_ONLY ? this._lines.len() : 0;
+      if (SELECT_TRACE_TEST_ONLY) OpexSelectTraceAir(this, project, i, "attempt", "executor",
           c75BypassConsumed, c75BypassConsumed, liveBuiltCount, r1r3Threshold);
       local attempt = this._tryBuildAirProject(year, project, i, liveBuiltCount, passDiscards,
                                                 anchor, yy);
-      if (R1_R3_TEST_ONLY) {
+      if (SELECT_TRACE_TEST_ONLY) {
         local reason = attempt.outcome;
         local error = "unknown";
         local detail = "unknown";
@@ -1431,17 +1472,17 @@ function OpexAI::_tryBuildProjects(year)
           if ("error" in discard) error = discard.error;
           if ("detail" in discard) detail = discard.detail;
         }
-        OpexR1R3AirTrace(this, project, i, "result", reason,
+        OpexSelectTraceAir(this, project, i, "result", reason,
             c75BypassConsumed, c75BypassConsumed, liveBuiltCount, r1r3Threshold, null, null,
             " outcome=" + attempt.outcome + " error=" + error + " detail=" + detail
             + " lines_before=" + r1r3LinesBefore + " lines_after=" + this._lines.len());
       }
-      OpexC122ThreatNoteOutcome(project, i, attempt);
+      OpexAirThreatNoteOutcome(project, i, attempt);
       passDiscards = attempt.discards;
       if (dtraceActive) OpexEstimDTraceAttempt(project, i, attempt, passDiscards,
           -1, dtraceCash, attempt.outcome == "built" ? this._nextLineId - 1 : -1);
-      if (C69_BOTTLENECK_PROBE) OpexC78LogBuild(year, i, mode, project, attempt, passDiscards, c78DiscardsLen);
-      if (C78_SLOT_INTERCEPT_PROBE) {
+      if (PROBE_BOTTLENECK_ENABLED) OpexAirSlotLogBuildAttempt(year, i, mode, project, attempt, passDiscards, c78DiscardsLen);
+      if (PROBE_AIR_SLOT_INTERCEPT) {
         local c78Reason = (attempt.outcome == "built") ? "built" : "unknown";
         local c78Detail = "";
         local c78Error = 0;
@@ -1453,11 +1494,11 @@ function OpexAI::_tryBuildProjects(year)
             c78Error = ("error" in d) ? d.error : 0;
           }
         }
-        this._c78LogAirSlotLine("air_outcome", project, i,
+        this._logAirSlotAttemptLine("air_outcome", project, i,
             " outcome=" + attempt.outcome + " reason=" + c78Reason
             + " detail=" + c78Detail + " error=" + c78Error);
       }
-      if (C49_SCARCITY_LEDGER && attempt.outcome == "built") c49BuiltRanks.rawset(i, true);
+      if (LEDGER_SCARCITY_ENABLED && attempt.outcome == "built") c49BuiltRanks.rawset(i, true);
       if (fallthroughProbeActive) {
         fallthroughAttempted++;
         if (attempt.outcome == "built") fallthroughBuilt++;
@@ -1465,7 +1506,7 @@ function OpexAI::_tryBuildProjects(year)
       if (attempt.outcome == "built") {
         {
           local spent = ("actualCost" in attempt) ? attempt.actualCost : (("capital" in project) ? project.capital : 0);
-          OpexEB7RecordSpend("air", "capex", spent);
+          OpexRecordCapexSpend("air", "capex", spent);
         }
         if (c121FirstYearAirBatch) {
           c121AirBuilt++;
@@ -1488,12 +1529,12 @@ function OpexAI::_tryBuildProjects(year)
 
       }
     } else if (mode == "road") {
-      if (C49_SCARCITY_LEDGER) c49AttemptedRanks.rawset(i, true);
-      local c78DiscardsLen = (C69_BOTTLENECK_PROBE && passDiscards != null) ? passDiscards.len() : 0;
+      if (LEDGER_SCARCITY_ENABLED) c49AttemptedRanks.rawset(i, true);
+      local c78DiscardsLen = (PROBE_BOTTLENECK_ENABLED && passDiscards != null) ? passDiscards.len() : 0;
       local attempt = this._tryBuildRoadProject(year, project, i, passDiscards, anchor, yy);
       passDiscards = attempt.discards;
-      if (C69_BOTTLENECK_PROBE) OpexC78LogBuild(year, i, mode, project, attempt, passDiscards, c78DiscardsLen);
-      if (C49_SCARCITY_LEDGER && attempt.outcome == "built") c49BuiltRanks.rawset(i, true);
+      if (PROBE_BOTTLENECK_ENABLED) OpexAirSlotLogBuildAttempt(year, i, mode, project, attempt, passDiscards, c78DiscardsLen);
+      if (LEDGER_SCARCITY_ENABLED && attempt.outcome == "built") c49BuiltRanks.rawset(i, true);
       if (fallthroughProbeActive) {
         fallthroughAttempted++;
         if (attempt.outcome == "built") fallthroughBuilt++;
@@ -1501,7 +1542,7 @@ function OpexAI::_tryBuildProjects(year)
       if (attempt.outcome == "built") {
         {
           local spent = ("actualCost" in attempt) ? attempt.actualCost : (("capital" in project) ? project.capital : 0);
-          OpexEB7RecordSpend("road", "capex", spent);
+          OpexRecordCapexSpend("road", "capex", spent);
         }
         if (PROBE_SPAN_TRACE) OpexSpanEvent("line_built", "mode=road built=1");
         this._recordPortfolioProjectBuilt(project, i, c75BuiltKeys, c69BuiltProjects);
@@ -1509,9 +1550,9 @@ function OpexAI::_tryBuildProjects(year)
 
       }
     } else if (mode == "rail") {
-      if (AIR_FLOTTE1_SHADOW) OpexAirF1RailPath(project, i, "attempt", "entered_executor");
-      if (C49_SCARCITY_LEDGER) c49AttemptedRanks.rawset(i, true);
-      local c78DiscardsLen = (C69_BOTTLENECK_PROBE && passDiscards != null) ? passDiscards.len() : 0;
+      if (OPEX_AIR_FLEET_SHADOW_PROBE) OpexAirFleetShadowRailPath(project, i, "attempt", "entered_executor");
+      if (LEDGER_SCARCITY_ENABLED) c49AttemptedRanks.rawset(i, true);
+      local c78DiscardsLen = (PROBE_BOTTLENECK_ENABLED && passDiscards != null) ? passDiscards.len() : 0;
       local attempt = this._tryBuildRailProject(year, project, i, liveBuiltCount, passDiscards,
                                                  anchor, yy);
       passDiscards = attempt.discards;
@@ -1519,7 +1560,7 @@ function OpexAI::_tryBuildProjects(year)
       if (attempt.outcome == "deferred") continue;
       if (dtraceActive) OpexEstimDTraceAttempt(project, i, attempt, passDiscards,
           -1, dtraceCash, attempt.outcome == "built" ? this._nextLineId - 1 : -1);
-      if (AIR_FLOTTE1_SHADOW) {
+      if (OPEX_AIR_FLEET_SHADOW_PROBE) {
         local airF1Reason = attempt.outcome;
         if (attempt.outcome == "rejected" && passDiscards != null && passDiscards.len() > 0) {
           local d = passDiscards[passDiscards.len() - 1];
@@ -1528,11 +1569,11 @@ function OpexAI::_tryBuildProjects(year)
         }
         local airF1Key = OpexProjectAttemptKey(project);
         local airF1ExplicitRejection = attempt.outcome == "rejected"
-            && AIR_FLOTTE1_RAIL_PATH != null
-            && airF1Key in AIR_FLOTTE1_RAIL_PATH
-            && AIR_FLOTTE1_RAIL_PATH[airF1Key].stage == "rejected";
+            && OPEX_AIR_FLEET_SHADOW_RAIL != null
+            && airF1Key in OPEX_AIR_FLEET_SHADOW_RAIL
+            && OPEX_AIR_FLEET_SHADOW_RAIL[airF1Key].stage == "rejected";
         if (!airF1ExplicitRejection)
-          OpexAirF1RailPath(project, i, "outcome", airF1Reason);
+          OpexAirFleetShadowRailPath(project, i, "outcome", airF1Reason);
       }
       if (RAIL_FAILURE_AUDIT) {
         local outcomeReason = attempt.outcome;
@@ -1547,14 +1588,14 @@ function OpexAI::_tryBuildProjects(year)
         OpexRailFailureAudit("dispatch", project.payload, outcomeReason,
             (attempt.outcome == "built" ? 1 : 0), 0, 0, i);
       }
-      if (C69_BOTTLENECK_PROBE) OpexC78LogBuild(year, i, mode, project, attempt, passDiscards, c78DiscardsLen);
-      if (C49_SCARCITY_LEDGER && attempt.outcome == "built") c49BuiltRanks.rawset(i, true);
+      if (PROBE_BOTTLENECK_ENABLED) OpexAirSlotLogBuildAttempt(year, i, mode, project, attempt, passDiscards, c78DiscardsLen);
+      if (LEDGER_SCARCITY_ENABLED && attempt.outcome == "built") c49BuiltRanks.rawset(i, true);
       if (attempt.outcome == "pending") {
-        if (C49_SCARCITY_LEDGER && this._c49ScarcityLedger != null) {
+        if (LEDGER_SCARCITY_ENABLED && this._c49ScarcityLedger != null) {
           this._c49ScarcityLedger.stop_rail_search++;
         }
-        if (C78_SLOT_INTERCEPT_PROBE) {
-          OpexC78SlotLog("phase=pass_stop pass=" + C78_SLOT_PASS_COUNTER
+        if (PROBE_AIR_SLOT_INTERCEPT) {
+          OpexLogAirSlotEvent("phase=pass_stop pass=" + OPEX_AIR_SLOT_PROBE_PASSES
               + " cycle=" + this._taskCycle + " tick=" + AIController.GetTick()
               + " reason=rail_search blocker_rank=" + i + " blocker_mode=rail"
               + " built_before=" + builtCount);
@@ -1569,8 +1610,8 @@ function OpexAI::_tryBuildProjects(year)
             c49AttemptedRanks, passDiscards, c73Cash, c73Avail, funnelAttempted, false,
             c75StopReason);
         if (builtCount > 0) {
-          OpexC75BypassRecordStop("rail_search");
-          OpexC75RecordPassOutcome(year, builtCount, c75KPassData, "rail_search");
+          OpexChainBypassRecordStop("rail_search");
+          OpexChainBuildRecordOutcome(year, builtCount, c75KPassData, "rail_search");
         }
         if (spPass != null) {
           OpexSpanEvent("projects_stop", "reason=rail_search");
@@ -1585,11 +1626,11 @@ function OpexAI::_tryBuildProjects(year)
 
       }
     } else if (mode == "water") {
-      if (C49_SCARCITY_LEDGER) c49AttemptedRanks.rawset(i, true);
+      if (LEDGER_SCARCITY_ENABLED) c49AttemptedRanks.rawset(i, true);
       local attempt = this._tryBuildWaterProject(year, project, i, liveBuiltCount, passDiscards,
                                                   anchor, yy);
       passDiscards = attempt.discards;
-      if (C49_SCARCITY_LEDGER && attempt.outcome == "built") c49BuiltRanks.rawset(i, true);
+      if (LEDGER_SCARCITY_ENABLED && attempt.outcome == "built") c49BuiltRanks.rawset(i, true);
       if (fallthroughProbeActive) {
         fallthroughAttempted++;
         if (attempt.outcome == "built") fallthroughBuilt++;
@@ -1605,7 +1646,7 @@ function OpexAI::_tryBuildProjects(year)
   }
   this._advanceRailSearchThroughput();
   if (fallthroughProbeActive) {
-    OpexC41ProjectsFallthroughLog("phase=exit invalidated="
+    OpexLogProjectsFallthrough("phase=exit invalidated="
         + (this._portfolioInvalidated ? 1 : 0) + " attempted=" + fallthroughAttempted
         + " built=" + fallthroughBuilt);
   }
@@ -1622,10 +1663,10 @@ function OpexAI::_tryBuildProjects(year)
       c49AttemptedRanks, passDiscards, c73Cash, c73Avail, funnelAttempted, true,
       c75StopReason);
   if (builtCount > 0) {
-    this._recordC69BuildingPass(year, c69PassProjects != null ? c69PassProjects : this._projects, c69BuiltProjects);
+    this._recordDiscountBuildPass(year, c69PassProjects != null ? c69PassProjects : this._projects, c69BuiltProjects);
   }
   {
-    c75StopReason = this._finalizeC75PassOutcome(year, builtCount, c75KPassData,
+    c75StopReason = this._finalizeChainBuildPass(year, builtCount, c75KPassData,
         c75StopReason, c80DiscardsThisPass);
   }
 
@@ -1654,7 +1695,7 @@ function OpexAI::_tryBuildProjects(year)
     local spPost = null;
     if (this._projects != null && ("candidateGroups" in this._projects)) {
       local budgetNow = OpexAvailableCapital();
-      local c76Mark = C39_INVALIDATION_PROBE ? OpexOpsMeasureBegin() : null;
+      local c76Mark = PROBE_POOL_INVALIDATION ? OpexOpsMeasureBegin() : null;
       spPost = PROBE_SPAN_TRACE ? OpexSpanBegin("projects.post_regen.incremental") : null;
       if ((MODE_AIR && MODE_RAIL)) {
         this._projects = OpexIncrementalUpdateProjects(this._projects, this._catalog, this._budget, this._lines, budgetNow, fleetPlan, this._abandonedPairs, airTouchedTowns, this._railReadyStock);
@@ -1665,17 +1706,17 @@ function OpexAI::_tryBuildProjects(year)
       if (PROBE_SPAN_TRACE && airTouchedTowns != null && airTouchedTowns.len() > 0) {
         OpexSpanEvent("c121_deferred_regen", "towns=" + airTouchedTowns.len());
       }
-      if (C39_INVALIDATION_PROBE) {
+      if (PROBE_POOL_INVALIDATION) {
         local c76Ops = OpexOpsMeasureEnd(c76Mark);
         local c76Days = (c76Ops + 93000) / 186000;
-        this._c76RecordRegen("incremental", c76Ops, c76Days, year, "post_build");
+        this._recordLayerRegenMetric("incremental", c76Ops, c76Days, year, "post_build");
       }
       /* C76 : la mise a jour incrementale vient d'integrer la ligne construite ; acquitter la
        * couche `lines` evite qu'elle declenche a elle seule une regeneration complete au tour
        * suivant (mesure : 109 regenerations "layers" sur 133). Les autres couches restent dues. */
       if (this._c76AckRevisions != null && this._c76Revisions != null && !(airTouchedTowns != null && airTouchedTowns.len() > 0)) {
         this._c76AckRevisions.lines = this._c76Revisions.lines;
-        if (PFIX_PO01C_ABANDON_ACK && this._c76ModeConsumed != null) {
+        if (ASYNC_ABANDON_SKIP_BUMP && this._c76ModeConsumed != null) {
           local ackLines = this._c76Revisions.lines;
           foreach (mode, layers in this._c76ModeConsumed) {
             if (layers == null || !("lines" in layers) || layers["lines"] >= ackLines) continue;
@@ -1686,18 +1727,18 @@ function OpexAI::_tryBuildProjects(year)
               this._c76ModeConsumedRevision.rawset(mode, sumRev);
             }
           }
-          if (PO01C_REGEN_SPLIT) this._po01cLineState = OpexPO01CLineState(this._lines);
+          if (ASYNC_REGEN_ENABLED) this._po01cLineState = OpexAsyncCaptureLineState(this._lines);
         }
       }
     } else {
-      local c76Mark = C39_INVALIDATION_PROBE ? OpexOpsMeasureBegin() : null;
+      local c76Mark = PROBE_POOL_INVALIDATION ? OpexOpsMeasureBegin() : null;
       spPost = PROBE_SPAN_TRACE ? OpexSpanBegin("projects.post_regen.full") : null;
       this._rebuildProjects(fleetPlan);
       if (spPost != null) OpexSpanEnd(spPost);
-      if (C39_INVALIDATION_PROBE) {
+      if (PROBE_POOL_INVALIDATION) {
         local c76Ops = OpexOpsMeasureEnd(c76Mark);
         local c76Days = (c76Ops + 93000) / 186000;
-        this._c76RecordRegen("full", c76Ops, c76Days, year, "post_build");
+        this._recordLayerRegenMetric("full", c76Ops, c76Days, year, "post_build");
       }
     }
     this._ranked = this._projects.rail;
@@ -1725,7 +1766,7 @@ function OpexAI::_tryBuildProjects(year)
     }
     if ((MODE_AIR && MODE_RAIL)) {
       local spPrep = PROBE_SPAN_TRACE ? OpexSpanBegin("railprep.after_pass") : null;
-      this._c121RailPrepAfterProjectsPass();
+      this._airYearPrepAfterPass();
       if (spPrep != null) OpexSpanEnd(spPrep);
     }
     return true;
@@ -1737,7 +1778,7 @@ function OpexAI::_tryBuildProjects(year)
   }
   if ((MODE_AIR && MODE_RAIL)) {
     local spPrep = PROBE_SPAN_TRACE ? OpexSpanBegin("railprep.after_pass") : null;
-    this._c121RailPrepAfterProjectsPass();
+    this._airYearPrepAfterPass();
     if (spPrep != null) OpexSpanEnd(spPrep);
   }
   return false;
@@ -1746,7 +1787,7 @@ function OpexAI::_tryBuildProjects(year)
  * aucun ne l'est : sans cette garde, un depart en 1925 gelait toute la premiere annee
  * (BOOTSTRAP_STAGE air=1 seul, 0 vehicule jusqu'a mi-1926). L'evaluation n'a lieu que
  * pendant la premiere annee, grace au court-circuit de l'appelant. */
-function OpexV293AirEngineBuildable()
+function OpexAnyAirEngineBuildable()
 {
   local engines = AIEngineList(AIVehicle.VT_AIR);
   engines.Valuate(AIEngine.IsBuildable);
@@ -1759,8 +1800,8 @@ function OpexAI::_rebuildProjects(fleetPlan, airOverride = null, advanceStage = 
     local yearNow = AIDate.GetYear(AIDate.GetCurrentDate());
     if (this._generationStageMonth < 0)
       this._generationStageMonth = yearNow * 12 + AIDate.GetMonth(AIDate.GetCurrentDate());
-    C121_CATALOG_FIRST_YEAR_ACTIVE = yearNow == (this._generationStageMonth - 1) / 12
-        && OpexV293AirEngineBuildable()
+    OPEX_AIR_CAT_FIRST_YEAR_ACTIVE = yearNow == (this._generationStageMonth - 1) / 12
+        && OpexAnyAirEngineBuildable()
         && (!this._airBuilt || MODE_ROAD)
         && !OpexModePrioRailFirst();
   }
@@ -1774,8 +1815,8 @@ function OpexAI::_rebuildProjects(fleetPlan, airOverride = null, advanceStage = 
    * le prochain lot en prive. La rotation du fret attend la fin du scan. */
   if (airOverride == null && this._catalog != null && ("towns" in this._catalog)
       && this._catalog.towns != null
-      && (V276_CAND_SLICES > 0 || OpexAirTownPoolLimit(this._catalog.towns) > 64)
-      && (V276_CAND_SLICES <= 0 || MODE_AIR)
+      && (CANDIDATE_SLICES_MODE > 0 || OpexAirTownPoolLimit(this._catalog.towns) > 64)
+      && (CANDIDATE_SLICES_MODE <= 0 || MODE_AIR)
       && this._projects != null && this._taskQueue != null) {
     local c78Pending = false;
     foreach (task in this._taskQueue) {
@@ -1785,7 +1826,7 @@ function OpexAI::_rebuildProjects(fleetPlan, airOverride = null, advanceStage = 
         break;
       }
     }
-    if (c78Pending || V276_CAND_SLICES > 0) {
+    if (c78Pending || CANDIDATE_SLICES_MODE > 0) {
       airOverride = {
         complete = true,
         airPlan = ("airPlan" in this._projects) ? this._projects.airPlan : null,
@@ -1825,7 +1866,7 @@ function OpexAI::_rebuildProjects(fleetPlan, airOverride = null, advanceStage = 
    * rail soit deploye. La passe ci-dessus n'a genere que l'air (premiere annee) : la
    * relancer avec le vivier rail, l'air deja calcule repris tel quel. La decision est
    * prise dans cette seconde passe, avant sa selection. */
-  if (C121_CATALOG_FIRST_YEAR_ACTIVE && this._projects != null
+  if (OPEX_AIR_CAT_FIRST_YEAR_ACTIVE && this._projects != null
       && OpexModePrioAwaitsRailPool()) {
     local poolAir = airOverride;
     if (poolAir == null || !("complete" in poolAir) || !poolAir.complete) {
@@ -1844,7 +1885,7 @@ function OpexAI::_rebuildProjects(fleetPlan, airOverride = null, advanceStage = 
     OpexModePrioPoolPassEnd();
   }
   if (b6StaleProjects != null) {
-    OpexB6LogFreshEquivalence(b6StaleProjects, this._projects, b6StaleDate);
+    OpexLogFreshPoolEquivalence(b6StaleProjects, this._projects, b6StaleDate);
   }
   local actualFreightCargo = (this._projects != null && ("freightCargo" in this._projects))
       ? this._projects.freightCargo : freightCargo;

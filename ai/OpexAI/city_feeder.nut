@@ -42,7 +42,7 @@ function OpexCityFeederCashReserve(engine)
  * formula as the selection) has its full quote. A project ranked below it
  * reserves nothing. score == null is the most favourable rank (a lower
  * bound used only to spare a scan). The quotes are refreshed on each call. */
-function OpexCityFeederPriorityCapital(owner, completing = false, score = null)
+function OpexCityFeederOrdinaryPriority(owner, completing = false, score = null)
 {
   if (score == null) return 0;
   /* Unknown priority is not zero priority: a reentrant call reserves all
@@ -83,7 +83,7 @@ function OpexCityFeederFullQuote(projects, project)
 /* Remaining capital committed to in-flight builds (not yet debited from
  * GetBankBalance). This ensures a feeder never spends
  * capital already engaged by a pending rail search, upgrade or expansion. */
-function OpexCityFeederEngagedCapital(owner)
+function OpexRailServiceRatingEngagedDirect(owner)
 {
   if (owner == null) return 0;
   local engaged = 0;
@@ -107,7 +107,7 @@ function OpexCityFeederEngagedCapital(owner)
             + 2 * line.platformLength * cat.costStation + depotCost;
         local trainCost = (wagon != null && ("loco" in line) && line.loco != null
             && ("price" in line.loco) && ("wagons" in line))
-            ? (line.loco.price + line.wagons * wagon.price + OpexV163WagonsPrice(cat, line))
+            ? (line.loco.price + line.wagons * wagon.price + OpexRailSecondaryWagonsPrice(cat, line))
             : 0;
         local upgNeed = trackCost + trainCost;
         if (upgNeed > 0) engaged += upgNeed;
@@ -154,7 +154,7 @@ function OpexCityFeederRankAhead(owner, project, score, kDec, ahead)
   if (project == null || !("profitAnnual" in project) || project.profitAnnual <= 0) return;
   if (!OpexModeVehicleRoom(project.mode, OpexTensionProjectVehicleCount(project))) return;
   if (project.mode == "air" && !OpexAirBatchPlanStillLive(project.payload, owner._lines)) return;
-  if (MODE_AIR && C121_CATALOG_FIRST_YEAR_ACTIVE && project.mode != "air") return;
+  if (MODE_AIR && OPEX_AIR_CAT_FIRST_YEAR_ACTIVE && project.mode != "air") return;
   local abandoned = ("_abandonedPairs" in owner) ? owner._abandonedPairs : null;
   if (OpexCandidateIsAbandoned(project, abandoned)) return;
   if ((project.mode == "rail" || project.mode == "road")
@@ -177,7 +177,7 @@ function OpexCityFeederRankAhead(owner, project, score, kDec, ahead)
   local cost = OpexCityFeederFullQuote(owner._projects, project);
   if (cost <= 0) return;
   local key = OpexProjectKeyFor(project);
-  if (!(key in ahead)) ahead.rawset(key, { cost = cost, rank = rank });
+  if (!(key in ahead)) ahead.rawset(key, { cost = cost, rank = rank, mode = project.mode });
   else {
     if (ahead[key].cost < cost) ahead[key].cost = cost;
     if (ahead[key].rank < rank) ahead[key].rank = rank;
@@ -188,16 +188,21 @@ function OpexCityFeederPriorityCapitalImpl(owner, score)
 {
   OpexEnsureSelection(owner);
   if (owner._projects == null) return OpexAvailableCapital();
-  local kDec = OpexC69CachedKDec();
+  local kDec = OpexGetCachedDiscountFactor();
   local ahead = {};
   local best = ("best" in owner._projects) && owner._projects.best != null
       ? owner._projects.best : [];
-  foreach (project in best) OpexCityFeederRankAhead(owner, project, score, kDec, ahead);
+  // Same object only. A fitted copy with the same key can carry another quote.
+  local checked = {};
+  foreach (project in best) {
+    OpexCityFeederRankAhead(owner, project, score, kDec, ahead);
+    if (project != null) checked.rawset(project, true);
+  }
   /* A live but temporarily unfunded project still ranks: its quote is kept
    * if, and only if, it scores above the feeder. */
   if ("candidateGroups" in owner._projects && owner._projects.candidateGroups != null)
     foreach (key, group in owner._projects.candidateGroups)
-      foreach (project in group) OpexCityFeederRankAhead(owner, project, score, kDec, ahead);
+      foreach (project in group) if (!(project in checked)) OpexCityFeederRankAhead(owner, project, score, kDec, ahead);
   /* The selection's own greedy walk (OpexProjectSelectAffordable skips a
    * project whose quote exceeds the budget and goes on): best score first,
    * a project ranked above the feeder reserves its quote only if it still
@@ -207,15 +212,22 @@ function OpexCityFeederPriorityCapitalImpl(owner, score)
   order.sort(function(a, b) { return a.rank < b.rank ? 1 : (a.rank > b.rank ? -1 : 0); });
   local cash = OpexAvailableCapital();
   local need = OpexCityFeederEngagedCapital(owner);
-  local count = 0, skipped = 0;
+  local count = 0, skipped = 0, capped = 0;
+  // Le quota desactive rend null. Seul un devis financable consomme une ouverture.
+  local slots = (SCALE_FIX & 2048) && MODE_AIR && order.len() > 0
+      ? OpexAirLineQuota(owner._lines, AIDate.GetYear(AIDate.GetCurrentDate()), true) : null;
   foreach (entry in order) {
     if (need + entry.cost > cash) { skipped++; continue; }
+    if (slots != null && entry.mode == "air") {
+      if (slots == 0) { capped++; continue; }
+      slots--;
+    }
     need += entry.cost;
     count++;
   }
   if (DECISION_LOG) OpexDecide("CITY_FEEDER_PRIORITY", "stage=ranked score=" + score
       + " ahead=" + count + " skipped=" + skipped + " need=" + need + " kdec=" + kDec
-      + " cash=" + cash);
+      + " cash=" + cash + " capped=" + capped);
   return need;
 }
 
@@ -249,7 +261,7 @@ function OpexCityFeederCanSpend(owner, engine, quote, completing = false, score 
  * The source order is full load: a passenger boarding a bus that fills at
  * the admitted flow waits on average half the fill time, capacity / (2 *
  * monthly) months, and that wait counts in the payment delay. */
-function OpexCityFeederScore(owner, plan, engine, quote, live = 0, cycleDays = 0)
+function OpexCityFeederOrdinaryScore(owner, plan, engine, quote, live = 0, cycleDays = 0)
 {
   plan.fundScore <- 0.0;
   plan.marginalProfit <- 0;
@@ -266,7 +278,8 @@ function OpexCityFeederScore(owner, plan, engine, quote, live = 0, cycleDays = 0
   if (route == null || capacity <= 0 || years <= 0 || quote <= 0) return 0.0;
   local far = -1, parentDays = 0.0;
   foreach (v in route.vehicles) {
-    if (!AIVehicle.IsValidVehicle(v) || AIOrder.GetOrderCount(v) != 2) continue;
+    if (!AIVehicle.IsValidVehicle(v)
+        || (AIOrder.GetOrderCount(v) != 2 && (!AIR_HANGAR_ORDERS || !OpexAhoRoute(v)))) continue;
     local a = AIOrder.GetOrderDestination(v, 0), b = AIOrder.GetOrderDestination(v, 1);
     if (!AIMap.IsValidTile(a) || !AIMap.IsValidTile(b)) continue;
     far = AIStation.GetStationID(a) == hub ? b : a;
@@ -292,7 +305,7 @@ function OpexCityFeederScore(owner, plan, engine, quote, live = 0, cycleDays = 0
       (waitDays + legDays + parentDays).tointeger());
   local profit = extra <= 0 ? 0 : (extra * income - AIEngine.GetRunningCost(engine)
       - AIEngine.GetPrice(engine) / years).tointeger();
-  local kDec = OpexC69CachedKDec();
+  local kDec = OpexGetCachedDiscountFactor();
   plan.marginalProfit = profit;
   plan.fundScore = OpexProjectScore(profit, kDec > quote ? kDec : quote);
   if (DECISION_LOG) OpexDecide("CITY_FEEDER_SCORE", "parent=" + plan.parentId
@@ -405,7 +418,8 @@ function OpexCityFeederParentStats(lines, lineId, hub, cargo)
     else if (AIVehicle.GetVehicleType(v) !=
         (route.mode == "air" ? AIVehicle.VT_AIR : AIVehicle.VT_RAIL))
       reason = "vehicle_type";
-    else if (AIOrder.GetOrderCount(v) != 2 || !AIOrder.IsCurrentOrderPartOfOrderList(v)
+    else if ((AIOrder.GetOrderCount(v) != 2 && (!AIR_HANGAR_ORDERS || !OpexAhoRoute(v)))
+        || !AIOrder.IsCurrentOrderPartOfOrderList(v)
         || (order != 0 && order != 1))
       reason = "order";
     else {
@@ -437,7 +451,7 @@ function OpexCityFeederParentStats(lines, lineId, hub, cargo)
             local tripB = OpexAirTripModel(speed, cap, distance, engine,
                 AIAirport.GetAirportType(destB));
             cycle = tripA.oneWayDays + tripB.oneWayDays
-                + OpexC121HubDelayDays(a) + OpexC121HubDelayDays(b);
+                + OpexAirHubDelayDays(a) + OpexAirHubDelayDays(b);
           } else {
             if ("routeDistance" in route && route.routeDistance > distance)
               distance = route.routeDistance;
@@ -475,6 +489,7 @@ function OpexCityFeederResidual(lines, lineId, hub, cargo)
   return free > waiting ? free - waiting : 0;
 }
 
+const SHUTTLE_PARENT_FLEET = 32;
 function OpexCityFeederParent(lines, lineId, hub, cargo)
 {
   foreach (line in lines) {
@@ -482,9 +497,18 @@ function OpexCityFeederParent(lines, lineId, hub, cargo)
         || !("mode" in line) || (line.mode != "air" && line.mode != "rail")
         || (("scrapping" in line) && line.scrapping)
         || !("vehicles" in line) || line.vehicles == null) continue;
-    foreach (v in line.vehicles) {
-      if (!AIVehicle.IsValidVehicle(v) || AIVehicle.GetCapacity(v, cargo) <= 0
-          || AIVehicle.GetState(v) == AIVehicle.VS_STOPPED || AIOrder.GetOrderCount(v) != 2)
+    local checkFleet = line.mode == "air" && (AIR_TOWN_SHUTTLE & SHUTTLE_PARENT_FLEET);
+    local fleet = line.vehicles;
+    if (checkFleet && ("mailPlanes" in line) && line.mailPlanes != null && line.mailPlanes.len() > 0) {
+      // Ne jamais ajouter les postaux au registre voyageurs de la ligne.
+      fleet = clone line.vehicles;
+      foreach (postal in line.mailPlanes) fleet.append(postal);
+    }
+    foreach (v in fleet) {
+      if (!AIVehicle.IsValidVehicle(v) || AIVehicle.GetCapacity(v, cargo) <= 0) continue;
+      local state = AIVehicle.GetState(v);
+      if (state == AIVehicle.VS_STOPPED || (checkFleet && state == AIVehicle.VS_CRASHED)
+          || (AIOrder.GetOrderCount(v) != 2 && (!AIR_HANGAR_ORDERS || !OpexAhoRoute(v))))
         continue;
       local a = AIOrder.GetOrderDestination(v, 0), b = AIOrder.GetOrderDestination(v, 1);
       if (!AIMap.IsValidTile(a) || !AIMap.IsValidTile(b)) continue;
@@ -540,7 +564,7 @@ function OpexCityFeederMonthly(town, cargo, producers, coverage)
 }
 
 /* Re-score the measured production without capping it at the parent line capacity. */
-function OpexCityFeederAdmission(catalog, lines, plan, sourceStation, owner = null)
+function OpexCityFeederOrdinaryAdmission(catalog, lines, plan, sourceStation, owner = null)
 {
   if (!OpexCityFeederEnabled() || !AITown.IsValidTown(plan.townId)
       || (plan.cargo != catalog.paxCargo && plan.cargo != catalog.mailCargo)
@@ -677,7 +701,7 @@ function OpexCityFeederBuildHub(plan, vehType)
   if (!AIRoad.BuildRoad(plan.hubFront, plan.hubStop)
       || !AIRoad.AreRoadTilesConnected(plan.hubFront, plan.hubStop)) return false;
   if (!AIRoad.BuildRoadStation(plan.hubStop, plan.hubFront, vehType, hub)) return false;
-  OpexAir0310InvalidateSiteValidity();
+  OpexAirInvalidateSiteValidity();
   return AIRoad.IsRoadStationTile(plan.hubStop)
       && AIStation.GetStationID(plan.hubStop) == hub
       && AIRoad.AreRoadTilesConnected(plan.hubStop, plan.hubFront)
@@ -724,7 +748,7 @@ function OpexCityFeederJoinRoadHub(owner, plan, vehType)
   if (!AIRoad.AreRoadTilesConnected(plan.hubFront, plan.hubStop)
       || !AIRoad.BuildRoadStation(plan.hubStop, plan.hubFront, vehType, hub)) return false;
   plan.newRoadEdges.pop();
-  OpexAir0310InvalidateSiteValidity();
+  OpexAirInvalidateSiteValidity();
   return AIRoad.IsRoadStationTile(plan.hubStop)
       && AIStation.GetStationID(plan.hubStop) == hub
       && AIRoad.AreRoadTilesConnected(plan.hubStop, plan.hubFront)
@@ -740,7 +764,7 @@ function OpexCityFeederAbortRoad(owner, year, plan, stage, builtSource, builtDep
       + " failed town=" + plan.townId + " built_edges=" + plan.newRoadEdges.len());
   if (builtSource && AIRoad.RemoveRoadStation(plan.sourceStop)) {
     builtSource = false;
-    OpexAir0310InvalidateSiteValidity();
+    OpexAirInvalidateSiteValidity();
   }
   if (builtDepot) builtDepot = !OpexAirportFeederRollbackDepot(plan);
   for (local i = plan.newRoadEdges.len() - 1; i >= 0; i--) {
@@ -805,7 +829,7 @@ function OpexCityFeederTryRoadFirst(owner, year, plan, engine, vehType,
           : AIRoad.GetRoadStationFrontTile(plan.sourceStop) != plan.sourceFront)
       || !AIRoad.AreRoadTilesConnected(plan.sourceStop, plan.sourceFront))
     return OpexCityFeederAbortRoad(owner, year, plan, "source_station_or_link", source, false);
-  OpexAir0310InvalidateSiteValidity();
+  OpexAirInvalidateSiteValidity();
   OpexAirportFeederRecordRecovery(owner, plan, { vehicle = null }, year, true);
   if (!OpexCityFeederCanSpend(owner, engine, remaining - stationCost, true, plan.fundScore)
       || !OpexAirportFeederBuildDepot(plan, catalog.roadType, owner))
@@ -918,7 +942,8 @@ function OpexCityFeederLineServesHub(line, hub, cargo)
       || !("vehicles" in line) || line.vehicles == null) return false;
   foreach (v in line.vehicles) {
     if (!AIVehicle.IsValidVehicle(v) || AIVehicle.GetCapacity(v, cargo) <= 0
-        || AIVehicle.GetState(v) == AIVehicle.VS_STOPPED || AIOrder.GetOrderCount(v) != 2)
+        || AIVehicle.GetState(v) == AIVehicle.VS_STOPPED
+        || (AIOrder.GetOrderCount(v) != 2 && (!AIR_HANGAR_ORDERS || !OpexAhoRoute(v))))
       continue;
     local a = AIOrder.GetOrderDestination(v, 0), b = AIOrder.GetOrderDestination(v, 1);
     if (!AIMap.IsValidTile(a) || !AIMap.IsValidTile(b)) continue;
@@ -950,7 +975,7 @@ function OpexCityFeederTargetValue(lines, line, anchor, hub, cargo, catalog, sta
   foreach (v in line.vehicles) {
     if (!AIVehicle.IsValidVehicle(v) || AIVehicle.GetCapacity(v, cargo) <= 0
         || AIVehicle.GetState(v) == AIVehicle.VS_STOPPED
-        || AIOrder.GetOrderCount(v) != 2) continue;
+        || (AIOrder.GetOrderCount(v) != 2 && (!AIR_HANGAR_ORDERS || !OpexAhoRoute(v)))) continue;
     local oa = AIOrder.GetOrderDestination(v, 0);
     local ob = AIOrder.GetOrderDestination(v, 1);
     if (!AIMap.IsValidTile(oa) || !AIMap.IsValidTile(ob)) continue;
@@ -1408,7 +1433,7 @@ function OpexCityFeederHubFrontBlocked(h)
 {
   local banned = {};
   banned.rawset(h.tile, true);
-  if (!OpexRoad1yAStarTileOk(h.front, banned)) return true;
+  if (!OpexRoadBusAStarTileOk(h.front, banned)) return true;
   local hx = AIMap.GetTileX(h.front), hy = AIMap.GetTileY(h.front);
   local maxX = AIMap.GetMapSizeX(), maxY = AIMap.GetMapSizeY();
   local dirs = [[1, 0], [-1, 0], [0, 1], [0, -1]];
@@ -1421,8 +1446,8 @@ function OpexCityFeederHubFrontBlocked(h)
         && AIRoad.AreRoadTilesConnected(nb, h.front)) return false;
     if (AIRoad.AreRoadTilesConnected(h.front, nb)
         || AIRoad.AreRoadTilesConnected(nb, h.front)) continue;
-    if (!OpexRoad1yAStarTileOk(nb, banned)) continue;
-    if (OpexRoad1yAStarSlopeOk(h.front, d[0] != 0) < 0) continue;
+    if (!OpexRoadBusAStarTileOk(nb, banned)) continue;
+    if (OpexRoadBusAStarSlopeClass(h.front, d[0] != 0) < 0) continue;
     local ok = false;
     { local test = AITestMode(); ok = AIRoad.BuildRoad(nb, h.front); }
     if (ok || AIError.GetLastError() == AIError.ERR_VEHICLE_IN_THE_WAY) return false;
@@ -1443,7 +1468,7 @@ function OpexCityFeederHubFrontBlocked(h)
  * de revalidation (OPEX_AIRPORT_FEEDER_MAX_BFS). budget.nodes borne les essais. */
 function OpexCityFeederRaccordSearch(src, dst, banned, maxEdges, budget = null)
 {
-  if (!OpexRoad1yAStarTileOk(src, banned) || !OpexRoad1yAStarTileOk(dst, banned))
+  if (!OpexRoadBusAStarTileOk(src, banned) || !OpexRoadBusAStarTileOk(dst, banned))
     return null;
   local dirs = [AIMap.GetTileIndex(1, 0), AIMap.GetTileIndex(-1, 0),
                 AIMap.GetTileIndex(0, 1), AIMap.GetTileIndex(0, -1)];
@@ -1474,13 +1499,13 @@ function OpexCityFeederRaccordSearch(src, dst, banned, maxEdges, budget = null)
       local nxt = cur + d;
       if (nxt == prev || (nxt in closed) || !AIMap.IsValidTile(nxt)
           || n + AIMap.DistanceManhattan(nxt, dst) > maxEdges
-          || !OpexRoad1yAStarTileOk(nxt, banned)) continue;
+          || !OpexRoadBusAStarTileOk(nxt, banned)) continue;
       local cost = 1;
       if (AIRoad.AreRoadTilesConnected(cur, nxt)) {
         if (!AIRoad.AreRoadTilesConnected(nxt, cur)) continue;
       } else {
         if (AIRoad.AreRoadTilesConnected(nxt, cur)) continue;
-        local slope = OpexRoad1yAStarSlopeOk(nxt, d == stepX || d == -stepX);
+        local slope = OpexRoadBusAStarSlopeClass(nxt, d == stepX || d == -stepX);
         if (slope < 0) continue;
         cost = (AIRoad.IsRoadTile(nxt) ? 2 : 3) + 2 * slope;
       }
@@ -1610,7 +1635,7 @@ function OpexCityFeederRaccordTrace(pair, maxEdges, causes, roadType = -1)
   banned.rawset(h.tile, true);
   local side = 2 * ROAD_TOWN_SEARCH_RADIUS + 1;
   local budget = { nodes = side * side };
-  for (local tries = 0; tries <= ROAD1Y_ASTAR_RETRIES && budget.nodes > 0; tries++) {
+  for (local tries = 0; tries <= ROAD_BUS_ASTAR_RETRIES && budget.nodes > 0; tries++) {
     local search = OpexCityFeederRaccordSearch(pair.front, h.front, banned, maxEdges, budget);
     local trace = resume search;
     while (search.getstatus() != "dead") {
@@ -1777,7 +1802,7 @@ function OpexCityFeederScanTile(owner, scan, cur, tile)
       if (h.tile == tile || h.front == front) continue;
       /* The planned hub itself must not take over this source's
        * catchment; use the same rectangle-overlap geometry as districts. */
-      if (h.newHub && OpexRoad100CatchmentOverlaps(tile, [h.tile], radius)) continue;
+      if (h.newHub && OpexRoadCatchmentOverlaps(tile, [h.tile], radius)) continue;
       local fwd = OpexRoadBfsPathDiag(front, h.front, OPEX_AIRPORT_FEEDER_MAX_BFS);
       if (fwd.status != "found" || fwd.path == null || fwd.path.len() == 0) {
         if (DECISION_LOG) {
@@ -2080,7 +2105,7 @@ function OpexCityFeederSellPending(owner, line)
   line.trains = live; line.vehCount = live; line.predTrains = live;
   line.citySellPending = -1;
   OpexSaveProjectionDrop(owner, line);
-  owner._c76BumpLayer("lines", false);
+  owner._bumpLayerRevision("lines", false);
   if (DECISION_LOG) OpexDecide("CITY_FEEDER", "action=sold line=" + line.lineId
       + " vehicle=" + v + " live=" + live);
 }
@@ -2150,7 +2175,7 @@ function OpexCityFeederExpandSkip(line, reason)
   OpexDecide("CITY_FEEDER", "action=expand_skip line=" + line.lineId + " reason=" + reason);
 }
 
-function OpexCityFeederExpand(owner, line, hub, year)
+function OpexCityFeederOrdinaryExpand(owner, line, hub, year)
 {
   OpexCityFeederWaitTrace(line);
   if (!line.cityTransferObserved || line.cityCycleDays <= 0
@@ -2223,7 +2248,7 @@ function OpexCityFeederExpand(owner, line, hub, year)
     }
   }
   OpexSaveProjectionDrop(owner, plan.recoveryTicket);
-  owner._c76BumpLayer("lines", false);
+  owner._bumpLayerRevision("lines", false);
   if (DECISION_LOG) OpexDecide("CITY_FEEDER", "action=expand line=" + line.lineId
       + " live=" + (live + 1) + " waiting=" + stock.waiting + " room=" + stock.room
       + " loading=" + stock.loading + " cycle_days=" + line.cityCycleDays
@@ -2292,7 +2317,7 @@ function OpexCityFeederMaintain(owner, year)
 /* Monthly attempt, from the refleet task. Every terminal outcome (budget
  * refusal, empty scan, build tried) closes the month; only an opcode
  * deferral retries at the next refleet. */
-function OpexCityFeederTry(owner, year)
+function OpexCityFeederOrdinaryTry(owner, year)
 {
   if (!OpexCityFeederEnabled() || owner == null || owner._lines == null
       || owner._catalog == null) return false;
@@ -2420,39 +2445,4 @@ function OpexCityFeederTry(owner, year)
   } else if (DECISION_LOG) OpexDecide("CITY_FEEDER", "action=scan_start month=" + month
       + " targets=" + OPEX_CITY_FEEDER_SCAN.targets.len());
   return false;
-}
-
-/* Install before the AI instance exists.
- * The ordinary and profiled loops share the orchestrator entry point. */
-function OpexCityFeederOrchestrator()
-{
-  OpexCityFeederObserve(this._lines, this._catalog, this);
-  return this._cityFeederOriginalOrchestrator();
-}
-
-function OpexCityFeederRefleet(task, year)
-{
-  local result = this._cityFeederOriginalRefleet(task, year);
-  OpexCityFeederTry(this, year);
-  return result;
-}
-
-function OpexCityFeederSlack()
-{
-  OpexCityFeederObserve(this._lines, this._catalog, this);
-  local result = this._cityFeederOriginalSlack();
-  OpexCityFeederScanAdvance(this);
-  return result;
-}
-
-function OpexCityFeederInstallHooks()
-{
-  /* Only three scheduler entry points are wrapped. The portfolio selection
-   * and the native AIOrder/AIVehicle classes are untouched. */
-  OpexAI._cityFeederOriginalOrchestrator <- OpexAI._runOrchestratorTick;
-  OpexAI._cityFeederOriginalRefleet <- OpexAI._dispatchRefleet;
-  OpexAI._cityFeederOriginalSlack <- OpexAI._idle1SlackStep;
-  OpexAI._runOrchestratorTick <- OpexCityFeederOrchestrator;
-  OpexAI._dispatchRefleet <- OpexCityFeederRefleet;
-  OpexAI._idle1SlackStep <- OpexCityFeederSlack;
 }

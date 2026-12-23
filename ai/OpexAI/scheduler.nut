@@ -12,23 +12,23 @@
  * Tout ce traitement reste APRES le retour sans sonde, dont le chemin execute est inchange. */
 function OpexAI::_runNextTaskWithSlackLedger()
 {
-  if (V216_PROBE) OpexV216MonthlyTick();
-  if (V211_RIVALS) OpexV211QuarterlyTick();
-  if (DECISION_LOG) OpexV262OrphanSurvey(this._lines);
-  this._v217RailRefill();
-  if (V259_BRIDGE_RENEW > 0) this._v259CheckNewBridges();
-  if ((!C41_SLACK_LEDGER && !C41_MONTHLY_BUSY_LEDGER && !C41_OPPORTUNITY_LEDGER && !C41_ADMISSION_LEDGER
-       && !C41_RAIL_SLICE_LEDGER && !C39_PASS_CLOCK_LEDGER)
+  if (ESTIMATOR_SCORES_PROBE) OpexEstProbeMonthlyTick();
+  if (RIVALS_OBSERVER_PROBE) OpexRivalsObserveQuarter();
+  if (DECISION_LOG) OpexOrphanSurveyPass(this._lines);
+  this._refillRailFromAirHubs();
+  if (BRIDGE_RENEW_MODE > 0) this._bridgeRenewScanTypes();
+  if ((!LEDGER_SLACK_ENABLED && !LEDGER_MONTHLY_BUSY_ENABLED && !LEDGER_OPPORTUNITY_ENABLED && !LEDGER_ADMISSION_ENABLED
+       && !LEDGER_RAIL_SLICE_ENABLED && !LEDGER_PASS_CLOCK_ENABLED)
       || this._c41SlackLedger == null) {
     local res = this._runNextTask();
     this._railWorkerSteppedThisTick = false;
     return res;
   }
-  if (C41_MONTHLY_BUSY_LEDGER) {
+  if (LEDGER_MONTHLY_BUSY_ENABLED) {
     local date = AIDate.GetCurrentDate();
     local ym = AIDate.GetYear(date) * 12 + AIDate.GetMonth(date);
     if (this._c41MonthlyBusyMonth != ym) {
-      if (this._c41MonthlyBusyMonth >= 0) this._logC41MonthlyBusyLedger();
+      if (this._c41MonthlyBusyMonth >= 0) this._logMonthlyBusyLedger();
       this._c41MonthlyBusyMonth = ym;
       this._c41MonthlyBusyLedger = {};
     }
@@ -37,7 +37,7 @@ function OpexAI::_runNextTaskWithSlackLedger()
   /* C39.6 : date AVANT l'appel mesure, pour le delta jours de la passe entiere. mark.tick sert
    * aussi de tick de depart : pas de second AIController.GetTick(), c'est deja celui capture par
    * OpexOpsMeasureBegin() ci-dessus. */
-  local c39DateBefore = C39_PASS_CLOCK_LEDGER ? AIDate.GetCurrentDate() : -1;
+  local c39DateBefore = LEDGER_PASS_CLOCK_ENABLED ? AIDate.GetCurrentDate() : -1;
   local continuationCategory = null;
   if (this._railExpansion != null && this._railSearch != null) {
     continuationCategory = "rail_expansion+rail_search";
@@ -46,7 +46,7 @@ function OpexAI::_runNextTaskWithSlackLedger()
   } else if (this._railExpansion != null) {
     continuationCategory = "rail_expansion";
   }
-  if (V95_SCHED_IDLE_LEDGER) {
+  if (LEDGER_SCHED_IDLE_ENABLED) {
     this._schedIdlePreDispatch();
   }
   local ran = this._runNextTask();
@@ -54,15 +54,15 @@ function OpexAI::_runNextTaskWithSlackLedger()
   if (this._railWorkerSteppedThisTick) {
     if (this._c41RailSliceLastOps >= 0) {
       ops += this._c41RailSliceLastOps;
-    } else if (C39_PASS_CLOCK_LEDGER && this._c39PassClockSliceOps >= 0) {
+    } else if (LEDGER_PASS_CLOCK_ENABLED && this._c39PassClockSliceOps >= 0) {
       ops += this._c39PassClockSliceOps;
     }
   }
-  if (C41_SLACK_LEDGER || C41_MONTHLY_BUSY_LEDGER) {
+  if (LEDGER_SLACK_ENABLED || LEDGER_MONTHLY_BUSY_ENABLED) {
     local category = continuationCategory != null ? continuationCategory : this._c41LastTaskName;
     if (category == null) category = "idle";
     local portions = [{ category = category, ops = ops, ran = ran, available = mark.left }];
-    if (C41_RAIL_SLICE_LEDGER && this._c41RailSliceLastOps >= 0) {
+    if (LEDGER_RAIL_SLICE_ENABLED && this._c41RailSliceLastOps >= 0) {
       local taskOps = ops - this._c41RailSliceLastOps;
       if (taskOps < 0) taskOps = 0;
       /* La difference conserve le total meme si la mesure interne depasse la mesure externe. */
@@ -77,7 +77,7 @@ function OpexAI::_runNextTaskWithSlackLedger()
       ];
     }
     foreach (portion in portions) {
-      if (C41_SLACK_LEDGER) {
+      if (LEDGER_SLACK_ENABLED) {
         local entry = (portion.category in this._c41SlackLedger) ? this._c41SlackLedger[portion.category]
             : { calls = 0, ran = 0, ops = 0, slackAvailable = 0, slackUsed = 0, slackLeft = 0 };
         entry.calls++;
@@ -88,7 +88,7 @@ function OpexAI::_runNextTaskWithSlackLedger()
         entry.slackLeft += portion.ops < portion.available ? portion.available - portion.ops : 0;
         this._c41SlackLedger.rawset(portion.category, entry);
       }
-      if (C41_MONTHLY_BUSY_LEDGER) {
+      if (LEDGER_MONTHLY_BUSY_ENABLED) {
         local entry = (portion.category in this._c41MonthlyBusyLedger) ? this._c41MonthlyBusyLedger[portion.category]
             : { calls = 0, ran = 0, ops = 0 };
         entry.calls++;
@@ -102,10 +102,10 @@ function OpexAI::_runNextTaskWithSlackLedger()
    * meme appel que `ops` ci-dessus (OpexOpsMeasureBegin/End ne partagent aucun etat -- imbrication
    * sure, voir budget.nut). Sentinelle -1 = aucune tranche A* cette passe. La difference donne les
    * opcodes de la tache de file jouee dans la MEME passe, jamais mesures separement jusqu'ici. */
-  if (C41_RAIL_SLICE_LEDGER && this._c41RailSliceLastOps >= 0) {
+  if (LEDGER_RAIL_SLICE_ENABLED && this._c41RailSliceLastOps >= 0) {
     local taskOps = ops - this._c41RailSliceLastOps;
     if (taskOps < 0) taskOps = 0;
-    this._recordC41RailSliceLedger(this._c41RailSliceLastOps, taskOps,
+    this._recordRailSliceOpsLedger(this._c41RailSliceLastOps, taskOps,
                                    this._c41RailSliceLastIterDelta, this._c41RailSliceLastDone);
   }
   /* C39.6 : this._c39PassClockSlice{Days,Ticks,Ops} ont ete mesures INDEPENDAMMENT dans
@@ -119,7 +119,7 @@ function OpexAI::_runNextTaskWithSlackLedger()
    * Sleep n'est donc jamais compte dans days/ticks. GetTick compte des tours IA, dont la
    * cadence depend de competitor_speed, pas les 74 ticks de jeu par jour (budget.nut).
    * Le temps en jours est lu par les dates ; voir docs/05_cadence_projects_rail_search.md S4.3. */
-  if (C39_PASS_CLOCK_LEDGER) {
+  if (LEDGER_PASS_CLOCK_ENABLED) {
     local passDays = AIDate.GetCurrentDate() - c39DateBefore;
     local passTicks = AIController.GetTick() - mark.tick;
     if (this._railWorkerSteppedThisTick) {
@@ -129,11 +129,11 @@ function OpexAI::_runNextTaskWithSlackLedger()
     local hasSlice = this._c39PassClockSliceOps >= 0;
     local taskName = this._c41LastTaskName != null ? this._c41LastTaskName : "idle";
     local c39Key = taskName + "|" + (hasSlice ? "slice" : "noslice");
-    this._recordC39PassClockLedger(c39Key, passDays, passTicks, ops,
+    this._recordPassClockLedger(c39Key, passDays, passTicks, ops,
         hasSlice ? this._c39PassClockSliceDays : 0,
         hasSlice ? this._c39PassClockSliceTicks : 0,
         hasSlice ? this._c39PassClockSliceOps : 0);
-    if (V95_SCHED_IDLE_LEDGER) {
+    if (LEDGER_SCHED_IDLE_ENABLED) {
       local taskOps = ops;
       if (hasSlice && this._c41RailSliceLastOps >= 0) {
         taskOps = ops - this._c41RailSliceLastOps;
@@ -145,7 +145,7 @@ function OpexAI::_runNextTaskWithSlackLedger()
   /* C41.13 : apres la tache historique, seules les couches encore sales sont admissibles au
    * delestage. Une meme tranche peut etre une opportunite pour plusieurs couches : le total par
    * couche n'est donc volontairement pas un budget global, mais une borne superieure par choix. */
-  this._recordC41StaleOpportunity(ops < mark.left ? mark.left - ops : 0);
+  this._recordStaleLayerOpportunity(ops < mark.left ? mark.left - ops : 0);
   this._railWorkerSteppedThisTick = false;
   return ran;
 }
@@ -155,13 +155,13 @@ function OpexAI::_runNextTaskWithSlackLedger()
  * item ne peut affamer ceux places apres lui et le dernier rend litteralement la main au premier. */
 function OpexAI::_runNextTask()
 {
-  if (C41_SLACK_LEDGER || C41_MONTHLY_BUSY_LEDGER || C41_OPPORTUNITY_LEDGER || C41_ADMISSION_LEDGER || C39_PASS_CLOCK_LEDGER) this._c41LastTaskName = "idle";
+  if (LEDGER_SLACK_ENABLED || LEDGER_MONTHLY_BUSY_ENABLED || LEDGER_OPPORTUNITY_ENABLED || LEDGER_ADMISSION_ENABLED || LEDGER_PASS_CLOCK_ENABLED) this._c41LastTaskName = "idle";
   if (!this._railWorkerSteppedThisTick) {
     /* C41.46 : sentinelle -1 = aucune tranche A* mesuree cette passe. Remise a chaque passage,
      * lue par _runNextTaskWithSlackLedger juste apres le retour de cette fonction. */
-    if (C41_RAIL_SLICE_LEDGER) this._c41RailSliceLastOps = -1;
+    if (LEDGER_RAIL_SLICE_ENABLED) this._c41RailSliceLastOps = -1;
     /* C39.6 : meme patron, scratch INDEPENDANT des champs _c41RailSliceLast* ci-dessus. */
-    if (C39_PASS_CLOCK_LEDGER) {
+    if (LEDGER_PASS_CLOCK_ENABLED) {
       this._c39PassClockSliceDays = -1;
       this._c39PassClockSliceTicks = -1;
       this._c39PassClockSliceOps = -1;
@@ -171,7 +171,7 @@ function OpexAI::_runNextTask()
     _currentTaskName = null;
     _currentTaskLogged = false;
   }
-  if (C55_PAX_TRACE_PROBE) {
+  if (PROBE_ROAD_PAX_TRACE) {
     local now = AIDate.GetCurrentDate();
     local curY = AIDate.GetYear(now);
     local curM = AIDate.GetMonth(now);
@@ -179,22 +179,22 @@ function OpexAI::_runNextTask()
     if (this._c55PaxLastYear < 0) {
       this._c55PaxLastYear = curY;
     } else if (curY > this._c55PaxLastYear) {
-      this._logC55PaxTraceLedger(this._c55PaxLastYear);
+      this._logRoadPaxTraceLedger(this._c55PaxLastYear);
       this._c55PaxLastYear = curY;
       this._c55PaxLastFlushedYear = -1;
     } else if (curM == 12 && curD >= 28 && this._c55PaxLastFlushedYear != curY) {
       this._c55PaxLastFlushedYear = curY;
-      this._logC55PaxTraceLedger(curY);
+      this._logRoadPaxTraceLedger(curY);
     }
   }
-  if (C63_INVEST_PROBE && C63_INVEST_LEDGER != null) {
-    OpexC63EnsureYear(AIDate.GetYear(AIDate.GetCurrentDate()));
+  if (PROBE_INVEST_LEDGER_ENABLED && INVEST_OPPORTUNITY_LEDGER != null) {
+    OpexInvestLedgerEnsureYear(AIDate.GetYear(AIDate.GetCurrentDate()));
   }
   if (this._taskQueue == null || this._taskQueue.len() == 0) return false;
   /* Sonder d'abord la transaction, puis CONTINUER la file dans le meme passage. Retourner ici
    * affamait de nouveau le scheduler pendant tout le trajet vers le depot (jusqu'a un an mesure),
    * alors que ce trajet ne consomme aucun opcode de l'IA. */
-  if (C56_TASK_TRACE) this._v89TrackSearchDays(AIDate.GetCurrentDate());
+  if (PROBE_TASK_DISPATCH_TRACE) this._trackRailSearchDays(AIDate.GetCurrentDate());
   if (this._railExpansion != null && !this._railWorkerSteppedThisTick) this._continueRailExpansion();
   if (this._railLoopState != null) OpexRailLoopStep(this);
   /* A4 : avancer l'A* d'une tranche PUIS continuer la file, comme _railExpansion. Retourner
@@ -238,7 +238,7 @@ function OpexAI::_runNextTask()
     task.enabled = false;
     return false;
   }
-  if (C41_SLACK_LEDGER || C41_MONTHLY_BUSY_LEDGER || C41_OPPORTUNITY_LEDGER || C41_ADMISSION_LEDGER || C39_PASS_CLOCK_LEDGER) this._c41LastTaskName = task.name;
+  if (LEDGER_SLACK_ENABLED || LEDGER_MONTHLY_BUSY_ENABLED || LEDGER_OPPORTUNITY_ENABLED || LEDGER_ADMISSION_ENABLED || LEDGER_PASS_CLOCK_ENABLED) this._c41LastTaskName = task.name;
 
   /* Defaut : exactement une execution par tour continu. Une tache inutile peut choisir plus loin. */
   task.dueCycle = this._taskCycle + 1;
@@ -246,8 +246,8 @@ function OpexAI::_runNextTask()
     _currentTaskName = task.name;
     _currentTaskLogged = false;
   }
-  if (C56_TASK_TRACE) OpexC56TaskLog("TASK_ENTER", task.name, this._taskCycle);
-  if (C50_CHRONOLOGY_PROBE) this._checkC50MonthlyTreasury(year);
+  if (PROBE_TASK_DISPATCH_TRACE) OpexLogTaskDispatchTrace("TASK_ENTER", task.name, this._taskCycle);
+  if (PROBE_CHRONOLOGY_ENABLED) this._checkMonthlyTreasuryProbe(year);
 
   return this._dispatchTaskGuarded(task, year, OpexDispatchSelectedTask);
 }
@@ -278,11 +278,11 @@ function OpexDispatchSelectedTask(task, year)
      * ne rend jamais null, mais un seul `return` ajoute la-bas gelait l'IA (docs/taches.md
      * S0 sexies). */
     task.dueCycle = this._taskCycle + 1;
-    if (C56_TASK_TRACE) OpexC56TaskLog("TASK_EXIT", task.name, this._taskCycle);
+    if (PROBE_TASK_DISPATCH_TRACE) OpexLogTaskDispatchTrace("TASK_EXIT", task.name, this._taskCycle);
     return false;
   }
-  if (task.name == "c41_rail_signals") return this._dispatchC41RailSignals(task, year);
-  if (task.name == "c41_rail_junction") return this._dispatchC41RailJunction(task, year);
+  if (task.name == "c41_rail_signals") return this._dispatchLostRailSignalRepair(task, year);
+  if (task.name == "c41_rail_junction") return this._dispatchLostRailJunctionHeal(task, year);
   if (task.name == "report") {
     spTask = PROBE_SPAN_TRACE ? OpexSpanBegin("task.report") : null;
     ranTask = this._dispatchReport(task, year);
@@ -334,19 +334,19 @@ function OpexDispatchSelectedTask(task, year)
   }
   if (task.name == "v249_statue") {
     spTask = PROBE_SPAN_TRACE ? OpexSpanBegin("task.v249_statue") : null;
-    ranTask = this._dispatchV249Statue(task, year);
+    ranTask = this._dispatchTownStatue(task, year);
     if (spTask != null) OpexSpanEnd(spTask);
     return ranTask;
   }
   if (task.name == "v252_air_engine_refresh") {
     spTask = PROBE_SPAN_TRACE ? OpexSpanBegin("task.v252_air_engine_refresh") : null;
-    ranTask = this._dispatchV252AirEngineRefresh(task, year);
+    ranTask = this._dispatchAirFleetRenew(task, year);
     if (spTask != null) OpexSpanEnd(spTask);
     return ranTask;
   }
   if (task.name == "v250_rights") {
     spTask = PROBE_SPAN_TRACE ? OpexSpanBegin("task.v250_rights") : null;
-    ranTask = this._dispatchV250Rights(task, year);
+    ranTask = this._dispatchExclusiveRights(task, year);
     if (spTask != null) OpexSpanEnd(spTask);
     return ranTask;
   }
@@ -358,7 +358,7 @@ function OpexDispatchSelectedTask(task, year)
   }
   AILog.Error("Unknown scheduler task name: " + task.name);
   task.enabled = false;
-  if (C56_TASK_TRACE) OpexC56TaskLog("TASK_EXIT", task.name, this._taskCycle);
+  if (PROBE_TASK_DISPATCH_TRACE) OpexLogTaskDispatchTrace("TASK_EXIT", task.name, this._taskCycle);
   return false;
 }
 
@@ -403,9 +403,9 @@ function OpexAI::_handleTaskError(task, error)
       || task.name == "air_cat_publish" || task.name == "air_cat_apply") {
     local catalog = this._taskQueue[0];
     OpexScheduleCatalogRetry(this);
-    V147_IN_PHASE = false;
+    IN_CATALOG_PHASE_DISPATCH = false;
     if ("c78AirRebuild" in catalog) delete catalog.c78AirRebuild;
-    OpexV147ArmPhases(this);
+    OpexAirPhaseArm(this);
   }
   return false;
 }
@@ -425,12 +425,12 @@ function OpexAI::_advanceRailSearchSliceWithLedgers()
    * dans _consumeRailSearch via la tache "projects") ou execute _consumeRailUpgrade() pour
    * kind == "upgrade", qui n'est pas une tranche de recherche. Aucun des deux n'est comptabilise
    * dans ce ledger : le confondre fausserait "iterations cumulees" et "tranches non terminees". */
-  if ((C41_RAIL_SLICE_LEDGER || C39_PASS_CLOCK_LEDGER) && this._railSearch.phase == "search") {
+  if ((LEDGER_RAIL_SLICE_ENABLED || LEDGER_PASS_CLOCK_ENABLED) && this._railSearch.phase == "search") {
     local sliceState = this._railSearch;
     local spentBefore = sliceState.spent;
     /* C39.6 : date/tick AVANT l'appel, pour le delta de la SEULE tranche. sliceMark.tick sert
      * de tick de depart -- pas de second AIController.GetTick(). */
-    local c39SliceDateBefore = C39_PASS_CLOCK_LEDGER ? AIDate.GetCurrentDate() : -1;
+    local c39SliceDateBefore = LEDGER_PASS_CLOCK_ENABLED ? AIDate.GetCurrentDate() : -1;
     local sliceMark = OpexOpsMeasureBegin();
     spanSlice = PROBE_SPAN_TRACE ? OpexOpsMeasureBegin() : null;
     this._continueRailSearch();
@@ -444,7 +444,7 @@ function OpexAI::_advanceRailSearchSliceWithLedgers()
       if (nextEst < 1500) nextEst = 1500;
       this._v89EstimatedSliceOps = nextEst;
     }
-    if (C41_RAIL_SLICE_LEDGER) {
+    if (LEDGER_RAIL_SLICE_ENABLED) {
       this._c41RailSliceLastOps = sliceOps;
       this._c41RailSliceLastIterDelta = sliceState.spent - spentBefore;
       /* sliceState reste la MEME table (mutee en place par _continueRailSearch) : phase !=
@@ -452,7 +452,7 @@ function OpexAI::_advanceRailSearchSliceWithLedgers()
        * en "build". */
       this._c41RailSliceLastDone = (sliceState.phase != "search");
     }
-    if (C39_PASS_CLOCK_LEDGER) {
+    if (LEDGER_PASS_CLOCK_ENABLED) {
       this._c39PassClockSliceDays = AIDate.GetCurrentDate() - c39SliceDateBefore;
       this._c39PassClockSliceTicks = AIController.GetTick() - sliceMark.tick;
       this._c39PassClockSliceOps = sliceOps;
@@ -479,7 +479,7 @@ function OpexAI::_advanceRailSearchSliceWithLedgers()
 }
 
 /* V89 : suivi passif des jours de jeu passes avec une recherche en phase "search". */
-function OpexAI::_v89TrackSearchDays(now)
+function OpexAI::_trackRailSearchDays(now)
 {
   if (this._v89LastDay < 0) {
     this._v89LastDay = now;
@@ -495,11 +495,11 @@ function OpexAI::_v89TrackSearchDays(now)
 }
 
 /* V89 : journalise le bilan annuel A* rail sous probes bit 20 ou groupe 128 (C56_TASK_TRACE). */
-function OpexAI::_logC89AnnualRail(year)
+function OpexAI::_logAnnualRailSearchOps(year)
 {
-  if (!C56_TASK_TRACE) return;
+  if (!PROBE_TASK_DISPATCH_TRACE) return;
   local activeSearch = (this._railSearch != null && this._railSearch.phase == "search") ? 1 : 0;
-  OpexC56TaskLog("RAIL_ANNUAL", "rail", this._taskCycle,
+  OpexLogTaskDispatchTrace("RAIL_ANNUAL", "rail", this._taskCycle,
                  "year=" + year + " year_iters=" + this._v89YearIters
                  + " year_slices=" + this._v89YearSlices
                  + " search_days=" + this._v89SearchDaysThisYear
@@ -538,16 +538,24 @@ function OpexAI::_advanceRailSearchThroughput(maxSlices = -1)
  * avant AIController.Sleep(1) avec garde stricte de reserve IDLE1_SLACK_RESERVE.
  * La marge supplementaire de 500 est historique, sans cout minimal mesure cite par
  * la revue du 07/12 (rapport 02, P3-5). */
-function OpexAI::_idle1SlackStep()
+const IDLE_TOWN_MARGIN = 500;
+function OpexAI::_refreshTownPopulationDuringSlack()
 {
-  if (AIController.GetOpsTillSuspend() < IDLE1_SLACK_RESERVE + 500) return;
+  OpexCityFeederObserve(this._lines, this._catalog, this);
+  this._refreshIdleTown();
+  OpexCityFeederScanAdvance(this);
+}
+
+function OpexAI::_refreshIdleTown()
+{
+  if (AIController.GetOpsTillSuspend() < IDLE_SLACK_OPCODE_RESERVE + IDLE_TOWN_MARGIN) return;
   if (this._catalog == null || !("towns" in this._catalog) || this._catalog.towns == null
       || this._catalog.towns.len() == 0) return;
-  if (IDLE1_TOWN_CURSOR >= this._catalog.towns.len()) {
-    IDLE1_TOWN_CURSOR = 0;
+  if (IDLE_TOWN_SCAN_CURSOR >= this._catalog.towns.len()) {
+    IDLE_TOWN_SCAN_CURSOR = 0;
   }
-  local t = this._catalog.towns[IDLE1_TOWN_CURSOR];
-  IDLE1_TOWN_CURSOR++;
+  local t = this._catalog.towns[IDLE_TOWN_SCAN_CURSOR];
+  IDLE_TOWN_SCAN_CURSOR++;
   if (t != null && ("id" in t) && AITown.IsValidTown(t.id)) {
     t.pop = AITown.GetPopulation(t.id);
   }

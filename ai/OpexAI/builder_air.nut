@@ -20,6 +20,7 @@ AIR_MAX_SITE_PROBES <- 1500;
  * automatiques NoAI, mais reste bornee a environ un jour de jeu. Les mesures
  * C39/C76 utilisent ~186k opcodes/jour ; 180k garde une petite marge. */
 AIR_PLAN_SLICE_OPS <- 180000;
+AIR_SCAN_SLICE_OPS <- 150000;
 AIR_MAX_PLANES_PER_ROUTE <- 16;
 AIR_PLAN_DIAG_SEQ <- 0;
 /* Plafond de distance aerienne (0 = illimite, docs/taches.md C6 supprime) */
@@ -28,7 +29,7 @@ AIR_MAX_DISTANCE <- 0;
 AIR_SITE_CACHE_ENABLED <- true;
 AIR_SITE_CACHE <- {};
 // An unsuccessful slot search can recover after another company removes an airport.
-AIR_771_WAIT_TOWNS <- {};
+OPEX_AIR_SLOT_WAIT_TOWNS <- {};
 /* Cache court pour les hubs existants : exact pendant une generation AIR,
  * invalide avant la generation suivante car une construction jointe peut
  * agrandir le catchment de station. */
@@ -39,7 +40,7 @@ AIR_STATION_COVERAGE_MISSES <- 0;
  * et de la ville : la construire une seule fois par station permet aux quatre
  * evaluations endpoint x PASS/MAIL de reutiliser exactement le meme ensemble
  * AITileList_StationCoverage. Les ratings ne sont volontairement pas caches. */
-AIR_C121_STATION_COVERAGE_CACHE <- {};
+OPEX_AIR_STATION_COVER_CACHE <- {};
 /* C36.3 : Filtre d'emprise sans AITestMode avant la sonde (defaut 1, banc 20x10). */
 /* C33.2 : Arrets de bus joints au chantier aeroport */
 
@@ -55,9 +56,9 @@ require("air_site_funnel.nut");
 
 require("air_site_ranked.nut");
 
-require("air_economics_c121.nut");
+require("air_economics_physical.nut");
 
-require("air_catalog_c121.nut");
+require("air_catalog_incremental.nut");
 
 require("air_route_economics.nut");
 

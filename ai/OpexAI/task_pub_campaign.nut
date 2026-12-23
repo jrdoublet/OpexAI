@@ -201,7 +201,7 @@ function OpexPubLineOneWayDays(line, dist, engine, air)
 {
   local days = 0.0;
   if (air) {
-    local phys = OpexC121PhysicalOneWayDays(dist, engine,
+    local phys = OpexAirPhysicalOneWayDays(dist, engine,
         OpexPubAirportType(line.stationA), OpexPubAirportType(line.stationB));
     if (phys != null) days = phys.oneWayDays;
   } else if (AIEngine.IsValidEngine(engine) && AIEngine.GetMaxSpeed(engine) > 0) {
@@ -301,7 +301,7 @@ function OpexPubGroupGain(work, town, c, touched, size)
   local unitSum = 0.0;
   local unitWeight = 0;
   foreach (st in touched) {
-    local r = OpexC121RatingPercentToByteMid(AIStation.GetCargoRating(st, c));
+    local r = OpexAirRatingPctToByteMid(AIStation.GetCargoRating(st, c));
     if (r > rA) rA = r;
     local after = r + size.boost;
     if (after > PUB_RATING_MAX) after = PUB_RATING_MAX;
@@ -326,7 +326,7 @@ function OpexPubGroupGain(work, town, c, touched, size)
     if (st in inTouched) continue;
     if (!AIStation.IsValidStation(st) || !AIStation.HasCargoRating(st, c)) continue;
     others.append(st);
-    local r = OpexC121RatingPercentToByteMid(AIStation.GetCargoRating(st, c));
+    local r = OpexAirRatingPctToByteMid(AIStation.GetCargoRating(st, c));
     if (r > rU) rU = r;
   }
   local f = 1.0;
@@ -447,7 +447,7 @@ function OpexPubEvaluateTown(ai, work, entry)
   if (work.threshold == null) {
     /* Le controle d'admissibilite peut actualiser le cache de cadence AIR.
      * Le financement de la campagne ne reserve aucun capital supplementaire. */
-    OpexV249BestAdmissibleCapital(ai._projects, ai._lines, cash);
+    OpexStatueBestProjectCapital(ai._projects, ai._lines, cash);
     work.threshold = 0;
   }
   if (cash - best.cost < work.threshold) {

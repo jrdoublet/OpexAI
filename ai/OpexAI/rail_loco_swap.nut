@@ -104,7 +104,7 @@ function OpexRailLocoSwapMonthlyByCargo(line, vehicle, info, state, diag = null)
       if (("srcTown" in line) && ("dstTown" in line) && AITown.IsValidTown(line.srcTown)
           && AITown.IsValidTown(line.dstTown)) {
         local production = AITown.GetLastMonthProduction(line.srcTown, c) + AITown.GetLastMonthProduction(line.dstTown, c);
-        local share = V207_RAIL_PAX_SHARE_PCT > 0 ? V207_RAIL_PAX_SHARE_PCT : TOWN_CATCHMENT_SHARE_PCT;
+        local share = RAIL_PAX_CATCHMENT_PCT > 0 ? RAIL_PAX_CATCHMENT_PCT : TOWN_CATCHMENT_SHARE_PCT;
         flow = production * share / 100.0 * rating / (100.0 * count);
       } else if (c == line.cargo && state.annualDays > 0 && state.annualDelivered > 0) {
         flow = state.annualDelivered * 365.0 / state.annualDays / (12 * count);
@@ -144,10 +144,10 @@ function OpexRailLocoSwapRevenue(line, loco, info, monthly, serviceSpeed, wagonL
   if (days < 1) days = 1.0;
   local dwell = OpexRailStationDwellDays(info.primaryWagon);
   local trips = OpexLoadedTripsPerMonth(days + dwell, 2 * days + dwell, line.kind == "pax");
-  local lastSpeed = OpexV257ConsistLastSpeed(loco, wagon, wagonLimits);
+  local lastSpeed = OpexLocoReplaceConsistSpeed(loco, wagon, wagonLimits);
   local revenue = 0.0;
   foreach (c, capacity in info.capacities) {
-    local captured = OpexV257CapturedMonthly(monthly[c].flow, monthly[c].rating, serviceSpeed, lastSpeed);
+    local captured = OpexLocoReplaceCapturedMonthly(monthly[c].flow, monthly[c].rating, serviceSpeed, lastSpeed);
     local carried = capacity * trips;
     if (captured < carried) carried = captured;
     revenue += 12 * carried * AICargo.GetCargoIncome(c, line.distance, OpexCeilDiv(days, 1));
@@ -183,15 +183,15 @@ function OpexRailLocoSwapBestLoco(owner, line, vehicle, state, railType, kDec, o
   }
   local monthly = OpexRailLocoSwapMonthlyByCargo(line, vehicle, info, state, diag);
   if (monthly == null) return null;
-  local old = OpexV257Engine(info.oldEngine, line.cargo, false);
-  local limits = OpexV257WagonSpeedLimits();
-  local serviceSpeed = OpexV257ConsistLastSpeed(old, { speed = info.minWagonSpeed }, limits);
+  local old = OpexLocoReplaceBuildSpec(info.oldEngine, line.cargo, false);
+  local limits = OpexLocoReplaceWagonSpeedLimit();
+  local serviceSpeed = OpexLocoReplaceConsistSpeed(old, { speed = info.minWagonSpeed }, limits);
   local cur = OpexRailLocoSwapRevenue(line, old, info, monthly, serviceSpeed, limits);
   /* Revenu courant positif : faute de locomotive plus rapide, le motif reste no_faster
    * (liste vide, nxt null, vitesse non superieure, duree de vie nulle). */
   if (diag != null) OpexRailLocoSwapWhy(diag, (cur == null || cur.revenue <= 0) ? "cur_revenue" : "no_faster");
   local locos = [];
-  if (onlyEngine >= 0) locos.append(OpexV257Engine(onlyEngine, line.cargo, false));
+  if (onlyEngine >= 0) locos.append(OpexLocoReplaceBuildSpec(onlyEngine, line.cargo, false));
   else if (owner._catalog.railType == railType) locos = owner._catalog.railLocos;
   else {
     local engines = AIEngineList(AIVehicle.VT_RAIL);
@@ -199,7 +199,7 @@ function OpexRailLocoSwapBestLoco(owner, line, vehicle, state, railType, kDec, o
       if (!AIEngine.IsWagon(e) && AIEngine.IsBuildable(e) && AIEngine.CanRunOnRail(e, railType)
           && AIEngine.HasPowerOnRail(e, railType) && AIEngine.GetCapacity(e) <= 0
           && AIEngine.GetPower(e) > 0 && AIEngine.GetMaxSpeed(e) > 0 && AIEngine.GetMaxTractiveEffort(e) > 0)
-        locos.append(OpexV257Engine(e, line.cargo, false));
+        locos.append(OpexLocoReplaceBuildSpec(e, line.cargo, false));
     }
   }
   local best = null;
@@ -234,12 +234,12 @@ function OpexRailLocoSwapFunded(engine, vehicle)
 function OpexRailLocoSwapReview(owner, line, state, date, force)
 {
   if (!SAVE_FULL_STATE
-      || owner._railExpansion != null || OpexV284Busy(owner) || owner._v257Pending != null
+      || owner._railExpansion != null || OpexRailGrowBusy(owner) || owner._v257Pending != null
       || (("scrapping" in line) && line.scrapping) || !("depot" in line) || !AIRail.IsRailDepotTile(line.depot)
       || !("vehicles" in line) || line.vehicles == null || (!force && date < state.nextDate)) return;
   state.nextDate = AIDate.GetDate(AIDate.GetYear(date) + 1, AIDate.GetMonth(date), 1) + AIDate.GetDayOfMonth(date) - 1;
   local railType = AIRail.GetRailType(line.depot);
-  local kDec = OpexC69ComputeKDec().K_dec;
+  local kDec = OpexComputeDiscountFactor().K_dec;
   local best = null;
   // Motif d'une revue sans candidat, tenu seulement sous DECISION_LOG.
   local diag = DECISION_LOG ? { rank = OPEX_RAIL_LOCO_SWAP_WHY.skipped, why = "skipped", project = null, engine = -1 } : null;
@@ -277,9 +277,9 @@ function OpexRailLocoSwapReview(owner, line, state, date, force)
   owner._v257PendingLine = line;
   /* v233l_loop_service bit 1 : meme envoi que V257 (OpexV257LoopSend), seul un depot
    * de la boucle est accepte ; sinon l'envoi est annule et retente chaque jour. */
-  local loopSend = OpexV233LIsLoop(line)
+  local loopSend = OpexLongGoodsIsLoopLine(line)
       && !AIVehicle.IsStoppedInDepot(best.vehicle);
-  local loopOutcome = loopSend ? OpexV257LoopSend(line, best.vehicle, state.nextDate - date, "loco_swap") : "";
+  local loopOutcome = loopSend ? OpexLocoReplaceLoopSend(line, best.vehicle, state.nextDate - date, "loco_swap") : "";
   if (loopSend ? loopOutcome == "failed"
       : (!AIVehicle.IsStoppedInDepot(best.vehicle) && !AIVehicle.SendVehicleToDepot(best.vehicle))) {
     OpexRailLocoSwapEnd(owner, owner._v257Pending, false, "depot_send_failed");
@@ -312,12 +312,12 @@ function OpexRailLocoSwapRollback(owner, p, reason)
           || !AIVehicle.MoveWagonChain(fresh, 1, old, 0)) return;
     }
     if (!intact && AIVehicle.GetNumWagons(fresh) != 1) return;
-    OpexV257Discard(owner, fresh);
+    OpexLocoReplaceDiscardTrain(owner, fresh);
     p.newVehicle = -1;
   }
   // Relance commune a V257 : depuis un depot de boucle, vers la gare en aval.
   if (AIVehicle.IsValidVehicle(old) && AIVehicle.IsStoppedInDepot(old)
-      && !OpexV257Restart(owner._v257PendingLine, old)) return;
+      && !OpexLocoReplaceRestartTrain(owner._v257PendingLine, old)) return;
   OpexRailLocoSwapEnd(owner, p, false, reason);
 }
 
@@ -328,11 +328,11 @@ function OpexRailLocoSwapAdopt(owner, p, line)
     for (local index = 0; index < line.vehicles.len(); index++)
       if (line.vehicles[index] == p.vehicle) line.vehicles[index] = p.newVehicle;
     if (!OpexWaterContains(line.vehicles, p.newVehicle)) line.vehicles.append(p.newVehicle);
-    line.loco = OpexV257Engine(p.engine, line.cargo, false);
+    line.loco = OpexLocoReplaceBuildSpec(p.engine, line.cargo, false);
     OpexSaveProjectionInvalidate(owner, line);
   }
   if (AIVehicle.IsValidVehicle(p.vehicle) && AIVehicle.IsStoppedInDepot(p.vehicle)
-      && AIVehicle.GetNumWagons(p.vehicle) == 1) OpexV257Discard(owner, p.vehicle);
+      && AIVehicle.GetNumWagons(p.vehicle) == 1) OpexLocoReplaceDiscardTrain(owner, p.vehicle);
   OpexRailLocoSwapEnd(owner, p, true, "started");
 }
 
@@ -340,7 +340,7 @@ function OpexRailLocoSwapFinish(owner, p, line)
 {
   local fresh = p.newVehicle;
   if (line == null || AIVehicle.GetNumWagons(fresh) != 1 + p.oldWagons
-      || AIVehicle.GetLength(fresh) > OpexV284Limit(line) * 16) {
+      || AIVehicle.GetLength(fresh) > OpexRailGrowMaxTrainLength(line) * 16) {
     OpexRailLocoSwapRollback(owner, p, "consist");
     return;
   }
@@ -349,11 +349,11 @@ function OpexRailLocoSwapFinish(owner, p, line)
    * la gare en aval de ce depot, jamais sur un ordre atteint a contresens. */
   local order = p.order;
   local depot = ("depot" in p) ? p.depot : AIVehicle.GetLocation(fresh);
-  if (ordered && (OpexV233LLoopDepot(line) != line.depot
-      || (OpexV233LIsLoop(line) && OpexV233LIsLoopDepot(line, depot)))) {
+  if (ordered && (OpexLongGoodsLoopDepot(line) != line.depot
+      || (OpexLongGoodsIsLoopLine(line) && OpexLongGoodsIsLoopDepot(line, depot)))) {
     order = OpexRailLoopDownstreamOrder(line, fresh, depot);
     if (DECISION_LOG)
-      OpexV233LLog("LOOP_ORDER", "line=" + line.lineId + " phase=loco_swap vehicle=" + fresh
+      OpexLongGoodsLog("LOOP_ORDER", "line=" + line.lineId + " phase=loco_swap vehicle=" + fresh
           + " depot=" + depot + " old_order=" + p.order + " order=" + order);
     if (order < 0) {
       OpexRailLocoSwapRollback(owner, p, "loop_order_missing");
@@ -421,7 +421,7 @@ function OpexRailLocoSwapReplaceStep(owner, p, line)
         OpexRailLocoSwapEnd(owner, p, false, "loop_depot_timeout");
       } else if (line != null && AIDate.GetCurrentDate() > p.loopTry) {
         p.loopTry = AIDate.GetCurrentDate();
-        if (OpexV257LoopSend(line, old, p.deadline - p.loopTry, "loco_swap") == "sent") {
+        if (OpexLocoReplaceLoopSend(line, old, p.deadline - p.loopTry, "loco_swap") == "sent") {
           p.loopDeferred = 0;
           OpexRailLocoSwapLog(p.lineId, p.current, p.engine, 1, "depot");
         }
@@ -439,8 +439,8 @@ function OpexRailLocoSwapReplaceStep(owner, p, line)
   local depot = AIVehicle.GetLocation(old);
   /* Les wagons ne changent pas de depot : la ou V257 rachete au depot de la ligne,
    * l'echange renonce et la rame d'origine repart intacte. */
-  if (line != null && OpexV233LLoopDepot(line) != line.depot
-      && depot != OpexV233LLoopDepot(line)) {
+  if (line != null && OpexLongGoodsLoopDepot(line) != line.depot
+      && depot != OpexLongGoodsLoopDepot(line)) {
     OpexRailLocoSwapRollback(owner, p, "loop_depot");
     return;
   }
@@ -458,7 +458,7 @@ function OpexRailLocoSwapReplaceStep(owner, p, line)
       || !AIEngine.IsBuildable(p.engine) || !AIEngine.HasPowerOnRail(p.engine, AIRail.GetRailType(depot))
       || !OpexRailLocoSwapFunded(p.engine, old) || !(p.lineId in owner._v257State)
       || OpexRailLocoSwapBestLoco(owner, line, old, owner._v257State[p.lineId], AIRail.GetRailType(depot),
-          OpexC69ComputeKDec().K_dec, p.engine) == null) {
+          OpexComputeDiscountFactor().K_dec, p.engine) == null) {
     OpexRailLocoSwapRollback(owner, p, "depot_recheck");
     return;
   }

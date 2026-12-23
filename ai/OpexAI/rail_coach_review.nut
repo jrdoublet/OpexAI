@@ -3,7 +3,7 @@
 // Une transaction V284 conserve la locomotive, ses ordres et son chargement.
 function OpexCoachPending(owner)
 {
-  return OpexV284Busy(owner) && ("coach" in owner._v284State.pending);
+  return OpexRailGrowBusy(owner) && ("coach" in owner._v284State.pending);
 }
 
 function OpexCoachLog(p, after, reason)
@@ -16,7 +16,7 @@ function OpexCoachLog(p, after, reason)
 
 function OpexCoachLimit(owner, line)
 {
-  local limit = OpexV284Limit(line);
+  local limit = OpexRailGrowMaxTrainLength(line);
   local state = owner._v284State;
   if (state != null && ("loops" in state) && line.lineId in state.loops) {
     local loop = state.loops[line.lineId];
@@ -38,8 +38,8 @@ function OpexCoachQuote(owner, line, p, sample, date)
     return "length";
   if (!AIEngine.IsBuildable(id) || AIEngine.GetCargoType(id) != p.cargo
       || !AIEngine.CanRunOnRail(id, AIRail.GetRailType(line.depot))) return "equipment";
-  local loco = OpexV257Engine(AIVehicle.GetEngineType(train), p.cargo, false);
-  local wagon = OpexV257Engine(id, p.cargo, true);
+  local loco = OpexLocoReplaceBuildSpec(AIVehicle.GetEngineType(train), p.cargo, false);
+  local wagon = OpexLocoReplaceBuildSpec(id, p.cargo, true);
   if (wagon.capacity <= 0 || loco.speed <= 0 || loco.power <= 0) return "equipment";
   // Le modele du catalogue attend un wagon moyen. Conserver la masse totale
   // chargee et la vitesse limite la plus basse, y compris sur une rame mixte.
@@ -52,7 +52,7 @@ function OpexCoachQuote(owner, line, p, sample, date)
     local part = AIVehicle.GetWagonEngineType(train, i);
     local cargo = AIEngine.GetCargoType(part);
     if (!AIEngine.IsWagon(part) || !AICargo.IsValidCargo(cargo)) return "equipment";
-    local existing = OpexV257Engine(part, cargo, true);
+    local existing = OpexLocoReplaceBuildSpec(part, cargo, true);
     capacities.rawset(cargo, AIVehicle.GetCapacity(train, cargo));
     // Squirrel max() takes integers only; the dwell is a float.
     local dwell = OpexRailStationDwellDays(existing);
@@ -201,7 +201,7 @@ function OpexCoachTickBase(owner, line, p)
   // Une voiture attelee ne figure plus parmi les vehicules de tete.
   if (AIVehicle.IsValidVehicle(p.car) && AIVehicle.GetLocation(p.car) == p.depot
       && AIVehicle.GetEngineType(p.car) == p.coach && AIVehicleList().HasItem(p.car))
-    OpexV257Discard(owner, p.car);
+    OpexLocoReplaceDiscardTrain(owner, p.car);
   p.car = -1;
   if (AIVehicle.IsValidVehicle(v) && AIVehicle.IsStoppedInDepot(v)
       && !(line != null && ("scrapping" in line) && line.scrapping)
@@ -219,14 +219,14 @@ function OpexCoachLoopDepotReady(line, p)
 {
   local v = p.vehicle;
   if (AIVehicle.IsStoppedInDepot(v)) {
-    if (!OpexV233LIsLoopDepot(line, AIVehicle.GetLocation(v))) p.phase = "resume";
+    if (!OpexLongGoodsIsLoopDepot(line, AIVehicle.GetLocation(v))) p.phase = "resume";
     return true;
   }
   if (!AIOrder.IsCurrentOrderPartOfOrderList(v) && AIOrder.IsGotoDepotOrder(v, AIOrder.ORDER_CURRENT)) {
     local flags = AIOrder.GetOrderFlags(v, AIOrder.ORDER_CURRENT);
     if (flags != AIOrder.OF_INVALID && (flags & AIOrder.OF_STOP_IN_DEPOT) != 0) {
       local target = AIOrder.GetOrderDestination(v, AIOrder.ORDER_CURRENT);
-      if (OpexV233LIsLoopDepot(line, target)
+      if (OpexLongGoodsIsLoopDepot(line, target)
           && AIDate.GetCurrentDate() <= p.deadline) return false;
       // A l'echeance aussi, ne jamais transformer une annulation en nouvel envoi.
       if (AIOrder.IsCurrentOrderPartOfOrderList(v) || !AIOrder.IsGotoDepotOrder(v, AIOrder.ORDER_CURRENT)
@@ -243,7 +243,7 @@ function OpexCoachLoopDepotReady(line, p)
 function OpexCoachLoopService(line, v)
 {
   return OpexRailDoubleLinkSendWhy(v) == ""
-      && OpexV233LIsLoopDepot(line, AIOrder.GetOrderDestination(v, AIOrder.ORDER_CURRENT));
+      && OpexLongGoodsIsLoopDepot(line, AIOrder.GetOrderDestination(v, AIOrder.ORDER_CURRENT));
 }
 
 function OpexCoachLoopSend(line, p)
@@ -260,7 +260,7 @@ function OpexCoachLoopSend(line, p)
 function OpexCoachTick(owner, line, p)
 {
   local v = p.vehicle;
-  local guarded = ("loopCoach" in p) || OpexV233LIsLoop(line);
+  local guarded = ("loopCoach" in p) || OpexLongGoodsIsLoopLine(line);
   if (guarded && AIVehicle.IsValidVehicle(v)) {
     // Une ancienne sauvegarde n'a pas loopCoach. Reconstituer la garde de
     // l'envoi depuis la ligne, sans intercepter celle des lignes converties.
@@ -277,7 +277,7 @@ function OpexCoachTick(owner, line, p)
 
 function OpexCoachSelect(owner)
 {
-  if (OpexV284Busy(owner)) return false;
+  if (OpexRailGrowBusy(owner)) return false;
   if (!SAVE_FULL_STATE || owner._lines == null || owner._lines.len() == 0 || owner._catalog == null
       || owner._railLongV2Pending != null || owner._v257Pending != null || owner._railSearch != null) return false;
   if (owner._v284State == null) owner._v284State = { nextDate = 0, dates = {}, loops = {}, pending = null };
@@ -290,7 +290,7 @@ function OpexCoachSelect(owner)
   state.coachDate = now + RAIL_DENSIFY_PERIOD;
   local mark = OpexOpsMeasureBegin();
   for (local i = 0; i < owner._lines.len() && i < RAIL_DENSIFY_SCAN; i++) {
-    if (i > 0 && OpexOpsMeasureEnd(mark) >= V233L_SLICE_OPS) break;
+    if (i > 0 && OpexOpsMeasureEnd(mark) >= LONG_GOODS_SLICE_OPS) break;
     state.coachCursor %= owner._lines.len();
     local line = owner._lines[state.coachCursor];
     state.coachCursor++;
@@ -301,7 +301,7 @@ function OpexCoachSelect(owner)
     local stationA = AIStation.GetStationID(line.stationA);
     local stationB = AIStation.GetStationID(line.stationB);
     if (!AIStation.IsValidStation(stationA) || !AIStation.IsValidStation(stationB)) continue;
-    local loop = OpexV233LIsLoop(line);
+    local loop = OpexLongGoodsIsLoopLine(line);
     foreach (cargo in [owner._catalog.paxCargo, owner._catalog.mailCargo]) {
       if (!AICargo.IsValidCargo(cargo) || !(cargo in owner._catalog.wagonByCargo)) continue;
       local train = -1;

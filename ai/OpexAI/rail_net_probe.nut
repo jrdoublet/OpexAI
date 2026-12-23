@@ -280,7 +280,7 @@ function OpexRailNetProbeVisit(st)
     if (job.rev && AIRail.IsRailDepotTile(next) && AICompany.IsMine(AITile.GetOwner(next))
         && AIRail.GetRailDepotFrontTile(next) == s.cur
         && AIRail.AreTilesConnected(s.prev, s.cur, next)
-        && !OpexRailNetProbeTurn90(s.prior, OpexRSBit(s.prev, s.cur, next))
+        && !OpexRailNetProbeTurn90(s.prior, OpexSidingBit(s.prev, s.cur, next))
         && !(OpexRailNetProbeOneWay(AIRail.GetSignalType(s.cur, next))
           && AIRail.GetSignalType(s.cur, s.prev) == AIRail.SIGNALTYPE_NONE)) {
       job.open.append({ prev = next, cur = s.cur, prior = 0 });
@@ -288,7 +288,7 @@ function OpexRailNetProbeVisit(st)
     }
     if (!AIRail.IsRailTile(next) && !AIBridge.IsBridgeTile(next) && !AITunnel.IsTunnelTile(next)) continue;
     if (!AIRail.AreTilesConnected(s.prev, s.cur, next)) continue;
-    local bit = OpexRSBit(s.prev, s.cur, next);
+    local bit = OpexSidingBit(s.prev, s.cur, next);
     if (bit == 0) continue;
     if (OpexRailNetProbeTurn90(s.prior, bit)) continue;
     if (OpexRailNetProbeOneWay(AIRail.GetSignalType(s.cur, next))

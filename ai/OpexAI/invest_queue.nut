@@ -9,21 +9,21 @@
  *
  * Seul un conflit identique deux mois de suite peut lever la reservation.
  * Aucune ligne ni somme bloquee a restaurer apres Load. */
-D3_DEFERRED <- null;
+MAIL_QUEUE_DEFERRED <- null;
 
-function OpexD3YieldOnce(now, conflict)
+function OpexMailQueueYieldOnce(now, conflict)
 {
   local month = AIDate.GetYear(now) * AIR_MAIL_MONTHS_PER_YEAR + AIDate.GetMonth(now);
-  if (D3_DEFERRED != null && D3_DEFERRED.month == month - 1 && D3_DEFERRED.conflict == conflict) {
-    D3_DEFERRED = null;
+  if (MAIL_QUEUE_DEFERRED != null && MAIL_QUEUE_DEFERRED.month == month - 1 && MAIL_QUEUE_DEFERRED.conflict == conflict) {
+    MAIL_QUEUE_DEFERRED = null;
     return false;
   }
-  D3_DEFERRED = { month = month, conflict = conflict };
+  MAIL_QUEUE_DEFERRED = { month = month, conflict = conflict };
   return true;
 }
 
 /* Rendement annuel par livre engagee. */
-function OpexD3Return(gainAnnual, capital)
+function OpexMailQueueReturnPerPound(gainAnnual, capital)
 {
   return capital > 0 ? gainAnnual.tofloat() / capital.tofloat() : 0.0;
 }
@@ -31,7 +31,7 @@ function OpexD3Return(gainAnnual, capital)
 /* Rendement realise des avions courrier restes en service toute l'annee civile precedente :
  * somme des (profit de l'annee - amortissement) / somme des prix d'achat ; n = appareils mesures.
  * Meme amortissement que le deltaP des candidats (prix / duree de vie de l'appareil). */
-function OpexD3MailObserved(lines, now)
+function OpexMailQueueObservedReturn(lines, now)
 {
   local yearStart = AIDate.GetDate(AIDate.GetYear(now) - 1, 1, 1);
   local gain = 0.0;
@@ -56,7 +56,7 @@ function OpexD3MailObserved(lines, now)
 /* Un renfort voyageurs est-il achetable maintenant ? Gardes non monetaires de task_air.nut :
  * delai AIR_FLEET_CADENCE_DAYS depuis la derniere extension ; sous la cible C121, une annee
  * pleine observee a profit positif, et jamais deux renforts sur la meme observation annuelle. */
-function OpexD3PaxBuyableNow(line, have, now)
+function OpexMailQueuePaxBuyableNow(line, have, now)
 {
   if (("needsRefleet" in line) && line.needsRefleet) return false;
   local lastDate = ("lastAirFleetDate" in line) ? line.lastAirFleetDate
@@ -66,9 +66,9 @@ function OpexD3PaxBuyableNow(line, have, now)
     local year = AIDate.GetYear(now);
     // Meme raccourci 1 -> 2 que _resizeAirFleets. A defaut, garder la voie annuelle.
     if (have == 1 && !("lastAirFleetYear" in line)
-        && (C121_AIR_FIRST_LIVE_GROWTH_PHASE_YEARS <= 0
-            || year - OPEX_START_YEAR < C121_AIR_FIRST_LIVE_GROWTH_PHASE_YEARS)
-        && OpexC121FirstLiveBalanced90(line)) return true;
+        && (OPEX_AIR_FIRST_LIVE_GROWTH_YRS <= 0
+            || year - OPEX_START_YEAR < OPEX_AIR_FIRST_LIVE_GROWTH_YRS)
+        && OpexAirFirstLiveBalanced(line)) return true;
     local age = ("year" in line) ? year - line.year : -1;
     if (age < 2 || !("lastProfit" in line) || line.lastProfit <= 0) return false;
     if (("lastAirFleetYear" in line) && (year - line.lastAirFleetYear) < 2) return false;
@@ -78,7 +78,7 @@ function OpexD3PaxBuyableNow(line, have, now)
 
 /* Deux estimations de meme poids : le modele de la ligne et le rendement
  * global de la flotte (deja pondere par le capital de chaque appareil). */
-function OpexD3Corrected(modelReturn, observed)
+function OpexMailQueueCorrectedReturn(modelReturn, observed)
 {
   // Un remplacement de crash reste possible, mais ne gagne aucune priorite par lissage.
   if (modelReturn <= 0 || observed.n == 0) return modelReturn;
@@ -87,23 +87,23 @@ function OpexD3Corrected(modelReturn, observed)
 
 /* V161 ne chiffre qu'un renfort. Reprendre les refus C (postaux compris), Q
  * et le devis du hangar avant de lui attribuer une place et de la caisse. */
-function OpexD3PaxDemand(line, want, cap, lines, now, cash)
+function OpexMailQueuePaxDemand(line, want, cap, lines, now, cash)
 {
   if (want.have + OpexAirMailCount(line) >= cap || !OpexModeVehicleRoom("air", 1)
-      || !OpexD3PaxBuyableNow(line, want.have, now)) return null;
+      || !OpexMailQueuePaxBuyableNow(line, want.have, now)) return null;
   if (!OpexAirCadenceSumAllows("" + line.lineId, line.stationA, line.stationB,
       want.margin.engine, lines)) return null;
   local hangar = OpexAirMailHangar(line);
   if (hangar < 0) return null;
   local need = OpexAirReinforcementCost(line, hangar, want.margin.engine, want.price);
   if (need == null || need <= 0 || need > cash) return null;
-  return { ret = OpexD3Return(want.margin.profit, need), cost = need,
+  return { ret = OpexMailQueueReturnPerPound(want.margin.profit, need), cost = need,
       key = "pax|" + line.lineId + "|" + want.have + "|" + want.margin.engine };
 }
 
 /* A rendement egal proteger d'abord le plus gros decaissement.
  * L'identite departage les ex aequo independamment de l'ordre des lignes. */
-function OpexD3Order(a, b)
+function OpexMailQueueCompareReturn(a, b)
 {
   if (a.ret != b.ret) return a.ret > b.ret ? -1 : 1;
   if (a.cost != b.cost) return a.cost > b.cost ? -1 : 1;
@@ -112,9 +112,9 @@ function OpexD3Order(a, b)
 
 /* Construire une fois les cumuls de la revue. Chaque candidat lit le
  * dernier cumul prioritaire sans refaire le tri ni les tests de plafond. */
-function OpexD3Queue(demands, cash)
+function OpexMailQueueBuildCumul(demands, cash)
 {
-  demands.sort(OpexD3Order);
+  demands.sort(OpexMailQueueCompareReturn);
   local queue = [{ aircraft = 0, full = false, key = "" }];
   local planes = 0;
   local aircraft = 0;
@@ -132,20 +132,20 @@ function OpexD3Queue(demands, cash)
   return queue;
 }
 
-function OpexD3Reserve(queue, ret)
+function OpexMailReserveByScan(queue, ret)
 {
   local i = 1;
   while (i < queue.len() && queue[i].ret >= ret) i++;
   return queue[i - 1];
 }
 
-function OpexD3MailCash(cand, cash, queue, loan, observed)
+function OpexMailCashCheckWithLoan(cand, cash, queue, loan, observed)
 {
-  cand.d3Return <- OpexD3Corrected(OpexD3Return(cand.deltaP, cand.finance), observed);
+  cand.d3Return <- OpexMailQueueCorrectedReturn(OpexMailQueueReturnPerPound(cand.deltaP, cand.finance), observed);
   cand.d3Need <- 0;
   cand.d3Conflict <- null;
   if (cash < cand.finance) return "cash";
-  local reserve = OpexD3Reserve(queue, cand.d3Return);
+  local reserve = OpexMailReserveByScan(queue, cand.d3Return);
   cand.d3Need = reserve.aircraft;
   if (loan > 0 && cash - cand.d3Need - loan - LOAN_REPAY_FLOOR < cand.finance) return "loan_first";
   if (reserve.full || cash - cand.d3Need < cand.finance) {
@@ -155,23 +155,23 @@ function OpexD3MailCash(cand, cash, queue, loan, observed)
   return "";
 }
 
-function OpexD3MailKey(cand)
+function OpexMailQueueEntryKey(cand)
 {
   return "mail|" + cand.line.lineId + "|" + cand.line.mailPlanes.len() + "|" + cand.engine + "|" + cand.rank;
 }
 
 /* Conserver le classement postal apres filtrage de caisse. */
-function OpexD3Choose(ai, now, adds, pax)
+function OpexMailQueueChooseNext(ai, now, adds, pax)
 {
   if (adds.len() == 0) return null;
   local cash = OpexAvailableCapital();
-  local observed = OpexD3MailObserved(ai._lines, now);
+  local observed = OpexMailQueueObservedReturn(ai._lines, now);
   local loan = AICompany.GetLoanAmount();
-  local queue = OpexD3Queue(pax, cash);
+  local queue = OpexMailQueueBuildCumul(pax, cash);
   local best = null;
   local deferred = null;
   foreach (cand in adds) {
-    local reason = OpexD3MailCash(cand, cash, queue, loan, observed);
+    local reason = OpexMailCashCheckWithLoan(cand, cash, queue, loan, observed);
     if (DECISION_LOG) cand.d3Reason <- reason;
     if (reason != "") {
       if (cand.d3Conflict != null && OpexAirMailBetter(deferred, cand.rank, cand.score)) deferred = cand;
@@ -180,7 +180,7 @@ function OpexD3Choose(ai, now, adds, pax)
     if (OpexAirMailBetter(best, cand.rank, cand.score)) best = cand;
   }
   if (best == null && deferred != null &&
-      !OpexD3YieldOnce(now, OpexD3MailKey(deferred) + deferred.d3Conflict)) best = deferred;
+      !OpexMailQueueYieldOnce(now, OpexMailQueueEntryKey(deferred) + deferred.d3Conflict)) best = deferred;
   if (DECISION_LOG) {
     foreach (cand in adds) {
       if (cand == best || cand.d3Reason == "") continue;
@@ -200,18 +200,18 @@ function OpexAirMailReview(owner, catalog, mail, now)
   local routesIndex = null;
   local adds = [];
   local paxDemands = [];
-  local kDec = OpexC69ComputeKDec().K_dec;
+  local kDec = OpexComputeDiscountFactor().K_dec;
   local cash = OpexAvailableCapital();
   local monthDays = OpexEstimDaysPerMonth();
   foreach (line in owner._lines) {
     if (!("mode" in line) || line.mode != "air") continue;
     local cap = -1;
     if (routesIndex == null) routesIndex = OpexAirBuildRoutesIndex(owner._lines);
-    local paxWant = OpexD3PaxWant(line, catalog, routesIndex);
+    local paxWant = OpexAirMailDirectPaxWant(line, catalog, routesIndex);
     if (paxWant.count > 0) {
       cap = OpexAirCadenceCap(line, catalog, owner._lines, routesIndex);
       // Le besoin de creneaux reste entier, meme si le paiement doit attendre.
-      local demand = OpexD3PaxDemand(line, paxWant, cap, owner._lines, now, cash);
+      local demand = OpexMailQueuePaxDemand(line, paxWant, cap, owner._lines, now, cash);
       if (demand != null) paxDemands.append(demand);
     }
     if (OpexAirMailInitLine(line)) continue;
@@ -278,7 +278,7 @@ function OpexAirMailReview(owner, catalog, mail, now)
       }
     }
   }
-  local best = OpexD3Choose(owner, now, adds, paxDemands);
+  local best = OpexMailQueueChooseNext(owner, now, adds, paxDemands);
   if (best == null) return;
   local result = OpexAirMailAdd(best.line, best, mail);
   if (result == "ok" || result == "crash_replace")

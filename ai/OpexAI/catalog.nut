@@ -717,7 +717,7 @@ class OpexCatalog {
 /* M3/G12 : reproduit STRICTEMENT le departage locomotive courant pour un wagon alternatif.
  * La sonde equipment_roi_probe et le cache du lot O utilisent ce calcul.
  * Le chemin par defaut garde la boucle inline ci-dessous. */
-function OpexM3RailLocoChoices(railLocos, wagon, maxWagons)
+function OpexProbeRailLocoChoices(railLocos, wagon, maxWagons)
 {
   local choices = [];
   if (railLocos == null || railLocos.len() == 0 || maxWagons < 1) return choices;
@@ -783,7 +783,7 @@ function OpexM3RailLocoChoices(railLocos, wagon, maxWagons)
  * The ordered key covers every integer read by M3 and OpexRailLocoBetter.
  * Keep IDs, never old entries: the selected object must belong to this
  * generation's railLocos, including on ties and after a price change. */
-function OpexRailIndexChoices(catalog, maxWagons)
+function OpexRailIndexChoices(catalog, maxWagons, cachedOnly = false)
 {
   local locos = catalog.railLocos;
   local cache = OPEX_RAIL_CHOICES;
@@ -798,6 +798,16 @@ function OpexRailIndexChoices(catalog, maxWagons)
     keys.append(key);
     current.rawset(loco.id, loco);
   }
+  // Le lot prive doit pouvoir suspendre le calcul en cas de manque.
+  // Verifier tous les cargos avant de remplir sa table, sans modifier le cache.
+  if (cachedOnly) {
+    if (!same) return false;
+    foreach (cargo, wagon in catalog.wagonByCargo) {
+      if (!(cargo in cache.cargos)) return false;
+      local saved = cache.cargos[cargo];
+      if (saved.weight != wagon.fullWeight || saved.speed != wagon.speed) return false;
+    }
+  }
   if (!same) {
     cache = { limit = maxWagons, policy = RAIL_ENGINE_VALUE, keys = keys, cargos = {} };
     OPEX_RAIL_CHOICES = cache;
@@ -808,13 +818,14 @@ function OpexRailIndexChoices(catalog, maxWagons)
     if (saved != null && saved.weight == wagon.fullWeight && saved.speed == wagon.speed) {
       foreach (id in saved.ids) choices.append(id == null ? null : current[id]);
     } else {
-      choices = OpexM3RailLocoChoices(locos, wagon, maxWagons);
+      choices = OpexProbeRailLocoChoices(locos, wagon, maxWagons);
       local ids = [];
       foreach (loco in choices) ids.append(loco == null ? null : loco.id);
       cache.cargos.rawset(cargo, { weight = wagon.fullWeight, speed = wagon.speed, ids = ids });
     }
     catalog.locoByCargoWagons.rawset(cargo, choices);
   }
+  return true;
 }
 
 /* Le materiel roulant disponible AUJOURD'HUI, et ce que coute la voie.
@@ -871,6 +882,15 @@ function OpexCatalog::_refreshRail()
   local engines = AIEngineList(AIVehicle.VT_RAIL);
   engines.Valuate(AIEngine.IsBuildable);
   engines.KeepValue(1);
+  /* RAIL-1999, bit 16 : sans ce filtre, le wagon retenu par cargo est le plus capacitaire de tous
+   * les types de voie. Des que la compagnie dispose du monorail (premiere locomotive, 1998-1999 en
+   * tempere), ses wagons plus grands l'emportent alors que `chosen` reste le rail classique : le
+   * depot refuse chaque wagon et toute ligne neuve finit en NOTRAIN. Filtre natif, avant la boucle :
+   * les moteurs des autres types ne coutent plus d'iteration. */
+  if ((RAIL_ENGINE_VALUE & 16) != 0) {
+    engines.Valuate(AIEngine.CanRunOnRail, chosen);
+    engines.KeepValue(1);
+  }
   for (local e = engines.Begin(); !engines.IsEnd(); e = engines.Next()) {
     if (AIEngine.IsWagon(e)) {
       local cargo = AIEngine.GetCargoType(e);
@@ -1036,7 +1056,7 @@ function OpexCatalog::_refreshRail()
       foreach (wagon in wagons) {
         wagon.m3LocoChoices <- (wagon.id == selectedId)
             ? this.locoByCargoWagons[cargo]
-            : OpexM3RailLocoChoices(this.railLocos, wagon, maxWagons);
+            : OpexProbeRailLocoChoices(this.railLocos, wagon, maxWagons);
       }
     }
   }
@@ -1124,7 +1144,8 @@ function OpexCatalog::_refreshAir()
 
   // 2. Combo Petit Aeroport + Petit Avion (strictement PT_SMALL_PLANE)
   foreach (choice in airportSmallTypes) {
-    if (!AIAirport.IsValidAirportType(choice.type)) continue;
+    local retired = !AIAirport.IsValidAirportType(choice.type);
+    if (retired && !OpexAirRetiredTypeOwned(choice.type)) continue;
     local best = null;
     local probeChoices = [];
     for (local e = engines.Begin(); !engines.IsEnd(); e = engines.Next()) {
@@ -1149,7 +1170,7 @@ function OpexCatalog::_refreshAir()
     if (keepPlaneChoices && probeChoices.len() > 0) {
       this.airPlaneChoicesByAirport.rawset(choice.type, probeChoices);
     }
-    if (best != null) {
+    if (best != null && !retired) {
       local ap = {
         type = choice.type,
         kind = "small",
@@ -1326,23 +1347,23 @@ function OpexCatalog::_refreshTowns()
     if (townMark != null) OpexSpanAgg("catalog.town", townMark);
   }
   /* Hors de la boucle : au defaut, un seul test par rafraichissement (identite des opcodes). */
-  OpexC121CatalogSeedTownPopulations(this.towns);
+  OpexAirCatalogSeedTownPops(this.towns);
 }
 
 /* Revision par ville : 5 % et au moins 20 habitants. Seuils historiques pour limiter
  * les invalidations ; aucune mesure de leur effet sur le choix C121 n'est citee dans
  * la revue du 07/12 (rapport 08, inventaire des nombres). */
-function OpexC121CatalogSeedTownPopulations(towns)
+function OpexAirCatalogSeedTownPops(towns)
 {
   foreach (town in towns) {
     local t = town.id;
     local pop = town.pop;
-    local previous = t in C121_CATALOG_TOWN_POP ? C121_CATALOG_TOWN_POP[t] : -1;
+    local previous = t in OPEX_AIR_CAT_TOWN_POP ? OPEX_AIR_CAT_TOWN_POP[t] : -1;
     if (previous < 0 || abs(pop - previous) >= 20
         && abs(pop - previous) * 100 >= previous * 5) {
-      C121_CATALOG_TOWN_POP.rawset(t, pop);
-      C121_CATALOG_TOWN_REV.rawset(t,
-          (t in C121_CATALOG_TOWN_REV ? C121_CATALOG_TOWN_REV[t] : 0) + 1);
+      OPEX_AIR_CAT_TOWN_POP.rawset(t, pop);
+      OPEX_AIR_CAT_TOWN_REV.rawset(t,
+          (t in OPEX_AIR_CAT_TOWN_REV ? OPEX_AIR_CAT_TOWN_REV[t] : 0) + 1);
     }
   }
 }
@@ -1350,22 +1371,22 @@ function OpexC121CatalogSeedTownPopulations(towns)
 /* Huit villes au plus par tour catalogue : quota historique, sans calibration d'opcodes
  * citee dans la revue du 07/12. La production n'a pas d'evenement NoAI ; chaque ville
  * revient au plus apres ceil(N/8) tours utiles. */
-function OpexC121CatalogTownProductionBatch(catalog)
+function OpexAirCatalogAuditTownBatch(catalog)
 {
   if (catalog == null || catalog.towns == null || catalog.towns.len() == 0 || catalog.paxCargo < 0) return false;
   local count = catalog.towns.len();
   local changed = false;
   for (local i = 0; i < 8 && i < count; i++) {
-    local index = (C121_CATALOG_TOWN_CURSOR + i) % count;
+    local index = (OPEX_AIR_CAT_TOWN_CURSOR + i) % count;
     local id = catalog.towns[index].id;
     local population = AITown.GetPopulation(id);
-    if (population >= 0 && id in C121_CATALOG_TOWN_POP) {
-      local oldPopulation = C121_CATALOG_TOWN_POP[id];
+    if (population >= 0 && id in OPEX_AIR_CAT_TOWN_POP) {
+      local oldPopulation = OPEX_AIR_CAT_TOWN_POP[id];
       if (abs(population - oldPopulation) >= 20
           && abs(population - oldPopulation) * 100 >= oldPopulation * 5) {
-        C121_CATALOG_TOWN_POP.rawset(id, population);
-        C121_CATALOG_TOWN_REV.rawset(id,
-            (id in C121_CATALOG_TOWN_REV ? C121_CATALOG_TOWN_REV[id] : 0) + 1);
+        OPEX_AIR_CAT_TOWN_POP.rawset(id, population);
+        OPEX_AIR_CAT_TOWN_REV.rawset(id,
+            (id in OPEX_AIR_CAT_TOWN_REV ? OPEX_AIR_CAT_TOWN_REV[id] : 0) + 1);
         changed = true;
       }
     }
@@ -1374,28 +1395,28 @@ function OpexC121CatalogTownProductionBatch(catalog)
         ? AITown.GetLastMonthProduction(id, catalog.mailCargo) : 0;
     if (pax < 0) pax = 0;
     if (mail < 0) mail = 0;
-    if (id in C121_CATALOG_TOWN_PROD) {
-      local old = C121_CATALOG_TOWN_PROD[id];
+    if (id in OPEX_AIR_CAT_TOWN_PROD) {
+      local old = OPEX_AIR_CAT_TOWN_PROD[id];
       /* Seuils historiques de 10 unites et 20 % : aucun seuil de changement d'avion
        * n'est derive ici. Comparer au dernier volume ayant invalide le plan, pas au mois
        * precedent : les petites variations finissent ainsi par s'accumuler. */
       if ((abs(pax - old.pax) >= 10 && abs(pax - old.pax) * 100 >= old.pax * 20)
           || (abs(mail - old.mail) >= 10 && abs(mail - old.mail) * 100 >= old.mail * 20)) {
-        C121_CATALOG_TOWN_REV.rawset(id,
-            (id in C121_CATALOG_TOWN_REV ? C121_CATALOG_TOWN_REV[id] : 0) + 1);
-        C121_CATALOG_TOWN_PROD.rawset(id, { pax = pax, mail = mail });
+        OPEX_AIR_CAT_TOWN_REV.rawset(id,
+            (id in OPEX_AIR_CAT_TOWN_REV ? OPEX_AIR_CAT_TOWN_REV[id] : 0) + 1);
+        OPEX_AIR_CAT_TOWN_PROD.rawset(id, { pax = pax, mail = mail });
         changed = true;
       }
-    } else C121_CATALOG_TOWN_PROD.rawset(id, { pax = pax, mail = mail });
+    } else OPEX_AIR_CAT_TOWN_PROD.rawset(id, { pax = pax, mail = mail });
   }
-  C121_CATALOG_TOWN_CURSOR = (C121_CATALOG_TOWN_CURSOR + 8) % count;
+  OPEX_AIR_CAT_TOWN_CURSOR = (OPEX_AIR_CAT_TOWN_CURSOR + 8) % count;
   return changed;
 }
 
 function OpexCatalog::_refreshIndustries()
 {
   /* Les producteurs et les volumes qui ordonnent V276 viennent de ce catalogue. */
-  V276_CARGO_ORDER = null;
+  CARGO_ORDER_CACHE = null;
   this.industries = [];
   this.producers = {};
   this.acceptors = {};
@@ -1440,10 +1461,10 @@ function OpexCatalog::_refreshIndustries()
  * type memorise les tableaux a alimenter, producteurs puis accepteurs.
  * Les listes API et les insertions de cles gardent leur ordre d'origine.
  * L'iterateur PO01C conserve ses propres points de reprise. */
-function OpexRefreshIndustryBuckets()
+function OpexRefreshIndustriesBuckets()
 {
   /* Les producteurs et les volumes qui ordonnent V276 viennent de ce catalogue. */
-  V276_CARGO_ORDER = null;
+  CARGO_ORDER_CACHE = null;
   this.industries = [];
   this.producers = {};
   this.acceptors = {};
@@ -1528,12 +1549,12 @@ function OpexCatalog::refresh(budget, year)
     foreach (airportType, choices in this.airPlaneChoicesByAirport) {
       local prices = "";
       foreach (plane in choices) prices += plane.id + ":" + plane.price + ":" + plane.runningCost + ";";
-      if (!(airportType in C121_CATALOG_AIRPORT_PRICES)
-          || C121_CATALOG_AIRPORT_PRICES[airportType] != prices) {
-        C121_CATALOG_AIRPORT_PRICES.rawset(airportType, prices);
-        C121_CATALOG_AIRPORT_REV.rawset(airportType,
-            (airportType in C121_CATALOG_AIRPORT_REV
-                ? C121_CATALOG_AIRPORT_REV[airportType] : 0) + 1);
+      if (!(airportType in OPEX_AIR_CAT_AIRPORT_PRICES)
+          || OPEX_AIR_CAT_AIRPORT_PRICES[airportType] != prices) {
+        OPEX_AIR_CAT_AIRPORT_PRICES.rawset(airportType, prices);
+        OPEX_AIR_CAT_AIRPORT_REV.rawset(airportType,
+            (airportType in OPEX_AIR_CAT_AIRPORT_REV
+                ? OPEX_AIR_CAT_AIRPORT_REV[airportType] : 0) + 1);
       }
     }
   }

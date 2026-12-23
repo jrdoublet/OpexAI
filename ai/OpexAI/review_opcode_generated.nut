@@ -49,6 +49,15 @@ function OpexRefreshRailIndexed()
   local engines = AIEngineList(AIVehicle.VT_RAIL);
   engines.Valuate(AIEngine.IsBuildable);
   engines.KeepValue(1);
+  /* RAIL-1999, bit 16 : sans ce filtre, le wagon retenu par cargo est le plus capacitaire de tous
+   * les types de voie. Des que la compagnie dispose du monorail (premiere locomotive, 1998-1999 en
+   * tempere), ses wagons plus grands l'emportent alors que `chosen` reste le rail classique : le
+   * depot refuse chaque wagon et toute ligne neuve finit en NOTRAIN. Filtre natif, avant la boucle :
+   * les moteurs des autres types ne coutent plus d'iteration. */
+  if ((RAIL_ENGINE_VALUE & 16) != 0) {
+    engines.Valuate(AIEngine.CanRunOnRail, chosen);
+    engines.KeepValue(1);
+  }
   for (local e = engines.Begin(); !engines.IsEnd(); e = engines.Next()) {
     if (AIEngine.IsWagon(e)) {
       local cargo = AIEngine.GetCargoType(e);

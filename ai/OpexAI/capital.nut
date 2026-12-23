@@ -4,7 +4,7 @@
  * apres une depense, car la caisse peut changer.
  * Centraliser la formule evite que la future passe dynamique (C38) ne diverge de la generation,
  * du rafraichissement ou du cache incremental. */
-function OpexAvailableCapital()
+function OpexRailServiceRatingCapitalDirect()
 {
   local cash = AICompany.GetBankBalance(AICompany.COMPANY_SELF);
   return cash > 0 ? cash : 0;

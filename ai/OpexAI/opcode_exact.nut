@@ -259,7 +259,7 @@ function OpexRoadPlanForActive(catalog, candidate) {
 
   local sitesA = null;
   local sitesB = null;
-  if (ROAD1Y_PAX_SITES && ("road1yBusSite" in candidate) && candidate.road1yBusSite) {
+  if (ROAD_BUS_NATIVE_SITES && ("road1yBusSite" in candidate) && candidate.road1yBusSite) {
     if (!OpexRoadBusSiteStillBuildable(candidate.siteA) ||
         !OpexRoadBusSiteStillBuildable(candidate.siteB)) {
       return { plan = null, reason = "SITE_LOST" };
@@ -383,20 +383,31 @@ function OpexAirFleetYieldCompare(a, b) {
   return 0;
 }
 
-function OpexAirFleetSortPrecomputed(airLines) {
-  local wrapped = [];
-  foreach (line in airLines) {
-    wrapped.append({ line = line, lineYield = OpexAirFleetYield(line) });
-  }
-  wrapped.sort(OpexAirFleetYieldCompare);
-  local out = [];
-  foreach (item in wrapped) out.append(item.line);
-  return out;
-}
+/* Keep only the permutation and its exact numeric inputs, never the lines.
+ * Equal yields can move in the native sort, so reuse indices, not identities
+ * or a new tie breaker. Preserve integer vs float comparisons as well. */
+OPEX_OPCODE_FLEET_SORT <- null;
 
-/* Tri de la copie locale. Ne touche pas this._lines. */
-function OpexAirFleetSortSelect(airLines) {
-  return OpexAirFleetSortPrecomputed(airLines);
+function OpexAirFleetSortSelect(airLines)
+{
+  local prior = OPEX_OPCODE_FLEET_SORT;
+  local same = prior != null && prior.values.len() == airLines.len();
+  local values = [];
+  foreach (i, line in airLines) {
+    local value = OpexAirFleetYield(line);
+    if (same && (prior.values[i] != value || typeof prior.values[i] != typeof value)) same = false;
+    values.append(value);
+  }
+  if (!same) {
+    local order = [];
+    foreach (i, value in values) order.append({ index = i, lineYield = value });
+    order.sort(OpexAirFleetYieldCompare);
+    prior = { values = values, order = order };
+    ::OPEX_OPCODE_FLEET_SORT = prior;
+  }
+  local out = [];
+  foreach (item in prior.order) out.append(airLines[item.index]);
+  return out;
 }
 
 function OpexAirCatchmentSumExact(stationId, cargo) {

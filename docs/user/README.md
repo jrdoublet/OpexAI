@@ -1,6 +1,6 @@
 # OpexAI user guide
 
-This guide applies to OpexAI 1.0.1.
+This guide applies to OpexAI 1.0.2.
 
 ## Requirements
 
@@ -52,48 +52,72 @@ before the company starts.
 | `use_road_vehicles` | on / off | on | Build bus and truck services. |
 | `use_aircraft` | on / off | on | Build airports and aircraft. |
 | `use_ships` | on / off | on | Build docks and ships (experimental, see [Known limitations](#known-limitations)). |
-| `show_signs` | on / off | off | Place debug signs on the map. Useful only for investigating the AI's behaviour. |
-| `log_level` | Off (0), Summary (1), Decisions (2) | Off | Amount of information written to the *AI Debug* window. |
+| `show_signs` | on / off | off | Place debug signs on the map (Hard and Custom only). Useful only for investigating the AI's behaviour. |
+| `log_level` | 0 (off), 1 or 2 (decision log) | 0 | Amount of information written to the *AI Debug* window. |
 
 Notes:
 
 - When a transport mode is switched off, OpexAI neither searches for nor builds
   routes of that mode.
-- With `log_level` set to Off, OpexAI still reports warnings and errors. In
-  version 1.0.1, Summary and Decisions enable the same decision log; the two
-  levels may be separated in a later version.
+- With `log_level` set to 0, OpexAI still reports warnings and errors. In
+  version 1.0.2, values 1 and 2 enable the same decision log; they may be
+  separated in a later version.
+- With `show_signs` on and `log_level` at 0, OpexAI places a reduced set of
+  signs. The detailed yearly signs per route and per vehicle also need
+  `log_level` at 1 or 2.
 
 ## Difficulty
 
 The difficulty setting controls how OpexAI behaves towards other companies. The
 lower levels do not slow down construction or cap the number of lines; they rule
 out some ways of competing with other companies. **These restrictions still make
-Easy and Medium clearly weaker opponents.** In our tests (50 ten-year games per
-comparison, starting in 1930, against one other AI), yearly profit was about 48%
-lower on Easy and 41% lower on Medium than on Hard. Other start years have not
-been measured.
+Easy and Medium clearly weaker opponents.** In tests made before version 1.0.0
+(50 ten-year games per comparison, starting in 1930, against one other AI),
+yearly profit was about 48% lower on Easy and 41% lower on Medium than on Hard.
+The gap has not been measured again since, nor for other start years.
 
 - **Hard (default):** full play, without anticompetitive actions. OpexAI never
-  builds a second airport in a town where it already has one.
-- **Medium:** as Hard, with additional courtesy rules. OpexAI does not take
-  the last airport place of a town where a single other company already has an
+  builds a second airport in a town where it already has one. It may replace
+  one of its airports with a larger type in the same town: the old airport is
+  removed first, and no houses are demolished.
+- **Medium:** as Hard, with additional courtesy rules. OpexAI does not take the
+  last airport place of a town where a single other company already has an
   airport (except in the largest towns), does not compete for a primary
-  industry already served by another company, does not build drive-through
-  road stops or bus stops joined to its airports, and does not place debug
-  signs, even when `show_signs` is on. It also runs town advertising campaigns
-  when their expected gain exceeds their cost.
-- **Easy:** as Medium, and OpexAI also never builds an airport in a town where
-  another company already has one, and avoids stations whose catchment area
-  overlaps that of another company's station.
+  industry already served by another company, does not add bus stops to its
+  airports or railway stations to widen their catchment area, and does not
+  place debug signs, even when `show_signs` is on. Its bus and mail services to
+  airports and railway stations use ordinary road stops, not drive-through
+  ones. OpexAI can still build drive-through road stops in three cases: for bus
+  and mail services, and on busy road routes, when trains, aircraft and ships
+  are all switched off; for a bus service opened for a passenger subsidy; and
+  as a truck stop that restores the cargo acceptance of one of its railway
+  stations. It also runs town advertising campaigns when their expected gain
+  exceeds their cost.
+- **Easy:** as Medium, and OpexAI also does not build an airport, or replace
+  one of its own with a larger type, in a town where another company already
+  has one. It also avoids railway stations and road stops that would have
+  another company's station within their catchment area. This last rule does
+  not cover airports or docks, and it is not always applied to extensions of
+  OpexAI's own stations, or to its town bus and mail stops when trains,
+  aircraft and ships are all switched off.
 - **Custom:** removes the restrictions above, may build a second airport in a
   town it already serves, and allows anticompetitive actions such as buying
   exclusive transport rights. OpexAI only buys them
   while its company value, once the price is paid, stays above that of every
   other company.
 
+The airport rules of Medium and Easy are checked when a route is planned and
+again just before work starts on each new airport (a competitor that builds
+while that work is under way is not detected). The rules about primary
+industries and catchment areas are checked when OpexAI plans a route and
+chooses its station sites: if another company builds there in the meantime,
+OpexAI can still build next to it.
+
 ## Savegames and multiplayer
 
 - OpexAI saves its state in the savegame and resumes after loading.
+- Savegames made with OpexAI 1.0.0 or 1.0.1 can be loaded with 1.0.2; after
+  loading, the game continues with the behaviour of 1.0.2.
 - Savegames made with development versions earlier than 1.0.0 cannot be
   loaded with OpexAI 1.0.0 or later.
 - Several OpexAI companies can play in the same game. The first company is
@@ -102,17 +126,21 @@ been measured.
 
 ## Known limitations
 
-- OpexAI has been tested only in the **temperate** climate, on maps from
-  256x256 to 1024x1024 tiles, starting in 1930 and 1970, with the default OpenGFX
-  vehicles and without NewGRFs. Other climates, much smaller or larger maps,
-  other start years and vehicle NewGRFs have not been tested and may give poor
-  results or unexpected behaviour.
-- On maps of 2048x2048 tiles, OpexAI may never build anything: its first search
-  for air routes takes too long. Use maps of up to 1024x1024 tiles.
-- Ships are experimental. The code for docks and ships is included, but
-  OpexAI did not build any ships in our test games.
-- Easy and Medium have only been measured in games starting in 1930 (see
-  [Difficulty](#difficulty)).
+- OpexAI has been tested only in the **temperate** climate, with the default
+  OpenGFX vehicles and without NewGRFs: on 256x256 maps starting in 1930, 1950,
+  1970 and 1990, and on 512x512 and 1024x1024 maps mostly starting in 1970.
+  Other climates, much smaller or larger maps, other start years and vehicle
+  NewGRFs have not been tested and may give poor results or unexpected
+  behaviour.
+- On maps of 2048x2048 tiles, OpexAI starts very slowly and may build little
+  for a long time. Version 1.0.2 fixes one cause of this, but this map size has
+  only been tried in two-year test games. Use maps of up to 1024x1024 tiles.
+- OpexAI builds only ordinary, non-electrified railways. It does not use
+  electrified rail, monorail or maglev.
+- Ships are experimental. In our test games OpexAI built at most one ship per
+  game, and only on some maps.
+- Easy and Medium were last measured before version 1.0.0, in games starting
+  in 1930 (see [Difficulty](#difficulty)).
 - Settings cannot be changed during a running game (see [Settings](#settings)).
 
 ## Reporting a problem
@@ -122,4 +150,4 @@ Open an issue on the [issue tracker](https://github.com/jrdoublet/OpexAI/issues)
 - the OpexAI and OpenTTD versions;
 - the climate, map size and start year, and the list of NewGRFs, if any;
 - if possible, a savegame and the contents of the *AI Debug* window, with
-  `log_level` set to Decisions.
+  `log_level` set to 2.
