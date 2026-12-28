@@ -531,7 +531,7 @@ OpexAirVehicleRatingOffset <- OpexAirSpeedRatingPoints;
  * Pour le stock, si une visite peut vider le cargo produit depuis la visite
  * precedente, waitingUpper est une borne mecanique du stock. Sinon le backlog
  * est structurellement croissant et prend la penalite maximale. La recherche
- * est finie car la note est un entier 0..255. Si deux paliers oscillent autour
+ * est finie car le stock donne six notes possibles. En cas de cycle autour
  * de la saturation, l'etat moyen est fixe par conservation du flux
  * (production offerte = capacite de service), sans coefficient appris. */
 function OpexAirRatingTarget(plane, town, capturableMonthly, headwayDays, capacityPerVisit,
@@ -570,13 +570,19 @@ function OpexAirRatingTarget(plane, town, capturableMonthly, headwayDays, capaci
     if (target == rating) break;
     if (previous != null && target == previous) {
       cycled = true;
-      /* Si les paliers oscillent autour de la saturation, la note moyenne est
-       * imposee par la conservation du flux : production offerte = capacite. */
       if (capturableMonthly > 0 && headwayDays > 0 && capacityPerVisit > 0) {
-        rating = (capacityPerVisit * daysPerMonth * 255.0
-            / (capturableMonthly * headwayDays)).tointeger();
-        if (rating < 0) rating = 0;
-        if (rating > 255) rating = 255;
+        // Si les deux visites vident la gare, seul un palier de stock oscille.
+        // Les deux notes alternent a intervalles egaux, sans saturation.
+        local high = target > rating ? target : rating;
+        local peak = capturableMonthly * high.tofloat() / 255.0 * headwayDays / daysPerMonth;
+        if (peak <= capacityPerVisit) {
+          rating = (rating + target) / 2.0;
+        } else {
+          rating = (capacityPerVisit * daysPerMonth * 255.0
+              / (capturableMonthly * headwayDays)).tointeger();
+          if (rating < 0) rating = 0;
+          if (rating > 255) rating = 255;
+        }
       } else if (target < rating) {
         rating = target;
       }

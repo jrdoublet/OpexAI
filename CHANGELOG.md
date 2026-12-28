@@ -4,6 +4,129 @@ All notable changes to OpexAI are documented in this file. Version numbers
 follow [Semantic Versioning](https://semver.org): the major version changes
 when savegames of the previous version can no longer be loaded.
 
+## [1.0.3] - 2026-12-29
+
+OpexAI earns much more on large maps. A new safety net sells aircraft when the
+company is close to bankruptcy, and there are now three difficulty levels.
+Internal AI version 12 (`GetVersion`). Savegames of 1.0.0, 1.0.1 and 1.0.2 can
+be loaded; after loading, the game continues with the behaviour of this
+version, and the saved level is converted as described below.
+
+### Test results
+
+We changed 39 internal settings together and compared the new defaults with
+the former ones. These are 20-year games on 1024x1024 maps in the temperate
+climate, five maps per start year, on the default level, with all transport
+types on and one AAAHogEx competitor. The average profit of the last year, in
+millions of pounds:
+
+| Start year | Former defaults | New defaults | Change |
+|---|---|---|---|
+| 1930 | 7.9 | 21.1 | 2.7 times |
+| 1950 | 27.6 | 42.9 | +55% |
+| 1970 | 51.4 | 65.5 | +28% |
+| 1990 | 36.0 | 49.2 | +37% |
+
+The new defaults earned more on each of the twenty maps. OpexAI ended these
+games with about 360 trains on average, instead of about 100. Both sides used
+this version of the code; 1.0.2 itself was not replayed.
+
+In ten-year games on 50 maps each, played with a slightly earlier development
+version, the profit of the last year was 40% higher on 512x512 maps starting
+in 1930, 3% higher on 512x512 maps starting in 1970 and 4% higher on 256x256
+maps starting in 1930. There was no clear difference on 256x256 maps starting
+in 1950.
+
+### Added
+
+- Safety net: when the game reports that the company is in trouble, OpexAI
+  holds back its new projects and sends one or more passenger aircraft to a
+  hangar. It sells them only if its cash plus the loan it can still take is
+  still below zero the next month, and only as many as it needs. It keeps at
+  least one aircraft on every route and never sells trains, road vehicles,
+  ships, mail aircraft, stations or airports for this. Projects start again
+  about a month after the company can pay a month of expenses again. In three
+  test games on 1024x1024 maps, the company went bankrupt without the safety
+  net and survived with it.
+
+### Changed
+
+- Levels: there are now three, Easy, Medium (the default) and Hard. Medium
+  plays like the former Hard, and Hard plays like the former Custom. Only Hard
+  allows exclusive transport rights, a second airport in the same town and a
+  ship depot in front of a dock. When you load an older game, Easy and Medium
+  become Easy, Hard becomes Medium and Custom becomes Hard. OpexAI remembers
+  that choice in subsequent saves.
+- Settings: `difficulty` was renamed to `level`. New games ignore any old
+  `difficulty` choice in `openttd.cfg`. Choose a level again or play on Medium.
+- Rail, maps of 1024x1024 tiles and larger: OpexAI now builds passenger
+  railways when aircraft are enabled too, starting with the largest towns. In
+  our earlier test games of this kind, its trains only carried freight. The new
+  trains also carry mail and, on Medium and Hard, their stations can get extra
+  bus stops to reach more of the town.
+- Rail: OpexAI can now plan long railways while only weak locomotives are on
+  sale. It used to give slopes a much higher cost with these locomotives, and
+  the search for a long route then often failed. This mainly concerns games
+  starting in 1930.
+- Rail: before planning a freight railway, OpexAI checks that the destination
+  accepts the cargo where the station would be.
+- Rail: OpexAI now replaces a bridge that slows its trains when the game offers
+  a faster model for it, if the time saved should pay for the work and a month
+  of expenses stays in the bank. New bridge models appear in 1995, 2005 and
+  2010, so this mainly concerns long games. It was added after the tests above.
+  In 20-year games on nine 1024x1024 maps starting in 1990, it made no clear
+  difference to the profit.
+- Start of the game, maps of 1024x1024 tiles and larger: OpexAI compares its
+  best railway with its best air route and starts with the one that should
+  bring in more money. Until now it started with aircraft whenever it could.
+- Air: when a new aircraft model comes on sale, OpexAI reviews its fleet right
+  away instead of at its next monthly review.
+- Air: at the game's aircraft limit, OpexAI stops looking for new air routes
+  and gives the time to its other tasks.
+- Towns: OpexAI can build statues in several towns in the same month, if it can
+  also pay for its waiting projects.
+- Many calculations were made cheaper in script time, so OpexAI comes back to
+  construction sooner, above all on large maps.
+
+### Fixed
+
+- Rail: if a game was saved while OpexAI was turning a freight railway into a
+  loop, the work was never finished after loading. It is now completed, or
+  undone if the land is no longer free.
+- Air: if an aircraft was replaced just before a game was saved, its route
+  could stop growing for weeks after loading.
+- Saved games: if a game was saved again while OpexAI was still restoring it,
+  part of what it had remembered was lost, such as its exclusive rights and
+  its list of bridges to replace. The planned times of some tasks were also
+  lost on every load.
+- Saved games: if the first vehicle of a route had disappeared, OpexAI could
+  mistake a new vehicle with the same number for one of that route.
+- Air: near the edge of the map, OpexAI could count no passengers around a
+  possible airport site.
+- Air: the first aircraft of a route to a new airport could leave almost empty,
+  because its full-load order was given too late.
+- The yearly profit of a route now includes the vehicles replaced during the
+  year.
+- Ships: the expected income of crossings that take more than a month was too
+  high.
+
+### Known limitations
+
+- In the 1024x1024 games starting in 1990, the profit of the fifth year was
+  about 15% lower than with the former defaults. It was higher from the ninth
+  year on.
+- The arctic, tropical and toyland climates were played again with a
+  development version of December 26 and 27: 21 games of 10 or 20 years, 18 on
+  256x256 maps starting in 1930 or 1970 and three on 1024x1024 maps starting in
+  1970. There was no script error and no bankruptcy, and OpexAI made a profit
+  in the last year of every game.
+- In these climates few vehicles are on sale in 1930, and OpexAI starts slowly.
+  In the toyland games starting in 1930 it built nothing before 1946, and its
+  profit after 20 years was less than a tenth of its competitor's.
+- In toyland, with trains or aircraft enabled and the default station
+  catchment (both are the defaults), while no bus is on sale OpexAI only
+  considers truck routes of up to 7 tiles.
+
 ## [1.0.2] - 2026-12-24
 
 OpexAI can now keep finding air routes in later years and spend spare cash on

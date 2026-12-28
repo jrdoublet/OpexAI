@@ -911,6 +911,8 @@ OpexRailLoopPrecheckOriginal <- OpexRailLoopArmPrecheck;
 OpexRailFleetBackPlan <- OpexRailLoopBackPlan;
 OpexRailFleetCommitClone <- OpexRailLoopClone;
 OpexRailGrowDirectAdopt <- OpexRailGrowAdoptBase;
+OpexRailGrowTraffic <- OpexRailLoopLiveVehicles;  // rames que le chantier d'un evitement de plus attend (rail_extend_resume bit 2)
+RAIL_EXTEND_NO_HOLD <- false;  // un evitement de plus ne garde aucune rame au depot (rail_extend_resume bit 4)
 function OpexRailLineNotReserved(line)
 {
   return false;

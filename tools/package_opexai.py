@@ -306,7 +306,7 @@ def parse_info_nut(text: str) -> dict:
         "create_instance": _extract_return_string(text, "CreateInstance"),
         "short_name": _extract_return_string(text, "GetShortName"),
         "api_version": _extract_return_string(text, "GetAPIVersion"),
-        "has_difficulty_labels": 'AddLabels("difficulty"' in text,
+        "has_level_labels": 'AddLabels("level"' in text,
         "settings": settings,
     }
 
@@ -491,8 +491,8 @@ def validate_package_dir(
                 errors.append(
                     f"Public setting '{sname}' description exceeds {MAX_DESCRIPTION_CHARS} chars ({len(sdesc)})"
                 )
-        if not info["has_difficulty_labels"]:
-            errors.append('Public info.nut missing AddLabels("difficulty", ...)')
+        if not info["has_level_labels"]:
+            errors.append('Public info.nut missing AddLabels("level", ...)')
 
         packet_len = len(
             (

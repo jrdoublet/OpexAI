@@ -42,9 +42,9 @@ function OpexCityFeederFindDepot(edges, stopA, stopB, roadType,
   local dirs = [[1,0],[-1,0],[0,1],[0,-1]];
   while (head < queue.len() && head < searchLimit) {
     local cur = queue[head++];
+    local cx = AIMap.GetTileX(cur), cy = AIMap.GetTileY(cur);
     foreach (d in dirs) {
-      local x = AIMap.GetTileX(cur) + d[0];
-      local y = AIMap.GetTileY(cur) + d[1];
+      local x = cx + d[0], y = cy + d[1];
       if (!OpexRoadInMap(x, y)) continue;
       local next = AIMap.GetTileIndex(x, y);
       if (next in seen || !AIRoad.IsRoadTile(next)
@@ -56,7 +56,6 @@ function OpexCityFeederFindDepot(edges, stopA, stopB, roadType,
       connected.append({from = cur, to = next});
     }
   }
-  if (!(stopB.front in seen)) return null;
   local rejected = excludedSites == null ? {} : clone excludedSites;
   while (true) {
     local site = OpexRoadFindDepot(connected, stopA, stopB, true,

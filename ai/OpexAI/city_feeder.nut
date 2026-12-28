@@ -385,7 +385,7 @@ function OpexCityFeederObserve(lines, catalog, owner = null)
   OPEX_CITY_FEEDER_OBS_DAY = now;
   local serviceLive = {};
   foreach (line in lines) {
-    if (line != null && ("purpose" in line) && line.purpose == "city_feeder") {
+    if (line && ("purpose" in line) && line.purpose == "city_feeder") {
       OpexCityFeederObserveService(line, now, owner);
       foreach (v in line.vehicles) serviceLive.rawset(v, true);
     }
@@ -490,7 +490,21 @@ function OpexCityFeederResidual(lines, lineId, hub, cargo)
 }
 
 const SHUTTLE_PARENT_FLEET = 32;
+// Index temporaire de la revue mensuelle. Conserver les doublons en ordre.
+OPS_PARENT_INDEX <- null;
+function OpexFeederParentLines(lines, id)
+{
+  local index = OPS_PARENT_INDEX;
+  if (index == null) return lines;
+  return (id in index) ? index[id] : [];
+}
+
 function OpexCityFeederParent(lines, lineId, hub, cargo)
+{
+  return OpexCityFeederParentScan(OpexFeederParentLines(lines, lineId), lineId, hub, cargo);
+}
+
+function OpexCityFeederParentScan(lines, lineId, hub, cargo)
 {
   foreach (line in lines) {
     if (line == null || !("lineId" in line) || line.lineId != lineId
@@ -523,6 +537,11 @@ function OpexCityFeederParent(lines, lineId, hub, cargo)
 }
 
 function OpexCityFeederParentProfit(lines, id)
+{
+  return OpexCityFeederParentProfitScan(OpexFeederParentLines(lines, id), id);
+}
+
+function OpexCityFeederParentProfitScan(lines, id)
 {
   local profit = 0;
   foreach (line in lines) {
@@ -654,7 +673,7 @@ function OpexCityFeederValidate(catalog, lines, plan)
 }
 
 /* The road builder's same test-mode stub + bay pair on an empty tile. No
- * demolition. Levels 0-1 only ever get this form. */
+ * demolition. Easy only uses this form. */
 function OpexCityFeederBay(tile, front, vehType, station, radius)
 {
   if (!AITile.IsBuildable(tile) || AIRoad.IsRoadTile(tile)
@@ -921,7 +940,8 @@ function OpexCityFeederMarkSterile(town, cargo, anchor, reason, coveredCount = 0
 function OpexCityFeederIsSterileValid(mem, town, cargo, curYear, coveredCount)
 {
   if (mem == null || !("reason" in mem) || !("hub" in mem)) return false;
-  if (!AIStation.IsValidStation(mem.hub) || !AITown.IsValidTown(town)
+  if (!("town" in mem) || mem.town != town
+      || !AIStation.IsValidStation(mem.hub) || !AITown.IsValidTown(town)
       || mem.year != curYear) return false;
   if (AITown.GetHouseCount(town) != mem.houses
       || AITown.GetPopulation(town) != mem.pop) return false;
@@ -1785,7 +1805,7 @@ function OpexCityFeederRaccordStep(owner, scan)
 }
 
 /* One ranked town tile: a buildable bay (or a drive-through stop on a road
- * tile at levels 2-3), a road path to a hub stop and a depot. Tiles come
+ * tile on Medium and Hard), a road path to a hub stop and a depot. Tiles come
  * best first, so the first feasible plan is the best feasible one. */
 function OpexCityFeederScanTile(owner, scan, cur, tile)
 {
@@ -1940,7 +1960,11 @@ function OpexCityFeederObserveService(line, now, owner)
     line.cityStatsYear = year;
     OpexSaveProjectionDrop(owner, line);
   }
-  local waiting = AIStation.GetCargoWaitingFrom(hub, src, line.cargo);
+  // A loaded departure on Dec 31 can prove next year's first transfer.
+  // Stop polling waiting cargo only. Keep the vehicle transitions across years.
+  local proven = !DECISION_LOG && line.cityStatsTransfer && line.cityTransferObserved
+      && ("cityTransferYear" in line) && line.cityTransferYear == year;
+  local waiting = proven ? 0 : AIStation.GetCargoWaitingFrom(hub, src, line.cargo);
   // The same waiting packets can be observed daily. Invalidate once per
   // change, including the first observation after a partial yearly rollover.
   if (waiting > 0 && (!line.cityStatsTransfer || !line.cityTransferObserved
@@ -1957,10 +1981,13 @@ function OpexCityFeederObserveService(line, now, owner)
       if (v in OPEX_CITY_FEEDER_SERVICE) delete OPEX_CITY_FEEDER_SERVICE[v];
       continue;
     }
-    if (AIStation.GetStationID(AIOrder.GetOrderDestination(v, 0)) != src
-        || AIStation.GetStationID(AIOrder.GetOrderDestination(v, 1)) != hub
-        || (AIOrder.GetOrderFlags(v, 1) & AIOrder.OF_TRANSFER) == 0
-        || (AIOrder.GetOrderFlags(v, 1) & AIOrder.OF_NO_LOAD) == 0) {
+    local destA = AIOrder.GetOrderDestination(v, 0);
+    local destB = AIOrder.GetOrderDestination(v, 1);
+    local flagsB = AIOrder.GetOrderFlags(v, 1);
+    if (AIStation.GetStationID(destA) != src
+        || AIStation.GetStationID(destB) != hub
+        || (flagsB & AIOrder.OF_TRANSFER) == 0
+        || (flagsB & AIOrder.OF_NO_LOAD) == 0) {
       if (v in OPEX_CITY_FEEDER_SERVICE) delete OPEX_CITY_FEEDER_SERVICE[v];
       continue;
     }
@@ -1970,21 +1997,21 @@ function OpexCityFeederObserveService(line, now, owner)
       continue;
     }
     local flagsA = AIOrder.GetOrderFlags(v, 0);
-    local flagsB = AIOrder.GetOrderFlags(v, 1);
-    local destA = AIOrder.GetOrderDestination(v, 0);
-    local destB = AIOrder.GetOrderDestination(v, 1);
     local engine = AIVehicle.GetEngineType(v);
     local moving = AIVehicle.GetState(v) == AIVehicle.VS_RUNNING
         && AIVehicle.GetCurrentSpeed(v) > 0;
     local load = AIVehicle.GetCargoLoad(v, line.cargo);
     local s = v in OPEX_CITY_FEEDER_SERVICE ? OPEX_CITY_FEEDER_SERVICE[v] : null;
     local maxGap = 1;
-    local spd = AIEngine.GetMaxSpeed(engine).tofloat();
-    local dist = ("distance" in line) && line.distance > 0
-        ? line.distance : AIMap.DistanceManhattan(line.stationA, line.stationB);
-    if (dist > 0 && spd > 0) {
-      local leg = (dist * OpexDaysPerTile(spd, 0)).tointeger();
-      if (leg > maxGap) maxGap = leg;
+    // maxGap >= 1. Its value is immaterial on first sight or consecutive days.
+    if (s != null && now - s.last > 1) {
+      local spd = AIEngine.GetMaxSpeed(engine).tofloat();
+      local dist = ("distance" in line) && line.distance > 0
+          ? line.distance : AIMap.DistanceManhattan(line.stationA, line.stationB);
+      if (dist > 0 && spd > 0) {
+        local leg = (dist * OpexDaysPerTile(spd, 0)).tointeger();
+        if (leg > maxGap) maxGap = leg;
+      }
     }
     if (s == null || s.id != line.lineId || s.engine != engine || now - s.last > maxGap
         || s.flagsA != flagsA || s.flagsB != flagsB || s.destA != destA || s.destB != destB) {
@@ -2258,6 +2285,25 @@ function OpexCityFeederOrdinaryExpand(owner, line, hub, year)
 }
 
 function OpexCityFeederMaintain(owner, year)
+{
+  local index = {};
+  foreach (line in owner._lines) {
+    if (line == null || !("lineId" in line)) continue;
+    if (line.lineId in index) index[line.lineId].append(line);
+    else index.rawset(line.lineId, [line]);
+  }
+  OPS_PARENT_INDEX = index;
+  local worked = false;
+  try { worked = OpexCityFeederMaintainScan(owner, year); }
+  catch (err) {
+    OPS_PARENT_INDEX = null;
+    throw err;
+  }
+  OPS_PARENT_INDEX = null;
+  return worked;
+}
+
+function OpexCityFeederMaintainScan(owner, year)
 {
   /* Do not mutate the active array while iterating it. */
   local feeders = [];

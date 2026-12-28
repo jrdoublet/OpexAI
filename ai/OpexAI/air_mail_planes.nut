@@ -94,7 +94,7 @@ function OpexAirMailWaiting(station, other, mail)
 }
 
 /* Duree d'une rotation (jours) : modele physique C121 et retards de hub mesures. */
-function OpexAirMailRoundTrip(line, engine, cache)
+function OpexAirMailRoundTripFallback(line, engine, cache)
 {
   local key = line.lineId + "|" + engine;
   if (key in cache) return cache[key];
@@ -108,25 +108,52 @@ function OpexAirMailRoundTrip(line, engine, cache)
   return trip;
 }
 
+// OpexAirPhysicalOneWayDaysBySpeed: only flight time depends on distance.
+// Keep its exact division (0.036 tiles/day per km/h), then its minimum
+// of one day. The cache belongs to one review, as do the hub delays.
+const MAIL_FLIGHT_TILES_PER_DAY_PER_KMH = 0.036;
+function OpexAirMailRoundTrip(line, engine, cache)
+{
+  local key = line.lineId + "|" + engine;
+  if (key in cache) return cache[key];
+  if (!("distance" in line) || line.distance <= 0 || !AIEngine.IsValidEngine(engine))
+    return OpexAirMailRoundTripFallback(line, engine, cache);
+  local a = line.stationA, b = line.stationB;
+  local typeA = AIAirport.IsAirportTile(a) ? AIAirport.GetAirportType(a) : AIAirport.AT_SMALL;
+  local typeB = AIAirport.IsAirportTile(b) ? AIAirport.GetAirportType(b) : AIAirport.AT_SMALL;
+  local speed = AIEngine.GetMaxSpeed(engine);
+  if (speed <= 0) return OpexAirMailRoundTripFallback(line, engine, cache);
+  local pair = "taxi|" + speed + "|" + typeA + "|" + typeB;
+  if (!(pair in cache))
+    cache.rawset(pair, OpexAirPhysicalOneWayDaysBySpeed(line.distance, speed, typeA, typeB).maneuverDays);
+  local oneWay = line.distance.tofloat() / (MAIL_FLIGHT_TILES_PER_DAY_PER_KMH * speed.tofloat()) + cache[pair];
+  if (oneWay < 1.0) oneWay = 1.0;
+  local trip = 2.0 * oneWay + OpexAirHubDelayDays(AIStation.GetStationID(a))
+      + OpexAirHubDelayDays(AIStation.GetStationID(b));
+  cache.rawset(key, trip);
+  return trip;
+}
+
 /* Capacite postale mensuelle offerte a la gare `station` par toutes les lignes air qui la
  * desservent (avions pax : soute postale ; avions postaux : soute entiere). */
 function OpexMailOutflowScan(lines, station, mail, cache)
 {
   local monthDays = OpexEstimDaysPerMonth();
   local total = 0.0;
-  foreach (other in lines) {
-    if (!("mode" in other) || other.mode != "air" || !("vehicles" in other) || other.vehicles == null) continue;
-    if (AIStation.GetStationID(other.stationA) != station && AIStation.GetStationID(other.stationB) != station) continue;
-    local fleets = [other.vehicles];
-    if (("mailPlanes" in other) && other.mailPlanes != null) fleets.append(other.mailPlanes);
-    foreach (fleet in fleets) {
+  foreach (line in lines) {
+    local fleet = line.vehicles;
+    local passengers = true;
+    while (true) {
       foreach (v in fleet) {
         if (!AIVehicle.IsValidVehicle(v) || AIVehicle.GetState(v) == AIVehicle.VS_CRASHED) continue;
         local capacity = AIVehicle.GetCapacity(v, mail);
         if (capacity <= 0) continue;
-        local trip = OpexAirMailRoundTrip(other, AIVehicle.GetEngineType(v), cache);
+        local trip = OpexAirMailRoundTrip(line, AIVehicle.GetEngineType(v), cache);
         if (trip > 0.0) total += capacity.tofloat() * monthDays / trip;
       }
+      if (!passengers || !("mailPlanes" in line) || line.mailPlanes == null) break;
+      passengers = false;
+      fleet = line.mailPlanes;
     }
   }
   return total;
@@ -239,7 +266,7 @@ function OpexAirMailEngines(line, catalog, mail, hangar)
 /* Une ligne se prete-t-elle a une action postale ? */
 function OpexAirMailLineEligible(line)
 {
-  if (!("mode" in line) || line.mode != "air" || !("vehicles" in line) || line.vehicles == null) return false;
+  if (!("vehicles" in line) || line.vehicles == null) return false;
   if (("scrapping" in line) && line.scrapping) return false;
   if (("airPickup" in line) && line.airPickup != null) return false;
   if (AIR_PICKUP_ARMED.len() > 0 && (line in AIR_PICKUP_ARMED)) return false;

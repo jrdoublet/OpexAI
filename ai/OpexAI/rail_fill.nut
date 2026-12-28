@@ -319,6 +319,7 @@ function OpexRailGrowAdoptTrain(owner, line, pending)
 {
   if ("railGrowSample" in line) OpexRailGrowStoreSample(owner, line, null);
   OpexRailGrowAdoptBase(owner, line, pending);
+  if (("railFill" in pending) && pending.railFill) line.rawset("railFill", true);
 }
 
 /* V284 ne dimensionne qu'une rame unique. Ne jamais reutiliser

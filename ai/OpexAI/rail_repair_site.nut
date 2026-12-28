@@ -356,7 +356,7 @@ function OpexExecuteRailPlanSiteRepair(catalog, budget, c, plan)
   return OpexRailSiteRepairAfterExec(catalog, c, plan, OpexExecuteRailPlanBeforeSiteRepair(catalog, budget, c, plan));
 }
 
-function OpexRailSiteRepairAnnualReport(line, year, profit, count, sums)
+function OpexRealizationAccumulateLineSiteRepair(line, year, profit, count, sums)
 {
   RAIL_SITE_REPAIR_DIRECT_REPORT(line, year, profit, count, sums);
   if (!DECISION_LOG || !("eb6Repaired" in line) || !line.eb6Repaired) return;
@@ -370,7 +370,7 @@ function OpexRailSiteRepairAnnualReport(line, year, profit, count, sums)
 
 function OpexRailSiteRepairInstall()
 {
-  ::OpexRealizationAccumulateLine = DECISION_LOG ? OpexRailSiteRepairAnnualReport : RAIL_SITE_REPAIR_DIRECT_REPORT;
+  ::OpexRealizationAccumulateLine = DECISION_LOG ? OpexRealizationAccumulateLineSiteRepair : RAIL_SITE_REPAIR_DIRECT_REPORT;
   ::OpexExecuteRailPlan = OpexExecuteRailPlanSiteRepair;
 }
 RAIL_SITE_BIND = OpexRailSiteRepairInstall;

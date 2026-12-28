@@ -42,8 +42,6 @@ RAIL_SERVICE_RATING_SLEW <- 2;           // station_cmd.cpp:4077 : Clamp(rating 
 RAIL_SERVICE_RATING_STATUE <- 26;        // station_cmd.cpp:4066
 RAIL_SERVICE_RATING_MAX <- 255;          // MAX_STATION_RATING ; MoveGoodsToStation divise par 256
 RAIL_SERVICE_RATING_MONTH_DAYS <- 365.25 / 12;  // meme mois moyen que rail_densify.nut (30,4375)
-RAIL_SERVICE_RATING_LOSS_RATING <- 64;   // station_cmd.cpp:4081 : sous cette note, le stock est efface
-RAIL_SERVICE_RATING_LOSS_WAITING <- 100; // station_cmd.cpp:4081 : au-dela de ce stock par destination
 
 /* station_cmd.cpp:4051-4056 : time_since_pickup en pas de 185 ticks. */
 function OpexRailServiceRatingPickupPoints(steps)
@@ -171,8 +169,6 @@ function OpexRailServiceRatingShare(rating, own, rival)
 /* --- Zone d'une gare ---------------------------------------------------------- */
 
 RAIL_SERVICE_RATING_CACHE <- { month = -1, zones = {}, towns = null, lost = {}, lostAt = {} };
-RAIL_SERVICE_RATING_PLANNED <- {};   // note prevue par socle puis par cycle en pas : fonction pure, jamais perimee
-RAIL_SERVICE_RATING_PAX <- { speed = 0, effective = 0.0 };   // dernier service voyageurs evalue (bit 8)
 RAIL_SERVICE_RATING_LAST <- null;                           // dernier refus de OpexV284DensifyBegin (bit 2)
 
 function OpexRailServiceRatingCache()

@@ -116,7 +116,7 @@ function OpexSliceCargo(owner, line, anchor, hub, town, cargo, year, memo)
   return "refused";
 }
 
-function OpexSliceHub(owner, line, endB, year, now)
+function OpexCityFeederCentreHubSliced(owner, line, endB, year, now)
 {
   local st = OPEX_CITY_FEEDER_CENTRE;
   local catalog = owner._catalog;
@@ -159,4 +159,4 @@ function OpexSliceHub(owner, line, endB, year, now)
   return st.worked ? "worked" : "idle";
 }
 
-OpexCityFeederCentreHub = OpexSliceHub;
+OpexCityFeederCentreHub = OpexCityFeederCentreHubSliced;

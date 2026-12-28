@@ -2,7 +2,7 @@
 // Copyright (C) 2026 jrdoublet
 /* Catalogue des cargos, materiels, producteurs et destinations.
  * Les rafraichissements complets et cibles sont pilotes par l'ordonnanceur et C80.
- * Le type de rail suit rail_engine_value : plus petit ID disponible sous bit 4 (defaut 5),
+ * Le type de rail suit rail_engine_value : plus petit ID disponible sous bit 4 (defaut 53),
  * plus grand ID sinon ; le choix economique du bit 8 peut ensuite le remplacer.
  */
 
@@ -22,7 +22,7 @@ function OpexRailTypePreferred(candidate, chosen)
   return candidate > chosen;
 }
 
-/* RAIL-ENGINE-VALUE (bit 1 actif au defaut 5) : a vitesse soutenue egale (bit 2 : a 10 % pres), la
+/* RAIL-ENGINE-VALUE (bit 1 actif au defaut 53) : a vitesse soutenue egale (bit 2 : a 10 % pres), la
  * locomotive au cout annuel le plus bas (entretien + achat / duree de vie) l'emporte, pourvu
  * qu'elle garde au moins la moitie de l'acceleration de l'autre. Le Floss '47' diesel (160 km/h,
  * prix 18, entretien 140) est ainsi prefere au SH '30' electrique (160 km/h, 26, 180) que la regle
@@ -199,31 +199,8 @@ function OpexRailReferenceFlow(cargo)
   return total.tofloat() / n * 12 * 0.5;
 }
 
-/* Elimine les locomotives dominees sur toutes les caracteristiques : moins vite, moins puissante,
- * moins d'effort, plus lourde, plus chere a l'achat et a l'entretien, vie plus courte (un doublon
- * exact ne garde que le premier). Ne change pas l'optimum ; borne le cout quand un NewGRF propose
- * des dizaines de locomotives. */
-function OpexRailParetoLocos(locos)
-{
-  local kept = [];
-  for (local i = 0; i < locos.len(); i++) {
-    local a = locos[i];
-    local dominated = false;
-    for (local j = 0; j < locos.len() && !dominated; j++) {
-      if (i == j) continue;
-      local b = locos[j];
-      if (b.speed >= a.speed && b.power >= a.power && b.tractiveEffort >= a.tractiveEffort
-          && b.weight <= a.weight && b.price <= a.price && b.runningCost <= a.runningCost
-          && b.ageYears >= a.ageYears
-          && (b.speed > a.speed || b.power > a.power || b.tractiveEffort > a.tractiveEffort
-              || b.weight < a.weight || b.price < a.price || b.runningCost < a.runningCost
-              || b.ageYears > a.ageYears || j < i)) dominated = true;
-    }
-    if (!dominated) kept.append(a);
-  }
-  return kept;
-}
-
+/* Le score depend du cargo embarque, de la duree de vie effective et du signe
+ * du profit. Comparer les devis complets de toutes les locomotives compatibles. */
 function OpexRailLocosForType(railType)
 {
   local limit = AIRail.GetMaxSpeed(railType);
@@ -247,7 +224,7 @@ function OpexRailLocosForType(railType)
       capacity = AIEngine.GetCapacity(e), cargo = AIEngine.GetCargoType(e),
     });
   }
-  return OpexRailParetoLocos(locos);
+  return locos;
 }
 
 /* Le wagon le plus capacitaire par cargo, parmi ceux qui roulent sur ce type (en NewGRF un wagon
@@ -539,8 +516,9 @@ function OpexRailAcceleration(loco, wagon, wagons, speed)
  * reel/traction 1,18. Le 70 % etait trop pessimiste. Pas de retuning. */
 function OpexRailEffectiveSpeed(loco, wagon, wagons, distance, profile = null, cruiseCache = null, freightCruiseProfile = false, freightSpeedDetailProfile = false, freightAccelerationCache = false, freightEffectiveSpeedProfile = false)
 {
+  local cruiseKey = loco.id + "|" + wagon.id + "|" + wagons;
   if (profile != null) {
-    local key = loco.id + "|" + wagon.id + "|" + wagons + "|" + distance;
+    local key = cruiseKey + "|" + distance;
     if (key in profile.paxSpeedKeys) profile.paxSpeedCacheableHits++;
     else {
       profile.paxSpeedKeys[key] <- true;
@@ -551,7 +529,6 @@ function OpexRailEffectiveSpeed(loco, wagon, wagons, distance, profile = null, c
       else { profile.freightSpeedKeys[key] <- true; profile.freightSpeedUniqueKeys++; }
       profile.freightSpeedCalls++;
     }
-    local cruiseKey = loco.id + "|" + wagon.id + "|" + wagons;
     if (cruiseKey in profile.paxCruiseKeys) profile.paxCruiseCacheableHits++;
     else {
       profile.paxCruiseKeys[cruiseKey] <- true;
@@ -566,7 +543,6 @@ function OpexRailEffectiveSpeed(loco, wagon, wagons, distance, profile = null, c
       }
     }
   }
-  local cruiseKey = loco.id + "|" + wagon.id + "|" + wagons;
   local cruise = null;
   if (cruiseCache != null && cruiseKey in cruiseCache) {
     cruise = cruiseCache[cruiseKey].cruise;
@@ -585,7 +561,7 @@ function OpexRailEffectiveSpeed(loco, wagon, wagons, distance, profile = null, c
   local halfSpeed = cruise / 2;
   if (halfSpeed < 1) halfSpeed = 1;
   local acceleration = null;
-  if (freightAccelerationCache && cruiseCache != null && cruiseKey in cruiseCache && ("acceleration" in cruiseCache[cruiseKey])) {
+  if (freightAccelerationCache && cruiseCache != null && ("acceleration" in cruiseCache[cruiseKey])) {
     acceleration = cruiseCache[cruiseKey].acceleration;
   } else {
     local accelerationMark = profile != null ? OpexOpsMeasureBegin() : null;

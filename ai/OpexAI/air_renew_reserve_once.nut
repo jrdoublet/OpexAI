@@ -8,13 +8,10 @@
  * during the visit does, by the difference of two models over a month.
  * Loaded once, after air_renew_batch.nut, only when the bit is set. */
 
-function OpexRenewReserveOnce(cache, engine)
+// settings.nut guards the alias before either require.
+::OpexRenewReserveEach <- OpexRenewReserve;
+function OpexRenewReserve(cache, engine)
 {
   if (cache.reads > 0) cache.tick = AIController.GetTick();
   return OpexRenewReserveEach(cache, engine);
-}
-
-if (!("OpexRenewReserveEach" in this)) {
-  ::OpexRenewReserveEach <- OpexRenewReserve;
-  ::OpexRenewReserve = OpexRenewReserveOnce;
 }

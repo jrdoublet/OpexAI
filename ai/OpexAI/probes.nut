@@ -596,22 +596,11 @@ function OpexAirFirstLiveObserve(line, state, ageDays)
   OPEX_AIR_FIRST_LIVE_STATE.rawset(key, holder);
 
   if (ageDays < 60) return;
-  local r60 = OpexAirFirstLiveAggregate(holder.history, 2);
   local r90 = OpexAirFirstLiveAggregate(holder.history, 3);
-  local balanced60 = r60 != null && r60.days >= 45 && r60.trips >= 2
-      && r60.profit > 0 && (r60.load >= 0.40 || r60.waitNorm >= 0.50);
   local balanced90 = r90 != null && r90.days >= 50 && r90.trips >= 2
       && r90.profit > 0 && (r90.load >= 0.40 || r90.waitNorm >= 0.50);
-  local strict90 = ageDays >= 75 && r90 != null && r90.days >= 60 && r90.trips >= 2
-      && r90.tripsA >= 1 && r90.tripsB >= 1 && r90.profit > 0
-      && (r90.load >= 0.55 || r90.waitNorm >= 0.75);
-  local dual90 = r90 != null && r90.days >= 50 && r90.trips >= 2
-      && r90.profit > 0 && r90.load >= 0.30 && r90.waitNorm >= 0.25;
-  if ("balanced90" in holder) holder.balanced90 = balanced90;
-  else holder.balanced90 <- balanced90;
-  if ("lastEvidenceDate" in holder) holder.lastEvidenceDate = state.lastDate;
-  else holder.lastEvidenceDate <- state.lastDate;
-  OPEX_AIR_FIRST_LIVE_STATE.rawset(key, holder);
+  holder.balanced90 <- balanced90;
+  holder.lastEvidenceDate <- state.lastDate;
 }
 
 function OpexAirFirstLiveBalanced(line)
@@ -2754,7 +2743,7 @@ function OpexIdleProbeLoopEnd(ai)
 /* Sonde probe_loop_ops (diagnostic, defaut 0) : agregats annuels de la boucle principale.
  * ops = formule OpexOpsMeasureEnd : un tick traverse compte 10 000 opcodes, y compris un tick
  * passe a attendre une commande de construction. tk = ticks traverses, pour le distinguer.
- * sleep_left = opcodes restants du tick au moment du Sleep(1), donc perdus. */
+ * sleep_left precede la sonde d'inactivite et la mise a jour des villes pendant le reliquat. */
 // Count sign requests inside each span, including nested spans. A tick
 // crossing cannot be priced without knowing why the VM suspended.
 // Cumulative across years: only differences within a span are reported.
@@ -2824,7 +2813,9 @@ function OpexLoopProfFlushIfNewYear()
   if (OPEX_LOOP_PROF != null) {
     foreach (post, e in OPEX_LOOP_PROF) {
       // Keep overlapping counters out of the disjoint LOOP_OPS sums.
-      local detail = (post.len() >= 5 && post.slice(0, 5) == "task.")
+      // "task." and "orch." reserve the fifth character as a detail separator.
+      // Keep the original single slice and comparison even outside compact logs.
+      local detail = (post.len() >= 5 && post.slice(4, 5) == ".")
           || post == "sign" || post == "report_lines"
           || post == "mail" || post == "sample_only" || post == "skip_only"
           || post == "resume_orch" || post == "resume_air" || post == "turn" || post == "annual"

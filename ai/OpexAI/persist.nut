@@ -401,7 +401,7 @@ function OpexAI::_rearmPersistedRailRepairTasks()
   }
 }
 
-/* Cles ajoutees seulement au niveau 3. Sinon, Save() ne gagne
+/* Cles ajoutees seulement en Hard. Sinon, Save() ne gagne
  * aucun champ. L'echeance reste dans le monde (GetExclusiveRightsDuration) :
  * on ne sauve que les villes suivies et celles dont le creneau a deja ete note. */
 function OpexSaveExclusiveRights(saveObj, ai)
@@ -538,23 +538,23 @@ OPEX_SAVE_LINE_SKIP <- {
  * touche ensuite qu'aux exceptions : diagnostics C121, floats a scalariser et
  * types non serialisables. La copie est superficielle : tableaux et tables
  * imbriques restent partages avec la ligne vivante. */
+OPEX_SAVE_TYPES <- { integer = true, string = true, bool = true,
+    ["null"] = true, array = true, table = true };
+
 function OpexSaveProjectLine(line)
 {
   local serializableLine = clone line;
+  local skip = OPEX_SAVE_LINE_SKIP;
+  local accepted = OPEX_SAVE_TYPES;
   foreach (key, val in line) {
-    if (key in OPEX_SAVE_LINE_SKIP) {
+    if (key in skip) {
       delete serializableLine[key];
       continue;
     }
-    local valType = typeof val;
-    if (valType == "float") {
-      /* Le format de sauvegarde n'admet pas le flottant : arrondir CONSERVE le champ (une
-       * metrique predite), alors que le jeter le perdrait en silence au rechargement. */
-      serializableLine[key] = val.tointeger();
-    } else if (valType != "integer" && valType != "string" && valType != "bool" &&
-               valType != "null" && valType != "array" && valType != "table") {
-      delete serializableLine[key];
-    }
+    local kind = typeof val;
+    if (kind in accepted) continue;
+    if (kind == "float") serializableLine[key] = val.tointeger();
+    else delete serializableLine[key];
   }
   return serializableLine;
 }
@@ -627,9 +627,14 @@ function OpexAI::_prepareSaveRemoval(i)
  * Only a caller with no identified line needs the synchronous rebuild. */
 function OpexSaveProjectionInvalidate(owner, line = null)
 {
+  if (owner != null && line != null && owner._saveProjection != null
+      && ("list" in owner._saveProjection)) {
+    OpexSaveProjectionDrop(owner, line);
+    return;
+  }
+  // Projection precedente seule, ou invalidation de toute la liste.
   if (owner == null) return;
-  if (line != null && ((owner._saveProjection != null && ("list" in owner._saveProjection))
-      || (owner._saveProjectionPrev != null && ("list" in owner._saveProjectionPrev)))) {
+  if (line != null && owner._saveProjectionPrev != null && ("list" in owner._saveProjectionPrev)) {
     OpexSaveProjectionDrop(owner, line);
     owner._saveProjectionMonth = -1;
     return;
@@ -821,8 +826,8 @@ function OpexRailBandJournalDecode(data)
 function OpexAI::_reconcileRailBandJournal()
 {
   local raw = RAIL_BAND_JOURNAL_RELOAD;
-  RAIL_BAND_JOURNAL_RELOAD = null;
   RAIL_BAND_JOURNAL_STATE = OpexRailBandJournalDecode(raw);
+  RAIL_BAND_JOURNAL_RELOAD = null;
   if (RAIL_BAND_JOURNAL_STATE == null) RAIL_BAND_JOURNAL_STATE = OpexRailBandJournalInit();
   /* No published project/ticket is recovered by this schema. All rail units
    * remain due; the historical PO01C/C76 reload reconstruction stays enabled. */
@@ -894,6 +899,7 @@ function OpexAI::Save()
    * deja sa propre table, donc aucune alias mutable ne survit au rechargement. */
   if (!SAVE_FULL_STATE) {
     local shortSave = {
+      level = OpexResolveDifficulty(),
       version = 1,
       generationStage = this._generationStage,
       generationStageMonth = this._generationStageMonth,
@@ -965,9 +971,11 @@ function OpexAI::Save()
     foreach (key, val in this._abandonedPairs) abandoned[key] <- val;
   }
 
-  local taskDue = {};
-  if (this._taskQueue != null) {
-    foreach (task in this._taskQueue) taskDue[task.name] <- task.dueCycle;
+  local taskDue = this._reloadTaskDue;
+  if (taskDue == null) {
+    taskDue = {};
+    if (this._taskQueue != null)
+      foreach (task in this._taskQueue) taskDue[task.name] <- task.dueCycle;
   }
   /* Certains modeles economiques (surtout air) laissent des flottants dans des metriques
    * predites, type que le format de sauvegarde OpenTTD refuse. Toujours projeter chaque ligne
@@ -1036,6 +1044,7 @@ function OpexAI::Save()
     saveLines = projectedLines;
   }
   local saveObj = {
+    level = OpexResolveDifficulty(),
     version = 1,
     /* C69/C75 : sans ces dates, tau repart de 0 chantier sur une fenetre de 365 jours et K_dec /
      * K_pass explosent pendant un an apres chargement (docs/19_rechargement_partie.md). Entiers. */
@@ -1125,10 +1134,37 @@ function OpexAI::Save()
     OpexDecide("V262_SAVE", "ops=" + opsSpent + " budget=" + SAVE_OPS_BUDGET + " lines=" + lCount + " abandons=" + aCount + " abandonCounts=" + hCount + " tasks=" + tCount + " full=1");
   }
   saveObj.v275Choice <- OPEX_AIR_RAIL_ARBITRAGE_CHOICE;
+  local loopWork = OpexRailLoopSaved(this);
+  if (loopWork != null) saveObj.railLoopWork <- loopWork;
+  saveObj.railPriceHistory <- OPEX_PRICE_HISTORY;
+  // Start peut prendre plusieurs tours. Jusqu'a publication de chaque registre,
+  // conserver sa source de Load, meme si les lignes sont deja publiees.
+  if (this._loadedFromSave) {
+    if (OPEX_RELOAD_AIR_STRATEGY != null) saveObj.c121Strategy = OPEX_RELOAD_AIR_STRATEGY;
+    if (typeof this._reloadC69BuildDates == "array") saveObj.c69BuildDates = this._reloadC69BuildDates;
+    if (typeof this._reloadC75PassDates == "array") saveObj.c75PassDates = this._reloadC75PassDates;
+    if (this._v233LReload != null) saveObj.v233LongGood = this._v233LReload;
+    if (this._reloadDroppedRailSearch) saveObj.railSearchPending = true;
+    if (typeof RAIL_BAND_JOURNAL_RELOAD == "table") saveObj.eb14RailJournal <- RAIL_BAND_JOURNAL_RELOAD;
+    if ((this._reloadV250Targets != null || this._reloadV250Freed != null)
+        && OpexSavedRightsAllowed(saveObj.level)) {
+      if (typeof this._reloadV250Targets == "table") saveObj.v250Targets <- this._reloadV250Targets;
+      if (typeof this._reloadV250Freed == "table") saveObj.v250Freed <- this._reloadV250Freed;
+    }
+    if (BRIDGE_RENEW_MODE != 0) {
+      if (typeof this._reloadV259KnownBridgesCount == "integer")
+        saveObj.v259KnownBridgesCount = this._reloadV259KnownBridgesCount;
+      if (typeof this._reloadV259Queue == "array") {
+        saveObj.v259Queue = this._reloadV259Queue;
+        if (typeof this._reloadV259Cursor == "integer") saveObj.v259Cursor = this._reloadV259Cursor;
+      }
+    }
+  }
   return saveObj;
 }
 function OpexAI::Load(version, data)
 {
+  OPEX_RELOAD_LEVEL = OpexRestoreLevel(version, data);
   this._failedTasks = data != null && ("failedTasks" in data) && typeof data.failedTasks == "table"
       ? clone data.failedTasks : {};
   /* The first portfolio needs catalog even if an older save quarantined it. */
@@ -1152,6 +1188,7 @@ function OpexAI::Load(version, data)
     if ("v276Batches" in task) delete task.v276Batches;
   }
   this._loadedFromSave = true;
+  this._reloadTaskDue = null;
   OPEX_RELOAD_AIR_STRATEGY = null;
   OPEX_AIR_ROLLBACKS = [];
   AIR_PICKUP_RELEASE = [];
@@ -1248,9 +1285,11 @@ function OpexAI::Load(version, data)
     this._c41RailJunctionLines = OpexCopyBoolTable(data.c41RailJunctionLines);
   }
   /* Cle par nom : l'ordre de la file peut evoluer entre deux versions de l'IA. */
-  if ("taskDue" in data && data.taskDue != null && this._taskQueue != null) {
+  if ("taskDue" in data && typeof data.taskDue == "table" && this._taskQueue != null) {
+    this._reloadTaskDue = data.taskDue;
     foreach (task in this._taskQueue) {
-      if (task.name in data.taskDue) task.dueCycle = data.taskDue[task.name];
+      if (task.name in data.taskDue && typeof data.taskDue[task.name] == "integer")
+        task.dueCycle = data.taskDue[task.name];
     }
   }
   /* Load() precede OpexLoadSettings() : ne jamais conditionner la restauration
@@ -1288,6 +1327,8 @@ function OpexAI::Load(version, data)
   }
   /* Une ancienne sauvegarde n'est pas une nouvelle partie sans observation. */
   OPEX_AIR_RAIL_ARBITRAGE_CHOICE = ("v275Choice" in data) ? data.v275Choice : 0;
+  RAIL_LOOP_WORK = ("railLoopWork" in data) ? data.railLoopWork : null;
+  if ("railPriceHistory" in data) OPEX_PRICE_HISTORY = data.railPriceHistory;
 }
 /* Load tourne trop tot et sous DisableDoCommandScope : la verification du monde est donc faite
  * ici, apres les reglages. Les stationA/stationB sont des TUILES, jamais des StationID. */
@@ -1484,6 +1525,14 @@ function OpexAI::_reconcileAfterLoad()
           if (AIVehicle.IsValidVehicle(vehicle)) liveVehicles.append(vehicle);
           else purgedVehicles++;
         }
+        /* Un compte reste trop haut fait refuser toute croissance a la ligne jusqu'au prochain achat. */
+        if (liveVehicles.len() != line.vehicles.len()) {
+          if ("vehCount" in line) line.vehCount = liveVehicles.len();
+          // Le premier numero a pu disparaitre. S'il est reattribue, la
+          // recherche par line.vehicle ne doit pas voler la nouvelle ligne.
+          if (("vehicle" in line) && line.vehicle >= 0 && !AIVehicle.IsValidVehicle(line.vehicle))
+            line.vehicle = liveVehicles.len() > 0 ? liveVehicles[0] : -1;
+        }
         line.vehicles = liveVehicles;
       }
       /* air_mail_planes : meme purge du registre postal ; un avion disparu pendant la
@@ -1568,14 +1617,18 @@ function OpexAI::_reconcileAfterLoad()
 
   if (BRIDGE_RENEW_MODE != 0) {
     if (this._reloadV259KnownBridgesCount != null) this._v259KnownBridgesCount = this._reloadV259KnownBridgesCount;
-    if (this._reloadV259Cursor != null) this._v259Cursor = this._reloadV259Cursor;
     if (this._reloadV259Queue != null) {
-      this._v259Queue = OpexBridgeRenewLoadQueue(this._reloadV259Queue, this._lines);
+      // Legacy saves kept a cursor into the unfiltered list. Slice before filtering.
+      local pending = this._reloadV259Queue;
+      if (this._reloadV259Cursor != null && this._reloadV259Cursor > 0)
+        pending = this._reloadV259Cursor < pending.len() ? pending.slice(this._reloadV259Cursor) : [];
+      this._v259Cursor = 0;
+      this._v259Queue = OpexBridgeRenewLoadQueue(pending, this._lines);
     }
   }
   this._reloadV259KnownBridgesCount = null;
-  this._reloadV259Cursor = null;
   this._reloadV259Queue = null;
+  this._reloadV259Cursor = null;
 
   /* rail_double_link : rames arretees a quai par une conversion en attente (etat non sauvegarde) relancees, tout reglage. */
   OpexRailDoubleLinkThawAfterLoad(this._lines);
@@ -1686,6 +1739,7 @@ function OpexAI::_reconcileAfterLoad()
         this._saveProjection[line] <- OpexSaveProjectLine(line);
     }
   }
+  OpexRailLoopAfterLoad(this);
 }
 
 // Un ID recycle peut deja appartenir a une autre ligne. Le repli de

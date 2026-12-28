@@ -8,7 +8,7 @@
  * Bit 2 : les emplacements sont refaits a chaque releve des aeroports (parcours exhaustif garde).
  * Bit 4 : passe courte, une proposition par place libre, la plus peuplee par ligne d'abord. Finie,
  *   elle veille : une ligne neuve la reveille, l'annee neuve ou un avion neuf la fait rouvrir.
- * Bit 8 : un creneau de ville deja a nous n'est plus propose (niveau 2 et moins, tous les ans).
+ * Bit 8 : un creneau de ville deja a nous n'est plus propose (Medium et Easy, tous les ans).
  * Bit 16 : aucun balayage ne propose de ligne entre deux de nos aeroports dont les places depassent
  *   deja les voyageurs (tous les ans).
  * Les bits 1, 2 et 4 attendent la deuxieme annee et ne touchent que le balayage C78 : le curseur

@@ -1152,6 +1152,12 @@ function OpexAI::_runOrchestratorTick()
       local deadlineTick = OPEX_TICK_NEVER;
       local outcome = null;
       if (LEDGER_PASS_CLOCK_ENABLED) {
+        // Le stock peut ceder la main sans avancer A*. La file voit le travailleur
+        // comme deja passe et ne remet donc pas ces deux mesures a zero.
+        this._c41RailSliceLastOps = -1;
+        this._c39PassClockSliceDays = -1;
+        this._c39PassClockSliceTicks = -1;
+        this._c39PassClockSliceOps = -1;
         local c39DateBefore = AIDate.GetCurrentDate();
         local mark = OpexOpsMeasureBegin();
         outcome = OpexTraceWorkerStep(this._activeWorker, opsBudget, deadlineTick);

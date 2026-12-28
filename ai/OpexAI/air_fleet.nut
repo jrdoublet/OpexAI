@@ -26,9 +26,8 @@ function OpexAirBestEngineForLine(line, catalog)
   local typeB = AIAirport.GetAirportType(line.stationB);
   if (!OpexAirTypeKnown(typeA) || !OpexAirTypeKnown(typeB)) return null;
 
-  local isSmall = (typeA == AIAirport.AT_SMALL || typeA == AIAirport.AT_COMMUTER ||
-                   typeB == AIAirport.AT_SMALL || typeB == AIAirport.AT_COMMUTER);
-  local airportType = isSmall ? ((typeA == AIAirport.AT_SMALL || typeA == AIAirport.AT_COMMUTER) ? typeA : typeB) : typeA;
+  local airportType = (typeA == AIAirport.AT_SMALL || typeA == AIAirport.AT_COMMUTER) ? typeA
+      : ((typeB == AIAirport.AT_SMALL || typeB == AIAirport.AT_COMMUTER) ? typeB : typeA);
 
   if (!(airportType in catalog.airPlaneChoicesByAirport)) return null;
   local choices = catalog.airPlaneChoicesByAirport[airportType];

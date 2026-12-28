@@ -1083,6 +1083,7 @@ function OpexAI::_finalizeChainBuildPass(year, builtCount, c75KPassData, c75Stop
       c75StopReason = "list_end";
     }
   }
+  // Apres un achat, seul ce bilan compte le motif. Sans achat, le retour immediat le fait.
   if (LEDGER_SCARCITY_ENABLED && this._c49ScarcityLedger != null && builtCount > 0) {
     if (c75StopReason == "k_pass") this._c49ScarcityLedger.stop_k_pass++;
     else if (c75StopReason == "cash") this._c49ScarcityLedger.stop_cash++;
@@ -1408,7 +1409,7 @@ function OpexAI::_floorProjects(year)
         if (attempt.outcome == "built") fallthroughBuilt++;
       }
       if (attempt.outcome == "pending") {
-        if (LEDGER_SCARCITY_ENABLED && this._c49ScarcityLedger != null) {
+        if (LEDGER_SCARCITY_ENABLED && builtCount == 0 && this._c49ScarcityLedger != null) {
           this._c49ScarcityLedger.stop_rail_search++;
         }
         if (PROBE_AIR_SLOT_INTERCEPT) {
@@ -1591,7 +1592,7 @@ function OpexAI::_floorProjects(year)
       if (PROBE_BOTTLENECK_ENABLED) OpexAirSlotLogBuildAttempt(year, i, mode, project, attempt, passDiscards, c78DiscardsLen);
       if (LEDGER_SCARCITY_ENABLED && attempt.outcome == "built") c49BuiltRanks.rawset(i, true);
       if (attempt.outcome == "pending") {
-        if (LEDGER_SCARCITY_ENABLED && this._c49ScarcityLedger != null) {
+        if (LEDGER_SCARCITY_ENABLED && builtCount == 0 && this._c49ScarcityLedger != null) {
           this._c49ScarcityLedger.stop_rail_search++;
         }
         if (PROBE_AIR_SLOT_INTERCEPT) {

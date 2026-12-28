@@ -181,20 +181,16 @@ function OpexAirRememberTownStationLimit(probes, town, error, anchor = null)
  * Aucune table Squirrel par ancre. */
 function OpexAirFindSiteRing(town, airport, requiredSlotTownId, townX, townY, r, offX, offY, mapX, mapY)
 {
-  local minX = townX - r;
-  if (minX < 0) minX = 0;
-  local minY = townY - r;
-  if (minY < 0) minY = 0;
-  local maxX = townX + r;
-  local fitX = mapX - offX - 1;
-  if (maxX > fitX) maxX = fitX;
-  if (maxX >= mapX) maxX = mapX - 1;
-  local maxY = townY + r;
-  local fitY = mapY - offY - 1;
-  if (maxY > fitY) maxY = fitY;
-  if (maxY >= mapY) maxY = mapY - 1;
-  if (minX > maxX || minY > maxY) return null;
-
+  local box = OpexAirRankedBox(townX, townY, offX, offY, mapX, mapY, r);
+  if (box == null) return null;
+  if (box.minX == 0 || box.minY == 0 || box.maxX == mapX - 1 || box.maxY == mapY - 1) {
+    box = OpexAirRankedInsetVoid(box, mapX, mapY);
+    if (box == null) return null;
+  }
+  local minX = box.minX;
+  local minY = box.minY;
+  local maxX = box.maxX;
+  local maxY = box.maxY;
   local tiles = AITileList();
   tiles.AddRectangle(AIMap.GetTileIndex(minX, minY), AIMap.GetTileIndex(maxX, maxY));
 
@@ -269,16 +265,6 @@ function OpexAirFindSiteListed(town, airport, probes, requiredSlotTownId, key, u
         probes.left--;
         saw771 = true;
         continue;
-      }
-
-      if (used >= allowance) {
-        OpexAirNoteNoSiteReason(probes, "no_site_budget");
-        if (useSiteCache && !saw771) AIR_SITE_CACHE[key] <- null;
-        return { site = null, saw771 = saw771, used = used, execLevels = execLevels, allowance = allowance };
-      }
-      if (probes.left <= 0) {
-        OpexAirNoteNoSiteReason(probes, "no_site_budget");
-        return { site = null, saw771 = saw771, used = used, execLevels = execLevels, allowance = allowance };
       }
 
       local ok = false;

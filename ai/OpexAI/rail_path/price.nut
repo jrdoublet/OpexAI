@@ -13,7 +13,8 @@ function OpexRailTracePriceInstall()
   ::OpexRailPricedClass <- OpexRailTerrainPath;
 }
 
-/* Historique de session reconstruit apres Load. Les montants nus ponderent
+/* Historique de la partie. Il suit la sauvegarde depuis le 27/12 : sans lui, la recherche relancee au
+ * chargement tatonne (12 012 pas au lieu de 6 795 pour la voie 2 d'une boucle). Les montants nus ponderent
  * les observations par longueur et tarif de la voie au moment de la pose. */
 OPEX_PRICE_HISTORY = { bare = 0, works = 0, ground = 0 };
 

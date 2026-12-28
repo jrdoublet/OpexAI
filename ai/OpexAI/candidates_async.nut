@@ -1259,7 +1259,7 @@ function OpexAsyncWaterFindConnection(po01dResult, siteA, siteB)
   { po01dResult.value = -1; return; }
 }
 
-function OpexAsyncWaterFindIndexed(po01dResult, siteA, siteB)
+function OpexAsyncWaterFindConnectionIndexed(po01dResult, siteA, siteB)
 {
   local ax = AIMap.GetTileX(siteA.dock);
   local ay = AIMap.GetTileY(siteA.dock);
@@ -1500,7 +1500,7 @@ function OpexAsyncAirPlansFindSites(po01dResult, ctx, comboIndex, combo, airport
       probes.townsLeft = limit - i;
       if (PROBE_BOTTLENECK_ENABLED) OpexPoolPipelineRecordExamined("air", 1);
       if (OPEX_LEVEL_LIMITS && !OpexTownAirportAllowedByLevel(towns[i], null, -1, ctx.catalog)) {
-        /* Levier A : bridage de difficulte (niveaux 0 et 1). Niveaux 2 et 3 : zero opcode. */
+        /* Levier A : bridage de difficulte (Easy). Medium et Hard : lecture du drapeau. */
       } else {
         /* Ne filtrer que les lignes aeriennes existantes : un aeroport ne concurrence pas une
          * gare ferroviaire, et exclure les villes deja servies en rail empechait toute
@@ -2020,9 +2020,7 @@ function OpexAsyncMakeRailPaxCandidate(po01dResult, po01fSitableCache, po01fCont
   }
 
   local opcodeRatio = (economics.profitAnnual * 1000) / iterations;
-  /* MIN_RATIO reste une mesure et le cout d'opportunite terminal du pathfinder, mais il ne peut
-   * plus eliminer un mode AVANT l'arbitrage par couple O/D. La contrainte d'opcodes est appliquee
-   * apres la contrainte de capital dans projects.nut. */
+  /* Le plancher de profit par iteration filtre les paires avant le portefeuille. */
   local minRatio = (kind == "freight") ? RAIL_FREIGHT_MIN_OPCODE_RATIO : MIN_RATIO;
   local isLowRatio = (opcodeRatio < minRatio);
   if (isLowRatio) {

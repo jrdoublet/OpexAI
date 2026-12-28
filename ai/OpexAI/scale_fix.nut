@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 jrdoublet
 
-/* GRANDES-CARTES (reglage scale_fix, masque, defaut 935 depuis le 23/12 ; a 0, module non charge).
+/* GRANDES-CARTES (reglage scale_fix, masque, defaut 2023 depuis le 28/12 ; a 0, module non charge).
  *
  * Constat, docs/journaux/climats_et_grandes_cartes_20261221.md section 5 : en 512 x 512,
  * deux travaux d'un seul bloc prennent 323 a 364 jours de 1970. Leur cout suit le nombre de
@@ -271,9 +271,9 @@ function OpexCityFeederRankAheadScaled(owner, project, score, kDec, ahead)
 
 /* OpexRefreshEpochBounds n'elargit la fenetre routiere que sur le temps de transit d'un bus.
  * Sans bus en vente, meme formule avec le meilleur camion de chaque cargo. */
-function OpexScaleEpochBounds(catalog)
+function OpexRefreshEpochBoundsScaled(catalog)
 {
-  OpexScaleOriginalBounds(catalog);
+  OpexRefreshEpochBoundsBeforeScaled(catalog);
   if (catalog == null || OpexGetEpochVehicle(AIVehicle.VT_ROAD, catalog.paxCargo) != null) return;
   local bounds = catalog.bounds, reach = 0, cargos = AICargoList();
   for (local cargo = cargos.Begin(); !cargos.IsEnd(); cargo = cargos.Next()) {
@@ -296,10 +296,10 @@ function OpexScaleEpochBounds(catalog)
  * prix d'une place de vehicule, ou de l'argent, quand l'un des deux manque. Sans emprunt, rien
  * n'attend cet argent (l'ordre du portefeuille a deja classe les projets) et les places libres
  * sont verifiees a la selection : seul un profit prevu positif compte. */
-function OpexScaleFloor(lines, project)
+function OpexFloorScanScaled(lines, project)
 {
   if (project != null && AICompany.GetLoanAmount() <= 0) return OpexCalibratedProfit(project) <= 0;
-  return OpexScaleOriginalFloor(lines, project);
+  return OpexFloorScanBeforeScaled(lines, project);
 }
 
 /* -------------------------------------------------------------- installation */
@@ -330,12 +330,12 @@ function OpexScaleInstall()
     ::OpexCityFeederRankAhead = OpexCityFeederRankAheadScaled;
   }
   if (SCALE_FIX & 8) {
-    ::OpexScaleOriginalBounds <- OpexRefreshEpochBounds;
-    ::OpexRefreshEpochBounds = OpexScaleEpochBounds;
+    ::OpexRefreshEpochBoundsBeforeScaled <- OpexRefreshEpochBounds;
+    ::OpexRefreshEpochBounds = OpexRefreshEpochBoundsScaled;
   }
   if (SCALE_FIX & 16) {
-    ::OpexScaleOriginalFloor <- OpexFloorScan;
-    ::OpexFloorScan = OpexScaleFloor;
+    ::OpexFloorScanBeforeScaled <- OpexFloorScan;
+    ::OpexFloorScan = OpexFloorScanScaled;
   }
 }
 OpexScaleInstall();

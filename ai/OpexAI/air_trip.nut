@@ -337,8 +337,7 @@ function OpexAirAirportAcceptsPlane(airportType, planeType)
   return airportType != AIAirport.AT_SMALL && airportType != AIAirport.AT_COMMUTER;
 }
 
-/* V86 Variante B : plafond de routes autorisees par type d'aeroport.
- * AIR_HUB_MAX_ROUTES vaut N = 3 (ancien reglage air_hub_max_routes, retire en V236), le plafond devient min(plafond actuel, N). */
+/* Sans le bit 32, le plafond fixe de trois lignes prime sur les deux anciens plafonds. */
 /* magic_fix bit 32 : le moteur ne borne pas le nombre de lignes d'un aeroport ; il borne les
  * avions a quai. AirportFindFreeTerminal (aircraft_cmd.cpp:2007-2051) ne laisse entrer un
  * avion que si un terminal de la machine a etats est libre (airport_movement.h:422-652,
@@ -348,11 +347,7 @@ function OpexAirAirportAcceptsPlane(airportType, planeType)
 function OpexAirAirportMaxRoutes(airportType)
 {
   if ((MAGIC_FIX & 32) != 0) return OpexAirportTerminals(airportType);
-  local defaultCap = (airportType == AIAirport.AT_SMALL || airportType == AIAirport.AT_COMMUTER) ? 4 : 12;
-  if (AIR_HUB_MAX_ROUTES > 0) {
-    return AIR_HUB_MAX_ROUTES < defaultCap ? AIR_HUB_MAX_ROUTES : defaultCap;
-  }
-  return defaultCap;
+  return AIR_HUB_MAX_ROUTES;
 }
 
 /* PETIT-AEROPORT-1960 : IsValidAirportType dit si le type est encore CONSTRUCTIBLE, pas s'il

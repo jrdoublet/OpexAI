@@ -6408,10 +6408,6 @@ function OpexBuildLine(catalog, budget, candidate, alternativeRatio, hardCap = 1
     plan = candidate.railPlan;
   } else {
     plan = OpexPlanRailRoute(catalog, budget, candidate, alternativeRatio, hardCap);
-    if (BRIDGE_RENEW_MODE > 0) {
-      if (!("railPlan" in candidate)) candidate.railPlan <- plan;
-      else candidate.railPlan = plan;
-    }
   }
   if (!plan.ok) {
     local failRes = { ok = false, reason = plan.reason, iterations = plan.iterations, opcodes = plan.opcodes,
@@ -8887,19 +8883,19 @@ function OpexInstallDepotIndex()
  * dans la pose : sa destruction soustrairait la facture a actualCost. */
 function OpexRailBillInstall()
 {
-  if (OpexBuildLine == OpexRailBillLine) return;
+  if (OpexBuildLine == OpexBuildLineBilled) return;
   ::OPEX_RAIL_BILL <- { line = OpexBuildLine, track = OpexBuildTrack,
       before = OpexRailTrackGuardBefore, after = OpexRailTrackGuardAfter,
       segmented = OpexSegmentedResult,
       meter = null, current = null };
-  ::OpexSegmentedResult = OpexRailBillResult;
-  ::OpexBuildLine = OpexRailBillLine;
-  ::OpexBuildTrack = OpexRailBillTrack;
-  ::OpexRailTrackGuardBefore = OpexRailBillBefore;
-  ::OpexRailTrackGuardAfter = OpexRailBillAfter;
+  ::OpexSegmentedResult = OpexSegmentedResultBilled;
+  ::OpexBuildLine = OpexBuildLineBilled;
+  ::OpexBuildTrack = OpexBuildTrackBilled;
+  ::OpexRailTrackGuardBefore = OpexRailTrackGuardBeforeWithBill;
+  ::OpexRailTrackGuardAfter = OpexRailTrackGuardAfterBilled;
 }
 
-function OpexRailBillLine(catalog, budget, candidate, alternativeRatio, hardCap = 10000)
+function OpexBuildLineBilled(catalog, budget, candidate, alternativeRatio, hardCap = 10000)
 {
   local b = OPEX_RAIL_BILL;
   b.meter = AIAccounting();
@@ -8910,7 +8906,7 @@ function OpexRailBillLine(catalog, budget, candidate, alternativeRatio, hardCap 
   return result;
 }
 
-function OpexRailBillTrack(tiles, structures = null, failure = null, options = null)
+function OpexBuildTrackBilled(tiles, structures = null, failure = null, options = null)
 {
   local b = OPEX_RAIL_BILL;
   if (b.meter == null) return b.track(tiles, structures, failure, options);
@@ -8925,7 +8921,7 @@ function OpexRailBillTrack(tiles, structures = null, failure = null, options = n
   return failed;
 }
 
-function OpexRailBillBefore(rec, tiles, i, own)
+function OpexRailTrackGuardBeforeWithBill(rec, tiles, i, own)
 {
   local b = OPEX_RAIL_BILL;
   if (b.current != null && AIMap.DistanceManhattan(tiles[i], tiles[i + 1]) > 1)
@@ -8933,7 +8929,7 @@ function OpexRailBillBefore(rec, tiles, i, own)
   return b.before(rec, tiles, i, own);
 }
 
-function OpexRailBillAfter(rec, tiles, i, own, had, ok)
+function OpexRailTrackGuardAfterBilled(rec, tiles, i, own, had, ok)
 {
   local b = OPEX_RAIL_BILL;
   b.after(rec, tiles, i, own, had, ok);
@@ -8977,7 +8973,7 @@ function OpexRailBillCut(state, frontier)
   }
 }
 
-function OpexRailBillResult(state, path, stop, done)
+function OpexSegmentedResultBilled(state, path, stop, done)
 {
   local result = OPEX_RAIL_BILL.segmented(state, path, stop, done);
   if (stop != "OK" || !("scoreCuts" in state)) return result;

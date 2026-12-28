@@ -16,8 +16,8 @@
 
 /* Les bandes de distance ne sont plus des constantes. OpexRefreshEpochBounds les
  * recalcule a chaque refresh de catalogue (et sur ET_ENGINE_AVAILABLE) dans
- * catalog.bounds : geometrie des bassins, egalite cinematique rail/air, plafond
- * A* inverse. Le reglage `rail_min_distance` n'alimente plus le filtre. */
+ * catalog.bounds : geometrie des bassins, egalite cinematique rail/air et
+ * plafond rail independant du budget de recherche A*. */
 /* Memo du predicat origin_sitable, keye par (srcTile * 64 + cargo). Slot de table racine, PAS
  * un `local` de fichier : OpexMakeCandidate le lit, et ce depot a deja verifie deux fois
  * qu'une closure ne capture pas une `local` englobante (voir ::REASON_CODES dans
@@ -94,12 +94,13 @@ KNOT_ASTAR_ITERATIONS <- [371, 673, 2188, 4066, 7745, 15308, 53951];
 function OpexRailIterations(distance)
 {
   local knots = KNOT_ASTAR_ITERATIONS;
-  local n = KNOT_DISTANCE.len();
-  if (distance <= KNOT_DISTANCE[0]) return knots[0];
+  local distances = KNOT_DISTANCE;
+  local n = distances.len();
+  if (distance <= distances[0]) return knots[0];
   for (local i = 1; i < n; i++) {
-    if (distance <= KNOT_DISTANCE[i]) {
-      local d0 = KNOT_DISTANCE[i - 1];
-      local d1 = KNOT_DISTANCE[i];
+    local d1 = distances[i];
+    if (distance <= d1) {
+      local d0 = distances[i - 1];
       local v0 = knots[i - 1];
       local v1 = knots[i];
       return v0 + ((v1 - v0) * (distance - d0)) / (d1 - d0);
@@ -107,33 +108,9 @@ function OpexRailIterations(distance)
   }
   /* Au-dela du dernier noeud, la complexite empirique d'un pathfinder A* sur grille 2D croit
    * au moins comme le carre de la distance (surface exploree). */
-  local dLast = KNOT_DISTANCE[n - 1];
+  local dLast = distances[n - 1];
   local vLast = knots[n - 1];
   return (vLast * distance * distance) / (dLast * dLast);
-}
-
-/* Inverse de OpexRailIterations : plus grande distance dont les iterations predites
- * restent <= maxIter. Dans la queue, I(D) = I_last * (D / D_last)^2. */
-function OpexRailDistanceForIterations(maxIter)
-{
-  if (maxIter <= 0) return KNOT_DISTANCE[0];
-  local knots = KNOT_ASTAR_ITERATIONS;
-  local n = KNOT_DISTANCE.len();
-  if (maxIter <= knots[0]) return KNOT_DISTANCE[0];
-  for (local i = 1; i < n; i++) {
-    if (maxIter <= knots[i]) {
-      local d0 = KNOT_DISTANCE[i - 1];
-      local d1 = KNOT_DISTANCE[i];
-      local v0 = knots[i - 1];
-      local v1 = knots[i];
-      if (v1 == v0) return d1;
-      return d0 + ((maxIter - v0) * (d1 - d0)) / (v1 - v0);
-    }
-  }
-  local dLast = KNOT_DISTANCE[n - 1];
-  local vLast = knots[n - 1];
-  if (vLast <= 0) return dLast;
-  return OpexIsqrt((dLast * dLast * maxIter) / vLast);
 }
 
 function OpexPlaneSpeedDivisor()
@@ -388,7 +365,7 @@ function OpexComputeAirMaxDistance(bestPlane, ticksPerDay, airportType, paxCargo
  * est ce minimum. Aucune constante : K vient du plafond existant, les distances de la carte.
  *
  * Cout : n * (n - 1) distances, une fois par an et par taille de vivier (cache). */
-function OpexAirSupplyDominanceDistance(catalog)
+function OpexAirSupplyDistanceExhaustive(catalog)
 {
   if (catalog == null || catalog.towns == null) return 0;
   // La capacite ne depend que de la taille de la liste et de la carte.
@@ -445,13 +422,7 @@ function OpexRefreshEpochBounds(catalog)
   local mapSpan = OpexMapManhattanSpan();
   if (roadMax > mapSpan) roadMax = mapSpan;
 
-  local iterCap = (HARD_ITERATION_CAP * 12) / 10;
-  local railMax = OpexRailDistanceForIterations(iterCap);
-  /* V168 : la table de noeuds date d'un ancien A* ; au banc rail contre rail du 13/10, les
-   * recherches de 80-94 tuiles prennent 2 204 iterations medianes contre 7 745 predites, et
-   * AAAHogEx pose ses lignes a 117 tuiles medianes. Le reglage remplace la borne derivee. */
-  if (RAIL_CANDIDATE_MAX_DIST > 0) railMax = RAIL_CANDIDATE_MAX_DIST;
-  railMax = RAIL_CANDIDATE_DIST_CAP;
+  local railMax = RAIL_CANDIDATE_DIST_CAP;
   if (railMax < roadMax) railMax = roadMax;
 
   /* Si le rail s'amortit des le bassin, la bande exclusive route est vide. On
@@ -542,9 +513,7 @@ function OpexCatalogBounds(catalog)
   }
   local busR = AIStation.GetCoverageRadius(AIStation.STATION_BUS_STOP);
   local roadMin = (busR * 2) + 1;
-  local railMax = OpexRailDistanceForIterations((HARD_ITERATION_CAP * 12) / 10);
-  if (RAIL_CANDIDATE_MAX_DIST > 0) railMax = RAIL_CANDIDATE_MAX_DIST;
-  railMax = RAIL_CANDIDATE_DIST_CAP;
+  local railMax = RAIL_CANDIDATE_DIST_CAP;
   return {
     roadMin = roadMin, roadMax = roadMin, roadGenMax = railMax, railMin = roadMin,
     railAirOverlapMin = railMax, railMax = railMax, airMax = 0, airMin = railMax, airSupplyMin = 0,
@@ -850,9 +819,7 @@ function OpexMakeCandidate(catalog, kind, cargo, srcTile, dstTile, monthly, orig
   }
 
   local opcodeRatio = (economics.profitAnnual * 1000) / iterations;
-  /* MIN_RATIO reste une mesure et le cout d'opportunite terminal du pathfinder, mais il ne peut
-   * plus eliminer un mode AVANT l'arbitrage par couple O/D. La contrainte d'opcodes est appliquee
-   * apres la contrainte de capital dans projects.nut. */
+  /* Le plancher de profit par iteration filtre les paires avant le portefeuille. */
   local minRatio = (kind == "freight") ? RAIL_FREIGHT_MIN_OPCODE_RATIO : MIN_RATIO;
   local isLowRatio = (opcodeRatio < minRatio);
   if (isLowRatio) {
@@ -2790,7 +2757,7 @@ function OpexSubsidyChantierDays(oneWayDays = -1)
  * difficulty.subsidy_duration annees (0 a 5000 annees, defaut 1 an) des la premiere livraison.
  * Les filtres 30 jours restants, population 150 et quatre lignes par ville sont des
  * heuristiques C42, sans calibration citee par la revue 07/12 etape 09 P3-4.
- * Les replis de production pop*15/100 (voyageurs) et pop*20/100 (autres cargos)
+ * Les replis de production pop*15/100 (voyageurs) et 20 unites (autres cargos)
  * sont egalement historiques : ils ne lisent pas la formule des maisons du moteur. */
 function OpexGenerateSubsidyCandidates(catalog, lines, activeSubsidies, stats, abandonedPairs)
 {

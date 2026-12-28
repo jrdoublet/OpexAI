@@ -153,7 +153,7 @@ function OpexRoadSites(center, townId, cargo, vehType, coverage, wantProduction,
                        otherCenter, requireCargo = true, excludeTiles = null,
                        existingOnly = false)
 {
-  /* Levier B, Niveau 1 : pas de chargement sur industrie primaire rival-servie */
+  /* Levier B, Easy : pas de chargement sur industrie primaire rival-servie */
   if (OPEX_LEVEL_LIMITS && wantProduction && townId < 0) {
     local indId = AIIndustry.GetIndustryID(center);
     if (indId >= 0 && OpexIndustryPrimaryRivalServed(indId, center, coverage)) {
@@ -646,7 +646,7 @@ function OpexRoadBfsPath(src, dst, maxNodes, srcFront = null, dstFront = null)
  * il faut AU MOINS depiler un noeud de profondeur D-1. En debut de
  * couche k < D-1, tous ses noeuds sont deja en file et devront sortir,
  * puis au moins un noeud par couche jusqu'a D-1 inclus. */
-function OpexRoadBfsBounded(src, dst, maxNodes, srcFront = null, dstFront = null)
+function OpexRoadBfsPathBounded(src, dst, maxNodes, srcFront = null, dstFront = null)
 {
   if (src == dst) return [];
   if (!AIRoad.IsRoadTile(src) || !AIRoad.IsRoadTile(dst)) return null;
@@ -694,10 +694,10 @@ function OpexRoadBfsBounded(src, dst, maxNodes, srcFront = null, dstFront = null
  * 1 + somme(4*k, k=1..D-1) tuiles. Ne jamais donner moins de noeuds que
  * precedemment. Borner le surcout par le cout estime de l'ancien couloir
  * de longueur maximale, sans confondre l'estimation et un chrono reel. */
-function OpexRoadBfsByArea(src, dst, limit, srcFront = null, dstFront = null)
+function OpexRoadBfsPathByArea(src, dst, limit, srcFront = null, dstFront = null)
 {
   if (srcFront == null || dstFront == null)
-    return OpexRoadBfsLocal(src, dst, limit, srcFront, dstFront);
+    return OpexRoadBfsPathBeforeByArea(src, dst, limit, srcFront, dstFront);
   local d = AIMap.DistanceManhattan(src, dst);
   if (d < 0 || d > limit) return null;
   // VM 15.3, test_opmagic_bfs.py : pentes entre 10 et 200, arrondies
@@ -708,7 +708,7 @@ function OpexRoadBfsByArea(src, dst, limit, srcFront = null, dstFront = null)
   local cap = limit * opsPerEdge / opsPerNode;
   if (nodes > cap) nodes = cap;
   if (nodes < limit) nodes = limit;
-  local path = OpexRoadBfsBounded(src, dst, nodes, srcFront, dstFront);
+  local path = OpexRoadBfsPathBounded(src, dst, nodes, srcFront, dstFront);
   return path != null && path.len() > limit ? null : path;
 }
 

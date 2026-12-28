@@ -3,13 +3,8 @@
 /* C121 annee " aerien seul " : preparer le rail sans le construire.
  *
  * La preparation est active quand AIR et rail sont autorises. Chaque entree
- * de ce fichier est gardee par ce booleen : aucun catalogue, aucun A*, aucun
- * journal tant qu'il est faux. Le stock et la liste de candidats ne sont pas
- * sauvegardes ; Load les recalcule.
- *
- * Au plus C121_RAIL_PREP_MAX traces, le meilleur candidat d'abord, un A* a la
- * fois, via la recherche segmentee du stock C80. Les reglages c80_rail_stock_*
- * restent a 0 : cette branche ne les lit pas pour decider.
+ * dans le stock demande une recherche segmentee, le meilleur candidat
+ * d'abord, un A* a la fois. Load recalcule le stock et les candidats.
  */
 const OPEX_AIR_YEAR_RAIL_PREP_MAX = 3;
 
@@ -156,11 +151,7 @@ function OpexAI::_airYearPrepAfterPass()
   /* Stock plein et aucun A* de preparation en vol : ni scan, ni catalogue. */
   if (!this._railSearchIsAirYearPrep() && this._railReadyStock != null
       && this._railReadyStock.len() >= OPEX_AIR_YEAR_RAIL_PREP_MAX) return;
-  local mark = OpexOpsMeasureBegin();
-  local fundable = this._airYearPrepAirFundable();
-  local ops = OpexOpsMeasureEnd(mark);
-  local ticks = AIController.GetTick() - mark.tick;
-  if (fundable) {
+  if (this._airYearPrepAirFundable()) {
     if (this._railSearchIsAirYearPrep() && this._railSearch.phase == "search") {
       this._c121RailPrepHold = true;
       if (!this._c121RailPrepYieldLogged) {
@@ -182,7 +173,6 @@ function OpexAI::_airYearPrepMaybeCatalog()
   local date = AIDate.GetCurrentDate();
   local stamp = AIDate.GetYear(date) * 12 + AIDate.GetMonth(date);
   if (this._c121RailPrepMonth == stamp && this._c121RailPrepCandidates != null) return;
-  local mark = OpexOpsMeasureBegin();
   if (CANDIDATE_SLICES_MODE > 0) {
     local published = OpexRequestAndGetRailCandidates(this._catalog);
     this._c121RailPrepCandidates = published.best;
@@ -202,8 +192,6 @@ function OpexAI::_airYearPrepMaybeCatalog()
   }
   this._c121RailPrepCandidates = ranked;
   this._c121RailPrepMonth = stamp;
-  local ops = OpexOpsMeasureEnd(mark);
-  local ticks = AIController.GetTick() - mark.tick;
 }
 
 /* Vrai si ce candidat ne doit pas recevoir d'A* de preparation. */
@@ -248,21 +236,14 @@ function OpexAI::_tryStartAirYearRailPrep()
   local curDate = AIDate.GetCurrentDate();
   local limit = ranked.len();
   if (limit > TOP_K) limit = TOP_K;
-  local mark = OpexOpsMeasureBegin();
-  local started = false;
   for (local i = 0; i < limit; i++) {
     local candidate = ranked[i];
     if (OpexAirYearRailPrepBlocked(this, candidate, curDate)) continue;
-    if (this._startRailStockSearch(candidate)) {
-      if (this._railSearch != null) this._railSearch.isC121RailPrep <- true;
-      this._c121RailPrepHold = false;
-      this._c121RailPrepYieldLogged = false;
-      started = true;
-      break;
-    }
-    mark = OpexOpsMeasureBegin();
+    if (!this._startRailStockSearch(candidate)) continue;
+    if (this._railSearch != null) this._railSearch.isC121RailPrep <- true;
+    this._c121RailPrepHold = false;
+    this._c121RailPrepYieldLogged = false;
+    return true;
   }
-  local ops = OpexOpsMeasureEnd(mark);
-  local ticks = AIController.GetTick() - mark.tick;
-  return started;
+  return false;
 }

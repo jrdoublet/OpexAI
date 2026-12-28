@@ -79,14 +79,14 @@ function OpexSpatialGrid::GetCandidatesAt(tile, minIndex = -1)
 {
   local out = [];
   local cellSize = this._cellSize;
+  local cells = this._cells;
   local cx = AIMap.GetTileX(tile) / cellSize;
   local cy = AIMap.GetTileY(tile) / cellSize;
   for (local dx = -1; dx <= 1; dx++) {
     for (local dy = -1; dy <= 1; dy++) {
       local key = (cx + dx) + ":" + (cy + dy);
-      if (!(key in this._cells)) continue;
-      local bucket = this._cells[key];
-      foreach (idx in bucket) {
+      if (!(key in cells)) continue;
+      foreach (idx in cells[key]) {
         if (idx > minIndex) out.append(idx);
       }
     }
@@ -94,9 +94,9 @@ function OpexSpatialGrid::GetCandidatesAt(tile, minIndex = -1)
   return out;
 }
 
-/* Levier B, Niveau 1 : verifie si une tuile de station rivale se trouve dans le rayon de captage
+/* Levier B, Easy : verifie si une tuile de station rivale se trouve dans le rayon de captage
  * d'une industrie primaire (pas de gare de chargement sur industrie primaire rival-servie).
- * Niveaux 2 et 3 : zero opcode de plus (court-circuit en premiere ligne). */
+ * Medium et Hard : retour avant le scan. */
 function OpexIndustryPrimaryRivalServed(industryId, industryTile = null, coverage = -1)
 {
   if (OpexLevelAllows("compete_primary_industry")) return false;
@@ -122,7 +122,7 @@ function OpexIndustryPrimaryRivalServed(industryId, industryTile = null, coverag
 
 /* Levier B, Niveau 0 : verifie si une tuile de station rivale se trouve dans l'emprise etendue
  * du rayon de captage du type de gare (aucune gare chevauchant une gare rivale existante).
- * Niveaux 1, 2 et 3 : zero opcode de plus (court-circuit en premiere ligne). */
+ * Medium et Hard : retour avant le scan. */
 function OpexStationEncroachesRival(minX, minY, maxX, maxY, coverage = -1)
 {
   if (OpexLevelAllows("encroach_rival_catchment")) return false;

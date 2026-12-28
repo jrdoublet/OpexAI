@@ -61,7 +61,7 @@ function OpexAirBatchPlanStillLive(plan, lines)
   local reuseB = ("reuseB" in plan) && plan.reuseB;
   local c83OwnSecondA = ("c83OwnSecondSlotA" in plan) && plan.c83OwnSecondSlotA;
   local c83OwnSecondB = ("c83OwnSecondSlotB" in plan) && plan.c83OwnSecondSlotB;
-  if ((OPS_LEAN & 128) && !reuseA && !reuseB && !c83OwnSecondA && !c83OwnSecondB
+  if (!reuseA && !reuseB && !c83OwnSecondA && !c83OwnSecondB
       && (!(OPMAGIC_FIX & 524288) || OPEX_AIR_ORIGINS == null))
     return OpexAirUnservedPair(plan.siteA.town, plan.siteB.town, lines);
   if (!reuseA) {

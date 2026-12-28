@@ -1,0 +1,67 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 jrdoublet
+
+// Les origines des lignes restent fixes pendant le replay. Seul cet ensemble
+// est partage : la couverture mensuelle et les tests de site restent vivants.
+// Restaurer aussi la portee appelante en cas d'erreur ou d'appel imbrique.
+function OpexPostBuildUpdate(projects, catalog, budget, lines, capitalBudget, fleetPlan = null,
+    abandonedPairs = null, airTouchedTowns = null, railReadyStock = null)
+{
+  local previous = OPEX_AIR_ORIGINS;
+  OPEX_AIR_ORIGINS = { lines = lines, tiles = null };
+  local updated = null;
+  try {
+    updated = OpexPostBuildBefore(projects, catalog, budget, lines, capitalBudget,
+        fleetPlan, abandonedPairs, airTouchedTowns, railReadyStock);
+  } catch (error) {
+    OPEX_AIR_ORIGINS = previous;
+    throw error;
+  }
+  OPEX_AIR_ORIGINS = previous;
+  return updated;
+}
+
+// OpexLoadReviewOpcode installe la recherche indexee et sa portee ensemble.
+if (OpexAirTownServedCatchment == OpexAirTownServedCatchmentIndexed) {
+  ::OpexPostBuildBefore <- OpexIncrementalUpdateProjects;
+  ::OpexIncrementalUpdateProjects = OpexPostBuildUpdate;
+}
+
+// A separation 1, le losange de chaque origine se reduit a sa propre
+// tuile. Les tables touchees ne servent qu'a des tests d'appartenance.
+// Garder le constructeur complet pour les autres modes et les vieux formats.
+function OpexPostBuildIndex(lines)
+{
+  if (ORIGIN_SEPARATION != 1 || lines == null || lines.len() == 0)
+    return OpexPostBuildIndexBefore(lines);
+  local rail = [], other = [];
+  foreach (line in lines) {
+    if (line != null && ("mode" in line) && line.mode == "rail"
+        && ("cargo" in line) && ("originA" in line) && ("originB" in line))
+      rail.append(line);
+    else other.append(line);
+  }
+  local ctx = OpexPostBuildIndexBefore(other);
+  foreach (line in rail) {
+    local a = line.originA, b = line.originB;
+    local prefix = line.cargo + "|";
+    local from = prefix + a;
+    local to = prefix + b;
+    ctx.exactLines.rawset(from + "|" + b, true);
+    ctx.exactLines.rawset(to + "|" + a, true);
+    ctx.roadFreightBusy.rawset(from, true);
+    ctx.roadFreightBusy.rawset(to, true);
+    if (AIMap.IsValidTile(a)) {
+      ctx.servedRailOnly.rawset(a, true);
+      ctx.servedWithRoad.rawset(a, true);
+    }
+    if (AIMap.IsValidTile(b)) {
+      ctx.servedRailOnly.rawset(b, true);
+      ctx.servedWithRoad.rawset(b, true);
+    }
+  }
+  return ctx;
+}
+
+::OpexPostBuildIndexBefore <- OpexIncrRevalidateIndexContext;
+::OpexIncrRevalidateIndexContext = OpexPostBuildIndex;

@@ -28,6 +28,7 @@ class OpexWaterGraph {
   _width = 0;
   _height = 0;
   _side = 5;
+  _stride = 0;
   _nx = 0;
   _ny = 0;
   _capacity = 0;
@@ -45,6 +46,8 @@ class OpexWaterGraph {
   constructor(capacity = 4096, source = null) {
     if (capacity < 1 || capacity > 4096) throw "C67.5: invalid capacity";
     this._src = source == null ? OpexWaterGraphSource() : source;
+    // Each tile can be an isolated component, even in a full water block.
+    this._stride = this._side * this._side;
     this._width = this._src.Width();
     this._height = this._src.Height();
     this._nx = (this._width + this._side - 1) / this._side;
@@ -99,6 +102,10 @@ class OpexWaterGraph {
     x0 = max(0, x0); y0 = max(0, y0);
     x1 = min(this._width, x1); y1 = min(this._height, y1);
     if (x0 >= x1 || y0 >= y1) return;
+    // The west and north neighbours own the incoming crossE and crossS edges.
+    // Include them in cache, in-progress analysis and query invalidation alike.
+    x0 = max(0, x0 - 1);
+    y0 = max(0, y0 - 1);
     /* Stored in block coordinates (inclusive), so a staleness check is four comparisons. */
     this._rects.append({ bx0 = x0 / this._side, by0 = y0 / this._side,
       bx1 = (x1 - 1) / this._side, by1 = (y1 - 1) / this._side, serial = ++this._serial });
@@ -238,7 +245,7 @@ class OpexWaterGraph {
     local rec = this._record(id);
     if (rec == null || rec.labels == null) return null;
     local label = rec.labels[this._local(rec, id, x, y)];
-    return label < 0 ? null : id * 16 + label;
+    return label < 0 ? null : id * this._stride + label;
   }
 
   function _finish(status, reason) {
@@ -300,14 +307,14 @@ class OpexWaterGraph {
       local la = ra.labels == null ? -1 : ra.labels[this._local(ra, ida, q.ax, q.ay)];
       local lb = rb.labels == null ? -1 : rb.labels[this._local(rb, idb, q.bx, q.by)];
       if (la < 0 || lb < 0) { this._finish("unknown", "not_water"); return true; }
-      q.start = ida * 16 + la;
-      q.target = idb * 16 + lb;
+      q.start = ida * this._stride + la;
+      q.target = idb * this._stride + lb;
       this._push(q, q.start, null);
       return true;
     }
     if (q.head >= q.queue.len()) { this._finish("disconnected", null); return true; }
     local node = q.queue[q.head];
-    local id = node / 16, label = node % 16;
+    local id = node / this._stride, label = node % this._stride;
     local rec = this._record(id);
     if (rec == null) return this._need(q, id) != null;
     local bx = id % this._nx, by = id / this._nx;
@@ -328,8 +335,8 @@ class OpexWaterGraph {
           if (!west.crossE[r] || west.labels == null || east.labels == null) continue;
           local a = west.labels[r * west.w + west.w - 1], b = east.labels[r * east.w];
           if (a < 0 || b < 0) continue;
-          if (d == 0 && a == label) this._push(q, nid * 16 + b, node);
-          if (d == 2 && b == label) this._push(q, nid * 16 + a, node);
+          if (d == 0 && a == label) this._push(q, nid * this._stride + b, node);
+          if (d == 2 && b == label) this._push(q, nid * this._stride + a, node);
           if (q.status != "running") return true;
         }
       } else {                      // shared horizontal border, columns 0..w-1
@@ -338,8 +345,8 @@ class OpexWaterGraph {
           if (!north.crossS[c] || north.labels == null || south.labels == null) continue;
           local a = north.labels[(north.h - 1) * north.w + c], b = south.labels[c];
           if (a < 0 || b < 0) continue;
-          if (d == 1 && a == label) this._push(q, nid * 16 + b, node);
-          if (d == 3 && b == label) this._push(q, nid * 16 + a, node);
+          if (d == 1 && a == label) this._push(q, nid * this._stride + b, node);
+          if (d == 3 && b == label) this._push(q, nid * this._stride + a, node);
           if (q.status != "running") return true;
         }
       }
@@ -377,7 +384,7 @@ class OpexWaterGraph {
   function CorridorBlocks(chain) {
     local out = {};
     foreach (node in chain) {
-      local id = node / 16;
+      local id = node / this._stride;
       local bx = id % this._nx, by = id / this._nx;
       for (local dy = -1; dy <= 1; dy++) for (local dx = -1; dx <= 1; dx++) {
         local x = bx + dx, y = by + dy;

@@ -21,14 +21,14 @@ function OpexArbitrageTouchesAirTown(p, towns)
 
 /* L'index est reconstruit sur les lignes vivantes pour chaque publication
  * EB14 (bande puis fusion finale) et chaque mise a jour incrementale. */
-function OpexArbitrageCandidateValid(p, lines, abandoned = null, ctx = null)
+function OpexCandidateStillValidArbitrated(p, lines, abandoned = null, ctx = null)
 {
   if (p != null && p.mode == "rail" && p.kind == "pax") {
     if (ctx != null && !("v275Towns" in ctx)) ctx.v275Towns <- OpexArbitrageAirTowns(lines);
     if (OpexArbitrageTouchesAirTown(p, ctx == null ? OpexArbitrageAirTowns(lines) : ctx.v275Towns)) return false;
   }
-  if (ctx != null) return OpexArbitrageDirectIndexed(p, lines, abandoned, ctx);
-  return OpexArbitrageDirectValid(p, lines, abandoned);
+  if (ctx != null) return OpexCandidateStillValidIndexedPreAirRail(p, lines, abandoned, ctx);
+  return OpexCandidateStillValidBeforeArbitrated(p, lines, abandoned);
 }
 
 /* Le stock peut aussi reintroduire une paire absente des groupes. Retirer
@@ -54,7 +54,7 @@ function OpexArbitrageMergeStock(alternatives, stock)
 
 /* Point commun aux traces prets et a la reprise d'A*. STALE n'inscrit
  * aucun abandon de paire ni echec de geometrie. */
-function OpexArbitrageExecuteRail(catalog, budget, candidate, plan)
+function OpexExecuteRailPlanArbitrated(catalog, budget, candidate, plan)
 {
   if (candidate.kind == "pax" && OpexArbitrageTouchesAirTown(candidate, OpexArbitrageAirTowns(this._lines)))
     return { ok = false, reason = "STALE", iterations = plan.iterations, opcodes = plan.opcodes, error = 0 };
@@ -66,22 +66,22 @@ function OpexArbitrageApplyChoice()
   if (OPEX_AIR_RAIL_ARBITRAGE_CHOICE == 1) {
     /* Paquet V275/V207 mesure ensemble le 12/12, comme le rail sans AIR. */
     RAIL_PAX_ARBITRAGE_MASK = 7;
-    RAIL_PAX_CATCHMENT_PCT = 40;
+    RAIL_PAX_CATCHMENT_PCT = RAIL_PAX_CATCHMENT_NO_AIR_PCT;
     RAIL_PAX_WITH_MAIL = true;
-    RAIL_PAX_JOINED_STOPS_MAX = 2;
+    RAIL_PAX_JOINED_STOPS_MAX = RAIL_PAX_JOINED_STOPS_NO_AIR;
   }
   if (!(RAIL_PAX_ARBITRAGE_MASK & 1)) return;
   /* Capturer apres les surcharges bus et rail_repair_site. Lier l'instance,
    * jamais une copie de _lines que la reconciliation peut remplacer. */
   if (OpexArbitrageDirectExecute == null) {
-    ::OpexArbitrageDirectIndexed <- OpexCandidateStillValidIndexed;
-    ::OpexArbitrageDirectValid <- OpexCandidateStillValid;
+    ::OpexCandidateStillValidIndexedPreAirRail <- OpexCandidateStillValidIndexed;
+    ::OpexCandidateStillValidBeforeArbitrated <- OpexCandidateStillValid;
     OpexArbitrageDirectExecute = OpexExecuteRailPlan;
   }
-  ::OpexCandidateStillValidIndexed = OpexArbitrageCandidateValid;
-  ::OpexCandidateStillValid = OpexArbitrageCandidateValid;
+  ::OpexCandidateStillValidIndexed = OpexCandidateStillValidArbitrated;
+  ::OpexCandidateStillValid = OpexCandidateStillValidArbitrated;
   ::OpexRailPrepMergeAlternatives = OpexArbitrageMergeStock.bindenv(this);
-  ::OpexExecuteRailPlan = OpexArbitrageExecuteRail.bindenv(this);
+  ::OpexExecuteRailPlan = OpexExecuteRailPlanArbitrated.bindenv(this);
 }
 
 /* Premier passage UNSEEN -> AIR ou PENDING : RA vient d'etre fixe, avant

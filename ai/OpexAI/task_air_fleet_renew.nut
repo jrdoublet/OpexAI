@@ -50,10 +50,11 @@ function OpexEstimAirRenewProject(line, vehicle, newEngine, catalog, hangar, kDe
 
 function OpexAirRefreshOrder(a, b)
 {
-    if (a.age != b.age) return a.age > b.age ? -1 : 1;
+    local ageDifference = b.age - a.age;
+    if (ageDifference) return ageDifference;
     if (a.profit != b.profit) return a.profit < b.profit ? -1 : 1;
-    if (a.rank != b.rank) return a.rank < b.rank ? -1 : 1;
-    return 0;
+    // Nonnegative insertion indices. Only the sign is used by array.sort.
+    return a.rank - b.rank;
 }
 
 function OpexAI::_dispatchAirFleetRenew(task, year)

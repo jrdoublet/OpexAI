@@ -188,9 +188,9 @@ function OpexArbTrack(best, affordable, alternatives, cash, flow, now)
 
 /* Remplace OpexProjectSelectAffordable. Le rejeu des sondes (realSelection faux) garde la
  * liste d'origine : il ne doit ni retenir ni changer l'etat. */
-function OpexArbSelect(alternatives, capitalBudget, limit, realSelection = true, abandonedPairs = null)
+function OpexProjectSelectAffordableWeighed(alternatives, capitalBudget, limit, realSelection = true, abandonedPairs = null)
 {
-  local affordable = OpexArbBaseSelect(alternatives, capitalBudget, limit, realSelection, abandonedPairs);
+  local affordable = OpexProjectSelectAffordableBeforeWeighed(alternatives, capitalBudget, limit, realSelection, abandonedPairs);
   if (!realSelection) return affordable;
   local now = AIDate.GetCurrentDate();
   local kDecData = OpexComputeDiscountFactor();
@@ -265,36 +265,36 @@ function OpexArbTaskHeld(name)
   return true;
 }
 
-function OpexArbStatue(task, year)
+function OpexDispatchTownStatueWeighed(task, year)
 {
   if (OpexArbTaskHeld("statue")) return false;
-  return this._arbBaseStatue(task, year);
+  return this._dispatchTownStatueBeforeWeighed(task, year);
 }
 
-function OpexArbRefresh(task, year)
+function OpexDispatchAirFleetRenewWeighed(task, year)
 {
   if (OpexArbTaskHeld("v252")) return false;
-  return this._arbBaseRefresh(task, year);
+  return this._dispatchAirFleetRenewBeforeWeighed(task, year);
 }
 
 /* Une passe commencee se termine : ses achats sont retenus ville par ville. */
-function OpexArbPubMonth(task, year)
+function OpexDispatchPubCampaignWeighed(task, year)
 {
   if (this._pubCampaignWork == null && OpexArbTaskHeld("pub")) return false;
-  return this._arbBasePubMonth(task, year);
+  return this._dispatchPubCampaignBeforeWeighed(task, year);
 }
 
-function OpexArbPubTown(ai, work, entry)
+function OpexPubEvaluateTownWeighed(ai, work, entry)
 {
   if (OpexArbTaskHeld("pub")) return;
-  OpexArbBasePubTown(ai, work, entry);
+  OpexPubEvaluateTownBeforeWeighed(ai, work, entry);
 }
 
 /* Le plus grand des deux besoins, pas leur somme : les offres air de la reserve d'origine et
  * le projet attendu ne se reservent pas deux fois. */
-function OpexArbCentreReserve(owner)
+function OpexCityFeederCentreReserveWeighed(owner)
 {
-  local need = OpexArbBaseCentreReserve(owner);
+  local need = OpexCityFeederCentreReserveBeforeWeighed(owner);
   local awaited = OpexArbAwaited();
   if (awaited <= 0 || owner == null) return need;
   local mine = OpexCityFeederEngagedCapital(owner) + awaited;
@@ -304,7 +304,7 @@ function OpexArbCentreReserve(owner)
 }
 
 /* Meme critere que les projets du portefeuille. Un remplacement apres accident passe. */
-function OpexArbMailAdd(line, candidate, mail)
+function OpexAirMailAddWeighed(line, candidate, mail)
 {
   local need = line.airMailReplace > 0 ? 0 : OpexArbAwaited();
   if (need > 0) {
@@ -317,21 +317,21 @@ function OpexArbMailAdd(line, candidate, mail)
       return "arbitrage";
     }
   }
-  return OpexArbBaseMailAdd(line, candidate, mail);
+  return OpexAirMailAddBeforeWeighed(line, candidate, mail);
 }
 
-function OpexArbSave()
+function OpexSaveWeighed()
 {
-  local data = this._arbBaseSave();
+  local data = this._saveBeforeWeighed();
   data.arbState <- ARB_STATE;
   data.arbWaits <- ARB_WAITS;
   return data;
 }
 
 /* Une sauvegarde sans ces champs (reglage a 0 jusque-la) repart sans projet attendu. */
-function OpexArbLoad(version, data)
+function OpexLoadWeighed(version, data)
 {
-  this._arbBaseLoad(version, data);
+  this._loadBeforeWeighed(version, data);
   if (("arbState" in data) && typeof data.arbState == "table" && ("key" in data.arbState)
       && typeof data.arbState.key == "string" && ("need" in data.arbState)
       && typeof data.arbState.need == "integer" && ("profit" in data.arbState)
@@ -351,21 +351,21 @@ function OpexArbLoad(version, data)
 
 /* Installe une fois, apres tous les autres modules optionnels et avant toute instance : les
  * enveloppes reprennent les fonctions liees a ce moment (loan_gate_off compris). */
-::OpexArbBaseSelect <- OpexProjectSelectAffordable;
-::OpexProjectSelectAffordable = OpexArbSelect;
-::OpexArbBaseMailAdd <- OpexAirMailAdd;
-::OpexAirMailAdd = OpexArbMailAdd;
-::OpexArbBaseCentreReserve <- OpexCityFeederCentreReserve;
-::OpexCityFeederCentreReserve = OpexArbCentreReserve;
-::OpexArbBasePubTown <- OpexPubEvaluateTown;
-::OpexPubEvaluateTown = OpexArbPubTown;
-OpexAI._arbBasePubMonth <- OpexAI._dispatchPubCampaign;
-OpexAI._dispatchPubCampaign <- OpexArbPubMonth;
-OpexAI._arbBaseStatue <- OpexAI._dispatchTownStatue;
-OpexAI._dispatchTownStatue <- OpexArbStatue;
-OpexAI._arbBaseRefresh <- OpexAI._dispatchAirFleetRenew;
-OpexAI._dispatchAirFleetRenew <- OpexArbRefresh;
-OpexAI._arbBaseSave <- OpexAI.Save;
-OpexAI._arbBaseLoad <- OpexAI.Load;
-OpexAI.Save <- OpexArbSave;
-OpexAI.Load <- OpexArbLoad;
+::OpexProjectSelectAffordableBeforeWeighed <- OpexProjectSelectAffordable;
+::OpexProjectSelectAffordable = OpexProjectSelectAffordableWeighed;
+::OpexAirMailAddBeforeWeighed <- OpexAirMailAdd;
+::OpexAirMailAdd = OpexAirMailAddWeighed;
+::OpexCityFeederCentreReserveBeforeWeighed <- OpexCityFeederCentreReserve;
+::OpexCityFeederCentreReserve = OpexCityFeederCentreReserveWeighed;
+::OpexPubEvaluateTownBeforeWeighed <- OpexPubEvaluateTown;
+::OpexPubEvaluateTown = OpexPubEvaluateTownWeighed;
+OpexAI._dispatchPubCampaignBeforeWeighed <- OpexAI._dispatchPubCampaign;
+OpexAI._dispatchPubCampaign <- OpexDispatchPubCampaignWeighed;
+OpexAI._dispatchTownStatueBeforeWeighed <- OpexAI._dispatchTownStatue;
+OpexAI._dispatchTownStatue <- OpexDispatchTownStatueWeighed;
+OpexAI._dispatchAirFleetRenewBeforeWeighed <- OpexAI._dispatchAirFleetRenew;
+OpexAI._dispatchAirFleetRenew <- OpexDispatchAirFleetRenewWeighed;
+OpexAI._saveBeforeWeighed <- OpexAI.Save;
+OpexAI._loadBeforeWeighed <- OpexAI.Load;
+OpexAI.Save <- OpexSaveWeighed;
+OpexAI.Load <- OpexLoadWeighed;

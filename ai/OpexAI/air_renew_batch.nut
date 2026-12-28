@@ -163,7 +163,7 @@ function OpexRenewReserve(cache, engine)
 function OpexRenewBatch(task, year)
 {
   local date = AIDate.GetCurrentDate();
-  local ym = year * AIR_MAIL_MONTHS_PER_YEAR + AIDate.GetMonth(date);
+  local ym = AIDate.GetYear(date) * AIR_MAIL_MONTHS_PER_YEAR + AIDate.GetMonth(date);
   local previous = this._v252RefreshMonth;
   if (previous == ym) return false;
   local mark = DECISION_LOG ? OpexOpsMeasureBegin() : null;

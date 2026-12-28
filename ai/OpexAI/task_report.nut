@@ -118,22 +118,9 @@ function OpexRealizationPublishFactors(c70Sums, year)
  * Appelee apres le signe IA, dans la meme branche isFreight qu'avant l'extraction. */
 function OpexUpdateFreightLineHealth(line, year, anchor, stationB, profit, runCost, srcAlive, srcProd)
 {
-  /* Detection ligne morte : srcAlive=0 seul ne suffit PAS (cf. commentaire DEAD_STREAK_THRESHOLD
-   * -- une gare peut recuperer une industrie voisine). srcSuffering couvre aussi l'industrie
-   * encore ouverte mais a production nulle, meme consequence pour la ligne qu'une fermeture.
-   * collapsed exige EN PLUS la preuve REELLE, mesuree ici meme : note de gare a -1 (aucun
-   * cargo jamais vu) ET revenu implicite (profit + cout de fonctionnement) nul ou negatif,
-   * c'est-a-dire rien transporte du tout cette annee. deadStreak ne compte que les annees
-   * CONSECUTIVES ou les trois tiennent ensemble ; un seul manque et le compteur retombe a 0. */
-  /* [!] CORRIGE LE 2026-08-29. La condition exigeait AUSSI ratingA <= 0, et cette clause etait
-   * fausse : une gare CONSERVE sa derniere note quand plus rien n'y passe. Mesure, campagne
-   * 20 ans graine 42 : la ligne routiere OIL_ a perdu son industrie source en 1979 et a roule
-   * ONZE ANS a -842 par an sans jamais etre mise au rebut, note de gare figee a 67 tout du
-   * long. Le revenu implicite (profit + cout de fonctionnement) suffit et ne ment pas : a zero,
-   * la ligne n'a rien transporte de l'annee, quelle que soit la note affichee. La prudence
-   * reste assuree par les deux autres conditions -- l'industrie source en souffrance, et
-   * DEAD_STREAK_THRESHOLD annees CONSECUTIVES.
-   * [!] Comme le renouvellement automatique, ce correctif touche AUSSI les lignes rail. */
+  /* La note de gare peut rester figee apres le dernier chargement. Compter les
+   * annees consecutives sans recettes (profit + cout de fonctionnement <= 0)
+   * seulement si la source souffre ou si la gare a perdu son debouche. */
   local srcSuffering = (!srcAlive) || (srcProd == 0);
   /* R21 : l'IndustryID n'est pas le debouche effectif. La gare peut encore
    * accepter via une industrie voisine ou une ville ; interroger son bassin
@@ -1055,8 +1042,9 @@ function OpexAI::_reportYear(year, ranked)
   /* Les tableaux annuels ne pilotent aucune decision. Conserver cependant
    * la sonde C69/C78 meme lorsque les panneaux sont desactives. */
   if (!DEBUG_SIGNS && !PROBE_BOTTLENECK_ENABLED) return;
+  if (!DEBUG_SIGNS) return this._reportAirPoolCandidates(year);
   local anchor = AIMap.GetTileIndex(1, 1);
-  local best = ranked.best.len() > 0 ? ranked.best[0] : null;
+  local detail = !OpexBenchSignsOnly();
   local stats = ranked.stats;
 
   OpexSign(anchor, "OX|" + year + "|" + this._catalog.towns.len()
@@ -1083,34 +1071,34 @@ function OpexAI::_reportYear(year, ranked)
   OpexSign(anchor, "TV|" + (year % 100) + "|" + servedPops.len() + "|"
                            + OpexMedianInt(servedPops) + "|" + freePops.len() + "|"
                            + OpexMedianInt(freePops));
-  OpexSign(anchor, "OC|" + year + "|" + this._budget.get("cat_towns")
-                           + "|" + this._budget.get("cat_industries")
-                           + "|" + this._budget.get("cat_rail"));
-  OpexSign(anchor, "OP|" + year + "|" + this._budget.get("cand_pax")
-                           + "|" + this._budget.get("cand_freight"));
-  OpexSign(anchor, "OS|" + year + "|" + this._budget.get("cand_rank")
-                           + "|" + this._budget.utilisationPerMille(this._startTick));
+  local budget = this._budget;
+  if (detail) OpexSign(anchor, "OC|" + year + "|" + budget.get("cat_towns")
+                           + "|" + budget.get("cat_industries")
+                           + "|" + budget.get("cat_rail"));
+  OpexSign(anchor, "OP|" + year + "|" + budget.get("cand_pax")
+                           + "|" + budget.get("cand_freight"));
+  OpexSign(anchor, "OS|" + year + "|" + budget.get("cand_rank")
+                           + "|" + budget.utilisationPerMille(this._startTick));
 
   /* Le poste qui domine tout le reste : la recherche de chemin et la construction. */
-  local buildOps = this._budget.get("build_plans") + this._budget.get("build_search")
-                 + this._budget.get("build_stations") + this._budget.get("build_track")
-                 + this._budget.get("build_trains") + this._budget.get("build_water_plans")
-                 + this._budget.get("build_docks") + this._budget.get("build_water_depot")
-                 + this._budget.get("build_ships");
+  local buildOps = budget.get("build_plans") + budget.get("build_search")
+                 + budget.get("build_stations") + budget.get("build_track")
+                 + budget.get("build_trains") + budget.get("build_water_plans")
+                 + budget.get("build_docks") + budget.get("build_water_depot")
+                 + budget.get("build_ships");
   OpexSign(anchor, "OW|" + year + "|" + buildOps + "|" + this._lines.len());
 
-  local elapsedTicks = AIController.GetTick() - this._startTick;
-  local totalAvail = elapsedTicks * OPS_PER_TICK;
-  local totalUsed = this._budget.total();
-  local totalUnused = totalAvail - totalUsed;
-  if (totalUnused < 0) totalUnused = 0;
-  local pctUsed = (totalAvail > 0) ? ((totalUsed * 1000) / totalAvail) : 0;
-  local pctUnused = 1000 - pctUsed;
-  local btText = "BT|" + (totalUsed / 1000000) + "M|" + (totalUnused / 1000000) + "M|" + pctUsed + "|" + pctUnused;
   if (DEBUG_SIGNS) {
     if (!OpexSignAllowed("budget")) {
       OpexClearBudgetSigns(_budgetSignIds);
-    } else if (!OpexBenchSignsOnly()) {
+    } else if (detail) {
+      local totalAvail = (AIController.GetTick() - this._startTick) * OPS_PER_TICK;
+      local totalUsed = budget.total();
+      local totalUnused = totalAvail - totalUsed;
+      if (totalUnused < 0) totalUnused = 0;
+      local pctUsed = (totalAvail > 0) ? ((totalUsed * 1000) / totalAvail) : 0;
+      local pctUnused = 1000 - pctUsed;
+      local btText = "BT|" + (totalUsed / 1000000) + "M|" + (totalUnused / 1000000) + "M|" + pctUsed + "|" + pctUnused;
       if ("tot" in _budgetSignIds && AISign.IsValidSign(_budgetSignIds["tot"])) {
         AISign.SetName(_budgetSignIds["tot"], btText);
       } else {
@@ -1144,18 +1132,21 @@ function OpexAI::_reportYear(year, ranked)
                            + stats.profitNonPositive + "|" + stats.ratioTooLow);
   OpexSign(anchor, "CK|" + year + "|" + stats.accepted + "|" + stats.topKOmitted);
 
-  if (best != null) {
-    OpexSign(anchor, "OB|" + year + "|" + best.distance
-                             + "|" + best.monthly + "|" + best.ratio);
-    OpexSign(anchor, "OE|" + year + "|" + best.trains
-                             + "|" + best.profitAnnual + "|" + best.capital);
-  }
-  OpexSign(anchor, "OD|" + year + "|" + ranked.bands[0] + "|" + ranked.bands[1]
-                           + "|" + ranked.bands[2] + "|" + ranked.bands[3]);
-  if (this._catalog.loco != null && !OpexBenchSignsOnly()) {
-    OpexSign(anchor, "OL|" + year + "|" + this._catalog.loco.speed
-                             + "|" + this._catalog.costTrackPerTile
-                             + "|" + this._catalog.costStation);
+  if (detail) {
+    local best = ranked.best.len() > 0 ? ranked.best[0] : null;
+    if (best != null) {
+      OpexSign(anchor, "OB|" + year + "|" + best.distance
+                               + "|" + best.monthly + "|" + best.ratio);
+      OpexSign(anchor, "OE|" + year + "|" + best.trains
+                               + "|" + best.profitAnnual + "|" + best.capital);
+    }
+    OpexSign(anchor, "OD|" + year + "|" + ranked.bands[0] + "|" + ranked.bands[1]
+                             + "|" + ranked.bands[2] + "|" + ranked.bands[3]);
+    if (this._catalog.loco != null) {
+      OpexSign(anchor, "OL|" + year + "|" + this._catalog.loco.speed
+                               + "|" + this._catalog.costTrackPerTile
+                               + "|" + this._catalog.costStation);
+    }
   }
 
   if (PROBE_BOTTLENECK_ENABLED) {

@@ -218,7 +218,7 @@ function OpexAirSlotSignalEnabled()
 
 function OpexAirSecondSlotOpen(town)
 {
-  /* Second aeroport dans une ville deja servie : niveau 3 seulement (difficulty.nut). */
+  /* Second aeroport dans une ville deja servie : niveau 2 seulement (difficulty.nut). */
   if (!OpexLevelAllows("second_airport_same_town")) return false;
   if (!OpexAirSlotSignalEnabled() || town == null
       || !("id" in town) || !AITown.IsValidTown(town.id)) return false;
@@ -260,7 +260,7 @@ function OpexAirPlanOwnTownTaken(plan)
   return -1;
 }
 
-/* Garde de construction des niveaux 0 et 1 : ville d'un aeroport NEUF du bout `end` ("A" ou "B")
+/* Garde de construction du niveau Easy : ville d'un aeroport NEUF du bout `end` ("A" ou "B")
  * que la regle du niveau (OpexTownAirportAllowedByLevel) refuse, -1 sinon. Deux villes quand elles
  * different : celle du projet (plan.siteX.town, celle de la recherche) et celle que le moteur
  * donnera a la station (OpexAirSlotTownId). Un aeroport reutilise (hub) n'est pas controle.
@@ -413,9 +413,9 @@ function OpexTownRivalAirports(townId, ownCounts = null)
 
 /* Levier A : verification d'autorisation d'un aeroport dans une ville selon le niveau actif.
  * Niveau 0 : jamais d'aeroport dans une ville ou un concurrent a deja un aeroport.
- * Niveau 1 : ne jamais prendre le dernier creneau d'une ville ou un concurrent est seul
+ * Ancien Medium (garde masquee en Easy) : ne jamais prendre le dernier creneau d'une ville ou un concurrent est seul
  *            (1 rival, 0 a nous), sauf si la population est dans le quart superieur.
- * Niveaux 2 et 3 : zero opcode de plus (court-circuit en premiere ligne). */
+ * Medium et Hard : retour avant le scan. */
 function OpexTownAirportAllowedByLevel(town, ownCounts = null, topPopThreshold = -1, catalog = null)
 {
   local allowRivalTown = OpexLevelAllows("airport_rival_town");
@@ -434,7 +434,7 @@ function OpexTownAirportAllowedByLevel(town, ownCounts = null, topPopThreshold =
     return false;
   }
 
-  /* Niveau 1 : refus si dernier creneau pris a un rival seul hors quart superieur */
+  /* Si la ville rivale est permise : refus si dernier creneau pris a un rival seul hors quart superieur */
   if (!allowPreemptLast) {
     local own = 0;
     if (ownCounts != null && (town.id in ownCounts)) own = ownCounts[town.id];

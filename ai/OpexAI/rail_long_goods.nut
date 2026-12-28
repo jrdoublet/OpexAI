@@ -2982,7 +2982,7 @@ function OpexLongGoodsFunnelScanAnchors(entry, center, radius, mark, charged)
 
 function OpexLongGoodsFunnelSourceRow(entry, source)
 {
-  if (!("probes" in entry) || typeof entry.probes != "table") entry.probes = {};
+  if (!("probes" in entry) || typeof entry.probes != "table") entry.probes <- {};
   if (!(source in entry.probes))
     entry.probes.rawset(source, { index = 0, hint = -1, done = false });
   return entry.probes[source];
@@ -3237,7 +3237,7 @@ function OpexLongGoodsFunnelValidateSavedEntry(scan)
       || scan.anchors.len() > LONG_GOODS_FUNNEL_ANCHORS) return false;
   foreach (anchor in scan.anchors)
     if (typeof anchor != "integer" || anchor < 0) return false;
-  if (!("probes" in scan) || scan.probes == null) scan.probes = {};
+  if (!("probes" in scan) || scan.probes == null) scan.probes <- {};
   else if (typeof scan.probes != "table") return false;
   else {
     foreach (src, probe in scan.probes) {

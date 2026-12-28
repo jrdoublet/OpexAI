@@ -188,7 +188,7 @@ function OpexCatalogBands(all, previous, added)
   return best;
 }
 
-function OpexCatalogPublishBand(owner, s, generated, unit, candidates, stats)
+function OpexAsyncPublishRailBandTickShared(owner, s, generated, unit, candidates, stats)
 {
   if (owner._projects == null || !("candidateGroups" in owner._projects)) return;
   local live = owner._lines, abandoned = owner._abandonedPairs;

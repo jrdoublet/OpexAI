@@ -38,7 +38,7 @@
  * shut : jours fermes par motif depuis le dernier releve (journal). */
 OPEX_AIR_TOWN_SHUTTLE <- { month = -1, year = -1, ends = {}, before = {}, seen = {}, todo = [],
     day = -1, last = null, end = 0, spent = 0, listed = -1, offers = null, offersMonth = -1, serving = false,
-    index = null, shut = {} };
+    shut = {} };
 
 const SHUTTLE_RETAINED_ONLY = 4;
 // Four calendar years include one leap day, as in the original depreciation.
@@ -598,44 +598,6 @@ function OpexAirportFeederRecoverShuttle(owner)
   return OpexAirportFeederRecoverBeforeShuttle(owner);
 }
 
-/* La revue mensuelle cherche la ligne aerienne de chaque navette dans toutes les lignes. Avec
- * des centaines de navettes, un index le temps de la revue rend les memes lignes. */
-function OpexAirTownShuttleMaintain(owner, year)
-{
-  local index = {};
-  foreach (line in owner._lines) {
-    if (line == null || !("lineId" in line)) continue;
-    if (line.lineId in index) index[line.lineId].append(line);
-    else index.rawset(line.lineId, [line]);
-  }
-  OPEX_AIR_TOWN_SHUTTLE.index = index;
-  local worked = false;
-  try { worked = OpexAirTownShuttleDirectMaintain(owner, year); }
-  catch (err) {
-    OPEX_AIR_TOWN_SHUTTLE.index = null;
-    throw err;
-  }
-  OPEX_AIR_TOWN_SHUTTLE.index = null;
-  return worked;
-}
-
-function OpexAirTownShuttleLines(lines, id)
-{
-  local index = OPEX_AIR_TOWN_SHUTTLE.index;
-  if (index == null) return lines;
-  return (id in index) ? index[id] : [];
-}
-
-function OpexAirTownShuttleParent(lines, lineId, hub, cargo)
-{
-  return OpexAirTownShuttleDirectParent(OpexAirTownShuttleLines(lines, lineId), lineId, hub, cargo);
-}
-
-function OpexAirTownShuttleParentProfit(lines, id)
-{
-  return OpexAirTownShuttleDirectParentProfit(OpexAirTownShuttleLines(lines, id), id);
-}
-
 /* Pose au chargement, avant l'instance de l'IA. */
 if ((AIR_TOWN_SHUTTLE & 1) != 0) {
   OpexAI._runOrchestratorTickBeforeShuttle <- OpexAI._runOrchestratorTick;
@@ -646,13 +608,4 @@ if ((AIR_TOWN_SHUTTLE & 1) != 0) {
   ::OpexCityFeederObserveService = OpexCityFeederObserveServiceShuttle;
   ::OpexAirportFeederRecoverBeforeShuttle <- OpexAirportFeederRecover;
   ::OpexAirportFeederRecover = OpexAirportFeederRecoverShuttle;
-  /* Le bit 16 d'ops_lean, charge avant, pose deja le meme index. */
-  if ((OPS_LEAN & 16) == 0) {
-    ::OpexAirTownShuttleDirectMaintain <- OpexCityFeederMaintain;
-    ::OpexCityFeederMaintain = OpexAirTownShuttleMaintain;
-    ::OpexAirTownShuttleDirectParent <- OpexCityFeederParent;
-    ::OpexCityFeederParent = OpexAirTownShuttleParent;
-    ::OpexAirTownShuttleDirectParentProfit <- OpexCityFeederParentProfit;
-    ::OpexCityFeederParentProfit = OpexAirTownShuttleParentProfit;
-  }
 }

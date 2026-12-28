@@ -874,7 +874,7 @@ function OpexAI::_tryBuildRoadProject(year, project, rank, passDiscards, anchor,
 }
 }
 
-function OpexRoadRefleetWithMailAndBays(year)
+function OpexRefleetRoadLinesMailBays(year)
 {
 
   local anchor = AIMap.GetTileIndex(1, 1);
@@ -1352,4 +1352,4 @@ function OpexRoadRefleetWithMailAndBays(year)
   if (ROAD_MAIL_ON_PAX_ENABLED) OpexBusDistrictStepMail(this, year);
 }
 
-if (ROAD_BUS_EXTRA_STOPS_MAX > 0 || ROAD_MAIL_ON_PAX_ENABLED) OpexAI._refleetRoadLines <- OpexRoadRefleetWithMailAndBays;
+if (ROAD_BUS_EXTRA_STOPS_MAX > 0 || ROAD_MAIL_ON_PAX_ENABLED) OpexAI._refleetRoadLines <- OpexRefleetRoadLinesMailBays;

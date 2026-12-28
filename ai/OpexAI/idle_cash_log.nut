@@ -2,6 +2,8 @@
 // Copyright (C) 2026 jrdoublet
 // Loaded only inside the existing DECISION_LOG branch. One opening per
 // observed month, then the effective balance after renewal on each visit.
+// A second Start in the same VM must not wrap the loggers again.
+if ("monthBase" in OPEX_IDLE) return;
 OPEX_IDLE.monthBase <- OpexIdleMonth;
 function OpexIdleMonthLog()
 {
@@ -27,14 +29,12 @@ function OpexGrowVisitLog(owner, year)
 {
   OPEX_IDLE.rejects <- {};
   OPEX_IDLE.available <- null;
-  if (OPEX_IDLE.shortlist) OpexLoggedShortlistVisit(owner, year);
-  else OpexLoggedGrowVisit(owner, year);
+  OpexLoggedGrowVisit(owner, year);
   local fields = "purse=" + (OPEX_IDLE.available == null ? "unknown" : OPEX_IDLE.available);
   foreach (key, n in OPEX_IDLE.rejects) fields += " " + key + "=" + n;
   OpexDecide("AIR_GROW_VISIT", fields);
 }
 if (AIR_GROW_IDLE) {
-  OPEX_IDLE.shortlist <- OpexGrowVisit == OpexShortlistVisit;
   ::OpexGrowVisit = OpexGrowVisitLog;
 }
 
@@ -481,71 +481,6 @@ function OpexLoggedGrowVisit(owner, year)
       && OPEX_IDLE.served.lastAirFleetYear == year
       && AIDate.GetMonth(OPEX_IDLE.served.lastAirFleetDate) == AIDate.GetMonth(date))) && OpexGrowReject("served"))) return;
   local month = OPEX_IDLE.month;
-  local index = null;
-  local kDec = OpexGetCachedDiscountFactor();
-  local best = null;
-  local floorScore = 0;
-  local pax = owner._catalog.paxCargo;
-  foreach (candidate in owner._lines) {
-    if (!OpexLoggedGrowWaiting(candidate, pax, year, date, work)) continue;
-    if (index == null) index = OpexAirBuildRoutesIndex(owner._lines);
-    local offer = OpexLoggedGrowOffer(owner, candidate, index, kDec, floorScore);
-    if (offer != null) { best = offer; floorScore = offer.score; }
-  }
-  if (best == null) return;
-  local line = best.line;
-  local before = line.vehicles.len();
-  // A save between CloneVehicle and publication may already own the clone.
-  local shared = AIVehicleList_SharedOrders(line.vehicles[0]);
-  foreach (v in line.vehicles) shared.RemoveItem(v);
-  if (((!shared.IsEmpty()) && OpexGrowReject("shared"))) return;
-  while (best != null && (OpexVehicleSlotAvailable(AIVehicle.VT_AIR, 1) || !OpexGrowReject("slots"))) {
-    local hangar = AIAirport.GetHangarOfAirport(line.stationA);
-    local cost = OpexAirReinforcementCost(line, hangar, best.engine, best.price);
-    purse = OpexIdlePurse(owner);
-    if ((month != OPEX_IDLE.month && OpexGrowReject("month")) || ((purse == null) && OpexGrowReject("unknown")) || ((cost == null) && OpexGrowReject("cost"))
-        || ((purse < works + cost + OpexCityFeederCashReserve(best.engine)) && OpexGrowReject("reserve"))
-        || ((OpexIdleAwaited(owner, purse, best.score)) && OpexGrowReject("project"))) break;
-    OpexDropFleetProjection(owner, line);
-    local costs = AIAccounting();
-    // Null catalog keeps the quoted engine even with the legacy upgrade path.
-    local grown = OpexGrowBaseAdd(line, null, owner._lines, best.engine);
-    local paid = costs.GetCosts();
-    OpexIdleSpent(paid);
-    if (((grown.added <= 0) && OpexGrowReject("failed"))) break;
-    line.vehCount <- line.vehicles.len();
-    line.trains <- line.vehCount;
-    line.lastAirFleetDate <- AIDate.GetCurrentDate();
-    line.lastAirFleetYear <- AIDate.GetYear(line.lastAirFleetDate);
-    OPEX_IDLE.served = line;
-    if ("lastRevenue" in line) {
-      line.c121MarginalBaselineProfit <- line.lastProfit;
-      line.c121MarginalBaselineRevenue <- line.lastRevenue;
-      line.c121MarginalBaselineVehicles <- before;
-      line.c121MarginalObserveYear <- line.lastAirFleetYear + AIR_GROW_REPORTS;
-    }
-    OpexRecordCapexSpend("air", "vehBuy", paid);
-    if (DECISION_LOG) OpexDecide("AIR_GROW_IDLE", "line=" + line.lineId + " total=" + line.vehCount
-        + " cost=" + paid + " profit=" + best.profit + " score=" + best.score + " purse=" + OPEX_IDLE.purse);
-    if (line.vehCount >= line.targetAirPlanes || month != OPEX_IDLE.month) break;
-    best = OpexLoggedGrowOffer(owner, line, index, kDec);
-  }
-}
-
-function OpexLoggedShortlistVisit(owner, year)
-{
-  local purse = OpexIdlePurse(owner);
-  OPEX_IDLE.available = purse;
-  if (((purse == null) && OpexGrowReject("unknown")) || ((purse <= 0) && OpexGrowReject("emptyPurse")) || ((owner._catalog == null) && OpexGrowReject("catalog")) || ((owner._lines == null) && OpexGrowReject("lines"))) return;
-  local work = ("upgrade" in OPEX_IDLE) ? OPEX_IDLE.upgrade.work : null;
-  // Leave the standing airport quote available. Only its actual commands
-  // debit the purse. The quote is conservative during the exchange of planes.
-  local works = work == null ? 0 : OpexAirUpgradeRest(work);
-  local date = AIDate.GetCurrentDate();
-  if (((AIDate.GetYear(date) != year) && OpexGrowReject("year")) || (((OPEX_IDLE.served != null
-      && OPEX_IDLE.served.lastAirFleetYear == year
-      && AIDate.GetMonth(OPEX_IDLE.served.lastAirFleetDate) == AIDate.GetMonth(date))) && OpexGrowReject("served"))) return;
-  local month = OPEX_IDLE.month;
   local shortlist = { routes = null };
   local kDec = OpexGetCachedDiscountFactor();
   local best = null;
@@ -625,7 +560,7 @@ function OpexSieveCount(n, tiles, key)
 function OpexSieveReport(n, station, airport)
 {
   local bare = "keep" in station && station.keep == station.pieces && station.leave.len() > 0;
-  OpexDecide("AIR_UPGRADE_SIEVE", "station=" + station.sid + " town=" + station.town.id
+  OpexDecide("AIR_UPGRADE_SIEVE", "station=" + station.sid + " town_id=" + station.town.id
       + " type=" + airport.type + " bare=" + (bare ? 1 : 0) + " stops=" + station.pieces.len()
       + " over=" + n.over + " apart=" + n.apart + " area=" + (n.over + n.apart)
       + " spread=" + n.spread

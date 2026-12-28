@@ -48,13 +48,13 @@ function OpexBusDistrictOccupiedIndexed(townId)
   return out;
 }
 
-function OpexBusPaxIndexed(catalog, lines, out, stats,
+function OpexRoadSoloPaxCandidatesIndexed(catalog, lines, out, stats,
                            abandonedPairs = null, targetKind = null, targetId = -1)
 {
   // bindenv utilise une reference faible : garder la portee locale vivante.
   local scope = { byTown = null, OpexBusDistrictOccupied = OpexBusDistrictOccupiedIndexed };
   scope.OpexBusDistrictSites <- OpexBusDistrictSites.bindenv(scope);
-  local scan = OpexBusPaxScan.bindenv(scope);
+  local scan = OpexRoadSoloPaxCandidatesBeforeIndexed.bindenv(scope);
   scan(catalog, lines, out, stats, abandonedPairs, targetKind, targetId);
 }
 
@@ -942,8 +942,7 @@ function OpexBusDistrictReleaseStopped(ai, keepLineId = -1)
     if (!AIVehicle.IsValidVehicle(dv)) {
       line.road1yWeakDepotVeh = -1;
     } else if (AIVehicle.IsStoppedInDepot(dv)) {
-      AIVehicle.StartStopVehicle(dv);
-      line.road1yWeakDepotVeh = -1;
+      if (AIVehicle.StartStopVehicle(dv)) line.road1yWeakDepotVeh = -1;
     }
   }
 }
@@ -1072,10 +1071,28 @@ function OpexBusDistrictReallocWeak(ai, year)
     if (blocked) continue;
 
     if (inDepot != null) {
+      // Un seul marqueur par ligne : terminer une reprise avant un autre achat.
+      if (("road1yWeakDepotVeh" in bestStrong) && bestStrong.road1yWeakDepotVeh >= 0
+          && AIVehicle.IsValidVehicle(bestStrong.road1yWeakDepotVeh)
+          && (AIVehicle.IsStoppedInDepot(bestStrong.road1yWeakDepotVeh)
+              || AIOrder.IsGotoDepotOrder(bestStrong.road1yWeakDepotVeh, AIOrder.ORDER_CURRENT))) {
+        OpexBusDistrictReleaseStopped(ai);
+        return;
+      }
       // Cloner AVANT de vendre pour eviter une perte seche si CloneVehicle echoue.
       local newVeh = AIVehicle.CloneVehicle(bestStrong.depot, bestTemplate, true);
       if (AIVehicle.IsValidVehicle(newVeh)) {
-        AIVehicle.StartStopVehicle(newVeh);
+        if (!AIVehicle.StartStopVehicle(newVeh)) {
+          // Un achat immobilise ne remplace pas le bus donneur.
+          local kept = AIVehicle.IsStoppedInDepot(newVeh) && !AIVehicle.SellVehicle(newVeh)
+              && AIVehicle.IsValidVehicle(newVeh);
+          if (kept && ("vehCount" in bestStrong)) bestStrong.vehCount++;
+          line.road1yWeakDepotVeh <- inDepot;
+          OpexBusDistrictReleaseStopped(ai);
+          // La vente a echoue : reprendre le demarrage au prochain passage.
+          if (kept) bestStrong.road1yWeakDepotVeh <- newVeh;
+          return;
+        }
         if ("vehCount" in bestStrong) bestStrong.vehCount++;
         if (AIVehicle.SellVehicle(inDepot)) {
           if ("vehCount" in line && line.vehCount > 1) line.vehCount--;

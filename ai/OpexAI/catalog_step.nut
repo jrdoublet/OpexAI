@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 jrdoublet
-// Loaded only for scale_fix 32768, after the optional band logger.
-const CATALOG_BAND_LOG_BIT = 4096;
+// Loaded only for scale_fix 32768, after the band logger.
 const CATALOG_DAYS_PER_YEAR = 365;
 const CATALOG_MAX_DAY_TICKS = 74;
 const CATALOG_START_INTERVAL = 64;
@@ -17,9 +16,9 @@ function OpexCatalogRefuse(reason)
 
 // Only an unfinished child may be resumed on catch-up time. In particular
 // never enter the portfolio writer from an additional slice.
-function OpexCatalogScan(s, unit, out, stats)
+function OpexAsyncScanRailBandTickShared(s, unit, out, stats)
 {
-  local child = OpexCatalogScanDirect(s, unit, out, stats);
+  local child = OpexAsyncScanRailBandBeforeTickShared(s, unit, out, stats);
   if (!("eb14Published" in s)) return child;
   return OpexCatalogScanProgress(s, child);
 }
@@ -39,7 +38,7 @@ function OpexCatalogReserveTicks()
       + CATALOG_CLOCK.debt;
 }
 
-function OpexCatalogStep(owner)
+function OpexAsyncRegenStepTickShared(owner)
 {
   local mark = OpexOpsMeasureBegin();
   local clock = CATALOG_CLOCK;
@@ -48,7 +47,7 @@ function OpexCatalogStep(owner)
     clock.last = -1;
     clock.debt = 0;
   }
-  clock.logged = DECISION_LOG && (OPS_LEAN & CATALOG_BAND_LOG_BIT) != 0;
+  clock.logged = DECISION_LOG;
   local job = owner._po01cJob;
   local before = job == null ? 0 : job.slices;
   local elapsed = clock.last < 0 ? 0 : mark.tick - clock.last;
@@ -119,7 +118,7 @@ function OpexCatalogQueue(owner)
 }
 
 require("catalog_step_generated.nut");
-::OpexCatalogScanDirect <- OpexAsyncScanRailBand;
-::OpexAsyncScanRailBand = OpexCatalogScan;
-::OpexAsyncPublishRailBand = OpexCatalogPublishBand;
-::OpexAsyncRegenStep = OpexCatalogStep;
+::OpexAsyncScanRailBandBeforeTickShared <- OpexAsyncScanRailBand;
+::OpexAsyncScanRailBand = OpexAsyncScanRailBandTickShared;
+::OpexAsyncPublishRailBand = OpexAsyncPublishRailBandTickShared;
+::OpexAsyncRegenStep = OpexAsyncRegenStepTickShared;

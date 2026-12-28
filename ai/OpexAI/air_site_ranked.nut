@@ -138,12 +138,10 @@ function OpexAirRankedInsetVoid(box, mapX, mapY)
   if (mapX > 2 && mapY > 2 && !AIMap.IsValidTile(AIMap.GetTileIndex(0, 1))) north = 1;
   if (minX < north) minX = north;
   if (minY < north) minY = north;
-  local probeY = north == 0 ? 0 : 1;
-  local probeX = north == 0 ? 0 : 1;
   local limitX = mapX - 1;
   local limitY = mapY - 1;
-  if (mapX > 2 && !AIMap.IsValidTile(AIMap.GetTileIndex(mapX - 1, probeY))) limitX = mapX - 2;
-  if (mapY > 2 && !AIMap.IsValidTile(AIMap.GetTileIndex(probeX, mapY - 1))) limitY = mapY - 2;
+  if (mapX > 2 && !AIMap.IsValidTile(AIMap.GetTileIndex(mapX - 1, north))) limitX = mapX - 2;
+  if (mapY > 2 && !AIMap.IsValidTile(AIMap.GetTileIndex(north, mapY - 1))) limitY = mapY - 2;
   if (maxX > limitX) maxX = limitX;
   if (maxY > limitY) maxY = limitY;
   if (minX > maxX || minY > maxY) return null;
@@ -339,18 +337,6 @@ function OpexAirRankedSpiralRest(town, airport, probes, requiredSlotTownId, key,
         probes.left--;
         saw771 = true;
         continue;
-      }
-
-      if (used >= allowance || probes.left <= 0) {
-        if (best != null) {
-          OpexAirLogSiteChoice(town, airport, firstAnchor, firstScore, best, bestScore,
-              valid, firstValidRing, bestRing, used);
-          if (useSiteCache) AIR_SITE_CACHE[key] <- best.anchor;
-          return { site = best, used = used, execLevels = execLevels, allowance = allowance };
-        }
-        OpexAirNoteNoSiteReason(probes, "no_site_budget");
-        if (useSiteCache && used >= allowance && !saw771) AIR_SITE_CACHE[key] <- null;
-        return { site = null, saw771 = saw771, used = used, execLevels = execLevels, allowance = allowance };
       }
 
       local ok = false;

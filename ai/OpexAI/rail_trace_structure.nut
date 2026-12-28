@@ -51,7 +51,7 @@ function OpexTraceStructureNext(previous, current)
 
 /* Copie de OpexV284Trace (task_v284.nut) ; seule la lecture d'une tete d'ouvrage
  * change (OpexTraceStructureNext). */
-function OpexRailGrowTraceStructure(line, mainAtSwitch = false)
+function OpexRailGrowTraceTrackThroughStructures(line, mainAtSwitch = false)
 {
   if (!("platformA" in line) || line.platformA == null) return null;
   local lead = OpexRailApproachLead(line.platformA, line.stationA);
@@ -109,5 +109,5 @@ function OpexRailGrowTraceStructure(line, mainAtSwitch = false)
 
 function OpexTraceStructureInstall()
 {
-  ::OpexRailGrowTraceTrack = OpexRailGrowTraceStructure;
+  ::OpexRailGrowTraceTrack = OpexRailGrowTraceTrackThroughStructures;
 }

@@ -354,9 +354,8 @@ function OpexAirDedupPublishedBlock(airBlock)
     }
     reversed.append(project);
   }
-  local distinct = [];
-  for (local i = reversed.len() - 1; i >= 0; i--) distinct.append(reversed[i]);
-  return distinct;
+  reversed.reverse();
+  return reversed;
 }
 
 /* Ajouter les nouveaux plans au portefeuille. Les anciens projets AIR

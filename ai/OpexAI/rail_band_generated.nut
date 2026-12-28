@@ -155,7 +155,7 @@ function OpexHubScanBounded(catalog, lines, out, stats, abandoned, profile, cand
   }
 }
 
-function OpexRailBandHub(s, unit, out, stats)
+function OpexAsyncScanRailBandBanded(s, unit, out, stats)
 {
   if (unit.kind != "pax") return OpexAsyncScanRailBandBeforeHub(s, unit, out, stats);
   if (!("eb14Published" in s) || (!DECISION_LOG && RAIL_PAX_ARBITRAGE_MASK))
@@ -173,9 +173,9 @@ function OpexRailBandHub(s, unit, out, stats)
       PAX_BAND_ALL, null, -1, s.paxDiagnostics, unit, batch);
 }
 
-function OpexRailBandStep(owner)
+function OpexAsyncRegenStepBanded(owner)
 {
-  if (!DECISION_LOG) return OpexRailStepDirect(owner);
+  if (!DECISION_LOG) return OpexAsyncRegenStepBeforeBanded(owner);
   local tick = AIController.GetTick();
   if (tick == owner._po01cLastTick) return OpexRailStepCount("same_tick");
   /* Bit 4 : yield null apres la bande a rendu la main. Ce tick ne reprend

@@ -13,6 +13,8 @@ function OpexAirThroughputStepDemand(lines, catalog)
   OPEX_AIR_THROUGHPUT_LAST_DATE = now;
   local nowYear = AIDate.GetYear(now);
 
+  local vehicle = AIVehicle, orders = AIOrder, invalidOrder = orders.ORDER_INVALID;
+  local byLine = OPEX_AIR_THROUGHPUT_LINE_STATE, byVehicle = OPEX_AIR_THROUGHPUT_VEH_STATE;
   foreach (line in lines) {
     if (line == null || !("mode" in line) || line.mode != "air"
         || !("lineId" in line) || !("buildDate" in line)) continue;
@@ -20,15 +22,15 @@ function OpexAirThroughputStepDemand(lines, catalog)
     if (ageDays < 0) continue;
     local bucket = ageDays / OPEX_AIR_DEMAND_BUCKET_DAYS;
     local lineKey = line.lineId;
-    local state = (lineKey in OPEX_AIR_THROUGHPUT_LINE_STATE) ? OPEX_AIR_THROUGHPUT_LINE_STATE[lineKey] : null;
+    local state = (lineKey in byLine) ? byLine[lineKey] : null;
     if (state == null) {
       state = OpexAirThroughputInitLine(bucket, now);
-      OPEX_AIR_THROUGHPUT_LINE_STATE.rawset(lineKey, state);
+      byLine.rawset(lineKey, state);
     } else if (state.bucket != bucket) {
       local bridgeStart = state.lastDate;
       OpexAirThroughputFlushLine(line, state);
       state = OpexAirThroughputInitLine(bucket, bridgeStart);
-      OPEX_AIR_THROUGHPUT_LINE_STATE.rawset(lineKey, state);
+      byLine.rawset(lineKey, state);
     }
 
     // FirstLive is the only reader of load, profit and waiting. Its two
@@ -39,26 +41,26 @@ function OpexAirThroughputStepDemand(lines, catalog)
     local totalCap = 0;
     if (("vehicles" in line) && line.vehicles != null) {
       foreach (v in line.vehicles) {
-        if (!AIVehicle.IsValidVehicle(v) || AIVehicle.GetVehicleType(v) != AIVehicle.VT_AIR) continue;
+        if (!vehicle.IsValidVehicle(v) || vehicle.GetVehicleType(v) != vehicle.VT_AIR) continue;
         live++;
-        local engine = AIVehicle.GetEngineType(v);
-        local cap = demand ? AIVehicle.GetCapacity(v, line.cargo) : 0;
+        local engine = vehicle.GetEngineType(v);
+        local cap = demand ? vehicle.GetCapacity(v, line.cargo) : 0;
         if (cap < 0) cap = 0;
         totalCap += cap;
-        local load = cap > 0 ? AIVehicle.GetCargoLoad(v, line.cargo) : 0;
-        local inOrderList = AIOrder.IsCurrentOrderPartOfOrderList(v);
+        local load = cap > 0 ? vehicle.GetCargoLoad(v, line.cargo) : 0;
+        local inOrderList = orders.IsCurrentOrderPartOfOrderList(v);
         local curOrder = inOrderList
-            ? AIOrder.ResolveOrderPosition(v, AIOrder.ORDER_CURRENT) : AIOrder.ORDER_INVALID;
+            ? orders.ResolveOrderPosition(v, orders.ORDER_CURRENT) : invalidOrder;
         // Un hangar appartient au trajet vers son aeroport, des le premier releve.
         if (curOrder > 1 && AIR_HANGAR_ORDERS) curOrder = OpexAhoLeg(v, curOrder);
-        local vehicleRunning = AIVehicle.GetState(v) == AIVehicle.VS_RUNNING;
-        local thisProfit = demand ? AIVehicle.GetProfitThisYear(v) : 0;
-        local vehicleState = (v in OPEX_AIR_THROUGHPUT_VEH_STATE) ? OPEX_AIR_THROUGHPUT_VEH_STATE[v] : null;
-        if (vehicleState == null || vehicleState.lineId != line.lineId
+        local vehicleRunning = vehicle.GetState(v) == vehicle.VS_RUNNING;
+        local thisProfit = demand ? vehicle.GetProfitThisYear(v) : 0;
+        local vehicleState = (v in byVehicle) ? byVehicle[v] : null;
+        if (vehicleState == null || vehicleState.lineId != lineKey
             || vehicleState.engine != engine) {
           local c121PhysicalOneWay = OpexAirProbePhysicalOneWay(line, engine);
-          OPEX_AIR_THROUGHPUT_VEH_STATE.rawset(v, {
-            lineId = line.lineId, engine = engine, order = curOrder,
+          byVehicle.rawset(v, {
+            lineId = lineKey, engine = engine, order = curOrder,
             legPaxMax = vehicleRunning ? load : 0, legCap = vehicleRunning ? cap : 0,
             legMoving = vehicleRunning, legStartDate = now, seenTransition = false,
             c121PhysicalOneWay = c121PhysicalOneWay,
@@ -73,7 +75,7 @@ function OpexAirThroughputStepDemand(lines, catalog)
           if (vehicleState.profitYear == nowYear) {
             profitDelta = thisProfit - vehicleState.profitThisYear;
           } else if (vehicleState.profitYear + 1 == nowYear) {
-            profitDelta = (AIVehicle.GetProfitLastYear(v) - vehicleState.profitThisYear) + thisProfit;
+            profitDelta = (vehicle.GetProfitLastYear(v) - vehicleState.profitThisYear) + thisProfit;
           }
           state.profit += profitDelta;
 
@@ -91,7 +93,7 @@ function OpexAirThroughputStepDemand(lines, catalog)
           }
           continue;
         }
-        if (vehicleState.order == AIOrder.ORDER_INVALID || vehicleState.order < 0
+        if (vehicleState.order == invalidOrder || vehicleState.order < 0
             || vehicleState.order > 1) {
           vehicleState.order = curOrder;
           vehicleState.legPaxMax = vehicleRunning ? load : 0;

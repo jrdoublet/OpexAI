@@ -352,6 +352,9 @@ function OpexRailUpgradeRejectKey(lineId)
 {
   return "rail_upgrade|" + lineId;
 }
+// Plafond historique de cinq annees de 365 jours, commun au journal et a la purge.
+const ABANDON_MAX_DAYS = 1825;
+
 /* C33.3 : Enregistre un echec de construction avec horodatage et compteur d'echecs cumules. */
 function OpexAI::_markPairAbandoned(key)
 {
@@ -367,7 +370,9 @@ function OpexAI::_markPairAbandoned(key)
    * dependre de passDiscards qui est garde par DECISION_LOG (defaut 0). */
   this._hadAbandonsThisPass = true;
   if (DECISION_LOG) {
-    OpexDecide("ABANDON_PAIR", "key=" + key + " count=" + count + " cooldown=" + (ABANDON_COOLDOWN_DAYS * count));
+    local cooldown = ABANDON_COOLDOWN_DAYS * count;
+    if (cooldown > ABANDON_MAX_DAYS) cooldown = ABANDON_MAX_DAYS;
+    OpexDecide("ABANDON_PAIR", "key=" + key + " count=" + count + " cooldown=" + cooldown);
   }
   if (!ASYNC_ABANDON_SKIP_BUMP) this._bumpLayerRevision("lines", false);
 }
@@ -380,7 +385,7 @@ function OpexAI::_pruneAbandonedPairs(now)
     if (typeof val != "table" || !("date" in val)) continue;
     local count = ("count" in val) ? val.count : 1;
     local cooldown = ABANDON_COOLDOWN_DAYS * count;
-    if (cooldown > 1825) cooldown = 1825;
+    if (cooldown > ABANDON_MAX_DAYS) cooldown = ABANDON_MAX_DAYS;
     if ((now - val.date) >= cooldown) {
       toDelete.append(key);
     }

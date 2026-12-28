@@ -384,38 +384,6 @@ function OpexAI::_onVehicleLost(event)
                                          + " depot2_branches=" + depot2Links.branches + " depot2_links=" + depot2Links.links
                                          + " vehicle_rail=" + vehicleLinks.rail + " vehicle_branches=" + vehicleLinks.branches);
         }
-        /* C41.8 : l'evenement ne construit rien. Il coalesce l'identite stable de la ligne
-         * et reveille la micro-tache qui executera au plus une reparation ciblee. */
-        if (RAIL_LOST_SIGNAL_REPAIR && ("doubleTrack" in probeLine) && probeLine.doubleTrack == 1 &&
-            this._c41RailSignalLines != null) {
-          this._c41RailSignalLines.rawset("" + probeLineId, true);
-          if (this._taskQueue != null) {
-            foreach (signalTask in this._taskQueue) {
-              if (signalTask.name == "c41_rail_signals") {
-                signalTask.enabled = true;
-                signalTask.dueCycle = this._taskCycle;
-                break;
-              }
-            }
-          }
-          OpexLogRailSignalRepair("C41_RAIL_SIGNAL_ARM", "line=" + probeLineId + " vehicle=" + probeVehicle);
-        }
-        /* C41.10 : arme independamment de C41.8 -- raccord manquant et signal manquant sont
-         * deux causes distinctes du meme VehicleLost. Meme schema de coalescage. */
-        if (RAIL_LOST_JUNCTION_REPAIR && ("doubleTrack" in probeLine) && probeLine.doubleTrack == 1 &&
-            this._c41RailJunctionLines != null) {
-          this._c41RailJunctionLines.rawset("" + probeLineId, true);
-          if (this._taskQueue != null) {
-            foreach (junctionTask in this._taskQueue) {
-              if (junctionTask.name == "c41_rail_junction") {
-                junctionTask.enabled = true;
-                junctionTask.dueCycle = this._taskCycle;
-                break;
-              }
-            }
-          }
-          OpexLogRailJunctionRepair("C41_RAIL_JUNCTION_ARM", "line=" + probeLineId + " vehicle=" + probeVehicle);
-        }
       }
     }
   }
@@ -423,55 +391,29 @@ function OpexAI::_onVehicleLost(event)
 }
 function OpexAI::_onIndustryOpen(event)
 {
-  local probeEvt = AIEventIndustryOpen.Convert(event);
-  if (probeEvt != null) {
-    this._markDirty("industry_open", ["industries"], ["rail", "road"], true, true,
-                    "industry", probeEvt.GetIndustryID());
-  }
-  {
-    local indEvt = AIEventIndustryOpen.Convert(event);
-    if (indEvt != null) {
-      local indId = indEvt.GetIndustryID();
-      if (AIIndustry.IsValidIndustry(indId)) {
-        local indType = AIIndustry.GetIndustryType(indId);
-        if (DECISION_LOG) {
-          OpexDecide("EVENT_INDUSTRY_OPEN", "industry=" + indId + " type=" + indType);
-        }
-        local year = AIDate.GetYear(AIDate.GetCurrentDate());
-        OpexSign(AIMap.GetTileIndex(1, 1), "IO|" + (year % 100) + "|" + indId + "|" + indType);
-        if (this._catalog != null) {
-          this._catalog._refreshIndustries();
-        }
-      }
-    }
-  }
-  return;
+  local opened = AIEventIndustryOpen.Convert(event);
+  if (opened == null) return;
+  local indId = opened.GetIndustryID();
+  this._markDirty("industry_open", ["industries"], ["rail", "road"], true, true, "industry", indId);
+  if (!AIIndustry.IsValidIndustry(indId)) return;
+  local type = AIIndustry.GetIndustryType(indId);
+  if (DECISION_LOG) OpexDecide("EVENT_INDUSTRY_OPEN", "industry=" + indId + " type=" + type);
+  local year = AIDate.GetYear(AIDate.GetCurrentDate());
+  OpexSign(AIMap.GetTileIndex(1, 1), "IO|" + (year % 100) + "|" + indId + "|" + type);
+  if (this._catalog != null) this._catalog._refreshIndustries();
 }
 function OpexAI::_onTownFounded(event)
 {
-  local probeEvt = AIEventTownFounded.Convert(event);
-  if (probeEvt != null) {
-    this._markDirty("town_founded", ["towns"], ["rail", "road", "air", "water"],
-                    true, true, "town", probeEvt.GetTownID());
-  }
-  {
-    local townEvt = AIEventTownFounded.Convert(event);
-    if (townEvt != null) {
-      local townId = townEvt.GetTownID();
-      if (AITown.IsValidTown(townId)) {
-        local pop = AITown.GetPopulation(townId);
-        if (DECISION_LOG) {
-          OpexDecide("EVENT_TOWN_FOUNDED", "town=" + townId + " pop=" + pop);
-        }
-        local year = AIDate.GetYear(AIDate.GetCurrentDate());
-        OpexSign(AIMap.GetTileIndex(1, 1), "TF|" + (year % 100) + "|" + townId + "|" + pop);
-        if (this._catalog != null) {
-          this._catalog._refreshTowns();
-        }
-      }
-    }
-  }
-  return;
+  local opened = AIEventTownFounded.Convert(event);
+  if (opened == null) return;
+  local townId = opened.GetTownID();
+  this._markDirty("town_founded", ["towns"], ["rail", "road", "air", "water"], true, true, "town", townId);
+  if (!AITown.IsValidTown(townId)) return;
+  local pop = AITown.GetPopulation(townId);
+  if (DECISION_LOG) OpexDecide("EVENT_TOWN_FOUNDED", "town=" + townId + " pop=" + pop);
+  local year = AIDate.GetYear(AIDate.GetCurrentDate());
+  OpexSign(AIMap.GetTileIndex(1, 1), "TF|" + (year % 100) + "|" + townId + "|" + pop);
+  if (this._catalog != null) this._catalog._refreshTowns();
 }
 function OpexAI::_onEngineAvailable(event)
 {

@@ -79,7 +79,7 @@ function OpexBuildAirRoute(catalog, budget, plan)
   }
 
   /* Garde finale, avant toute depense : pas de second aeroport Opex dans une ville qui en a
-   * deja un, quel que soit le chemin du plan (niveau 3 seulement, difficulty.nut). Echec
+   * deja un, quel que soit le chemin du plan (niveau 2 seulement, difficulty.nut). Echec
    * durable : la paire est abandonnee comme les autres impossibilites. */
   if (!OpexLevelAllows("second_airport_same_town")) {
     local takenTown = OpexAirPlanOwnTownTaken(plan);
@@ -90,10 +90,10 @@ function OpexBuildAirRoute(catalog, budget, plan)
     }
   }
 
-  /* Garde finale des niveaux 0 et 1, avant toute depense : la regle d'aeroport du niveau tient
+  /* Garde finale du niveau Easy, avant toute depense : la regle d'aeroport du niveau tient
    * quel que soit le chemin du plan (un concurrent a pu s'installer depuis la recherche).
    * Echec durable comme SAMETOWN : la paire part en refroidissement (ABANDON_COOLDOWN_DAYS),
-   * puis la recherche rejuge la ville. Niveaux 2 et 3 : la seule lecture du drapeau. */
+   * puis la recherche rejuge la ville. Medium et Hard : la seule lecture du drapeau. */
   if (OPEX_LEVEL_LIMITS) {
     local levelEnd = "A";
     local levelTown = OpexAirPlanEndLevelRefusedTown(plan, levelEnd, catalog);
@@ -187,11 +187,11 @@ function OpexBuildAirRoute(catalog, budget, plan)
     return result;
   }
 
-  /* Niveaux 0 et 1 : les travaux du premier bout ont pris du temps (nivellement, mairie, pose) et
+  /* Easy : les travaux du premier bout ont pris du temps (nivellement, mairie, pose) et
    * un concurrent a pu s'installer depuis la garde. Le second bout neuf est rejuge juste avant ses
    * propres travaux. Refus : le premier bout suit la politique d'un echec du second (BFAIL), le
    * terrain du second n'est pas marque invalide et la paire part en refroidissement comme a la
-   * garde. Niveaux 2 et 3 : la seule lecture du drapeau. */
+   * garde. Medium et Hard : la seule lecture du drapeau. */
   if (OPEX_LEVEL_LIMITS && !reuseA && !reuseB) {
     local lateTown = OpexAirPlanEndLevelRefusedTown(plan, "B", catalog);
     if (lateTown >= 0) {

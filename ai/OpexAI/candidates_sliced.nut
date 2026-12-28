@@ -10,6 +10,7 @@ CANDIDATE_SLICE_TASK <- null;
 CARGO_ORDER_YEAR <- -1;
 CARGO_ORDER_MONTH <- -1;
 CARGO_ORDER_CACHE <- null;
+CARGO_ORDER_PRODUCERS <- null;
 /* Granularites historiques V276 : publications toutes les 50 evaluations, plafond
  * 500, reserves 2000/1000 et tranche 6000 opcodes dans Tick. Aucune mesure de
  * calibration citee dans la revue du 07/12, etape 09 P3-4 ; pas des bornes API.
@@ -32,7 +33,9 @@ function OpexRankCargoOrder(catalog)
 {
   local year = AIDate.GetYear(AIDate.GetCurrentDate());
   local month = AIDate.GetMonth(AIDate.GetCurrentDate());
-  if (CARGO_ORDER_CACHE != null && CARGO_ORDER_YEAR == year
+  // Un ancien lot peut reclasser ses producteurs apres une ouverture ou fermeture.
+  if (CARGO_ORDER_CACHE != null && CARGO_ORDER_PRODUCERS == catalog.producers
+      && CARGO_ORDER_YEAR == year
       && (CANDIDATE_SLICES_MODE != 2 || CARGO_ORDER_MONTH == month)) return CARGO_ORDER_CACHE;
   local ranked = AIList();
   local bounds = OpexCatalogBounds(catalog);
@@ -56,6 +59,7 @@ function OpexRankCargoOrder(catalog)
   CARGO_ORDER_YEAR = year;
   CARGO_ORDER_MONTH = month;
   CARGO_ORDER_CACHE = result;
+  CARGO_ORDER_PRODUCERS = catalog.producers.weakref();
   return result;
 }
 
@@ -99,7 +103,6 @@ function OpexStartCandidateSlices(owner, task)
   /* refresh remplace ces collections ; clone les conteneurs mutables aussi. */
   catalog.towns = clone catalog.towns;
   catalog.industries = clone catalog.industries;
-  catalog.producers = clone catalog.producers;
   catalog.acceptors = clone catalog.acceptors;
   catalog.townAcceptors = clone catalog.townAcceptors;
   catalog.bounds = clone OpexCatalogBounds(catalog);
@@ -112,6 +115,8 @@ function OpexStartCandidateSlices(owner, task)
     foreach (cargo in OpexRankCargoOrder(catalog))
       units.append({ mode = "road", cargo = cargo, pax = false, band = PAX_BAND_ROUTE_ONLY });
   }
+  // Le classement ci-dessus lit la table partagee. Seul le lot garde une copie.
+  catalog.producers = clone catalog.producers;
   local batches = {};
   foreach (u in units) {
     local key = OpexCandidateUnitKey(u);
@@ -258,9 +263,9 @@ function OpexPublishCandidates(owner, task, s, u)
   s.batches.rawset(key, batch);
   task.v276Batches <- s.batches;
   local pool = [];
-  foreach (unit in s.units) {
+  foreach (unit in s.units) if (unit.mode == u.mode) {
     local unitKey = OpexCandidateUnitKey(unit);
-    if (unit.mode != u.mode || !(unitKey in s.batches)) continue;
+    if (!(unitKey in s.batches)) continue;
     foreach (candidate in s.batches[unitKey]) {
       if (OpexStagedCandidateStillValid(candidate, owner._lines, owner._abandonedPairs)) pool.append(candidate);
     }
@@ -268,7 +273,7 @@ function OpexPublishCandidates(owner, task, s, u)
   /* Le vivier conserve TOP_K par unite, pas les ~100000 paires enumerees. */
   local generated = { projects = [], freightCargo = null, rail = null, road = null };
   local result = u.mode == "rail" ? OpexEmptyRailCandidates() : OpexProjectEmptyRoad();
-  result.candidates = clone pool;
+  result.candidates = pool;
   result["best"] = OpexTopK(pool, TOP_K);
   result.all = pool.len();
   foreach (candidate in pool) {

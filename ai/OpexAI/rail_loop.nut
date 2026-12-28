@@ -36,7 +36,16 @@ RAIL_LOOP_CURSOR <- 0;
  * marge d'espacement +2 et le multiplicateur 100 de report apres voie 2 conservee. */
 RAIL_LOOP_SLICE <- 200;          // iterations A* par passe de l'ordonnanceur
 RAIL_LOOP_BUDGET <- 8000;        // iterations A* au total pour la voie 2
-RAIL_LOOP_MAX_TRAINS <- 8;
+/* Plafond de rames d'une boucle certifiee : OpexRailLoopCommit prend le nombre de
+ * cantons moins deux, puis le borne ici. Origine : f14ae8967 (04/11), prompt
+ * "double-voie" (docs/cloud_double-voie_20261104.md, "jusqu'a 8 rames"), sans calcul :
+ * valeur historique, d'ou LEGACY_. La derivation proposee par la revue du 07/12
+ * (rapport 28, P3-4 : debit de l'offre / debit d'une rame) changerait des decisions :
+ * pas sans porte. Un const lu a la place du slot dans OpexRailLoopCommit changerait
+ * l'instruction (_OP_GETK devient _OP_LOADINT), pas le nombre d'opcodes. Le slot
+ * global est garde parce que d'autres branches lisent ce nom (organic_ring.nut). */
+const LEGACY_RAIL_LOOP_MAX_TRAINS = 8;
+RAIL_LOOP_MAX_TRAINS <- LEGACY_RAIL_LOOP_MAX_TRAINS;
 RAIL_LOOP_MIN_SPACING <- 7;      // espacement minimal des PBS (cases)
 RAIL_LOOP_ARM_DAYS <- 180;       // delai maximal pour armer la voie 1
 RAIL_LOOP_GROW_DAYS <- 45;       // au plus une rame neuve par ligne et periode
@@ -426,6 +435,7 @@ function OpexRailLoopBuildSecondTrack(owner, state, search)
         + " available=" + OpexAvailableCapital());
     return "cash";
   }
+  state.tiles2 = tiles;  // des maintenant : une sauvegarde pendant la pose note le trace (rail_loop_resume.nut)
   OpexAirInvalidateSiteValidity();
   local rec = OpexRailTrackGuardOpen(tiles);
   local own = AICompany.ResolveCompanyID(AICompany.COMPANY_SELF);
@@ -451,7 +461,6 @@ function OpexRailLoopBuildSecondTrack(owner, state, search)
     OpexRailLoopRollbackSecond(tiles, state.blocked);
     return "build_ends";
   }
-  state.tiles2 = tiles;
   state.signals2 = count2;
   state.trackCost <- trackCost;
   /* Persistant : un Load au milieu de l'armement retrouve la voie 2. */
@@ -573,8 +582,9 @@ function OpexRailLoopCommit(owner, state)
   line.rawset("railLoopCap", cap);
   line.rawset("railLoopDate", AIDate.GetCurrentDate());
   owner._railLoopState = null;
-  local train = OpexRailFleetCommitClone(owner, line);
+  /* Avant l'achat : une sauvegarde pendant ses commandes doit porter la boucle finie. */
   OpexSaveProjectionInvalidate(owner, line);
+  local train = OpexRailFleetCommitClone(owner, line);
   OpexRailLoopLog(line, "commit", "flow=" + state.flow + " pbs1=" + state.signals1
       + " pbs2=" + state.signals2 + " cap=" + cap
       + " second=" + (train != null ? train : -1));
@@ -605,10 +615,12 @@ function OpexRailLoopGrow(owner, line, now)
 
 function OpexRailLoopResumeLine(owner, line, now)
 {
-  local route = ("railLoopTrack2" in line) ? OpexDoubleGrowPrimaryRoute(line) : null;
+  if (!("railLoopTrack2" in line)) return OpexRailLoopRestart(owner, line, now);
+  local route = OpexDoubleGrowPrimaryRoute(line);
   local flowInfo = (route != null && ("railLoopFlow" in line))
       ? OpexRailLoopDepotFlow(route, line.depot, line.railLoopFlow) : null;
   if (flowInfo != null && ("railLoopFlow" in line) && flowInfo.flow == line.railLoopFlow) {
+    if (!OpexRailLoopClearSignals(route, flowInfo.flow)) return false;
     owner._railLoopState = { phase = "arm", line = line, route = route,
         flow = flowInfo.flow, depotIndex = flowInfo.index,
         blocked = OpexRailLoopProtected(line, route), railType = AIRail.GetRailType(line.depot),
@@ -618,10 +630,10 @@ function OpexRailLoopResumeLine(owner, line, now)
     OpexRailLoopLog(line, "resume", "phase=arm");
     return true;
   }
-  /* Recherche perdue : nouvel essai bientot. Voie 2 posee mais armement
-   * impossible : elle reste une voie de retour sure, pas de nouvel essai. */
+  /* Voie 2 posee mais armement impossible : elle reste une voie de retour
+   * sure, pas de nouvel essai. */
   line.rawset("railLoop", -1);
-  line.rawset("railLoopRetry", now + (("railLoopTrack2" in line) ? 100 * RAIL_LOOP_RETRY_DAYS : 30));
+  line.rawset("railLoopRetry", now + 100 * RAIL_LOOP_RETRY_DAYS);
   OpexSaveProjectionInvalidate(owner, line);
   return false;
 }
@@ -638,7 +650,7 @@ function OpexRailLoopSelect(owner, year)
   local now = AIDate.GetCurrentDate();
   local count = owner._lines.len();
   /* Reprise apres Load : une voie 2 posee mais non armee reprend en armement ;
-   * une recherche perdue redevient admissible plus tard. */
+   * une recherche perdue recommence (rail_loop_resume.nut). */
   if (owner._railLoopState == null) {
     foreach (line in owner._lines) {
       if (line == null || !("railLoop" in line) || line.railLoop != 1) continue;

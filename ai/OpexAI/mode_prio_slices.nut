@@ -1,0 +1,209 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 jrdoublet
+/* Debut en tranches. PO01C publie la premiere bande apres validation et
+ * dedoublonnage. V276 peut avoir acquitte les couches entre-temps : demander
+ * explicitement le mode rail, sans inventer de revision du catalogue. */
+require("mode_prio_slices_generated.nut");
+
+function OpexPriorityEnabled()
+{
+  return MODE_AIR && MODE_RAIL && ASYNC_REGEN_ENABLED;
+}
+
+function OpexPriorityWaiting()
+{
+  return MODE_PRIO_STATE == MODE_PRIO_PENDING && OpexPriorityEnabled() && OpexModePrioStartYear();
+}
+
+function OpexPriorityNoSecondPass()
+{
+  return false;
+}
+
+/* V275 a deja pose le paquet voyageurs et annule le lot precedent.
+ * Apres Load les iterateurs sont perdus. Relancer aussi dans ce cas. */
+function OpexPriorityRequest()
+{
+  if (this._po01cJob != null) {
+    this._po01cJob = null;
+    this._eb14RepublishWait = false;
+  }
+  this._po01cPending = true;
+}
+
+function OpexPriorityObserve(alternatives, capitalBudget, railPool)
+{
+  if (MODE_PRIO_STATE != MODE_PRIO_UNSEEN) return;
+  OpexPriorityOriginalObserve(alternatives, capitalBudget, false);
+  if (OpexPriorityWaiting()) this._priorityRequest();
+}
+
+/* C78 peut publier des le premier lot dans un portefeuille existant.
+ * Sa selection paresseuse ne repasse pas par OpexBuildProjects. */
+function OpexPrioritySelect(alternatives, capitalBudget, limit, realSelection = true, abandonedPairs = null)
+{
+  if (realSelection && MODE_PRIO_STATE == MODE_PRIO_UNSEEN && OPEX_AIR_CAT_FIRST_YEAR_ACTIVE) {
+    OpexModePrioObserve(alternatives, capitalBudget, false);
+    if (OpexPriorityWaiting()) alternatives = OpexModePrioWithoutAir(alternatives);
+  }
+  return OpexPriorityOriginalSelect(alternatives, capitalBudget, limit, realSelection, abandonedPairs);
+}
+
+function OpexPrioritySettings()
+{
+  OpexPriorityOriginalSettings();
+  ::OpexModePrioObserve = OpexPriorityObserve.bindenv(this);
+  // Start ne publie OPEX_START_YEAR qu'apres la reconciliation.
+  if (MODE_PRIO_STATE == MODE_PRIO_PENDING && OpexPriorityEnabled()
+      && this._startYear == AIDate.GetYear(AIDate.GetCurrentDate())) this._priorityRequest();
+}
+
+/* La publication appelle sa selection apres admission. Une portee locale
+ * intercepte cet appel sans changer la liaison globale, y compris si un
+ * autre module enveloppe deja la publication. Le lot vide sort sans appel. */
+function OpexPriorityReselect(projects, capital, abandoned = null, lines = null, stock = null)
+{
+  this.selected = true;
+  OpexPriorityDecide(this.owner, this.admitted);
+  return ::OpexReselectProjects(projects, capital, abandoned, lines, stock);
+}
+
+function OpexPriorityPublish(owner, s, generated, unit, candidates, stats)
+{
+  if (!OpexPriorityWaiting() || owner._po01cJob != s || owner._projects == null
+      || !("candidateGroups" in owner._projects)) {
+    OpexPriorityOriginalPublish(owner, s, generated, unit, candidates, stats);
+    return;
+  }
+  // Le bit 2 differe la publication si V276 a deja livre un rail.
+  // La premiere bande doit concourir tout de suite, sans modifier le masque global.
+  local scope = { RAIL_BAND_GATE_MASK = RAIL_BAND_GATE_MASK & ~2, owner = owner, admitted = generated.projects, selected = false,
+                  OpexReselectProjects = OpexPriorityReselect };
+  local publish = OpexPriorityOriginalPublish.bindenv(scope);
+  publish(owner, s, generated, unit, candidates, stats);
+  if (!scope.selected) {
+    OpexPriorityDecide(owner, generated.projects);
+    owner._projects = OpexReselectProjects(owner._projects, OpexAvailableCapital(),
+        owner._abandonedPairs, owner._lines);
+  }
+}
+
+/* Lot termine sans aucune bande : aucun rail ne viendra concourir. Meme repli
+ * que la passe d'origine, avant la selection finale du lot. */
+function OpexPriorityPublishLot(owner, s)
+{
+  if (OpexPriorityWaiting()) OpexModePrioPoolPassEnd();
+  OpexPriorityOriginalPublishLot(owner, s);
+}
+
+function OpexPriorityDecide(owner, admitted)
+{
+  local offers = clone admitted;
+  foreach (key, group in owner._projects.candidateGroups) {
+    foreach (p in group) if (p.mode == "air") offers.append(p);
+  }
+  local lines = owner._lines;
+  local abandoned = owner._abandonedPairs;
+  local valid = LARGE_MAP_SITE_CACHE ? OpexFilterAirAltsLargeMap(offers, abandoned, lines)
+      : OpexFilterAirAlternativesStillValid(offers, abandoned, lines);
+  local capital = OpexAvailableCapital();
+  // Autoriser uniquement le dernier bloc de la regle, sans regenerer le vivier.
+  ::MODE_PRIO_POOL_PASS = true;
+  OpexPriorityOriginalObserve(valid, capital, true);
+  ::MODE_PRIO_POOL_PASS = false;
+}
+
+function OpexPrioritySave()
+{
+  local data = this._priorityBaseSave();
+  if (!SAVE_FULL_STATE) {
+    data.modePrioState <- MODE_PRIO_STATE;
+    data.modePrioRa <- MODE_PRIO_RA;
+  }
+  return data;
+}
+
+// A zero budget yields after the first atom, even if it straddles two ticks.
+function OpexPriorityCandidates(owner)
+{
+  if (!OpexHasPendingCandidateSlices()) return false;
+  return OpexContinueCandidateSlices(owner, CANDIDATE_SLICE_TASK, 0, AIController.GetTick() + 1);
+}
+
+// The annual barrier keeps a non-air batch alive but stops its iterator.
+// Only the background queue can acknowledge the new portfolio here.
+function OpexPriorityHoldsBuild(owner)
+{
+  if (owner != null && owner._portfolioInvalidated == "annual_air") return false;
+  if (!OpexPriorityOriginalHold(owner)) return false;
+  // Before the first plane the rail iterator itself waits for C78.
+  // A sleeping scan can only wake through the queue, even in January.
+  return owner._airBuilt || MODE_PRIO_STATE == MODE_PRIO_RAIL
+      || OpexModePrioHoldsAir() || !OpexAsyncAirCatalogPending(owner);
+}
+
+if (MODE_PRIO_SLICES) {
+  OpexPriorityOriginalHold <- OpexAsyncRepublishHoldsBuild;
+  ::OpexAsyncRepublishHoldsBuild = OpexPriorityHoldsBuild;
+}
+// The control uses the same queue and handoff guards without choosing a mode.
+if (MODE_PRIO_SLICES == 1) {
+  if (PRIORITY_SHORT_CANDIDATES) {
+    ::OpexStepCandidateSlices = OpexPriorityCandidates;
+    ::OpexEnumerateCandidatePairs = OpexPriorityPair;
+  }
+  OpexPriorityOriginalSelect <- OpexProjectSelectAffordable;
+  ::OpexProjectSelectAffordable = OpexPrioritySelect;
+  OpexPriorityOriginalObserve <- OpexModePrioObserve;
+  OpexPriorityOriginalSettings <- OpexLoadSettings;
+  OpexPriorityOriginalStart <- OpexAsyncRegenStart;
+  OpexAI._priorityRequest <- OpexPriorityRequest;
+  OpexAI._priorityBaseSave <- OpexAI.Save;
+  OpexAI.Save <- OpexPrioritySave;
+  ::OpexModePrioEnabled = OpexPriorityEnabled;
+  ::OpexModePrioAwaitsRailPool = OpexPriorityNoSecondPass;
+  ::OpexLoadSettings = OpexPrioritySettings;
+  ::OpexAsyncRegenStart = OpexPriorityStart;
+  OpexPriorityOriginalPublishLot <- OpexAsyncRegenPublish;
+  ::OpexAsyncRegenPublish = OpexPriorityPublishLot;
+  OpexPriorityOriginalPublish <- OpexAsyncPublishRailBand;
+  ::OpexAsyncPublishRailBand = OpexPriorityPublish;
+}
+
+// Conserver les enveloppes de journal et le partage des ticks du catalogue.
+if (MODE_PRIO_SLICES && "OpexCatalogSlice" in this) {
+  ::OpexCatalogSlice = OpexPrioritySlice;
+} else if (MODE_PRIO_SLICES || (PRIORITY_MIN_OPS == 0 && !("OpexCatalogSlice" in this))) {
+  ::OpexAsyncRegenStepBeforeBanded = OpexPriorityStep;
+  local step = OpexPriorityLogged;
+  // Un compteur du journal (loop_counters, sinon project_pass_probe) enveloppe deja le pas : remplacer sous lui.
+  if ("OpexAsyncRegenStepBeforeCounted" in this) ::OpexAsyncRegenStepBeforeCounted = step;
+  else if ("OpexPassRegenBase" in this) ::OpexPassRegenBase = step;
+  else ::OpexAsyncRegenStep = step;
+}
+
+// A build can start another search before the next catalogue step.
+// Keep only the identity of the first search seen on this handoff.
+function OpexPriorityHandDone(owner)
+{
+  local job = owner._po01cJob;
+  if (!("handSearch" in job)) {
+    if (owner._railSearch == null) return true;
+    job.handSearch <- owner._railSearch.weakref();
+    return false;
+  }
+  if (owner._railSearch != null && job.handSearch == owner._railSearch) return false;
+  delete job.handSearch;
+  return true;
+}
+
+// C78 keeps an exhausted scan open to watch for changes. A final batch
+// may still need publication. Only release the rail step, never the air layer.
+function OpexPriorityScanAsleep(owner)
+{
+  if (MODE_PRIO_SLICES != 2 || owner._airBuilt) return false;
+  local task = owner._taskQueue[0];
+  local s = ("c78AirRebuild" in task) ? task.c78AirRebuild : null;
+  return typeof s == "table" && ("cursor" in s) && ("scanFix" in s.cursor)
+      && s.cursor.scanFix.asleep != null && OpexAirPhaseCurrent(s) == "air_cat_scan";
+}

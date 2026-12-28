@@ -44,9 +44,9 @@ function OpexAbsorbInvested(cash, date)
 }
 
 /* Remplace OpexModePrioHoldsAir. Le verdict ne change qu'avec la date ou la caisse. */
-function OpexAbsorbHoldsAir()
+function OpexModePrioHoldsAirAbsorbed()
 {
-  if (!OpexAbsorbBaseHolds()) return false;
+  if (!OpexModePrioHoldsAirBeforeAbsorbed()) return false;
   if (MODE_PRIO_STATE != MODE_PRIO_RAIL || MODE_PRIO_ABSORB_NEED <= 0) return true;
   local cash = AICompany.GetBankBalance(AICompany.COMPANY_SELF);
   local date = AIDate.GetCurrentDate();
@@ -71,7 +71,7 @@ function OpexAbsorbHoldsAir()
 /* Remplace OpexModePrioWithoutAir, appele par les trois selections pendant la retenue :
  * releve le capital a financer de la meilleure ligne air payable, au rendement neutre de
  * mode_prio, avant de retirer l'air de la liste. */
-function OpexAbsorbWithoutAir(alternatives)
+function OpexModePrioWithoutAirAbsorbed(alternatives)
 {
   if (MODE_PRIO_STATE == MODE_PRIO_RAIL) {
     local cash = OpexAvailableCapital();
@@ -89,5 +89,5 @@ function OpexAbsorbWithoutAir(alternatives)
     }
     MODE_PRIO_ABSORB_NEED = need;
   }
-  return OpexAbsorbBaseWithout(alternatives);
+  return OpexModePrioWithoutAirBeforeAbsorbed(alternatives);
 }

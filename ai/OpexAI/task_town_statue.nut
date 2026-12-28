@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 jrdoublet
 /* V249 : au plus une visite par mois, sans emprunt ni passe projets arretee faute de caisse.
- * Une visite pose la statue de la meilleure ville ; OpexV249Others decide des suivantes.
+ * OpexStatueExtraTownsHook examine les autres villes apres le premier achat.
  * Sans avance de valeur, remboursement sur dix ans au gain plafonne par la recette observee.
  * Le gain et la capacite sont evalues aux gares.
  * La caisse doit couvrir la statue. Le montant des autres projets ne sert qu'au journal.
- * Aucun etat sauvegarde. La statue est un bit du monde (AITown.HasStatue). */
+ * Le mois de visite est sauvegarde. AITown.HasStatue indique la presence de la statue. */
 
 const STATUE_LOG_HORIZON_YEARS = 5; // Horizon historique du journal hors politique stricte.
 /* Remboursement strict sur dix ans tant que la garde d'avance de valeur est fausse
@@ -18,7 +18,7 @@ const STATUE_LEAD_VALUE_PCT = 110;
 
 /* Note PASS des aeroports AAAHogEx mesuree fin 1970 (docs/taches.md:156, mesure du 06/12).
  * Plancher de la note rivale inconnue : une note rivale plus haute rend le gain plus petit.
- * Cette estimation sert aux campagnes municipales des niveaux facile et moyen. */
+ * Cette estimation sert aux campagnes municipales du niveau Easy. */
 const OPEX_SHARED_RIVAL_RATING_FLOOR = 183;
 /* MAX_STATION_RATING, src/station_base.h:24. */
 const OPEX_SHARED_RATING_MAX = 255;
@@ -132,7 +132,7 @@ function OpexStatueGetPendingRenewCost(ai)
   local candidates = [];
   local rank = 0;
   foreach (line in ai._lines) {
-    if (line == null) continue;
+    if (!line) continue;
     if (("mode" in line) && line.mode != "air") continue;
     if (!("vehicles" in line) || line.vehicles == null || line.vehicles.len() == 0) continue;
     if (("scrapping" in line) && line.scrapping) continue;
@@ -158,12 +158,7 @@ function OpexStatueGetPendingRenewCost(ai)
   }
   if (candidates.len() == 0) return 0;
 
-  candidates.sort(function(a, b) {
-    if (a.age != b.age) return a.age > b.age ? -1 : 1;
-    if (a.profit != b.profit) return a.profit < b.profit ? -1 : 1;
-    if (a.rank != b.rank) return a.rank < b.rank ? -1 : 1;
-    return 0;
-  });
+  candidates.sort(OpexAirRefreshOrder);
 
   local lineTargetCache = {};
   foreach (cand in candidates) {

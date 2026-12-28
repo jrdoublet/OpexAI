@@ -1,20 +1,56 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 jrdoublet
-/* V259 : renouvellement des ponts dont la vitesse limite bride les vehicules.
- * Declenche a l'apparition d'un nouveau type de pont (AIBridgeList comparee a la precedente).
- * Au plus un pont evalue/remplace par passage de la file reactive (curseur).
- * Decision economique sans nombre arbitraire :
- *   - remplacer si vitesse pont < vitesse max des vehicules ET si un modele plus rapide existe pour la longueur
- *   - recette additionnelle = part du cycle gagnee x recette brute de la ligne
- *   - payer si la marge calibree et le score sont positifs et si la caisse suffit
- *   - priorite aux ponts des lignes les plus rentables
- * Zero opcode au defaut hors garde O(1). */
+require("operating_month.nut");
 
-function OpexBridgeRenewCompare(a, b)
+/* V259. Wrap both executors before hub, site repair and arbitration
+ * capture them. Only the successful result carries the bridge inventory. */
+BRIDGE_RENEW <- { single = OpexExecuteRailPlan, dual = OpexRailExecuteDoublePlan,
+                  invalidate = OpexSaveProjectionInvalidate, remaining = -1,
+                  accumulate = OpexRealizationAccumulateLine, report = null,
+                  reserve = null, reserveMonth = null,
+                  speeds = {}, speedsTypes = null };
+
+function OpexBridgeRenewCollect(out, tiles)
 {
-  if (a.profit > b.profit) return -1;
-  if (a.profit < b.profit) return 1;
-  return 0;
+  if (tiles == null) return;
+  for (local i = 1; i < tiles.len(); i++) {
+    local a = tiles[i - 1];
+    local b = tiles[i];
+    if (AIMap.DistanceManhattan(a, b) > 1 && AIBridge.IsBridgeTile(a)
+        && AIBridge.GetOtherBridgeEnd(a) == b && AITile.HasTransportType(a, AITile.TRANSPORT_RAIL))
+      out.append({ start = a, end = b, vtype = AIVehicle.VT_RAIL, railType = AIRail.GetRailType(a) });
+  }
+}
+
+function OpexBridgeRenewSingle(catalog, budget, c, plan)
+{
+  return OpexBridgeRenewAfter(plan, BRIDGE_RENEW.single(catalog, budget, c, plan));
+}
+
+function OpexBridgeRenewDouble(catalog, budget, c, plan)
+{
+  return OpexBridgeRenewAfter(plan, BRIDGE_RENEW.dual(catalog, budget, c, plan));
+}
+
+function OpexBridgeRenewAfter(plan, result)
+{
+  if (result.ok) {
+    local inventory = [];
+    if ("tiles" in plan) OpexBridgeRenewCollect(inventory, plan.tiles);
+    if ("doubleTrack" in result && result.doubleTrack == 1 && "tiles2" in plan)
+      OpexBridgeRenewCollect(inventory, plan.tiles2);
+    result.bridges <- inventory;
+  }
+  return result;
+}
+
+/* V257 (including replaced_profit) invalidates the projection after swapping
+ * IDs, before selling the old engine. No hook on the per-tick V257 path. */
+function OpexBridgeRenewInvalidate(owner, line = null)
+{
+  BRIDGE_RENEW.invalidate(owner, line);
+  // Reconciliation precedes queue restoration. The initial scan sees its final state.
+  if (BRIDGE_RENEW.remaining >= 0 && owner != null && line != null) OpexBridgeRenewChanged(owner, line);
 }
 
 function OpexBridgeRenewSaveQueue(queue)
@@ -26,7 +62,7 @@ function OpexBridgeRenewSaveQueue(queue)
     local b = item.bridge;
     out.append({
       lineId = ("lineId" in item) ? item.lineId : -1,
-      profit = ("profit" in item) ? item.profit : 0,
+      retryDate = ("retryDate" in item) ? item.retryDate : 0,
       start = b.start,
       end = b.end,
       vtype = b.vtype,
@@ -38,163 +74,230 @@ function OpexBridgeRenewSaveQueue(queue)
 
 function OpexBridgeRenewLoadQueue(data, lines)
 {
-  if (data == null) return [];
+  if (data == null || data.len() == 0) return [];
   local out = [];
   local self = AICompany.ResolveCompanyID(AICompany.COMPANY_SELF);
+  local live = {};
+  if (lines != null) foreach (slot, line in lines) {
+    if (line != null && "lineId" in line) live.rawset(line.lineId, slot);
+  }
   foreach (item in data) {
     if (item == null || !("start" in item) || !("end" in item)) continue;
     if (!AIBridge.IsBridgeTile(item.start) || AIBridge.GetOtherBridgeEnd(item.start) != item.end) continue;
     if (AITile.GetOwner(item.start) != self) continue;
-    local line = null;
-    if (lines != null) {
-      foreach (l in lines) {
-        if (l != null && typeof l == "table" && ("lineId" in l) && l.lineId == item.lineId) {
-          line = l;
-          break;
-        }
-      }
-    }
-    if (line == null) continue;
+    if (!(item.lineId in live)) continue;
+    local slot = live[item.lineId];
+    local line = lines[slot];
     out.append({
       bridge = { start = item.start, end = item.end, vtype = item.vtype, railType = item.railType },
-      line = line,
+      line = line, slot = slot,
       lineId = item.lineId,
-      profit = item.profit
+      retryDate = ("retryDate" in item) ? item.retryDate : 0
     });
   }
   return out;
 }
 
-function OpexBridgeRenewLineProfit(line)
+/* lastProfit is the line report, including replaced vehicles when tracked.
+ * c70Real is normalised and amortised. Keep raw full-year sums instead,
+ * on the first inventory entry shared with the projected save. */
+function OpexBridgeRenewObserve(line, report, profit, count, sums)
 {
-  if (line == null) return 0;
-  local profit = 0;
-  if (("vehicles" in line) && line.vehicles != null) {
-    foreach (v in line.vehicles) {
-      if (AIVehicle.IsValidVehicle(v)) profit += AIVehicle.GetProfitLastYear(v);
-    }
+  BRIDGE_RENEW.accumulate(line, report, profit, count, sums);
+  if (!OpexBridgeRenewActive(line) || count <= 0 || profit == null) return;
+  local first = line.bridges[0];
+  if ("profitReport" in first && first.profitReport >= report) return;
+  if ("buildDate" in line && line.buildDate != null) {
+    if (line.buildDate > AIDate.GetDate(report - 1, 1, 1)) return;
+  } else if (!("year" in line) || line.year == null || line.year >= report - 1) return;
+  first.profitSum <- ("profitSum" in first ? first.profitSum : 0) + profit;
+  first.profitYears <- ("profitYears" in first ? first.profitYears : 0) + 1;
+  first.profitReport <- report;
+}
+
+function OpexBridgeRenewLineProfit(line, report)
+{
+  local first = line.bridges[0];
+  if (!("profitReport" in first) || first.profitReport != report) return null;
+  local date = AIDate.GetCurrentDate();
+  local start = AIDate.GetDate(first.profitReport - 1, 1, 1);
+  foreach (v in line.vehicles) {
+    if (!AIVehicle.IsValidVehicle(v) || !OpexIdentityMatches(line, v)) continue;
+    if (date - AIVehicle.GetAge(v) <= start) return first.profitSum.tofloat() / first.profitYears;
   }
-  if (profit <= 0 && ("predicted" in line) && line.predicted != null && line.predicted > 0) {
-    profit = line.predicted;
-  }
-  return profit;
+  return null;
 }
 
 function OpexBridgeRenewLineMaxSpeed(line)
 {
-  if (line == null || typeof line != "table") return 0;
-  local maxSp = 0;
-  if (("vehicles" in line) && line.vehicles != null) {
-    foreach (v in line.vehicles) {
-      if (AIVehicle.IsValidVehicle(v)) {
-        local sp = AIEngine.GetMaxSpeed(AIVehicle.GetEngineType(v));
-        if (sp > maxSp) maxSp = sp;
+  local fastest = 0;
+  local limits = OpexLocoReplaceWagonSpeedLimit();
+  foreach (v in line.vehicles) {
+    if (!AIVehicle.IsValidVehicle(v) || !OpexIdentityMatches(line, v)) continue;
+    local speed = AIEngine.GetMaxSpeed(AIVehicle.GetEngineType(v));
+    if (limits) {
+      local count = AIVehicle.GetNumWagons(v);
+      for (local i = 1; i < count; i++) {
+        local limit = AIEngine.GetMaxSpeed(AIVehicle.GetWagonEngineType(v, i));
+        if (limit > 0 && limit < speed) speed = limit;
       }
     }
+    if (speed > fastest) fastest = speed;
   }
-  if (maxSp <= 0) {
-    local locoId = OpexRailEngineOf(line);
-    if (locoId != null && AIEngine.IsValidEngine(locoId)) {
-      maxSp = AIEngine.GetMaxSpeed(locoId);
-    } else if (("loco" in line) && typeof line.loco == "table" && ("speed" in line.loco) && line.loco.speed != null) {
-      maxSp = line.loco.speed;
-    }
-  }
-  if (maxSp <= 0 && ("effectiveSpeed" in line) && line.effectiveSpeed != null) {
-    maxSp = line.effectiveSpeed;
-  }
-  return maxSp;
+  return fastest;
 }
 
 function OpexBridgeRenewMeasureCost(vtype, newBridgeType, start, end)
 {
-  local currentRailType = (vtype == AIVehicle.VT_RAIL) ? AIRail.GetCurrentRailType() : null;
-  local bridgeRailType = (vtype == AIVehicle.VT_RAIL) ? AIRail.GetRailType(start) : null;
-  if (vtype == AIVehicle.VT_RAIL && bridgeRailType != null && currentRailType != bridgeRailType) {
-    AIRail.SetCurrentRailType(bridgeRailType);
-  }
   local account = AIAccounting();
   {
     local testMode = AITestMode();
-    AIBridge.BuildBridge(vtype, newBridgeType, start, end);
+    if (!AIBridge.BuildBridge(vtype, newBridgeType, start, end))
+      return AIError.GetLastError() == AIError.ERR_VEHICLE_IN_THE_WAY ? null : -1;
   }
-  local cost = account.GetCosts();
-  if (vtype == AIVehicle.VT_RAIL && currentRailType != null && currentRailType != bridgeRailType) {
-    AIRail.SetCurrentRailType(currentRailType);
+  return account.GetCosts();
+}
+
+function OpexBridgeRenewActive(line)
+{
+  return line != null && "mode" in line && line.mode == "rail" && "lineId" in line
+      && !("scrapping" in line && line.scrapping) && "vehicles" in line && line.vehicles != null
+      && "bridges" in line && line.bridges != null && line.bridges.len() > 0;
+}
+
+/* Speed of the fastest model the game offers for this length, 0 if none.
+ * Kept until the monthly count of models changes. */
+function OpexBridgeRenewBestSpeed(owner, length)
+{
+  if (BRIDGE_RENEW.speedsTypes != owner._v259KnownBridgesCount) {
+    BRIDGE_RENEW.speeds = {};
+    BRIDGE_RENEW.speedsTypes = owner._v259KnownBridgesCount;
   }
-  return cost;
+  if (length in BRIDGE_RENEW.speeds) return BRIDGE_RENEW.speeds[length];
+  local bridges = AIBridgeList_Length(length);
+  local speed = 0;
+  if (!bridges.IsEmpty()) {
+    OpexBridgeSortBySpeed(bridges);
+    speed = AIBridge.GetMaxSpeed(bridges.Begin());
+  }
+  BRIDGE_RENEW.speeds[length] <- speed;
+  return speed;
+}
+
+/* Does this bridge slow trains of this speed while the game offers a faster model?
+ * A visit takes a whole pass of the main loop: a bridge that cannot improve must not
+ * ask for one (docs/journaux/ponts_parcours_20261228.md). */
+function OpexBridgeRenewUseful(owner, b, speed)
+{
+  if (!AIBridge.IsBridgeTile(b.start)) return false;
+  local old = AIBridge.GetMaxSpeed(AIBridge.GetBridgeType(b.start));
+  return old < speed && OpexBridgeRenewBestSpeed(owner, AIMap.DistanceManhattan(b.start, b.end) + 1) > old;
+}
+
+// Does this line have a bridge worth a visit?
+function OpexBridgeRenewSlow(owner, line)
+{
+  if (!OpexBridgeRenewActive(line)) return false;
+  local speed = OpexBridgeRenewLineMaxSpeed(line);
+  foreach (b in line.bridges) if (OpexBridgeRenewUseful(owner, b, speed)) return true;
+  return false;
+}
+
+/* The inventory is part of the projected line. Cache only integers.
+ * An invalidation with unchanged speed, inventory and catalogue costs no visit. */
+function OpexBridgeRenewChanged(owner, line, slot = -1)
+{
+  if (!OpexBridgeRenewActive(line)) return;
+  local first = line.bridges[0];
+  if (slot >= 0) first.slot <- slot;
+  else slot = "slot" in first ? first.slot : owner._lines.len() - 1;
+  local speed = OpexBridgeRenewLineMaxSpeed(line);
+  local types = owner._v259KnownBridgesCount;
+  if (("deferred" in first) && first.deferred != owner._lastReportYear) {
+    delete first.deferred;
+  } else if ("checkedSpeed" in first && first.checkedSpeed == speed
+      && first.checkedTypes == types && first.checkedSize == line.bridges.len()) return;
+  local added = false;
+  foreach (b in line.bridges) {
+    if (!OpexBridgeRenewUseful(owner, b, speed)) continue;
+    if (owner._v259Queue == null) owner._v259Queue = [];
+    owner._v259Queue.append({ line = line, lineId = line.lineId, bridge = b, retryDate = 0, slot = slot });
+    added = true;
+  }
+  if (added) owner._enqueueReactive("v259_bridge", "v259_bridge", null);
+  first.checkedTypes <- types;
+  first.checkedSize <- line.bridges.len();
+  first.checkedSpeed <- speed;
 }
 
 function OpexAI::_bridgeRenewScanTypes()
 {
   if (BRIDGE_RENEW_MODE == 0) return;
   local date = AIDate.GetCurrentDate();
-  local ym = AIDate.GetYear(date) * 12 + AIDate.GetMonth(date);
-  if (this._v259LastCheckMonth == ym) return;
-  this._v259LastCheckMonth = ym;
-
-  local bridgeList = AIBridgeList();
-  local curCount = bridgeList.Count();
-  if (this._v259KnownBridgesCount < 0) {
-    this._v259KnownBridgesCount = curCount;
-    return;
+  local ym = AIDate.GetYear(date) * AIR_MAIL_MONTHS_PER_YEAR + AIDate.GetMonth(date);
+  // A new line report wakes deferred visits even with an unchanged catalogue.
+  if (BRIDGE_RENEW.report != this._lastReportYear) {
+    BRIDGE_RENEW.report = this._lastReportYear;
+    BRIDGE_RENEW.reserve = null;
+    BRIDGE_RENEW.remaining = this._lines.len();
   }
-  if (curCount > this._v259KnownBridgesCount) {
-    this._v259KnownBridgesCount = curCount;
-    this._bridgeRenewPrepareQueue();
-    this._enqueueReactive("v259_bridge", "v259_bridge", null);
-  }
-}
-
-function OpexAI::_bridgeRenewPrepareQueue()
-{
-  this._v259Queue = [];
-  this._v259Cursor = 0;
-  if (this._lines == null) return;
-
-  local self = AICompany.ResolveCompanyID(AICompany.COMPANY_SELF);
-  foreach (line in this._lines) {
-    if (line == null) continue;
-    if (("scrapping" in line) && line.scrapping) continue;
-    if (!("bridges" in line) || line.bridges == null || line.bridges.len() == 0) continue;
-
-    local profit = OpexBridgeRenewLineProfit(line);
-    local lineId = ("lineId" in line) ? line.lineId : -1;
-    foreach (b in line.bridges) {
-      if (b == null) continue;
-      if (!AIBridge.IsBridgeTile(b.start) || AIBridge.GetOtherBridgeEnd(b.start) != b.end) continue;
-      if (AITile.GetOwner(b.start) != self) continue;
-      this._v259Queue.append({
-        bridge = b,
-        line = line,
-        lineId = lineId,
-        profit = profit
-      });
+  if (this._v259LastCheckMonth != ym) {
+    this._v259LastCheckMonth = ym;
+    BRIDGE_RENEW.reserve = null;
+    local count = AIBridgeList().Count();
+    // The full save can interrupt a dispatch after pop and before re-enqueue.
+    if (count != this._v259KnownBridgesCount || BRIDGE_RENEW.remaining < 0) {
+      this._v259KnownBridgesCount = count;
+      BRIDGE_RENEW.remaining = this._lines.len();
     }
+    if (this._v259Queue != null && this._v259Cursor < this._v259Queue.len())
+      this._enqueueReactive("v259_bridge", "v259_bridge", null);
   }
-
-  this._v259Queue.sort(OpexBridgeRenewCompare);
+  // Descending order tolerates line removal. New lines notify directly.
+  /* Stop at each line with a bridge worth a visit, not at every line. A large company gets about a hundred
+   * passes in most years for 300 to 675 lines, and each report starts again from the newest one: at one
+   * line per pass, the old lines were never seen (docs/journaux/ponts_parcours_20261228.md). */
+  while (BRIDGE_RENEW.remaining > 0 && (this._v259Queue == null || this._v259Queue.len() == 0)) {
+    local slot = --BRIDGE_RENEW.remaining;
+    if (slot < this._lines.len() && OpexBridgeRenewSlow(this, this._lines[slot]))
+      OpexBridgeRenewChanged(this, this._lines[slot], slot);
+  }
+  if (this._v259Queue != null && this._v259Cursor < this._v259Queue.len()) {
+    local head = this._v259Queue[this._v259Cursor];
+    if (head.retryDate > 0 && date >= head.retryDate)
+      this._enqueueReactive("v259_bridge", "v259_bridge", null);
+  } else if (BRIDGE_RENEW.remaining == 0) BRIDGE_RENEW.reserve = null;
 }
 
 function OpexAI::_bridgeRenewStepQueue()
 {
   if (BRIDGE_RENEW_MODE == 0) return true;
-  if (this._v259Queue == null || this._v259Cursor >= this._v259Queue.len()) {
-    this._v259Queue = [];
-    this._v259Cursor = 0;
+  if (this._v259Queue == null || this._v259Cursor >= this._v259Queue.len()) return true;
+  local item = this._v259Queue[this._v259Cursor];
+  if (item.retryDate > 0 && AIDate.GetCurrentDate() < item.retryDate) return true;
+  // Save can interrupt BuildBridge. Advance only after the outcome is known.
+  local occupied = this._bridgeRenewEvalAndBuild(item);
+  if (occupied == "shift") {
+    this._enqueueReactive("v259_bridge", "v259_bridge", null);
     return true;
   }
-
-  local item = this._v259Queue[this._v259Cursor];
+  if (occupied && item.retryDate == 0) {
+    // One further attempt, no earlier than the next game day.
+    item.retryDate = AIDate.GetCurrentDate() + 1;
+    this._v259Queue.append(item);
+  } else if (occupied) {
+    // End this pair. Only a later independent line notification or scan
+    // can start another pair, even if the speed is still the same.
+    local first = item.line.bridges[0];
+    if ("checkedSpeed" in first) delete first.checkedSpeed;
+  }
   this._v259Cursor++;
-
-  this._bridgeRenewEvalAndBuild(item);
-
   if (this._v259Cursor < this._v259Queue.len()) {
     this._enqueueReactive("v259_bridge", "v259_bridge", null);
   } else {
     this._v259Queue = [];
     this._v259Cursor = 0;
+    if (BRIDGE_RENEW.remaining == 0) BRIDGE_RENEW.reserve = null;
   }
   return true;
 }
@@ -209,12 +312,32 @@ function OpexAI::_bridgeRenewEvalAndBuild(item)
   local end = b.end;
   local vtype = b.vtype;
 
+  if (vtype != AIVehicle.VT_RAIL || !OpexBridgeRenewActive(line) || line.lineId != lineId) return;
+  // Lines only append or shift left after removal. Repair one slot per pass.
+  local first = line.bridges[0];
+  if ("slot" in first && first.slot < item.slot && this._lines.len() > first.slot
+      && this._lines[first.slot] == line) item.slot = first.slot;
+  if (item.slot >= this._lines.len()) item.slot = this._lines.len() - 1;
+  if (item.slot < 0) return;
+  if (this._lines[item.slot] != line) {
+    item.slot--;
+    if (item.slot >= 0) return "shift";
+    return;
+  }
+  first.slot <- item.slot;
   local self = AICompany.ResolveCompanyID(AICompany.COMPANY_SELF);
   if (!AIBridge.IsBridgeTile(start) || AIBridge.GetOtherBridgeEnd(start) != end || AITile.GetOwner(start) != self) return;
 
+  if (!AITile.HasTransportType(start, AITile.TRANSPORT_RAIL)) return;
+  local bridgeRailType = AIRail.GetRailType(start);
+  if (!AIRail.IsRailTypeAvailable(bridgeRailType)) return;
   local oldBridgeType = AIBridge.GetBridgeType(start);
   local oldSpeed = AIBridge.GetMaxSpeed(oldBridgeType);
+  if (oldSpeed <= 0) return;
   local maxVehSpeed = OpexBridgeRenewLineMaxSpeed(line);
+  local railSpeed = AIRail.GetMaxSpeed(bridgeRailType);
+  if (railSpeed > 0 && railSpeed < maxVehSpeed) maxVehSpeed = railSpeed;
+  if (oldSpeed >= maxVehSpeed) return;
 
   local bridgeDist = AIMap.DistanceManhattan(start, end);
   local len = bridgeDist + 1;
@@ -229,7 +352,7 @@ function OpexAI::_bridgeRenewEvalAndBuild(item)
   local bestBridgeType = bridges.Begin();
   local bestSpeed = AIBridge.GetMaxSpeed(bestBridgeType);
 
-  if (oldSpeed >= maxVehSpeed || bestSpeed <= oldSpeed) {
+  if (bestSpeed <= oldSpeed) {
     if (DECISION_LOG) OpexDecide("V259_BRIDGE", "line=" + lineId + " tiles=" + start + "->" + end
       + " old_type=" + oldBridgeType + " old_speed=" + oldSpeed
       + " new_type=" + bestBridgeType + " new_speed=" + bestSpeed
@@ -238,14 +361,6 @@ function OpexAI::_bridgeRenewEvalAndBuild(item)
   }
 
   local newSpeed = (bestSpeed < maxVehSpeed) ? bestSpeed : maxVehSpeed;
-  if (newSpeed <= oldSpeed) {
-    if (DECISION_LOG) OpexDecide("V259_BRIDGE", "line=" + lineId + " tiles=" + start + "->" + end
-      + " old_type=" + oldBridgeType + " old_speed=" + oldSpeed
-      + " new_type=" + bestBridgeType + " new_speed=" + bestSpeed
-      + " cost=0 gain=0 decision=skip_speed");
-    return;
-  }
-
   local traversals = (("doubleTrack" in line) && line.doubleTrack == 1) ? 1 : 2;
   local oldDays = (traversals * bridgeDist).tofloat() / (0.036 * oldSpeed);
   local newDays = (traversals * bridgeDist).tofloat() / (0.036 * newSpeed);
@@ -260,16 +375,27 @@ function OpexAI::_bridgeRenewEvalAndBuild(item)
   if (cycleDays < 1.0) cycleDays = 1.0;
 
   local cycleFraction = savedDays / cycleDays;
-  local revenue = OpexBridgeRenewLineProfit(line);
+  // A queued visit can straddle the report and precede the inventory scan.
+  local revenue = OpexBridgeRenewLineProfit(line, this._lastReportYear);
+  if (revenue == null || revenue <= 0) {
+    first.deferred <- this._lastReportYear;
+    return;
+  }
+  local currentRailType = AIRail.GetCurrentRailType();
+  if (!AIRail.IsRailTypeAvailable(currentRailType)) return;
+  if (currentRailType != bridgeRailType) AIRail.SetCurrentRailType(bridgeRailType);
   local cost = OpexBridgeRenewMeasureCost(vtype, bestBridgeType, start, end);
-  if (cost <= 0) cost = AIBridge.GetPrice(bestBridgeType, len);
+  if (currentRailType != bridgeRailType) AIRail.SetCurrentRailType(currentRailType);
+  if (cost == null) return true;
+  if (cost <= 0) return;
 
-  /* Rotation plus courte : recette additionnelle sur la meme ligne, sans
-   * depense courante nouvelle ni amortissement du pont (infrastructure). */
-  if (("vehicles" in line) && line.vehicles != null)
-    foreach (vehicle in line.vehicles)
-      if (AIVehicle.IsValidVehicle(vehicle)) revenue += AIVehicle.GetRunningCost(vehicle);
-  local mode = vtype == AIVehicle.VT_RAIL ? "rail" : "road";
+  // No departure-load average. V257 observes only a lower bound on
+  // deliveries. Realised profit already reflects trips with no delivery.
+  foreach (vehicle in line.vehicles) {
+    if (!AIVehicle.IsValidVehicle(vehicle) || !OpexIdentityMatches(line, vehicle)) continue;
+    revenue += AIVehicle.GetRunningCost(vehicle);
+  }
+  local mode = "rail";
   local project = OpexEstimVProject(mode, cycleFraction * revenue, 0, 0, cost,
       -1, null, line.distance);
   OpexEstimVLog("V259", lineId, project);
@@ -283,8 +409,18 @@ function OpexAI::_bridgeRenewEvalAndBuild(item)
     return;
   }
 
+  // A scan drains one queue per line. Share its reserve until the end
+  // of the pass or the next calendar month, but always read cash again.
+  local today = AIDate.GetCurrentDate();
+  local month = AIDate.GetYear(today) * AIR_MAIL_MONTHS_PER_YEAR + AIDate.GetMonth(today);
+  if (BRIDGE_RENEW.reserve == null || BRIDGE_RENEW.reserveMonth != month) {
+    BRIDGE_RENEW.reserve = OpexOperatingMonthOutgoings();
+    BRIDGE_RENEW.reserveMonth = month;
+  }
+  local reserve = BRIDGE_RENEW.reserve;
   local cash = AICompany.GetBankBalance(AICompany.COMPANY_SELF);
-  if (cost > 0 && cash < cost) {
+  if (cash - cost < reserve) {
+    first.deferred <- this._lastReportYear;
     if (DECISION_LOG) OpexDecide("V259_BRIDGE", "line=" + lineId + " tiles=" + start + "->" + end
       + " old_type=" + oldBridgeType + " old_speed=" + oldSpeed
       + " new_type=" + bestBridgeType + " new_speed=" + bestSpeed
@@ -292,19 +428,20 @@ function OpexAI::_bridgeRenewEvalAndBuild(item)
     return;
   }
 
-  local currentRailType = (vtype == AIVehicle.VT_RAIL) ? AIRail.GetCurrentRailType() : null;
-  local bridgeRailType = (vtype == AIVehicle.VT_RAIL) ? AIRail.GetRailType(start) : null;
-  if (vtype == AIVehicle.VT_RAIL && bridgeRailType != null && currentRailType != bridgeRailType) {
-    AIRail.SetCurrentRailType(bridgeRailType);
-  }
+  if (currentRailType != bridgeRailType) AIRail.SetCurrentRailType(bridgeRailType);
   local built = AIBridge.BuildBridge(vtype, bestBridgeType, start, end);
-  if (vtype == AIVehicle.VT_RAIL && currentRailType != null && currentRailType != bridgeRailType) {
-    AIRail.SetCurrentRailType(currentRailType);
-  }
+  local occupied = !built && AIError.GetLastError() == AIError.ERR_VEHICLE_IN_THE_WAY;
+  if (currentRailType != bridgeRailType) AIRail.SetCurrentRailType(currentRailType);
 
   local decision = built ? "renew" : "failed";
   if (DECISION_LOG) OpexDecide("V259_BRIDGE", "line=" + lineId + " tiles=" + start + "->" + end
     + " old_type=" + oldBridgeType + " old_speed=" + oldSpeed
     + " new_type=" + bestBridgeType + " new_speed=" + bestSpeed
     + " cost=" + cost + " gain=" + gain + " decision=" + decision);
+  return occupied;
 }
+
+::OpexExecuteRailPlan = OpexBridgeRenewSingle;
+::OpexRailExecuteDoublePlan = OpexBridgeRenewDouble;
+::OpexSaveProjectionInvalidate = OpexBridgeRenewInvalidate;
+::OpexRealizationAccumulateLine = OpexBridgeRenewObserve;

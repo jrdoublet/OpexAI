@@ -5,7 +5,6 @@
 /* Cle stable d'un projet dans candidateGroups. */
 function OpexProjectKeyFor(project)
 {
-  local prefix = "";
   if (project.mode == "fleet") {
     /* C34.2 : un achat d'avion n'a pas d'origine-destination -- il appartient a UNE ligne. */
     local lid = (("payload" in project) && project.payload != null
@@ -25,7 +24,7 @@ function OpexProjectKeyFor(project)
     return "road_extension|" + project.payload.targetLineId + "|"
            + project.payload.extensionTown;
   }
-  return prefix + OpexProjectPairKey(project.kind, project.cargo, project.src, project.dst);
+  return OpexProjectPairKey(project.kind, project.cargo, project.src, project.dst);
 }
 
 function OpexProjectPairKey(kind, cargo, src, dst)

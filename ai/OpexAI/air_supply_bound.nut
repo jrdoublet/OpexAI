@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 jrdoublet
 
-/* Borne d'offre de l'avion (bit 8 de speed_units_fix) par elagage exact : bit 16384 d'ops_lean,
- * module charge par OpexLoadOpsLean (settings.nut) seulement si ce bit est allume.
+/* Borne d'offre de l'avion (bit 8 de speed_units_fix) par elagage exact.
  *
- * Meme valeur qu'OpexAirSupplyDominanceDistance (candidates.nut) : le minimum, sur les n villes
+ * Meme valeur qu'OpexAirSupplyDistanceExhaustive (candidates.nut) : le minimum, sur les n villes
  * du vivier aerien, de d_K(v), K-ieme plus grande distance de Manhattan de v aux autres villes.
  * L'origine trie toutes les villes du catalogue par insertion, puis calcule les n * (n - 1)
  * distances : 6,5 M d'opcodes sur une carte de 2048 cases de cote, 1,65 M sur une carte de 1024
@@ -33,7 +32,7 @@
 /* Plus grand SQInteger garanti : entier signe de 32 bits, 2^31 - 1 (voir OPEX_TICK_NEVER, budget.nut). */
 const AIR_SUPPLY_KEY_MAX = 2147483647;
 
-function OpexAirSupplyDominanceDistancePruned(catalog)
+function OpexAirSupplyDominanceDistance(catalog)
 {
   if (catalog == null || catalog.towns == null) return 0;
   // La capacite ne depend que de la taille de la liste et de la carte.
@@ -48,7 +47,7 @@ function OpexAirSupplyDominanceDistancePruned(catalog)
   local tiles = OpexAirSupplyPoolTiles(catalog.towns, n);
   local bound = (tiles != null) ? OpexAirSupplyPrunedBound(tiles, n, k) : null;
   if (bound == null) {
-    local exact = OpexAirSupplyDominanceDistanceBeforePruned(catalog);
+    local exact = OpexAirSupplyDistanceExhaustive(catalog);
     return exact;
   }
   if (bound < 0) bound = 0;
@@ -198,6 +197,3 @@ function OpexAirSupplyPrunedBound(tiles, n, k)
   }
   return bound;
 }
-
-::OpexAirSupplyDominanceDistanceBeforePruned <- OpexAirSupplyDominanceDistance;
-::OpexAirSupplyDominanceDistance = OpexAirSupplyDominanceDistancePruned;

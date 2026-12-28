@@ -4,7 +4,7 @@ OpexLoopSnapshotMonth <- -1;
 // Loaded only for LOOP_OPS. All calls are ordinary Squirrel frames.
 // Detail rows overlap the enclosing task and orchestrator.
 // Mirror OpexSign so refused requests do not count as commands.
-function OpexLoopSign(anchor, name)
+function OpexSignCounted(anchor, name)
 {
   if (!DEBUG_SIGNS) return;
   if (!OpexSignAllowed("debug_signs")) return;
@@ -14,15 +14,15 @@ function OpexLoopSign(anchor, name)
   AISign.BuildSign(anchor, name);
 }
 
-function OpexLoopReportLines(year)
+function OpexOpcodeReportLinesCounted(year)
 {
   local mark = OpexLoopBegin();
-  local result = this._loopReportLines(year);
+  local result = this._opcodeReportLinesBeforeCounted(year);
   OpexLoopProfAdd("report_lines", mark);
   return result;
 }
 
-function OpexLoopDispatch(task, year, dispatch)
+function OpexDispatchTaskGuardedCounted(task, year, dispatch)
 {
   local annual = task.name == "report" && this._lastReportYear != year;
   local mark = OpexLoopBegin();
@@ -34,48 +34,48 @@ function OpexLoopDispatch(task, year, dispatch)
   return ran;
 }
 
-function OpexLoopFeeder(owner, year)
+function OpexCityFeederCentrePassCounted(owner, year)
 {
   local mark = OpexLoopBegin();
-  local result = OpexLoopBaseFeeder(owner, year);
+  local result = OpexCityFeederCentrePassBeforeCounted(owner, year);
   OpexLoopProfAdd("feeder", mark);
   return result;
 }
 
-function OpexLoopSlice(owner)
+function OpexAsyncRegenStepCounted(owner)
 {
   local mark = OpexLoopBegin();
-  local result = OpexLoopBaseSlice(owner);
+  local result = OpexAsyncRegenStepBeforeCounted(owner);
   OpexLoopProfAdd("po01c", mark);
   return result;
 }
 
-function OpexLoopRail(year, project, rank, builtCount, passDiscards, anchor, yy)
+function OpexTryBuildRailProjectCounted(year, project, rank, builtCount, passDiscards, anchor, yy)
 {
   local mark = OpexLoopBegin();
-  local result = this._loopRail(year, project, rank, builtCount, passDiscards, anchor, yy);
+  local result = this._tryBuildRailProjectBeforeCounted(year, project, rank, builtCount, passDiscards, anchor, yy);
   OpexLoopProfAdd("rail_attempt", mark);
   return result;
 }
 
-function OpexLoopSearch()
+function OpexContinueRailSearchCounted()
 {
   local mark = OpexLoopBegin();
-  local result = this._loopSearch();
+  local result = this._continueRailSearchBeforeCounted();
   OpexLoopProfAdd("rail_search", mark);
   return result;
 }
 
-OpexLoopBaseFeeder <- OpexCityFeederCentrePass;
-OpexCityFeederCentrePass = OpexLoopFeeder;
-OpexLoopBaseSlice <- OpexAsyncRegenStep;
-OpexAsyncRegenStep = OpexLoopSlice;
+OpexCityFeederCentrePassBeforeCounted <- OpexCityFeederCentrePass;
+OpexCityFeederCentrePass = OpexCityFeederCentrePassCounted;
+OpexAsyncRegenStepBeforeCounted <- OpexAsyncRegenStep;
+OpexAsyncRegenStep = OpexAsyncRegenStepCounted;
 OpexAI._loopGuard <- OpexAI._dispatchTaskGuarded;
-OpexAI._dispatchTaskGuarded <- OpexLoopDispatch;
-OpexAI._loopRail <- OpexAI._tryBuildRailProject;
-OpexAI._tryBuildRailProject <- OpexLoopRail;
-OpexAI._loopSearch <- OpexAI._continueRailSearch;
-OpexAI._continueRailSearch <- OpexLoopSearch;
-OpexSign = OpexLoopSign;
-OpexAI._loopReportLines <- OpexAI._opcodeReportLines;
-OpexAI._opcodeReportLines <- OpexLoopReportLines;
+OpexAI._dispatchTaskGuarded <- OpexDispatchTaskGuardedCounted;
+OpexAI._tryBuildRailProjectBeforeCounted <- OpexAI._tryBuildRailProject;
+OpexAI._tryBuildRailProject <- OpexTryBuildRailProjectCounted;
+OpexAI._continueRailSearchBeforeCounted <- OpexAI._continueRailSearch;
+OpexAI._continueRailSearch <- OpexContinueRailSearchCounted;
+OpexSign = OpexSignCounted;
+OpexAI._opcodeReportLinesBeforeCounted <- OpexAI._opcodeReportLines;
+OpexAI._opcodeReportLines <- OpexOpcodeReportLinesCounted;

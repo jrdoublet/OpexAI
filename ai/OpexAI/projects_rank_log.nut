@@ -8,18 +8,26 @@
 function OpexLogPortfolioRank(projects)
 {
   if (!DECISION_LOG) return;
-  if (projects == null || !("best" in projects) || projects.best == null || projects.best.len() == 0) return;
-  local n = projects.best.len();
+  if (projects == null || !("best" in projects)) return;
+  local best = projects.best;
+  if (best == null) return;
+  local n = best.len();
+  if (n == 0) return;
   if (n > 5) n = 5;
+  return OpexLogPortfolioRows(best, n);
+}
+
+function OpexLogPortfolioRows(best, n)
+{
   for (local i = 0; i < n; i++) {
-    local p = projects.best[i];
+    local p = best[i];
     if (p == null) continue;
     local cargoStr = ("cargo" in p && p.cargo >= 0) ? AICargo.GetCargoLabel(p.cargo) : "none";
     local legacyScore = p.budgetScore;
     local rankKey = "fundScore";
-    local rawRankScore = (rankKey in p) ? p[rankKey] : p.budgetScore;
-    local rankScore = ((rankKey in p))
-        ? OpexProjectSelectionScore(p, rankKey) : rawRankScore;
+    local ranked = rankKey in p;
+    local rawRankScore = ranked ? p[rankKey] : legacyScore;
+    local rankScore = ranked ? OpexProjectSelectionScore(p, rankKey) : rawRankScore;
     local financeCapital = OpexProjectFinanceCapital(p);
     local turnoverBonus = ("turnoverBonus" in p) ? p.turnoverBonus : 100;
     local generationRatio = ("generationRatio" in p) ? p.generationRatio : 0;
@@ -27,20 +35,20 @@ function OpexLogPortfolioRank(projects)
         ? (" raw_vehs=" + p.vehiclesForVolume + " berth_cap=" + (("roadBerthCapacity" in p.payload) ? p.payload.roadBerthCapacity : 2)
            + " fleet_cap=" + p.roadVehicleCap + " capped_vehs=" + p.selectedRoadVehicles)
         : "";
-    if (DECISION_LOG) OpexDecide("PORTFOLIO_RANK", "rank=" + i + " mode=" + p.mode + " kind=" + p.kind + " cargo=" + cargoStr + " src=" + p.src + " dst=" + p.dst + " dist=" + p.distance + " roi=" + p.roi + " turnover_bonus=" + turnoverBonus + " generation_ratio=" + generationRatio + " score=" + legacyScore + " rank_score=" + rankScore + " rank_score_raw=" + rawRankScore + " budget_score=" + p.budgetScore + " cost=" + p.capital + " finance_capital=" + financeCapital + " profit=" + p.profitAnnual + roadFleet);
+    OpexDecide("PORTFOLIO_RANK", "rank=" + i + " mode=" + p.mode + " kind=" + p.kind + " cargo=" + cargoStr + " src=" + p.src + " dst=" + p.dst + " dist=" + p.distance + " roi=" + p.roi + " turnover_bonus=" + turnoverBonus + " generation_ratio=" + generationRatio + " score=" + legacyScore + " rank_score=" + rankScore + " rank_score_raw=" + rawRankScore + " budget_score=" + legacyScore + " cost=" + p.capital + " finance_capital=" + financeCapital + " profit=" + p.profitAnnual + roadFleet);
   }
 }
 
-/* Remplace le logger ci-dessus uniquement a l'activation de la sonde. Le meme parcours publie
- * PORTFOLIO_RANK si demande, puis TENSION ; aucun second parcours du portefeuille n'est cree.
- * Le contexte -- flotte, plafonds, engagements, foncier -- ne depend PAS du projet : il est
- * calcule une seule fois, hors de la boucle. Un seul bloc de budget encadre l'ensemble, pour que
- * probe_ops mesure le cout REEL de la sonde par cycle et non par projet. */
+/* Le budget couvre le contexte commun et les vecteurs de tension.
+ * Publier ensuite les rangs demandes, puis les tensions, hors mesure. */
 function OpexLogPortfolioRankWithTension(projects)
 {
   if (!DECISION_LOG && !TENSION_PROBE) return;
-  if (projects == null || !("best" in projects) || projects.best == null || projects.best.len() == 0) return;
-  local n = projects.best.len();
+  if (projects == null || !("best" in projects)) return;
+  local best = projects.best;
+  if (best == null) return;
+  local n = best.len();
+  if (n == 0) return;
   if (n > 5) n = 5;
 
   TENSION_BUDGET.begin();
@@ -65,25 +73,7 @@ function OpexLogPortfolioRankWithTension(projects)
   }
   local spent = TENSION_BUDGET.end("tension");
 
-  /* Journalisation hors du bloc mesure : le cout du journal n'est pas celui du calcul. */
-  for (local i = 0; i < n; i++) {
-    local p = projects.best[i];
-    if (p == null) continue;
-    local cargoStr = ("cargo" in p && p.cargo >= 0) ? AICargo.GetCargoLabel(p.cargo) : "none";
-    local legacyScore = p.budgetScore;
-    local rankKey = "fundScore";
-    local rawRankScore = (rankKey in p) ? p[rankKey] : p.budgetScore;
-    local rankScore = ((rankKey in p))
-        ? OpexProjectSelectionScore(p, rankKey) : rawRankScore;
-    local financeCapital = OpexProjectFinanceCapital(p);
-    local turnoverBonus = ("turnoverBonus" in p) ? p.turnoverBonus : 100;
-    local generationRatio = ("generationRatio" in p) ? p.generationRatio : 0;
-    local roadFleet = (p.mode == "road" && ("vehiclesForVolume" in p))
-        ? (" raw_vehs=" + p.vehiclesForVolume + " berth_cap=" + (("roadBerthCapacity" in p.payload) ? p.payload.roadBerthCapacity : 2)
-           + " fleet_cap=" + p.roadVehicleCap + " capped_vehs=" + p.selectedRoadVehicles)
-        : "";
-    if (DECISION_LOG) OpexDecide("PORTFOLIO_RANK", "rank=" + i + " mode=" + p.mode + " kind=" + p.kind + " cargo=" + cargoStr + " src=" + p.src + " dst=" + p.dst + " dist=" + p.distance + " roi=" + p.roi + " turnover_bonus=" + turnoverBonus + " generation_ratio=" + generationRatio + " score=" + legacyScore + " rank_score=" + rankScore + " rank_score_raw=" + rawRankScore + " budget_score=" + p.budgetScore + " cost=" + p.capital + " finance_capital=" + financeCapital + " profit=" + p.profitAnnual + roadFleet);
-  }
+  if (DECISION_LOG) OpexLogPortfolioRows(best, n);
   foreach (fields in lines) OpexDecide("TENSION", fields);
   /* Les quatre mesures foncieres cote a cote : le stock d'origines libres (celui qui est
    * desormais au denominateur), la pression de separation, les paires produites, et l'ancien

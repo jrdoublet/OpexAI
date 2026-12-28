@@ -93,7 +93,7 @@ RAIL_PLATFORM_EXTEND <- 0;
 /* RAIL-GROW : la capacite d'une ligne fret saturee vient d'abord de sa propre rame, strict opt-in. */
 RAIL_DENSIFY <- 0;             // bit 1 : boucle, bit 2 : evitement
 RAIL_TRACE_STRUCTURE <- 0;     // rail_trace_structure : le traceur V284 franchit deux ouvrages colles (rail_trace_structure.nut)
-OPEX_PRICE_HISTORY <- null;   // Cumul des poses depuis Start ou Load, hors sauvegarde.
+OPEX_PRICE_HISTORY <- null;   // Cumul des poses de la partie, sauve depuis le 27/12 (persist.nut).
 RAIL_TRACE_PRICE <- 23;        // Reglage retire le 20/12, comportement fige a 23 (ouvrages, sol, heuristique, capital < dette) ; garde pour loan_gate_off.nut (verrous-emprunt-1220, bit 16)
 RAIL_NET_PROBE <- 0;          // rail_net_probe : sonde lecture seule de l'invariant I1 (refonte rail lot 0), defaut 0
 
@@ -101,6 +101,25 @@ RAIL_PAX_HUB <- 0;            // 1 : noeuds voyageurs ; 2 : separation rail deri
 RAIL_PAX_CROWD <- 0;          // rail_pax_crowd : 1 voitures de plus pour les voyageurs restes a quai (rail_pax_crowd.nut)
 RAIL_ESTIM_VIVIER <- 0;       // 1 recette voyageurs, 2 vivier, 4 recours mairie, 8 capital de classement par classe et distance, 16 couverture V275 differee avec 2, 32 recette fret.
 ESTIM_AGE <- 0;               // estim_age : 1 C121 et apprentissage air, 2 apprentissage rail voyageurs.
+AIR_PUBLISH_ROWS <- 0;
+AIR_CATALOG_COMPACT <- 0;        // air_catalog_compact : publication et reprise aeriennes allegees
+RAIL_SCAN_LEAN <- 0;        // rail_scan_lean : vitesses du lot et desserte du rail
+FEEDER_CENTRE_LEAN <- false; // Installed at load only.
+PORTFOLIO_REFRESH_LEAN <- false;        // Portfolio merges and line snapshots.
+PROJECT_SELECTION_LEAN <- 0; // project_selection_lean : financement du portefeuille
+SELECTION_REUSE_LEAN <- 0;
+LAY_COMMANDS_LEAN <- 0; // lay_commands_lean : quais, chaines et clonage a la pose
+PROJECT_UPDATE_LEAN <- 0; // project_update_lean : sommes du capital ferroviaire
+POST_BUILD_LEAN <- 0; // post_build_lean : revalidation apres chantier
+CATALOG_LEAN <- 0;            // catalog_lean : 1 borne des voyageurs par bande, 2 index du fret, 4 borne du fret
+RAIL_BAND_KEEP <- 0;          // rail_band_keep : 1 publication V276, 2 reconstruction ; projets des bandes du lot vivant gardes (rail_band_keep.nut)
+RAIL_PLANS_LEAN <- 0; // rail_plans_lean, lie au chargement uniquement.
+RAIL_ARRIVAL_ACCEPT <- 0;     // 1 destination zone, 2 shared freight station at selection and build
+PROBES_MORE <- 0;             // probes_more : second masque de diagnostics ; 1 file des taches, 2 passes de projets sous journal, 4 orchestrateur sous journal allege
+RAIL_CUT_LEAN <- 0;          // rail_cut_lean : tri unique des paires sans ville commune
+PAX_SCAN_LEAN <- 0;          // pax_scan_lean : parts de captage par contexte de lecture
+RAIL_PAX_BIG_MAP <- 0;        // rail_pax_big_map : 1 modele et paliers de villes, 2 garde des villes a aeroport, 4 paliers publies par villes distinctes ; cartes au vivier en tranches (rail_pax_big_map.nut)
+RAIL_WEAK_SLOPE <- 0;         // rail_weak_slope (diagnostic) : 1 ablation de la pente V294j, 2 regle d'application d'AAAHogEx, 4 trace sous journal (rail_weak_slope.nut)
 OPEX_FLOOR_PASS <- null;      // C80 : sommes locales a une passe, jamais sauvegardees.
 OPEX_RAIL_CHOICES <- null;    // Cache physique du catalogue, reconstruit apres Load.
 RAIL_DEMOLISH_KEPT <- {};     // rail_demolish_guard : tuile -> gare des tuiles de quai a nous refusees a la demolition (deja la avant la transaction), lue au rollback ; non sauvegardee
@@ -110,6 +129,10 @@ RAIL_TRACK_TX <- [];          // rail_track_guard : entrees { w = reference faib
 AIR_ESTIM_LIGNE <- 0;          // 1 : notes NoAI en octets pour le debit existant C121
 RAIL_UPGRADE_QUOTE_NEED <- {}; // transitoire, non sauvegarde : lineId -> dernier besoin exact (voie, quais, depot, rame) refuse pour la caisse ; relu par task_rail.nut
 RAIL_DENSIFY_OPTS <- 0;        // rail_densify_opts : 1 releve paresseux, 2 pre-test arriere-quai, 4 nouvel essai d'evitement
+/* Modele de la ligne de voyageurs du jeu sans avion (V207, paquet V275, rail_pax_big_map) :
+ * captage des maisons de la ville en pour cent et arrets de bus joints a chaque gare. */
+const RAIL_PAX_CATCHMENT_NO_AIR_PCT = 40;
+const RAIL_PAX_JOINED_STOPS_NO_AIR = 2;
 /* V207 : part de captage des passagers urbains par le rail (0 = historique 22 %). */
 RAIL_PAX_CATCHMENT_PCT <- 0;
 /* V207 : second cargo courrier sur les rames passagers rail. */
@@ -574,13 +597,12 @@ SAVE_FULL_STATE <- true;
 /* F-RAIL-ECON-01 : prise en compte du cout du depot dans le capital d'infrastructure rail. */
 /* RAIL-DEPOT masque 0..15 (defaut effectif 3 lu par settings.nut): 1 = gorge depart,
  * 2 = arrivee B, 4 = evitements, 8 = intermediaires, 15 = tout. */
-OPS_LEAN <- 0;  // ops_lean, masque 1 a 16384, defaut 21503 depuis le 23/12 (1023, 4096 et 16384), lu au chargement par settings.nut (ops_lean.nut), avant toute construction.
-/* REVUE-AIR-P1 (09/12) : air_review_fix, masque, defaut 13, lu par settings.nut. Bit 1 (P1-4) : service de piste
+/* REVUE-AIR-P1 (09/12) : air_review_fix, masque, defaut 141 depuis le 24/12, lu par settings.nut. Bit 1 (P1-4) : service de piste
  * AT_LARGE au sens du moteur (pas axiaux a pleine vitesse, diagonaux a 3/4) et pas comptes sur airport_movement.h
  * (OpexC121AirportRunwayServiceDays) ; bit 2 (P1-5) : un renfort V161 verrouille garde le moteur de son devis
  * (OpexAirAddPlane) ; bit 4 (PETIT-AEROPORT-1960) : un aeroport dont le type n'est plus constructible garde ses
  * appareils au catalogue (OpexAirTypeKnown, OpexAirRetiredTypeOwned). */
-AIR_REVIEW_FIX <- 13;  // defaut 13 depuis le 22/12 (bit 1 : portes B du 10/12 ; bits 4 et 8 : portes du lot commun ; bit 2 non adopte)
+AIR_REVIEW_FIX <- 13;  // Avant lecture. Le defaut ajoute le bit 128 aux bits 1, 4 et 8.
 /* Revue 07/12, lot D (revue_p2_fix, masque 0..3, defaut 3 depuis le 18/12, portes #144 et #145, lu par settings.nut) :
  * bit 1 (08 P2-1) = revenu par unite non tronque (OpexCargoIncomeUnit) dans l'economie rail et route ;
  * bit 2 (08 P2-3) = voirie neuve comptee deux pieces de route par tuile, comme les feeders. */
@@ -588,23 +610,30 @@ ECON_DISTANCE_AND_ROAD_MASK <- 3;
 /* P0-7 : flotte route au bout B pour V249 et PUB. */
 OPEX_ENDB_INDEX <- null; // Environnement V249 une fois OpexConfigureEndB actif.
 // Lot S : 1 lignes ecartees, 2 accidents, 4 reprise des envois au depot.
-// Bit 8 : restaurer l'etat des revisions consommees apres l'autotest C76 ; defaut 7 conserve.
+// Bit 8 : restaurer l'etat des revisions consommees apres l'autotest C76 ; bit 32 : profit des remplaces. Defaut 103 avec le filet (bit 64).
 SAVE_REVIEW_FIX <- 7;
 /* Vitesse API directe : 1 = avion parent des feeders, 2 = bornes d'epoque, 4 = navires.
- * Bit 8 : borne d'offre de l'avion (OpexAirSupplyDominanceDistance, candidates.nut), qui
+ * Bit 8 : borne d'offre de l'avion (OpexAirSupplyDominanceDistance, air_supply_bound.nut), qui
  * remplace la separation modale que l'erreur d'unite produisait par accident. */
 SPEED_UNITS_FIX <- 15;  // defaut 15 depuis le 10/12 (portes B 1930 et 1970)
 AIR_SUPPLY_BOUND_CACHE <- { year = -1, towns = -1, routes = -1, value = 0 };
 MAGIC_FIX <- 47;
 LOAN_GATE_OFF <- false;       // Ignore the loan and its repayment floor for spending decisions only.
-SCALE_FIX <- 0;                // scale_fix, masque 1 a 8192, defaut 935 depuis le 23/12, lu au chargement par settings.nut (scale_fix.nut, scale_pace.nut)
+SCALE_FIX <- 0;                // scale_fix, masque 1 a 8192, defaut 2023 depuis le 28/12, lu au chargement par settings.nut (scale_fix.nut, scale_pace.nut)
 CHAIN_SINGLE_BYPASS <- true; // One financeable opening beyond the threshold per pass unless bit 4096.
+MAIL_STATION_BAND <- 0;      // mail_station_band, prefiltre spatial de la revue postale.
 AIR_MAIL_LEAN <- 1;            // air_mail_lean, defaut 1 depuis le 22/12, lu au chargement par settings.nut (air_mail_lean.nut)
+FEEDER_OBSERVE_LEAN <- 0;
 AIR_TOWN_SHUTTLE <- 1;         // air_town_shuttle, masque 0..63 (8 : index, 16 : reserve avec 1, 32 : avions de la ligne mere), defaut 9 depuis le 23/12, lu au chargement par settings.nut (air_town_shuttle.nut)
+CARGODIST_FIX <- 0;            // bit 1 : dechargement des avions
 AIR_HANGAR_ORDERS <- 0;        // air_hangar_orders, defaut 0, lu au chargement par settings.nut (air_hangar_orders.nut)
+AIR_FIRST_LOAD <- 0;           // air_first_load, 0 ou 1, defaut 0, lu au chargement par settings.nut (air_first_load.nut)
+TOWN_FEEDER_WAIT <- 0; // Monthly parent observations, opt-in.
 INVEST_ARBITRAGE <- false;    // invest_arbitrage, defaut 0, lu par settings.nut (invest_arbitrage.nut)
 AIR_SCAN_FIX <- 0;            // air_scan_fix (air_scan_fix.nut), defaut 31 depuis le 22/12, balayage aerien complet : 1 part de la boucle, 2 emplacements refaits, 4 passe courte, 8 creneau deja a nous, 16 pas de ligne entre deux de nos aeroports aux places en trop
 RAIL_DEPOT_PLACE <- 0;
+MODE_PRIO_SLICES <- 0;
+RAIL_LOT_FRESH <- 0;          // EB14: trains, freight sites, lines between bands
 MODE_PRIO_STATE <- 0;            // decision de l'annee de depart, sauvegardee (mode_prio.nut)
 MODE_PRIO_RA <- 0;               // meilleur rendement air neutre vu, pour mille, sauvegarde
 MODE_PRIO_ABSORB <- 0;           // mode_prio_absorb, defaut 0, lu au chargement par settings.nut (mode_prio_absorb.nut)

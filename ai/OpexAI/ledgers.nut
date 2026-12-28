@@ -6,8 +6,10 @@
 function OpexAI::_logMonthlyBusyLedger()
 {
   if (!LEDGER_MONTHLY_BUSY_ENABLED || this._c41MonthlyBusyLedger == null) return;
-  local year = this._c41MonthlyBusyMonth / 12;
-  local month = this._c41MonthlyBusyMonth % 12 + 1;
+  // AIDate.GetMonth compte de 1 a 12, y compris dans la cle de la file.
+  local index = this._c41MonthlyBusyMonth - 1;
+  local year = index / 12;
+  local month = index % 12 + 1;
   foreach (task, entry in this._c41MonthlyBusyLedger) {
     OpexLogSchedulerProbe("C41_MONTH_BUSY", "year=" + year + " month=" + month + " task=" + task
                         + " calls=" + entry.calls + " ran=" + entry.ran + " ops=" + entry.ops);
@@ -1145,10 +1147,7 @@ function OpexAI::_logAnnualTreasuryReport(year)
       airLines++;
       local have = ("vehCount" in line) ? line.vehCount : (("vehicles" in line) ? line.vehicles.len() : 0);
       airPlanes += have;
-      local isSmall = (AIAirport.IsAirportTile(line.stationA) && AIAirport.GetAirportType(line.stationA) == AIAirport.AT_SMALL) ||
-                      (AIAirport.IsAirportTile(line.stationB) && AIAirport.GetAirportType(line.stationB) == AIAirport.AT_SMALL);
-      local physCap = isSmall ? 4 : AIR_MAX_PLANES_PER_ROUTE;
-      physCap = OpexAirCadenceCap(line, this._catalog, this._lines);
+      local physCap = OpexAirCadenceCap(line, this._catalog, this._lines);
       airCapPhys += physCap;
       if (have >= physCap) airLinesAtCap++;
     }

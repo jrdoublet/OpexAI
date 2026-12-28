@@ -5,9 +5,9 @@ class OpexAIInfo extends AIInfo {
   function GetAuthor()        { return "jrdoublet"; }
   function GetName()          { return "OpexAI"; }
   function GetDescription()   { return "Multimodal AI using rail, road and air transport (ships experimental), selecting routes by return on investment and growing fleets under capital limits."; }
-  function GetVersion()       { return 11; }
+  function GetVersion()       { return 12; }
   function MinVersionToLoad() { return 9; }
-  function GetDate()          { return "2026-12-24"; }
+  function GetDate()          { return "2026-12-29"; }
   function GetURL()           { return "https://github.com/jrdoublet/OpexAI"; }
   function CreateInstance()   { return "OpexAI"; }
   function GetShortName()     { return "OPEX"; }
@@ -15,11 +15,16 @@ class OpexAIInfo extends AIInfo {
 
   function GetSettings()
   {
-    AddSetting({ name = "difficulty",
-      description = "Play style: Easy / Medium / Hard (fair, default) / Custom (allows exclusive transport rights)",
-      default_value = 2,
-      min_value = 0, max_value = 3,
+    AddSetting({ name = "level",
+      description = "Play style: Easy / Medium (default) / Hard (allows exclusive transport rights, a second airport in the same town and a ship depot in front of a dock)",
+      default_value = 1,
+      min_value = 0, max_value = 2,
       flags = 0 });
+    AddSetting({ name = "difficulty",
+      description = "Legacy difficulty for loading older saves only. Ignored in new games.",
+      default_value = -1,
+      min_value = -1, max_value = 3,
+      flags = CONFIG_DEVELOPER });
     AddSetting({ name = "use_trains",
       description = "Build railways",
       default_value = 1,
@@ -45,7 +50,7 @@ class OpexAIInfo extends AIInfo {
       default_value = 0,
       min_value = 0, max_value = 2,
       flags = 0 });
-    AddLabels("difficulty", { _0 = "Easy", _1 = "Medium", _2 = "Hard", _3 = "Custom" });
+    AddLabels("level", { _0 = "Easy", _1 = "Medium", _2 = "Hard" });
   }
 }
 

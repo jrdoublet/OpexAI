@@ -749,78 +749,16 @@ function OpexAI::_dispatchCatalog(task, year)
 function OpexAI::_dispatchLostRailSignalRepair(task, year)
 {
   task.dueCycle = 2147483647;
-  if (!RAIL_LOST_SIGNAL_REPAIR || this._c41RailSignalLines == null) {
-    if (PROBE_TASK_DISPATCH_TRACE) OpexLogTaskDispatchTrace("TASK_EXIT", task.name, this._taskCycle);
-    return false;
-  }
-  local lineId = -1;
-  foreach (pendingLine, ignored in this._c41RailSignalLines) { lineId = pendingLine.tointeger(); break; }
-  if (lineId < 0) { task.enabled = false; if (PROBE_TASK_DISPATCH_TRACE) OpexLogTaskDispatchTrace("TASK_EXIT", task.name, this._taskCycle); return false; }
-  delete this._c41RailSignalLines["" + lineId];
-  local line = this._findLineById(lineId);
-  if (line == null || !("mode" in line) || line.mode != "rail" ||
-      !("doubleTrack" in line) || line.doubleTrack != 1) {
-    OpexLogRailSignalRepair("C41_RAIL_SIGNAL_REPAIR", "line=" + lineId + " status=stale");
-    if (PROBE_TASK_DISPATCH_TRACE) OpexLogTaskDispatchTrace("TASK_EXIT", task.name, this._taskCycle);
-    return false;
-  }
-  local a = OpexRailBuildPbsAtApproach(("platformA" in line) ? line.platformA : null);
-  local b = OpexRailBuildPbsAtApproach(("platformB" in line) ? line.platformB : null);
-  local a2 = OpexRailBuildPbsAtApproach(("platformA2" in line) ? line.platformA2 : null,
-                                       ("stationA2" in line) ? line.stationA2 : null);
-  local b2 = OpexRailBuildPbsAtApproach(("platformB2" in line) ? line.platformB2 : null,
-                                       ("stationB2" in line) ? line.stationB2 : null);
-  OpexLogRailSignalRepair("C41_RAIL_SIGNAL_REPAIR", "line=" + lineId + " a=" + a + " b=" + b
-                             + " a2=" + a2 + " b2=" + b2);
-  if (this._c41RailSignalLines.len() > 0) task.dueCycle = this._taskCycle + 1;
-  else task.enabled = false;
+  // Tache conservee pour les anciennes files. La reparation est desarmee dans settings.
   if (PROBE_TASK_DISPATCH_TRACE) OpexLogTaskDispatchTrace("TASK_EXIT", task.name, this._taskCycle);
-  return a == 1 || b == 1 || a2 == 1 || b2 == 1;
+  return false;
 }
 function OpexAI::_dispatchLostRailJunctionHeal(task, year)
 {
   task.dueCycle = 2147483647;
-  if (!RAIL_LOST_JUNCTION_REPAIR || this._c41RailJunctionLines == null) {
-    if (PROBE_TASK_DISPATCH_TRACE) OpexLogTaskDispatchTrace("TASK_EXIT", task.name, this._taskCycle);
-    return false;
-  }
-  local lineId = -1;
-  foreach (pendingLine, ignored in this._c41RailJunctionLines) { lineId = pendingLine.tointeger(); break; }
-  if (lineId < 0) { task.enabled = false; if (PROBE_TASK_DISPATCH_TRACE) OpexLogTaskDispatchTrace("TASK_EXIT", task.name, this._taskCycle); return false; }
-  delete this._c41RailJunctionLines["" + lineId];
-  local line = this._findLineById(lineId);
-  if (line == null || !("mode" in line) || line.mode != "rail" ||
-      !("doubleTrack" in line) || line.doubleTrack != 1) {
-    OpexLogRailJunctionRepair("C41_RAIL_JUNCTION_REPAIR", "line=" + lineId + " status=stale");
-    if (PROBE_TASK_DISPATCH_TRACE) OpexLogTaskDispatchTrace("TASK_EXIT", task.name, this._taskCycle);
-    return false;
-  }
-  local exitA = ("platformA" in line && line.platformA != null && ("station_exit" in line.platformA)) ? line.platformA.station_exit : null;
-  local exitB = ("platformB" in line && line.platformB != null && ("station_exit" in line.platformB)) ? line.platformB.station_exit : null;
-  local leadA = OpexRailApproachLead(("platformA" in line) ? line.platformA : null);
-  local leadB = OpexRailApproachLead(("platformB" in line) ? line.platformB : null);
-  local leadA2 = OpexRailApproachLead(("platformA2" in line) ? line.platformA2 : null,
-                                         ("stationA2" in line) ? line.stationA2 : null);
-  local leadB2 = OpexRailApproachLead(("platformB2" in line) ? line.platformB2 : null,
-                                         ("stationB2" in line) ? line.stationB2 : null);
-  local a = OpexRailRepairJunction(leadA, exitA);
-  local b = OpexRailRepairJunction(leadB, exitB);
-  local a2 = OpexRailRepairJunction(leadA2, ("stationA2" in line) ? line.stationA2 : null);
-  local b2 = OpexRailRepairJunction(leadB2, ("stationB2" in line) ? line.stationB2 : null);
-  local depot = ("depot" in line) ? line.depot : null;
-  local front = (depot != null && AIMap.IsValidTile(depot) && AIRail.IsRailDepotTile(depot))
-      ? AIRail.GetRailDepotFrontTile(depot) : null;
-  local depotRepair = OpexRailRepairJunction(front, depot);
-  local depot2 = ("depot2" in line) && line.depot2 != null ? line.depot2 : -1;
-  local front2 = (AIMap.IsValidTile(depot2) && AIRail.IsRailDepotTile(depot2))
-      ? AIRail.GetRailDepotFrontTile(depot2) : null;
-  local depot2Repair = OpexRailRepairJunction(front2, depot2);
-  OpexLogRailJunctionRepair("C41_RAIL_JUNCTION_REPAIR", "line=" + lineId + " a=" + a + " b=" + b
-                               + " a2=" + a2 + " b2=" + b2 + " depot=" + depotRepair + " depot2=" + depot2Repair);
-  if (this._c41RailJunctionLines.len() > 0) task.dueCycle = this._taskCycle + 1;
-  else task.enabled = false;
+  // Tache conservee pour les anciennes files. La reparation est desarmee dans settings.
   if (PROBE_TASK_DISPATCH_TRACE) OpexLogTaskDispatchTrace("TASK_EXIT", task.name, this._taskCycle);
-  return a == 1 || b == 1 || a2 == 1 || b2 == 1 || depotRepair == 1 || depot2Repair == 1;
+  return false;
 }
 function OpexAI::_dispatchReport(task, year)
 {
@@ -1051,16 +989,16 @@ function OpexAI::_dispatchRepay(task, year)
 function OpexInstallOpcodeWater()
 {
   OpexAI._opcodeWaterIdle <- false;
-  OpexAI._opcodeWaterLines <- OpexAI._refleetCrashedWaterLines;
-  OpexAI._refleetCrashedWaterLines <- OpexOpcodeWaterLines;
+  OpexAI._refleetCrashedWaterLinesBeforePending <- OpexAI._refleetCrashedWaterLines;
+  OpexAI._refleetCrashedWaterLines <- OpexRefleetCrashedWaterLinesPending;
 }
 
-function OpexOpcodeWaterLines(year)
+function OpexRefleetCrashedWaterLinesPending(year)
 {
   if (this._opcodeWaterIdle) return;
   foreach (line in this._lines) {
     if (("mode" in line) && line.mode == "water" && ("needsRefleet" in line) && line.needsRefleet)
-      return this._opcodeWaterLines(year);
+      return this._refleetCrashedWaterLinesBeforePending(year);
   }
   this._opcodeWaterIdle = true;
 }

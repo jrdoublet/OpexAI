@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 jrdoublet
 /* PUB-CAMPAGNE : campagnes publicitaires municipales (AITown.TOWN_ACTION_ADVERTISE_*).
- * En facile et moyen (OpexPubCampaignEnabled), chaque ville est eligible.
+ * En Easy (OpexPubCampaignEnabled), chaque ville est eligible.
  * Une campagne n'est lancee que si notre gain estime pour la meilleure taille
  * depasse son cout mesure. Le mois d'une passe achevee est sauvegarde. Le travail decoupe reste
  * transitoire : une passe interrompue est reconstruite apres le chargement.

@@ -6,11 +6,9 @@
  * Les compteurs et caches sont transitoires, non persistes. */
 
 ESTIM_PROBE_SELECT_SEQ <- 0;
-ESTIM_PROBE_FIRST_PAX_DATE <- -1;
 ESTIM_PROBE_LAST_SELECT_DATE <- -1000;
 ESTIM_PROBE_LAST_FLOW_MONTH <- -1;
 ESTIM_PROBE_LAST_KDEC <- 0;
-ESTIM_PROBE_FREIGHT_BUILDS <- 0;
 ESTIM_PROBE_REJECTS <- [];
 ESTIM_PROBE_REJECT_COUNTS <- { profit = 0, ratio = 0 };
 
@@ -150,11 +148,10 @@ function OpexEstProbeLogSelection(path, alternatives, funded, capitalBudget)
       + " probe_ops=" + OpexOpsMeasureEnd(mark));
 }
 
-/* Date du premier RAIL_BUILD voyageurs (fenetre 3.1) et decomposition au premier fret. */
+/* Decomposer chaque projet ferroviaire construit. */
 function OpexEstProbeOnRailBuild(candidate)
 {
   local kind = ("kind" in candidate) ? candidate.kind : "";
-  if (kind == "pax" && ESTIM_PROBE_FIRST_PAX_DATE < 0) ESTIM_PROBE_FIRST_PAX_DATE = AIDate.GetCurrentDate();
   local project = { mode = "rail", kind = kind, cargo = candidate.cargo,
       src = candidate.src, dst = candidate.dst, payload = candidate,
       distance = candidate.distance, capital = candidate.capital,
@@ -495,11 +492,28 @@ function OpexEstProbeGhostFactors(project)
         ? AIAirport.GetAirportCoverageRadius(c.airport.type) : 4;
     if (radius <= 0) radius = 4;
     /* ratingPaxA/B sont en points /255 ; stationRating est en %, comme AIStation.GetCargoRating. */
-    local ra = ("stationRating" in e) ? e.stationRating : 0;
-    local rb = ra;
+    local rating = ("stationRating" in e) ? e.stationRating : 0;
+    if (rating <= 0) return "";
     local cargo = ("cargo" in project) ? project.cargo : 0;
-    return OpexEstProbeGhostEnd("a", project.src, cargo, radius, ra)
-        + OpexEstProbeGhostEnd("b", project.dst, cargo, radius, rb);
+    // Le cache des resultats distingue les rayons, mais adv[centre] est
+    // decoupe au rayon du rail. Ne partager la carte qu'a rayon egal.
+    if (radius == AIStation.GetCoverageRadius(AIStation.STATION_TRAIN))
+      return OpexEstProbeGhostEnd("a", project.src, cargo, radius, rating)
+          + OpexEstProbeGhostEnd("b", project.dst, cargo, radius, rating);
+    local rail = OpexCatchmentRefreshCover();
+    local air = clone rail;
+    air.adv = {};
+    CATCHMENT_COVER_STATE = air;
+    local text;
+    try {
+      text = OpexEstProbeGhostEnd("a", project.src, cargo, radius, rating)
+          + OpexEstProbeGhostEnd("b", project.dst, cargo, radius, rating);
+    } catch (error) {
+      CATCHMENT_COVER_STATE = rail;
+      throw error;
+    }
+    CATCHMENT_COVER_STATE = rail;
+    return text;
   }
   return "";
 }

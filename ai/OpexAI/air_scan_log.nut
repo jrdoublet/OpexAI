@@ -2,7 +2,7 @@
 // Copyright (C) 2026 jrdoublet
 // Charge uniquement dans Start sous DECISION_LOG. Les compteurs suivent le curseur,
 // y compris ses reveils. Les stocks sont des sommes de releves, jamais des uniques.
-{
+if (!("OpexLoggedOpen" in this)) {
   ::OpexLoggedOpen <- OpexScanOpen;
   ::OpexScanOpen = function(ctx, scan, airport) {
     OpexLoggedOpen(ctx, scan, airport);

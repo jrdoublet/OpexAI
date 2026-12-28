@@ -1,6 +1,49 @@
 OpexAI changelog
 ================
 
+1.0.3 (AI version 12) - 2026-12-29
+----------------------------------
+
+OpexAI earns much more on large maps, has a safety net against bankruptcy
+and three difficulty levels. Savegames of 1.0.0, 1.0.1 and 1.0.2 can be
+loaded; the game then continues with the new behaviour. The full notes are
+in CHANGELOG.md on the project page.
+
+- Changed: OpexAI grows much faster on large maps. In 20-year test games on
+  1024x1024 maps, its last-year profit was about 2.7 times the former one
+  when starting in 1930, and 28 to 55% higher when starting in 1950, 1970 or
+  1990.
+- Changed: the difficulty setting is now called level. You can choose Easy,
+  Medium (the default) or Hard. Medium plays like the former Hard and Hard
+  plays like the former Custom. New games ignore old difficulty choices in
+  openttd.cfg. See readme.txt for how OpexAI converts saved games.
+- Changed: on maps of 1024x1024 tiles and larger, OpexAI now builds
+  passenger railways when aircraft are enabled too, and can start the game
+  with a railway instead of aircraft.
+- Changed: OpexAI can plan long railways while only weak locomotives are on
+  sale, mainly in games starting in 1930.
+- Changed: OpexAI replaces a bridge that slows its trains when the game
+  offers a faster model and the time saved should pay for the work. New
+  bridge models come in 1995, 2005 and 2010.
+- Changed: OpexAI can build statues in several towns in the same month.
+- Added: when the game reports that the company is in trouble, OpexAI holds
+  back new projects and, only if it is still short of money, sells
+  passenger aircraft. It keeps at least one aircraft on every route.
+- Fixed: a freight railway that was being turned into a loop when the game
+  was saved was never finished after loading.
+- Fixed: after loading, an air route could stop growing for weeks if one of
+  its aircraft had been replaced just before the save.
+- Fixed: a game saved again within moments of being loaded could lose part
+  of what OpexAI had remembered.
+- Fixed: near the edge of the map, OpexAI could count no passengers around
+  a possible airport site.
+- Known limitation: in the 1024x1024 games starting in 1990, fifth-year
+  profit was about 15% lower than before; it was higher from the ninth year
+  on.
+- Known limitation: in the arctic, tropical and toyland climates, OpexAI
+  starts slowly in 1930, when few vehicles are on sale. In toyland it built
+  nothing before 1946.
+
 1.0.2 (AI version 11) - 2026-12-24
 ----------------------------------
 

@@ -7,7 +7,7 @@
  * prochain tick de calcul, jamais s'il faut le depenser.
  *
  * GetOpsTillSuspend() rend le RESTE du tick courant. Un bloc de travail qui traverse des ticks se
- * compte donc : reste_au_depart + (ticks_traverses - 1) * OPS_PER_TICK + (OPS_PER_TICK - reste).
+ * compte donc : reste_au_depart + ticks_traverses * OPS_PER_TICK - reste.
  * Le protocole 15.3 utilise script_max_opcode_till_suspend = 10000. Le bit 8192 du masque de mise a l'echelle
  * remplace ce repli au chargement du script (reglage NewgameOnly).
  *
@@ -107,7 +107,7 @@ function OpexOpsMeasureEnd(mark)
   local elapsed = AIController.GetTick() - mark.tick;
   return elapsed <= 0
     ? mark.left - left
-    : mark.left + (elapsed - 1) * OPS_PER_TICK + (OPS_PER_TICK - left);
+    : mark.left + elapsed * OPS_PER_TICK - left;
 }
 
 /* RAIL-NOMBRES-MAGIQUES (07/12) : echeance qui ne peut jamais etre atteinte.
@@ -157,7 +157,7 @@ class OpexBudget {
     local elapsed = AIController.GetTick() - this._tick;
     local spent = elapsed <= 0
       ? this._left - left
-      : this._left + (elapsed - 1) * OPS_PER_TICK + (OPS_PER_TICK - left);
+      : this._left + elapsed * OPS_PER_TICK - left;
     this._open = false;
     if (category in this.totals) this.totals[category] += spent;
     else this.totals.rawset(category, spent);

@@ -204,7 +204,7 @@ function OpexAirPlansPrepare(ctx)
     if (OpexAirSlotSignalEnabled() && OPEX_AIR_SLOT_TARGET_TOWNS > 0
         && OpexLevelAllows("second_airport_same_town")) {
       /* Cette liste autorise le second slot proactif d'une ville
-       * deja servie par Opex (C83.1 adopte), au niveau 3 seulement (07/12). */
+       * deja servie par Opex (C83.1 adopte), au niveau 2 seulement (07/12). */
       local c83TopLimit = towns.len() < OPEX_AIR_SLOT_TARGET_TOWNS
           ? towns.len() : OPEX_AIR_SLOT_TARGET_TOWNS;
       for (local c83i = 0; c83i < c83TopLimit; c83i++) {
@@ -347,7 +347,7 @@ function OpexAirPlansFindSites(ctx, comboIndex, combo, airport, plane, resumingC
       probes.townsLeft = limit - i;
       if (PROBE_BOTTLENECK_ENABLED) OpexPoolPipelineRecordExamined("air", 1);
       if (OPEX_LEVEL_LIMITS && !OpexTownAirportAllowedByLevel(towns[i], null, -1, ctx.catalog)) {
-        /* Levier A : bridage de difficulte (niveaux 0 et 1). Niveaux 2 et 3 : zero opcode. */
+        /* Levier A : bridage de difficulte (Easy). Medium et Hard : lecture du drapeau. */
       } else {
         /* Ne filtrer que les lignes aeriennes existantes : un aeroport ne concurrence pas une
          * gare ferroviaire, et exclure les villes deja servies en rail empechait toute

@@ -436,7 +436,19 @@ function OpexAI::_runReactiveQueueSelfTest()
  * ni modifier les dates de publication du jeu. */
 function OpexSelfTestAcknowledge(owner)
 {
+  // L'acquittement normal date les modes publies, leve leurs reports et
+  // photographie les lignes. Le test doit travailler sur son propre etat.
+  local dates = ASYNC_LAST_PUBLISH_DATE;
+  local deferred = ASYNC_DEFER_SINCE_DATE;
+  local retry = ASYNC_DEFER_RETRY_STATE;
+  local lines = owner._po01cLineState;
+  ASYNC_LAST_PUBLISH_DATE = clone dates;
+  ASYNC_DEFER_SINCE_DATE = clone deferred;
   owner._acknowledgeAllLayers();
+  ASYNC_LAST_PUBLISH_DATE = dates;
+  ASYNC_DEFER_SINCE_DATE = deferred;
+  ASYNC_DEFER_RETRY_STATE = retry;
+  owner._po01cLineState = lines;
   if (CANDIDATE_SLICES_MODE <= 0) return;
   foreach (mode in ["rail", "rail_pax", "rail_freight", "road", "road_pax", "road_freight"]) {
     if (!OpexIsSlicedCandidateMode(mode)) continue;

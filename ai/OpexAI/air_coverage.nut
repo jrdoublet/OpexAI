@@ -28,7 +28,6 @@ function OpexAirResetSiteCache(invalidateGeometry = true)
 function OpexAirResetStationCoverageTownCache()
 {
   AIR_STATION_COVERAGE_TOWN_CACHE.clear();
-  OPEX_AIR_STATION_COVER_CACHE.clear();
   OpexAirInvalidateEndpointGeo();
 }
 
@@ -183,11 +182,10 @@ function OpexAirTileInExpandedRect(tile, anchor, width, height, radius)
   if (!AIMap.IsValidTile(tile) || !AIMap.IsValidTile(anchor)) return false;
   local x = AIMap.GetTileX(tile);
   local y = AIMap.GetTileY(tile);
-  local left = AIMap.GetTileX(anchor) - radius;
-  local top = AIMap.GetTileY(anchor) - radius;
-  local right = AIMap.GetTileX(anchor) + width - 1 + radius;
-  local bottom = AIMap.GetTileY(anchor) + height - 1 + radius;
-  return x >= left && x <= right && y >= top && y <= bottom;
+  local ax = AIMap.GetTileX(anchor);
+  local ay = AIMap.GetTileY(anchor);
+  return x >= ax - radius && x <= ax + width - 1 + radius
+      && y >= ay - radius && y <= ay + height - 1 + radius;
 }
 
 /* B9/G4 : toutes les demandes AIR sont exprimees en production mensuelle de
@@ -228,6 +226,17 @@ function OpexAirJoinedMarginalProduction(stationId, airportTile, airportType, ca
   local airportProduction = OpexAirAirportCatchmentProduction(airportTile, airportType, cargo);
   local marginal = unionProduction - airportProduction;
   return marginal > 0 ? marginal : 0;
+}
+
+/* ScriptTileList ignores the entire rectangle if either corner is void. */
+function OpexAirCoverageFirst(x, y, north)
+{
+  return AIMap.GetTileIndex(x < north ? north : x, y < north ? north : y);
+}
+
+function OpexAirCoverageLast(x, y, east, south)
+{
+  return AIMap.GetTileIndex(x > east ? east : x, y > south ? south : y);
 }
 
 /* air_joined_all=1 : selection gloutonne des pieces (arrets de bus traversants)
@@ -311,19 +320,19 @@ function OpexAirJoinedAllSelect(airportTile, airport, town, paxCargo, stationId,
   if (tiles.IsEmpty()) return result;
 
   /* Tuiles productrices encore non couvertes, dans l'enveloppe des aires candidates. */
-  local uLeft = minX - radius < 0 ? 0 : minX - radius;
-  local uTop = minY - radius < 0 ? 0 : minY - radius;
-  local uRight = maxX + radius > mapX - 1 ? mapX - 1 : maxX + radius;
-  local uBottom = maxY + radius > mapY - 1 ? mapY - 1 : maxY + radius;
+  // The last row and column are void, the first only with freeform edges.
+  local north = AIMap.IsValidTile(AIMap.GetTileIndex(0, 1)) ? 0 : 1;
+  local east = mapX - 2;
+  local south = mapY - 2;
   local uncovered = AITileList();
-  uncovered.AddRectangle(AIMap.GetTileIndex(uLeft, uTop), AIMap.GetTileIndex(uRight, uBottom));
+  uncovered.AddRectangle(
+      OpexAirCoverageFirst(minX - radius, minY - radius, north),
+      OpexAirCoverageLast(maxX + radius, maxY + radius, east, south));
   uncovered.Valuate(AITile.GetCargoProduction, paxCargo, 1, 1, 0);
   uncovered.KeepAboveValue(0);
-  local aLeft = ax - airportRadius < 0 ? 0 : ax - airportRadius;
-  local aTop = ay - airportRadius < 0 ? 0 : ay - airportRadius;
-  local aRight = ax + w - 1 + airportRadius > mapX - 1 ? mapX - 1 : ax + w - 1 + airportRadius;
-  local aBottom = ay + h - 1 + airportRadius > mapY - 1 ? mapY - 1 : ay + h - 1 + airportRadius;
-  uncovered.RemoveRectangle(AIMap.GetTileIndex(aLeft, aTop), AIMap.GetTileIndex(aRight, aBottom));
+  uncovered.RemoveRectangle(
+      OpexAirCoverageFirst(ax - airportRadius, ay - airportRadius, north),
+      OpexAirCoverageLast(ax + w - 1 + airportRadius, ay + h - 1 + airportRadius, east, south));
   if (stationId >= 0 && AIStation.IsValidStation(stationId)) {
     uncovered.RemoveList(AITileList_StationCoverage(stationId));
   }
@@ -359,9 +368,8 @@ function OpexAirJoinedAllSelect(airportTile, airport, town, paxCargo, stationId,
     if (nx1 - nx0 + 1 > spread || ny1 - ny0 + 1 > spread) continue;
     local area = AITileList();
     area.AddRectangle(
-        AIMap.GetTileIndex(x - radius < 0 ? 0 : x - radius, y - radius < 0 ? 0 : y - radius),
-        AIMap.GetTileIndex(x + radius > mapX - 1 ? mapX - 1 : x + radius,
-                           y + radius > mapY - 1 ? mapY - 1 : y + radius));
+        OpexAirCoverageFirst(x - radius, y - radius, north),
+        OpexAirCoverageLast(x + radius, y + radius, east, south));
     area.KeepList(uncovered);
     local marginal = area.Count();
     result.evals++;
@@ -449,31 +457,21 @@ function OpexAirTownCoverageTiles(town, airportTile, airportType, stopTiles, sta
     local h = AIAirport.GetAirportHeight(airportType);
     local airportRadius = AIAirport.GetAirportCoverageRadius(airportType);
     local busRadius = AIStation.GetCoverageRadius(AIStation.STATION_BUS_STOP);
-    local mapX = AIMap.GetMapSizeX();
-    local mapY = AIMap.GetMapSizeY();
-    local left = AIMap.GetTileX(airportTile) - airportRadius;
-    local right = AIMap.GetTileX(airportTile) + w - 1 + airportRadius;
-    local top = AIMap.GetTileY(airportTile) - airportRadius;
-    local bottom = AIMap.GetTileY(airportTile) + h - 1 + airportRadius;
-    if (left < 0) left = 0;
-    if (top < 0) top = 0;
-    if (right >= mapX) right = mapX - 1;
-    if (bottom >= mapY) bottom = mapY - 1;
+    // Keep both corners playable, as in OpexAirJoinedAllSelect.
+    local north = AIMap.IsValidTile(AIMap.GetTileIndex(0, 1)) ? 0 : 1;
+    local east = AIMap.GetMapSizeX() - 2;
+    local south = AIMap.GetMapSizeY() - 2;
+    local x = AIMap.GetTileX(airportTile);
+    local y = AIMap.GetTileY(airportTile);
     coverageTiles.AddRectangle(
-        AIMap.GetTileIndex(left, top), AIMap.GetTileIndex(right, bottom));
+        OpexAirCoverageFirst(x - airportRadius, y - airportRadius, north),
+        OpexAirCoverageLast(x + w - 1 + airportRadius, y + h - 1 + airportRadius, east, south));
     foreach (stop in stopTiles) {
       local sx = AIMap.GetTileX(stop);
       local sy = AIMap.GetTileY(stop);
-      local stopLeft = sx - busRadius;
-      local stopRight = sx + busRadius;
-      local stopTop = sy - busRadius;
-      local stopBottom = sy + busRadius;
-      if (stopLeft < 0) stopLeft = 0;
-      if (stopTop < 0) stopTop = 0;
-      if (stopRight >= mapX) stopRight = mapX - 1;
-      if (stopBottom >= mapY) stopBottom = mapY - 1;
       coverageTiles.AddRectangle(
-          AIMap.GetTileIndex(stopLeft, stopTop), AIMap.GetTileIndex(stopRight, stopBottom));
+          OpexAirCoverageFirst(sx - busRadius, sy - busRadius, north),
+          OpexAirCoverageLast(sx + busRadius, sy + busRadius, east, south));
     }
   }
   return coverageTiles;
@@ -552,8 +550,14 @@ function OpexAirStationCompeteBuckets(town, cargo, cargoTiles, candidateStationI
   local sums = {};
   local maxima = {};
   local stations = AIStationList(AIStation.STATION_ANY);
+  // 19+19N vs 27+5N+12.1K (21/12), K <= N. Equal values preserve item order.
+  local nativeRatings = stations.Count() >= 5;
+  if (nativeRatings) {
+    stations.Valuate(AIStation.HasCargoRating, cargo);
+    stations.KeepValue(1);
+  }
   for (local st = stations.Begin(); !stations.IsEnd(); st = stations.Next()) {
-    if (st == candidateStationId || !AIStation.HasCargoRating(st, cargo)) continue;
+    if (st == candidateStationId || (!nativeRatings && !AIStation.HasCargoRating(st, cargo))) continue;
     local pct = AIStation.GetCargoRating(st, cargo);
     if (pct < 0) continue;
     local rating = OpexAirRatingPctToByteMid(pct);

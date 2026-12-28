@@ -1,7 +1,7 @@
 OpexAI - an AI for OpenTTD
 ==========================
 
-Version: 1.0.2 (AI version 11)
+Version: 1.0.3 (AI version 12)
 Author:  jrdoublet
 URL:     https://github.com/jrdoublet/OpexAI
 License: GNU General Public License, version 3 or later (GPL-3.0-or-later)
@@ -28,46 +28,62 @@ Requirements
 Settings
 --------
 
-difficulty         Easy / Medium / Hard (default) / Custom.
-                   Controls fair-play rules towards other companies. Easy
-                   and Medium add courtesy rules, which make them clearly
-                   weaker opponents; they do not slow down construction or
-                   cap the number of lines. Custom allows anticompetitive
-                   actions such as buying exclusive transport rights.
+level              Easy / Medium (default) / Hard.
+                   Easy gives competitors more room. Medium plays like
+                   the former Hard. Hard plays like the former Custom.
+                   Only Hard allows exclusive transport rights, a second
+                   airport in the same town and a ship depot in front of
+                   a dock.
 use_trains         Build railways (default: on).
 use_road_vehicles  Build bus and truck services (default: on).
 use_aircraft       Build airports and aircraft (default: on).
 use_ships          Build docks and ships, experimental (default: on).
-show_signs         Show debug signs on the map (default: off); Hard
-                   and Custom only. The detailed yearly signs also
-                   need log_level 1 or 2.
+show_signs         Show debug signs on the map (default off). Available
+                   on Medium and Hard. Detailed yearly signs also require
+                   log_level 1 or 2.
 log_level          AI log verbosity: 0 = off (default); 1 or 2 = decision
-                   log. In 1.0.2, values 1 and 2 produce the same log.
+                   log. Values 1 and 2 produce the same log.
 
 Settings are read when the AI starts or a savegame is loaded; they cannot
 be changed while the AI is running.
+
+Easy is a much weaker opponent. In tests before 1.0.0, its yearly profit was about 48% lower than on the old Hard.
+
+The difficulty setting was renamed to level. New games ignore the old
+choice in openttd.cfg. Choose a level again or play on Medium.
 
 
 Known limitations
 -----------------
 
-- Tested only in the temperate climate, with default OpenGFX vehicles and
-  no NewGRFs: 256x256 maps starting in 1930, 1950, 1970 and 1990, and
-  512x512 and 1024x1024 maps mostly starting in 1970.
+- Tested mainly in the temperate climate, with default OpenGFX vehicles and
+  no NewGRFs: 256x256 and 1024x1024 maps starting in 1930, 1950, 1970 and
+  1990, and 512x512 maps starting in 1930 and 1970.
+- Arctic, tropical and toyland climates: tried in 21 games starting in 1930
+  or 1970. OpexAI starts slowly there in 1930, when few vehicles are on
+  sale. In toyland it built nothing before 1946.
 - On maps of 2048x2048 tiles, OpexAI starts very slowly and may build
   little for a long time; this size has only been tried in two-year test
   games. Use maps of up to 1024x1024 tiles.
 - Only ordinary, non-electrified railways are built: no electrified rail,
   monorail or maglev.
-- Easy and Medium: the rules about primary industries and station catchment
+- Easy: the rules about primary industries and station catchment
   areas are checked when a route is planned, and not always again just
   before building. On Easy, the catchment rule is not always applied to
   extensions of OpexAI's stations, or to its town bus and mail stops when
   trains, aircraft and ships are all off.
 - Ships are experimental: in our test games OpexAI built at most one ship
   per game, and only on some maps.
-- Savegames of 1.0.0 and 1.0.1 can be loaded; savegames from development
-  versions earlier than 1.0.0 cannot.
+- OpexAI converts the level when loading a save from 1.0.0, 1.0.1 or
+  1.0.2. Easy and Medium become Easy, Hard becomes Medium, and Custom
+  becomes Hard. Later saves keep the new level. After conversion, the
+  AI Settings window always shows Medium, even when OpexAI is playing
+  on Easy or Hard. Check the AI log for the old and new levels.
+  Saves from before 1.0.0 cannot be loaded.
+- OpexAI plays on Medium without converting the old level if you save
+  again before its first turn after loading (for example, while paused)
+  and reload that save. This also happens if you had selected OpexAI
+  but it had yet to start when you saved the old game.
 
 
 License

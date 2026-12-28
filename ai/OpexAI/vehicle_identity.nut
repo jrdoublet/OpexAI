@@ -43,7 +43,7 @@ function OpexIdentitySplit(owner, line, fields, old, fresh)
   }
 }
 
-function OpexIdentityReplaced(event)
+function OpexOnVehicleAutoreplacedIdentified(event)
 {
   local e = AIEventVehicleAutoReplaced.Convert(event);
   if (e == null) return;
@@ -215,18 +215,18 @@ function OpexIdentityRepair(owner, lines)
   }
 }
 
-function OpexIdentityLoad()
+function OpexReconcileAfterLoadIdentified()
 {
   if (typeof this._pendingLines == "array") OpexIdentityRepair(this, this._pendingLines);
-  return this._identityBaseLoad();
+  return this._reconcileAfterLoadBeforeIdentified();
 }
 
-function OpexIdentityCrash(event)
+function OpexOnVehicleCrashedIdentified(event)
 {
   local e = AIEventVehicleCrashed.Convert(event);
   if (e != null && AIVehicle.IsValidVehicle(e.GetVehicleID())
       && AIVehicle.GetState(e.GetVehicleID()) != AIVehicle.VS_CRASHED) return;
-  return this._identityBaseCrash(event);
+  return this._onVehicleCrashedBeforeIdentified(event);
 }
 
 // A missing order is normal during withdrawal. Reject positive evidence
@@ -237,7 +237,7 @@ function OpexIdentityForeign(line, v)
   return !OpexIdentityMatches(line,v) && OpexIdentityRoute(v) != null;
 }
 
-function OpexIdentityLost(event)
+function OpexOnVehicleLostIdentified(event)
 {
   local e = AIEventVehicleLost.Convert(event);
   if (e != null && AIVehicle.IsValidVehicle(e.GetVehicleID())) {
@@ -245,15 +245,15 @@ function OpexIdentityLost(event)
     local line = OpexFindPersistedLineForVeh(this._lines, v);
     if (line != null && OpexIdentityForeign(line,v)) return;
   }
-  return this._identityBaseLost(event);
+  return this._onVehicleLostBeforeIdentified(event);
 }
 
 OpexAI._identityForeign <- OpexIdentityForeign;
-OpexAI._identityBaseLost <- OpexAI._onVehicleLost;
-OpexAI._onVehicleLost <- OpexIdentityLost;
+OpexAI._onVehicleLostBeforeIdentified <- OpexAI._onVehicleLost;
+OpexAI._onVehicleLost <- OpexOnVehicleLostIdentified;
 OpexAI._identityBaseEvent <- OpexAI._onVehicleAutoreplaced;
-OpexAI._onVehicleAutoreplaced <- OpexIdentityReplaced;
-OpexAI._identityBaseLoad <- OpexAI._reconcileAfterLoad;
-OpexAI._reconcileAfterLoad <- OpexIdentityLoad;
-OpexAI._identityBaseCrash <- OpexAI._onVehicleCrashed;
-OpexAI._onVehicleCrashed <- OpexIdentityCrash;
+OpexAI._onVehicleAutoreplaced <- OpexOnVehicleAutoreplacedIdentified;
+OpexAI._reconcileAfterLoadBeforeIdentified <- OpexAI._reconcileAfterLoad;
+OpexAI._reconcileAfterLoad <- OpexReconcileAfterLoadIdentified;
+OpexAI._onVehicleCrashedBeforeIdentified <- OpexAI._onVehicleCrashed;
+OpexAI._onVehicleCrashed <- OpexOnVehicleCrashedIdentified;

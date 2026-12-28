@@ -40,11 +40,11 @@ function OpexRoadNoteRefleet(year)
   return this._roadNoteLines(year, ROAD_SAVED_STOPS_ACTIVE);
 }
 
-function OpexRoadNoteRefleetSaved(year)
+function OpexRefleetRoadLinesRated(year)
 {
   return this._roadNoteLines(year, true);
 }
 
 require("road_note_lines.nut");
 OpexAI._refleetRoadLines <- (ROAD_BUS_EXTRA_STOPS_MAX > 0 || ROAD_MAIL_ON_PAX_ENABLED)
-    ? OpexRoadNoteRefleetSaved : OpexRoadNoteRefleet;
+    ? OpexRefleetRoadLinesRated : OpexRoadNoteRefleet;

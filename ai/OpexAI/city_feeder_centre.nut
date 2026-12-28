@@ -299,7 +299,7 @@ function OpexCityFeederCentreRoute(owner, town, tile, front, hubs)
   /* The furthest proof that failed over the hub stops: 0 path, 1 return, 2 depot. */
   local depth = 0;
   local depots = null;
-  local search = (OPS_LEAN & 64) && hubs.len() > 1 ? { tree = null } : null;
+  local search = hubs.len() > 1 ? { tree = null } : null;
   foreach (h in hubs) {
     if (h.tile == tile || h.front == front) continue;
     local path = search == null ? OpexRoadBfsPath(front, h.front, OPEX_AIRPORT_FEEDER_MAX_BFS)
@@ -871,8 +871,8 @@ function OpexCityFeederCentreDue(line, key, now)
 
 function OpexCityFeederCentreEndDue(line, endB, now)
 {
-  return OpexCityFeederCentreDue(line, OpexCityFeederCentreStateKey(true, endB), now)
-      || OpexCityFeederCentreDue(line, OpexCityFeederCentreStateKey(false, endB), now);
+  return OpexCityFeederCentreDue(line, endB ? "cityCentrePaxB" : "cityCentrePaxA", now)
+      || OpexCityFeederCentreDue(line, endB ? "cityCentreMailB" : "cityCentreMailA", now);
 }
 
 function OpexCityFeederCentreRecord(owner, line, key, value)
@@ -943,7 +943,66 @@ function OpexCityFeederCentreHub(owner, line, endB, year, now)
  * next month. The month is closed when a walk leaves no backlog, or while
  * a failed transaction is being recovered: it is the shortest time between
  * two walks with nothing left to do, never a deadline. */
+const CENTRE_LINE_ENDS = 2; // A, B
 function OpexCityFeederCentreRun(owner, year, now, month)
+{
+  if (!OpexCityFeederEnabled() || owner == null || owner._lines == null
+      || owner._catalog == null) return false;
+  local st = OPEX_CITY_FEEDER_CENTRE;
+  local lines = owner._lines;
+  st.broke = null;
+  st.backlog = 0;
+  st.units = 0;
+  st.fleet = 0;
+  st.due = 0;
+  st.towns = 0;
+  st.deferred = 0;
+  if (st.recovered != month) {
+    if (OpexAirportFeederRecover(owner)) {
+      st.month = month;
+      st.outcome = "recover";
+      return false;
+    }
+    st.recovered = month;
+  }
+  local changed = false;
+  if (st.fleetMonth != month) {
+    st.fleetMonth = month;
+    for (local i = 0; i < lines.len(); i++) {
+      local line = lines[i];
+      if (!line || !("centre" in line) || !line.centre || !("purpose" in line)
+          || line.purpose != "city_feeder" || line.scrapping) continue;
+      st.fleet++;
+      if (OpexCityFeederCentreFleet(owner, line, year)) changed = true;
+    }
+  }
+  /* Lines opened by this walk are appended: they are road lines, skipped. */
+  for (local i = 0; i < lines.len(); i++) {
+    local line = lines[i];
+    if (!line || !("mode" in line)
+        || !((line.mode == "air" && MODE_AIR) || (line.mode == "rail" && MODE_RAIL))
+        || !("lineId" in line) || !("stationA" in line) || !("stationB" in line)
+        || (("scrapping" in line) && line.scrapping)) continue;
+    /* The two ends of the line: A, then B. */
+    st.units += CENTRE_LINE_ENDS;
+    for (local end = 0; end < CENTRE_LINE_ENDS; end++) {
+      local endB = end != 0;
+      if (!OpexCityFeederCentreEndDue(line, endB, now)) continue;
+      st.due++;
+      /* Counted, not examined: the end stays due. */
+      if (st.broke != null) { st.deferred++; continue; }
+      if (st.towns > 0) { st.backlog++; continue; }
+      if (OpexCityFeederCentreHub(owner, line, endB, year, now) == "defer") st.deferred++;
+      if (st.worked) st.towns++;
+    }
+  }
+  st.month = month;
+  st.outcome = st.backlog > 0 ? "backlog" : "end";
+  return changed || st.towns > 0;
+}
+
+// Garder les mesures ops= des lignes CENTRE_FEEDER gap et close comparables.
+function OpexCityFeederCentreRunLogged(owner, year, now, month)
 {
   if (!OpexCityFeederEnabled() || owner == null || owner._lines == null
       || owner._catalog == null) return false;

@@ -4,9 +4,9 @@
 // only the fleet term within one tick and date. Always read the current
 // engine and quarter. A new vehicle invalidates even on a frozen clock.
 OPEX_SHUTTLE_RESERVE <- null;
-function OpexShuttleReserve(engine)
+function OpexCityFeederCashReserveCached(engine)
 {
-  if (!OPEX_AIR_TOWN_SHUTTLE.serving) return OpexShuttleOrdinaryReserve(engine);
+  if (!OPEX_AIR_TOWN_SHUTTLE.serving) return OpexCityFeederCashReserveBeforeCached(engine);
   local fleet = AIVehicleList();
   local tick = AIController.GetTick(), date = AIDate.GetCurrentDate();
   local last = OPEX_SHUTTLE_RESERVE;
@@ -25,5 +25,5 @@ function OpexShuttleReserve(engine)
   local monthly = expenses < 0 ? (-expenses + 2) / 3 : 0;
   return max(monthly, (last.annual + AIEngine.GetRunningCost(engine) + 11) / 12);
 }
-::OpexShuttleOrdinaryReserve <- OpexCityFeederCashReserve;
-::OpexCityFeederCashReserve = OpexShuttleReserve;
+::OpexCityFeederCashReserveBeforeCached <- OpexCityFeederCashReserve;
+::OpexCityFeederCashReserve = OpexCityFeederCashReserveCached;

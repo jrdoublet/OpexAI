@@ -285,7 +285,7 @@ class OpexRailPath
     return this._consumed;
   }
 
-  function InitializePath(sources, goals, ignored = [])
+  function InitializePath(sources, goals, ignored = null)
   {
     local mark = DECISION_LOG ? OpexOpsMeasureBegin() : null;
     this._args = [sources, goals, ignored];

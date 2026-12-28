@@ -365,7 +365,7 @@ function OpexAI::_refleetRoadLines(year)
   }
   if (ROAD_SAVED_STOPS_ACTIVE) {
     // Appel direct avec le this courant, retour non terminal pour garder le cout VM.
-    local refleet = ::OpexRoadRefleetWithMailAndBays;
+    local refleet = ::OpexRefleetRoadLinesMailBays;
     local result = refleet(year);
     return result;
   }

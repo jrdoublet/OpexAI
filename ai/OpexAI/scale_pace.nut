@@ -153,11 +153,11 @@ function OpexWatchAirSlotTransitionsPaced()
  * aux meilleurs projets. Quand la caisse les paie tous, il ne fait que couter une passe : la place de
  * recherche reste vide derriere chaque ligne posee. Rail seulement : les lignes faibles des autres
  * modes prendraient des places d'avions ou de vehicules routiers. */
-function OpexPaceFloor(lines, project)
+function OpexFloorScanPaced(lines, project)
 {
   if (SCALE_BUILD != null && SCALE_BUILD.rich && project != null && project.mode == "rail")
     return OpexCalibratedProfit(project) <= 0;
-  return OpexPaceOriginalFloor(lines, project);
+  return OpexFloorScanBeforePaced(lines, project);
 }
 
 /* ---------------------------------------------------------------- bit 128 */
@@ -413,7 +413,7 @@ function OpexPaceStatueOrder(a, b)
  * suivante attendait un tour de file, deux a cinq mois en 512 x 512 : deux statues par an, caisse pleine.
  * Cout et avance de valeur sont relus avant chaque achat. Meme avec cette avance, qui libere la premiere,
  * chaque statue de plus doit se rembourser dans le delai exige sans elle. */
-function OpexPaceStatues(ai, strict, kept)
+function OpexStatueExtraTownsHookPaced(ai, strict, kept)
 {
   if (ai._projects == null) return;
   kept.sort(OpexPaceStatueOrder);
@@ -453,8 +453,8 @@ function OpexPaceInstall()
     OpexAI._watchAirSlotTransitions <- OpexWatchAirSlotTransitionsPaced;
   }
   if ((SCALE_FIX & 64) && (SCALE_FIX & 32)) {
-    ::OpexPaceOriginalFloor <- OpexFloorScan;
-    ::OpexFloorScan = OpexPaceFloor;
+    ::OpexFloorScanBeforePaced <- OpexFloorScan;
+    ::OpexFloorScan = OpexFloorScanPaced;
   }
   if ((SCALE_FIX & 128) && (SCALE_FIX & 1)) {
     OpexAI._dispatchReactiveIntentionBeforePaced <- OpexAI._dispatchReactiveIntention;
@@ -485,6 +485,6 @@ function OpexPaceInstall()
     ::OpexWorkerRegenCandidatesStep = OpexWorkerRegenCandidatesStepIncremental;
   }
   if (SCALE_FIX & 512) ::OpexAirLineQuota = OpexAirLineQuotaUnlimited;
-  if (SCALE_FIX & 1024) ::OpexStatueExtraTownsHook = OpexPaceStatues;
+  if (SCALE_FIX & 1024) ::OpexStatueExtraTownsHook = OpexStatueExtraTownsHookPaced;
 }
 OpexPaceInstall();

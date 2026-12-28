@@ -91,15 +91,15 @@ function OpexRailStepCount(reason)
   return false;
 }
 
-function OpexRailStepAnnualLogged(owner)
+function OpexAsyncRegenStepAnnualBanded(owner)
 {
-  if (!DECISION_LOG) return OpexRailStepAnnualDirect(owner);
+  if (!DECISION_LOG) return OpexAsyncRegenStepAnnualBeforeBanded(owner);
   OpexRailStepMonth();
   local job = owner._po01cJob;
   local slices = job != null ? job.slices : 0;
   local held = ASYNC_KEEP_NON_AIR_ON_INVAL && !owner._c76ForceReloadRegen
       && owner._portfolioInvalidated == "annual_air";
-  local ran = OpexRailStepAnnualDirect(owner);
+  local ran = OpexAsyncRegenStepAnnualBeforeBanded(owner);
   if (held) OpexRailStepCount("annual");
   if (ran) {
     OpexRailStepCount(RAIL_STEP_LOG.scan ? "admit_scan" : "admit_free");
@@ -108,44 +108,44 @@ function OpexRailStepAnnualLogged(owner)
   return ran;
 }
 
-function OpexRailBandOrchestrator()
+function OpexRunOrchestratorTickBanded()
 {
   RAIL_STEP_LOG.orchestrator = true;
-  local result = this._orchestrateBeforeBandLog();
+  local result = this._runOrchestratorTickBeforeBanded();
   RAIL_STEP_LOG.orchestrator = false;
   return result;
 }
 
-function OpexRailBandReport(year)
+function OpexOpcodeReportLinesBanded(year)
 {
   if (DECISION_LOG) {
     OpexRailStepMonth();
     OpexRailBandPrint(this._po01cJob, "annual");
   }
-  return this._reportBeforeBandLog(year);
+  return this._opcodeReportLinesBeforeBanded(year);
 }
 
 require("rail_band_generated.nut");
 // Preserve the pool wrapper, if installed, and its tagging after the scan.
 if ("OpexAsyncScanRailBandBeforePool" in this) {
-  ::OpexAsyncScanRailBandBeforePool = OpexRailBandHub;
+  ::OpexAsyncScanRailBandBeforePool = OpexAsyncScanRailBandBanded;
 }
 else if (RAIL_PAX_HUB & 1) {
-  ::OpexAsyncScanRailBand = OpexRailBandHub;
+  ::OpexAsyncScanRailBand = OpexAsyncScanRailBandBanded;
 }
 
-function OpexRailBandInstall(owner)
+function OpexAsyncInstallAnnualGuardBanded(owner)
 {
   if (DECISION_LOG) ::OpexAsyncGenerateRail = OpexRailBandsLogged;
-  OpexRailBandInstallDirect(owner);
+  OpexAsyncInstallAnnualGuardBeforeBanded(owner);
 }
-::OpexRailBandInstallDirect <- OpexAsyncInstallAnnualGuard;
-::OpexAsyncInstallAnnualGuard = OpexRailBandInstall;
-::OpexRailStepAnnualDirect <- OpexAsyncRegenStepAnnual;
-::OpexAsyncRegenStepAnnual = OpexRailStepAnnualLogged;
-::OpexRailStepDirect <- OpexAsyncRegenStep;
-::OpexAsyncRegenStep = OpexRailBandStep;
-OpexAI._orchestrateBeforeBandLog <- OpexAI._runOrchestratorTick;
-OpexAI._runOrchestratorTick <- OpexRailBandOrchestrator;
-OpexAI._reportBeforeBandLog <- OpexAI._opcodeReportLines;
-OpexAI._opcodeReportLines <- OpexRailBandReport;
+::OpexAsyncInstallAnnualGuardBeforeBanded <- OpexAsyncInstallAnnualGuard;
+::OpexAsyncInstallAnnualGuard = OpexAsyncInstallAnnualGuardBanded;
+::OpexAsyncRegenStepAnnualBeforeBanded <- OpexAsyncRegenStepAnnual;
+::OpexAsyncRegenStepAnnual = OpexAsyncRegenStepAnnualBanded;
+::OpexAsyncRegenStepBeforeBanded <- OpexAsyncRegenStep;
+::OpexAsyncRegenStep = OpexAsyncRegenStepBanded;
+OpexAI._runOrchestratorTickBeforeBanded <- OpexAI._runOrchestratorTick;
+OpexAI._runOrchestratorTick <- OpexRunOrchestratorTickBanded;
+OpexAI._opcodeReportLinesBeforeBanded <- OpexAI._opcodeReportLines;
+OpexAI._opcodeReportLines <- OpexOpcodeReportLinesBanded;

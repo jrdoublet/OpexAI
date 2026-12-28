@@ -55,8 +55,7 @@ function OpexTerrainProbeAccumTile(s, t)
 /* Une composante fluviale connexe a quatre voisins touche deux bords opposes. */
 function OpexTerrainProbeRiverCross(rivers)
 {
-  local visited = [];
-  for (local i = 0; i < 64; i++) visited.push(false);
+  local visited = array(64, false);
   local dirs = [[1, 0], [-1, 0], [0, 1], [0, -1]];
   for (local start = 0; start < 64; start++) {
     if (rivers[start] == 0 || visited[start]) continue;

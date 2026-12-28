@@ -200,10 +200,8 @@ function OpexAirportFeederTryNewSource(owner, year, suppliedPlan = null)
       && suppliedPlan.cityFeeder;
   if (!city || !OpexCityFeederEnabled()) return false;
   local plan = suppliedPlan;
-  local cash = AICompany.GetBankBalance(AICompany.COMPANY_SELF);
-  local cargo = city ? plan.cargo : owner._catalog.paxCargo;
-  local vehType = city ? AIRoad.GetRoadVehicleTypeForCargo(cargo)
-      : AIRoad.ROADVEHTYPE_BUS;
+  local cargo = plan.cargo;
+  local vehType = AIRoad.GetRoadVehicleTypeForCargo(cargo);
   local stationCost = AIRoad.GetBuildCost(owner._catalog.roadType,
       vehType == AIRoad.ROADVEHTYPE_BUS ? AIRoad.BT_BUS_STOP : AIRoad.BT_TRUCK_STOP);
   local engine = (cargo in owner._catalog.roadEngineByCargo)
@@ -216,38 +214,34 @@ function OpexAirportFeederTryNewSource(owner, year, suppliedPlan = null)
   local newDepotCost = (("newDepot" in plan) && plan.newDepot)
       ? AIRoad.GetBuildCost(owner._catalog.roadType, AIRoad.BT_DEPOT) : 0;
   local newRoadCost = (("newRoad" in plan) && plan.newRoad)
-      ? (city ? plan.roadCost : plan.routeTrace.len() * 2 * AIRoad.GetBuildCost(
-          owner._catalog.roadType, AIRoad.BT_ROAD)) : 0;
+      ? plan.roadCost : 0;
   local stubCost = 2 * AIRoad.GetBuildCost(
       owner._catalog.roadType, AIRoad.BT_ROAD);
   /* A drive-through source sits on the road itself: no stub to build. */
-  local through = city && ("driveThrough" in plan) && plan.driveThrough;
+  local through = ("driveThrough" in plan) && plan.driveThrough;
   local sourceStubCost = through ? 0 : stubCost;
-  local hubCost = city && plan.newHub ? stationCost + stubCost : 0;
-  local reserve = city ? OpexCityFeederCashReserve(engine.id)
-      : OPEX_AIRPORT_FEEDER_MIN_RESERVE;
-  local depotStubCost = city && ("newDepot" in plan) && plan.newDepot ? stubCost : 0;
+  local hubCost = plan.newHub ? stationCost + stubCost : 0;
+  local reserve = OpexCityFeederCashReserve(engine.id);
+  local depotStubCost = ("newDepot" in plan) && plan.newDepot ? stubCost : 0;
   /* The feeder competes on the selection's own fundScore: a project that
    * does not pay for its bus (score <= 0) is not a project. */
-  if (city && OpexCityFeederScore(owner, plan, engine.id, stationCost + busPrice
+  if (OpexCityFeederScore(owner, plan, engine.id, stationCost + busPrice
       + newDepotCost + newRoadCost + sourceStubCost + hubCost + depotStubCost) <= 0) {
     if (DECISION_LOG) OpexDecide("AIRPORT_FEEDER_BUILD", "stage=score town=" + plan.townId
         + " profit=" + plan.marginalProfit);
     return false;
   }
-  local priorityReserve = city ? OpexCityFeederPriorityCapital(owner, false, plan.fundScore) : 0;
-  if (city) reserve += priorityReserve;
-  if (city) cash = OpexAvailableCapital();
-  if (city) {
-    if (DECISION_LOG) OpexDecide("CITY_FEEDER_BUDGET", "cash=" + cash
-        + " station=" + stationCost + " bus=" + busPrice + " depot=" + newDepotCost
-        + " road=" + newRoadCost + " source_stub=" + sourceStubCost
-        + " depot_stub=" + depotStubCost + " hub=" + hubCost + " reserve=" + reserve
-        + " operating=" + (reserve - priorityReserve) + " priority=" + priorityReserve);
-    if (("newRoad" in plan) && plan.newRoad)
-      return OpexCityFeederTryRoadFirst(owner, year, plan, engine.id, vehType,
-          stationCost, busPrice, newDepotCost, sourceStubCost, depotStubCost, hubCost);
-  }
+  local priorityReserve = OpexCityFeederPriorityCapital(owner, false, plan.fundScore);
+  reserve += priorityReserve;
+  local cash = OpexAvailableCapital();
+  if (DECISION_LOG) OpexDecide("CITY_FEEDER_BUDGET", "cash=" + cash
+      + " station=" + stationCost + " bus=" + busPrice + " depot=" + newDepotCost
+      + " road=" + newRoadCost + " source_stub=" + sourceStubCost
+      + " depot_stub=" + depotStubCost + " hub=" + hubCost + " reserve=" + reserve
+      + " operating=" + (reserve - priorityReserve) + " priority=" + priorityReserve);
+  if (("newRoad" in plan) && plan.newRoad)
+    return OpexCityFeederTryRoadFirst(owner, year, plan, engine.id, vehType,
+        stationCost, busPrice, newDepotCost, sourceStubCost, depotStubCost, hubCost);
   if (stationCost <= 0 || busPrice <= 0 || newDepotCost < 0
       || newRoadCost < 0 || stubCost <= 0
       || busPrice > OPEX_AIRPORT_FEEDER_MAX_SPEND
@@ -261,11 +255,11 @@ function OpexAirportFeederTryNewSource(owner, year, suppliedPlan = null)
     return false;
   }
   AIRoad.SetCurrentRoadType(owner._catalog.roadType);
-  if (city && !OpexCityFeederAdmission(owner._catalog, owner._lines, plan, -1, owner)) {
+  if (!OpexCityFeederAdmission(owner._catalog, owner._lines, plan, -1, owner)) {
     if (DECISION_LOG) OpexDecide("AIRPORT_FEEDER_BUILD", "stage=admission_pre failed town=" + plan.townId);
     return false;
   }
-  if (city && !OpexCityFeederCanSpend(owner, engine.id,
+  if (!OpexCityFeederCanSpend(owner, engine.id,
       stationCost + busPrice + newDepotCost + newRoadCost
       + sourceStubCost + hubCost + depotStubCost, false, plan.fundScore)) {
     if (DECISION_LOG) OpexDecide("AIRPORT_FEEDER_BUILD", "stage=canspend_pre failed town=" + plan.townId);
@@ -278,7 +272,7 @@ function OpexAirportFeederTryNewSource(owner, year, suppliedPlan = null)
       { vehicle = null }, year, true);
   /* A newly joined hub bay is a shared extension of a live station. On
    * failure retain it rather than risk destroying another service's access. */
-  if (city && plan.newHub) {
+  if (plan.newHub) {
     if (!OpexCityFeederBuildHub(plan, vehType)) {
       if (DECISION_LOG) OpexDecide("AIRPORT_FEEDER_BUILD", "stage=hub failed town=" + plan.townId
           + " err=" + AIError.GetLastErrorString());
@@ -287,22 +281,20 @@ function OpexAirportFeederTryNewSource(owner, year, suppliedPlan = null)
     OpexAirportFeederRecordRecovery(owner, plan,
         { vehicle = null }, year, true);
   }
-  if (city) {
-    if (!OpexCityFeederSourceSite(plan.sourceStop, plan.sourceFront, vehType,
-            AIStation.STATION_NEW,
-            AIStation.GetCoverageRadius(OpexCityFeederStationType(cargo)), through)) {
-      if (DECISION_LOG) OpexDecide("AIRPORT_FEEDER_BUILD", "stage=post_hub_site failed town=" + plan.townId);
-      return false;
-    }
-    if (!OpexCityFeederAdmission(owner._catalog, owner._lines, plan, -1, owner)) {
-      if (DECISION_LOG) OpexDecide("AIRPORT_FEEDER_BUILD", "stage=post_hub_admission failed town=" + plan.townId);
-      return false;
-    }
-    if (!OpexCityFeederCanSpend(owner, engine.id, stationCost + busPrice
-            + newDepotCost + newRoadCost + sourceStubCost + depotStubCost, true, plan.fundScore)) {
-      if (DECISION_LOG) OpexDecide("AIRPORT_FEEDER_BUILD", "stage=post_hub_canspend failed town=" + plan.townId);
-      return false;
-    }
+  if (!OpexCityFeederSourceSite(plan.sourceStop, plan.sourceFront, vehType,
+          AIStation.STATION_NEW,
+          AIStation.GetCoverageRadius(OpexCityFeederStationType(cargo)), through)) {
+    if (DECISION_LOG) OpexDecide("AIRPORT_FEEDER_BUILD", "stage=post_hub_site failed town=" + plan.townId);
+    return false;
+  }
+  if (!OpexCityFeederAdmission(owner._catalog, owner._lines, plan, -1, owner)) {
+    if (DECISION_LOG) OpexDecide("AIRPORT_FEEDER_BUILD", "stage=post_hub_admission failed town=" + plan.townId);
+    return false;
+  }
+  if (!OpexCityFeederCanSpend(owner, engine.id, stationCost + busPrice
+          + newDepotCost + newRoadCost + sourceStubCost + depotStubCost, true, plan.fundScore)) {
+    if (DECISION_LOG) OpexDecide("AIRPORT_FEEDER_BUILD", "stage=post_hub_canspend failed town=" + plan.townId);
+    return false;
   }
   /* A bay's declared front direction is not a physical connection. Install
    * the missing road bit while the source tile is STILL EMPTY; only then
@@ -324,7 +316,7 @@ function OpexAirportFeederTryNewSource(owner, year, suppliedPlan = null)
           { vehicle = null }, year, false);
     return false;
   }
-  if (city && !OpexCityFeederCanSpend(owner, engine.id,
+  if (!OpexCityFeederCanSpend(owner, engine.id,
       stationCost + busPrice + newDepotCost + newRoadCost + depotStubCost, true, plan.fundScore)) {
     if (DECISION_LOG) OpexDecide("AIRPORT_FEEDER_BUILD", "stage=canspend_station failed town=" + plan.townId);
     return false;
@@ -350,34 +342,14 @@ function OpexAirportFeederTryNewSource(owner, year, suppliedPlan = null)
     return false;
   }
   OpexAirInvalidateSiteValidity();
-  if (city) OpexAirportFeederRecordRecovery(owner, plan,
+  OpexAirportFeederRecordRecovery(owner, plan,
       { vehicle = null }, year, true);
-  if (city && !OpexCityFeederCanSpend(owner, engine.id,
+  if (!OpexCityFeederCanSpend(owner, engine.id,
       busPrice + newDepotCost + newRoadCost + depotStubCost, true, plan.fundScore)) {
     if (DECISION_LOG) OpexDecide("AIRPORT_FEEDER_BUILD", "stage=canspend_road failed town=" + plan.townId);
     return false;
   }
-  if (("newRoad" in plan) && plan.newRoad) {
-    local added = plan.newRoadEdges;
-    local okRoute = OpexRoadBuildTrace(plan.routeTrace, added);
-    if (!okRoute || !OpexAirportFeederRoadReachable(plan.sourceStop,
-            plan.hubStop, owner._catalog.roadType,
-            OPEX_AIRPORT_FEEDER_MAX_BFS)
-        || !OpexAirportFeederRoadReachable(plan.hubStop,
-            plan.sourceStop, owner._catalog.roadType,
-            OPEX_AIRPORT_FEEDER_MAX_BFS)) {
-      if (DECISION_LOG) OpexDecide("AIRPORT_FEEDER_BUILD", "stage=road_path failed town="
-          + plan.townId + " built_edges=" + added.len() + " trace=" + plan.routeTrace.len());
-      local clearedStop = AIRoad.RemoveRoadStation(plan.sourceStop);
-      local clearedRoad = OpexAirportFeederRollbackRoadEdges(added);
-      if (!clearedStop || !clearedRoad)
-        OpexAirportFeederRecordRecovery(owner, plan,
-            { vehicle = null }, year, true);
-      OpexAirInvalidateSiteValidity();
-      return false;
-    }
-  }
-  if (city && !OpexCityFeederCanSpend(owner, engine.id,
+  if (!OpexCityFeederCanSpend(owner, engine.id,
       busPrice + newDepotCost + depotStubCost, true, plan.fundScore)) {
     if (DECISION_LOG) OpexDecide("AIRPORT_FEEDER_BUILD", "stage=canspend_depot failed town=" + plan.townId);
     return false;

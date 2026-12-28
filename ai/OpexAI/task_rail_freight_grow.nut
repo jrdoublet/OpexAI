@@ -659,9 +659,18 @@ function OpexRailServiceRatingBeginDirect(owner, line, vehicle, waiting, ev)
   /* Addition only: the old consist keeps its orders and cargo and resumes
    * after construction. Waiting for an empty return can take several months
    * on a full-load order shared with another service at this station. */
+  /* rail_extend_resume bit 4 : la ligne a deja des signaux, ses rames sont vues par leurs reservations ;
+   * aucune ne va au depot. Le drapeau voyage avec la transaction : une rame envoyee avant un
+   * changement de reglage est attendue comme avant. La place est attendue le temps d'un trajet entre
+   * les deux gares, apres lequel toute rame qui l'occupait en est sortie, et non le retour au depot. */
+  if (extend && RAIL_EXTEND_NO_HOLD) {
+    state.pending.noHold <- true;
+    state.pending.phase = "depot";
+    state.pending.leadDays = OpexCeilDiv(ev.oneWay, 1);
+  }
   /* rail_double_link bit 1 : ligne convertie, envoi garde ; un refus laisse la phase
    * approach, retentee par l'etape d'approche jusqu'a approach_timeout. */
-  if (AIVehicle.IsStoppedInDepot(vehicle) || OpexRailDoubleLinkSend(line, vehicle, "v284_pick", true) == "sent")
+  else if (AIVehicle.IsStoppedInDepot(vehicle) || OpexRailDoubleLinkSend(line, vehicle, "v284_pick", true) == "sent")
     state.pending.phase = "depot";
   else if (pax)
     OpexRailDensifyLog(line, "approach", "reason=" + AIError.GetLastErrorString());
@@ -975,6 +984,7 @@ function OpexRailServiceRatingTickDirect(owner)
   local line = owner._findLineById(pending.lineId);
   if (owner._coachRecovery || ("coach" in pending)) { OpexCoachTick(owner, line, pending); return; }
   local oldVehicle = pending.vehicle;
+  local held = !("noHold" in pending);  // rame gardee au depot pendant le chantier
   if (("investStall" in pending) && pending.investStall
       && pending.phase != "committed") {
     pending.phase = "rollback";
@@ -989,9 +999,11 @@ function OpexRailServiceRatingTickDirect(owner)
   if (pending.phase == "rollback") {
     /* Retrouver aussi les wagons libres d'un builder interrompu par Save. */
     if (pending.before != null) {
+      /* Sans rame gardee, une rame en service de la ligne peut passer au depot a cet instant. */
+      local own = !held && line != null && ("vehicles" in line) && line.vehicles != null ? line.vehicles : [];
       local vehicles = AIVehicleList();
       for (local vehicle = vehicles.Begin(); !vehicles.IsEnd(); vehicle = vehicles.Next()) {
-        if (AIVehicle.GetLocation(vehicle) == pending.depot
+        if (AIVehicle.GetLocation(vehicle) == pending.depot && !OpexWaterContains(own, vehicle)
             && !OpexWaterContains(pending.before, vehicle)) OpexLocoReplaceDiscardTrain(owner, vehicle);
       }
     }
@@ -1002,7 +1014,7 @@ function OpexRailServiceRatingTickDirect(owner)
     pending.phase = "resume";
   }
   if (pending.phase == "resume" || pending.phase == "committed") {
-    if (AIVehicle.IsValidVehicle(oldVehicle) && AIVehicle.IsStoppedInDepot(oldVehicle)) {
+    if (held && AIVehicle.IsValidVehicle(oldVehicle) && AIVehicle.IsStoppedInDepot(oldVehicle)) {
       if (pending.phase == "committed" && !pending.add) OpexLocoReplaceDiscardTrain(owner, oldVehicle);
       else if (!AIVehicle.StartStopVehicle(oldVehicle)) return;
     }
@@ -1049,7 +1061,7 @@ function OpexRailServiceRatingTickDirect(owner)
     pending.deadline = AIDate.GetCurrentDate() + depotWait;
     return;
   }
-  if (!AIVehicle.IsStoppedInDepot(oldVehicle)) {
+  if (held && !AIVehicle.IsStoppedInDepot(oldVehicle)) {
     if (AIDate.GetCurrentDate() > pending.deadline) {
       // Un second envoi sans ordre d'arret en cours immobiliserait la rame.
       local cancelStop = (RAIL_BUILD_OPTIONS_MASK & 32) == 0;
@@ -1077,8 +1089,8 @@ function OpexRailServiceRatingTickDirect(owner)
       pending.extendDeadline <- (today + extendWait).tointeger();
     }
     local moving = false;
-    foreach (other in OpexRailLoopLiveVehicles(line)) {
-      if (other == oldVehicle) continue;
+    foreach (other in OpexRailGrowTraffic(line)) {
+      if (held && other == oldVehicle) continue;
       if (AIVehicle.GetState(other) != AIVehicle.VS_AT_STATION && !AIVehicle.IsStoppedInDepot(other)) {
         moving = true;
         break;
@@ -1089,7 +1101,7 @@ function OpexRailServiceRatingTickDirect(owner)
       return;
     }
   }
-  pending.depot = AIVehicle.GetLocation(oldVehicle);
+  pending.depot = held ? AIVehicle.GetLocation(oldVehicle) : line.depot;
   /* rail_depot_guard bit 2 : SendVehicleToDepot (approche ci-dessus, sans contrainte
    * de distance sous RAIL-GROW) a laisse OpenTTD choisir le depot le plus proche, qui
    * peut appartenir a une autre ligne (graine 924377 : rame 7 -> 9 wagons de la ligne
@@ -1210,7 +1222,6 @@ function OpexRailServiceRatingTickDirect(owner)
     OpexRailGrowCancel(owner, pending, "start"); return;
   }
   OpexRailGrowAdoptTrain(owner, line, pending);
-  if (("railFill" in pending) && pending.railFill) line.rawset("railFill", true);
   pending.phase = "committed";
   if ((RAIL_DEPOT_PLACE & 4) != 0 && pending.add && pending.loopPlan != null
       && ("sidingDepot" in pending.loopPlan) && pending.loopPlan.sidingDepot != null) {

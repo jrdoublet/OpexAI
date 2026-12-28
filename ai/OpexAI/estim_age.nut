@@ -9,7 +9,7 @@
 /* Le catalogue stocke deja GetMaxAge / 365. Les trois premieres annees
  * epuisent la prime, d'ou le minimum de trois ans et le numerateur 63.
  * La prevision de vie garde la fraction de point, comme le ramassage C121. */
-function OpexAgeVehicleOffset(plane)
+function OpexAirVehicleRatingOffsetAged(plane)
 {
   local speed = OpexAirSpeedRatingPoints(plane);
   if (plane == null || !("id" in plane)) return speed;
@@ -24,9 +24,9 @@ function OpexAgeVehicleOffset(plane)
  * construction. Rejouer C121 a effectif et capacites poses pour les
  * quatre primes, sans muter le catalogue ni appliquer k_R a l'observation.
  * Un simple rapport des notes ignorerait le stock et la saturation. */
-function OpexAgeMeasure(catalog, plan, result)
+function OpexAirMeasureBuiltEconomicsAged(catalog, plan, result)
 {
-  OpexAgeBaseMeasure(catalog, plan, result);
+  OpexAirMeasureBuiltEconomicsBeforeAged(catalog, plan, result);
   if (result == null || !("c121ActualEconomics" in result) || result.c121ActualEconomics == null) return;
   local plane = clone plan.plane;
   local forecasts = [];
@@ -41,9 +41,9 @@ function OpexAgeMeasure(catalog, plan, result)
 }
 
 /* Seuls des entiers rejoignent la ligne et sa projection Save/Load. */
-function OpexAgeAttach(line, lineId, plan, result)
+function OpexAirAttachLineEconShadowAged(line, lineId, plan, result)
 {
-  OpexAgeBaseAttach(line, lineId, plan, result);
+  OpexAirAttachLineEconShadowBeforeAged(line, lineId, plan, result);
   if (line == null || result == null || !("ageForecasts" in result)) return;
   line.ageAir1 <- result.ageForecasts[1];
   line.ageAir2 <- result.ageForecasts[2];
@@ -88,7 +88,7 @@ function OpexAgeYoungest(line, type, year)
  * La copie evite de publier une prevision temporaire si Save interrompt le
  * rapport. Les filtres de flotte, le prorata air et les sommes restent ceux
  * du chargeur precedent. Ancienne sauvegarde sans prevision : chemin usuel. */
-function OpexAgeAccumulate(line, year, vehCount, currentRevenue, sums)
+function OpexEstimAccumulateLineAged(line, year, vehCount, currentRevenue, sums)
 {
   local sample = line;
   if (("mode" in line) && ("trains0" in line) && vehCount == line.trains0 && vehCount > 0) {
@@ -111,7 +111,7 @@ function OpexAgeAccumulate(line, year, vehCount, currentRevenue, sums)
       }
     }
   }
-  OpexAgeBaseAccumulate(sample, year, vehCount, currentRevenue, sums);
+  OpexEstimAccumulateLineBeforeAged(sample, year, vehCount, currentRevenue, sums);
   if (sample != line && ("estimRevPred" in sample)) {
     line.estimRevReal <- sample.estimRevReal;
     line.estimRevN <- sample.estimRevN;
@@ -126,12 +126,12 @@ function OpexAgeInstall(mask)
   if (!AGE_RAIL_ENABLED && !(mask & 1)) return;
   if (mask & 1) {
     ::AGE_AIR_TOTAL <- OpexRailServiceRatingAgePoints(0).tofloat() + OpexRailServiceRatingAgePoints(1) + OpexRailServiceRatingAgePoints(2);
-    ::OpexAirVehicleRatingOffset = OpexAgeVehicleOffset;
-    ::OpexAgeBaseMeasure <- OpexAirMeasureBuiltEconomics;
-    ::OpexAirMeasureBuiltEconomics = OpexAgeMeasure;
-    ::OpexAgeBaseAttach <- OpexAirAttachLineEconShadow;
-    ::OpexAirAttachLineEconShadow = OpexAgeAttach;
+    ::OpexAirVehicleRatingOffset = OpexAirVehicleRatingOffsetAged;
+    ::OpexAirMeasureBuiltEconomicsBeforeAged <- OpexAirMeasureBuiltEconomics;
+    ::OpexAirMeasureBuiltEconomics = OpexAirMeasureBuiltEconomicsAged;
+    ::OpexAirAttachLineEconShadowBeforeAged <- OpexAirAttachLineEconShadow;
+    ::OpexAirAttachLineEconShadow = OpexAirAttachLineEconShadowAged;
   }
-  ::OpexAgeBaseAccumulate <- OpexEstimAccumulateLine;
-  ::OpexEstimAccumulateLine = OpexAgeAccumulate;
+  ::OpexEstimAccumulateLineBeforeAged <- OpexEstimAccumulateLine;
+  ::OpexEstimAccumulateLine = OpexEstimAccumulateLineAged;
 }

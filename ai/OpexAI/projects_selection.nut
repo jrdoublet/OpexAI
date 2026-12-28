@@ -711,7 +711,6 @@ function OpexProjectSelectAffordable(alternatives, capitalBudget, limit, realSel
   local spStates = PROBE_SPAN_TRACE ? OpexSpanBegin("pub.select.score.states") : null;
   /* Avant plancher et filtre. */
   /* Le plancher relatif historique a ete retire par V93 : floorProfit est fixe a zero.
-   * Le repli plus bas exige floorProfit > 0 et ne s'execute donc pas dans ce code.
    * Les gardes de rentabilite et le score financier restent celles de la boucle courante. */
   local floorProfit = 0;
 
@@ -772,7 +771,8 @@ function OpexProjectSelectAffordable(alternatives, capitalBudget, limit, realSel
     if (project.mode == "air" && ("decisionFinanceCapital" in project)
         && project.decisionFinanceCapital > 0)
       decisionFinanceCapital = project.decisionFinanceCapital;
-    local scoreDecisionFinanceCapital = OpexEstimRailScoreCapital(project, decisionFinanceCapital);
+    local scoreDecisionFinanceCapital = project.mode == "rail"
+        ? OpexEstimRailScoreCapital(project, decisionFinanceCapital) : decisionFinanceCapital;
     /* C121 : un renfort d'avion est un vrai projet economique concurrent d'une
      * nouvelle ligne. L'exemption historique C69 lui donnerait un denominateur
      * ~= prix avion alors que les lignes AIR sont bornees par K_dec, ce qui
@@ -781,13 +781,14 @@ function OpexProjectSelectAffordable(alternatives, capitalBudget, limit, realSel
     local fleetExemptDecision = project.mode == "fleet"
         && !OpexAirProjectUsesRealization(project)
         && !(("v161NetMarginalModeled" in project) && project.v161NetMarginalModeled);
-    project.fundScore <- OpexProjectScore(OpexProjectFundProfit(project),
+    local fundProfit = OpexProjectFundProfit(project);
+    project.fundScore <- OpexProjectScore(fundProfit,
         (kDec > scoreDecisionFinanceCapital && !fleetExemptDecision)
             ? kDec : scoreDecisionFinanceCapital);
     /* Revue 07/12 P0-1 (ancien profit_floor_fix, bit 1) : un projet que son propre profit
      * calibre donne deficitaire n'entre pas dans le classement (seuil 0 GBP, comme V252/V284 :
      * deltaP <= 0). */
-    if (OpexProjectFundProfit(project) <= 0) {
+    if (fundProfit <= 0) {
       if (fundMark != null) {
         OpexSpanAgg("pub.select.score.fund_score", fundMark);
         fundMark = null;
@@ -826,66 +827,6 @@ function OpexProjectSelectAffordable(alternatives, capitalBudget, limit, realSel
     if (insertMark != null) {
       OpexSpanAgg("pub.select.score.insert", insertMark);
       insertMark = null;
-    }
-  }
-  /* Filet de securite : si le plancher a tout ecarte -- il ne le peut pas puisque le meilleur
-   * projet l'atteint par construction, mais un profitAnnual nul ou negatif rendrait bestProfit nul
-   * et le plancher inoperant -- on retombe sur l'ensemble financable brut plutot que de ne rien
-   * batir du tout. */
-  if (affordable.len() == 0 && floorProfit > 0) {
-    SELECT_BISECT_STAMP++;
-    if (PROBE_BOTTLENECK_ENABLED) c69Affordable = [];
-    foreach (project in alternatives) {
-      local fundMark = PROBE_SPAN_TRACE ? OpexOpsMeasureBegin() : null;
-      local slotMark = null;
-      local insertMark = null;
-      local financeCapital = OpexProjectFinanceCapital(project);
-      if (fundMark != null) {
-        OpexSpanAgg("pub.select.score.fund_score", fundMark);
-        fundMark = null;
-      }
-      if (financeCapital > capitalBudget) continue;
-      slotMark = PROBE_SPAN_TRACE ? OpexOpsMeasureBegin() : null;
-      OpexProjectRefreshEarlySlot(project, earlySlotState);
-      OpexProjectRefreshDefensiveSlot(project, defensiveSlotState);
-      if (slotMark != null) {
-        OpexSpanAgg("pub.select.score.refresh_slots", slotMark);
-        slotMark = null;
-      }
-      fundMark = PROBE_SPAN_TRACE ? OpexOpsMeasureBegin() : null;
-      local decisionFinanceCapital = financeCapital;
-      if (project.mode == "air" && ("decisionFinanceCapital" in project)
-          && project.decisionFinanceCapital > 0)
-        decisionFinanceCapital = project.decisionFinanceCapital;
-      local scoreDecisionFinanceCapital = OpexEstimRailScoreCapital(project, decisionFinanceCapital);
-      local fleetExemptDecision = project.mode == "fleet"
-          && !OpexAirProjectUsesRealization(project)
-          && !(("v161NetMarginalModeled" in project) && project.v161NetMarginalModeled);
-      project.fundScore <- OpexProjectScore(OpexProjectFundProfit(project),
-          (kDec > scoreDecisionFinanceCapital && !fleetExemptDecision)
-              ? kDec : scoreDecisionFinanceCapital);
-      if (OpexProjectFundProfit(project) <= 0) {
-        if (fundMark != null) {
-          OpexSpanAgg("pub.select.score.fund_score", fundMark);
-          fundMark = null;
-        }
-        continue;
-      }
-      if (fundMark != null) {
-        OpexSpanAgg("pub.select.score.fund_score", fundMark);
-        fundMark = null;
-      }
-      insertMark = PROBE_SPAN_TRACE ? OpexOpsMeasureBegin() : null;
-      if (PROBE_BOTTLENECK_ENABLED) {
-        local denom = financeCapital > kDec ? financeCapital : kDec;
-        project.c69Score <- OpexProjectScore(OpexCalibratedProfit(project), denom);
-        OpexProjectInsertDefensive(c69Affordable, project, "c69Score", limit, true);
-      }
-      OpexProjectInsertDefensive(affordable, project, scoreKey, limit, true);
-      if (insertMark != null) {
-        OpexSpanAgg("pub.select.score.insert", insertMark);
-        insertMark = null;
-      }
     }
   }
   if (road1yFreightPool != null)
@@ -962,8 +903,7 @@ function OpexProjectInsertDefensive(best, project, field, limit, applyEarlySlot 
 
   local pos = 0;
   if (useBisect) {
-    local projectC77Tier = OpexProjectDefensiveAirPriority(project);
-    local projectTier = projectC77Tier;
+    local projectTier = OpexProjectDefensiveAirPriority(project);
     local projectScore = applyEarlySlot ? OpexProjectSelectionScore(project, field) : project[field];
     local projectRevenue = ("revenueAnnual" in project) ? project.revenueAnnual : 0;
 
@@ -974,22 +914,18 @@ function OpexProjectInsertDefensive(best, project, field, limit, applyEarlySlot 
     project.rawset("_bsEarly", applyEarlySlot);
     project.rawset("_bsStamp", SELECT_BISECT_STAMP);
 
-    local lo = 0;
     local hi = best.len();
-    while (lo < hi) {
-      local mid = (lo + hi) / 2;
+    while (pos < hi) {
+      local mid = (pos + hi) / 2;
       local prior = best[mid];
-      local priorTier = 0;
-      local priorScore = 0;
-      local priorRevenue = 0;
+      local priorTier, priorScore, priorRevenue;
       if (("_bsStamp" in prior) && prior._bsStamp == SELECT_BISECT_STAMP
           && prior._bsField == field && prior._bsEarly == applyEarlySlot) {
         priorTier = prior._bsTier;
         priorScore = prior._bsScore;
         priorRevenue = prior._bsRevenue;
       } else {
-        local priorC77Tier = OpexProjectDefensiveAirPriority(prior);
-        priorTier = priorC77Tier;
+        priorTier = OpexProjectDefensiveAirPriority(prior);
         priorScore = applyEarlySlot ? OpexProjectSelectionScore(prior, field) : prior[field];
         priorRevenue = ("revenueAnnual" in prior) ? prior.revenueAnnual : 0;
         prior.rawset("_bsTier", priorTier);
@@ -1010,21 +946,18 @@ function OpexProjectInsertDefensive(best, project, field, limit, applyEarlySlot 
         }
       }
       if (keepsPrior) {
-        lo = mid + 1;
+        pos = mid + 1;
       } else {
         hi = mid;
       }
     }
-    pos = lo;
   } else {
-    local projectC77Tier = OpexProjectDefensiveAirPriority(project);
-    local projectTier = projectC77Tier;
+    local projectTier = OpexProjectDefensiveAirPriority(project);
     local projectScore = applyEarlySlot ? OpexProjectSelectionScore(project, field) : project[field];
     pos = best.len();
     while (pos > 0) {
       local prior = best[pos - 1];
-      local priorC77Tier = OpexProjectDefensiveAirPriority(prior);
-      local priorTier = priorC77Tier;
+      local priorTier = OpexProjectDefensiveAirPriority(prior);
       if (priorTier > projectTier) break;
       if (priorTier < projectTier) {
         pos--;
@@ -1041,10 +974,10 @@ function OpexProjectInsertDefensive(best, project, field, limit, applyEarlySlot 
         local economicKeepsPrior = priorScore > projectScore
             || (priorScore == projectScore && OpexKeepPriorRevenue(prior.revenueAnnual, project.revenueAnnual));
         if (priorRegimeTier > projectRegimeTier && !economicKeepsPrior) {
-          OpexAirTraceRegimeShadow("prior", project, prior, projectC77Tier, priorC77Tier,
+          OpexAirTraceRegimeShadow("prior", project, prior, projectTier, priorTier,
               projectRegimeTier, priorRegimeTier, field);
         } else if (priorRegimeTier < projectRegimeTier && economicKeepsPrior) {
-          OpexAirTraceRegimeShadow("project", project, prior, projectC77Tier, priorC77Tier,
+          OpexAirTraceRegimeShadow("project", project, prior, projectTier, priorTier,
               projectRegimeTier, priorRegimeTier, field);
         }
       }
@@ -1511,17 +1444,17 @@ function OpexProjectsRecountGroups(projects)
   if (projects == null || !(("candidateGroups" in projects)) || projects.candidateGroups == null) return;
   local od = 0;
   local n = 0;
-  local alternatives = 0;
   foreach (key, list in projects.candidateGroups) {
-    if (list == null || list.len() == 0) continue;
+    if (list == null) continue;
+    local size = list.len();
+    if (size == 0) continue;
     od++;
-    n += list.len();
-    if (list.len() > 1) alternatives += list.len() - 1;
+    n += size;
   }
   projects.all = od;
   if (projects.stats != null) {
     projects.stats.odProjects = od;
     projects.stats.modeCandidates = n;
-    projects.stats.modeAlternatives = alternatives;
+    projects.stats.modeAlternatives = n - od; // Une tete par groupe non vide.
   }
 }

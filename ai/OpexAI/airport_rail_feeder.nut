@@ -6,10 +6,6 @@
  * used by OpexAirportRailFeederRecover for old recovery records.
  * These remaining helpers do not open a new railway feeder. */
 
-const OPEX_AIRPORT_RAIL_FEEDER_MAX_EXPANSIONS = 512;
-const OPEX_AIRPORT_RAIL_FEEDER_MAX_PLATFORM_TILES = 24;
-const OPEX_AIRPORT_RAIL_FEEDER_MIN_CASH = 150000;
-
 /* Platform existence/ownership and exact StationID are checked against the
  * game, never inferred from an anchor, nearby tile or plan.stationId. */
 function OpexAirportRailFeederPlatform(tile, stationId, maxTiles)

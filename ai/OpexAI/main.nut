@@ -77,7 +77,13 @@ ORIGIN_SEPARATION <- LEGACY_ORIGIN_SEPARATION;
 /* La marge de pose ajoutait 3000 tours du script aux boucles non rail (travailleurs
  * de planification et tranches de plan AIR). Le rail utilise OPEX_TICK_NEVER pour
  * laisser son propre budget d'iterations ou d'opcodes borner la boucle.
- * Voir docs/journaux/archive_taches_20261215.md:117. */
+ * Voir docs/journaux/archive_taches_20261215.md:117.
+ * Origine de la valeur : 826a6fa63 (28/08), une "fenetre de temps accordee a une
+ * tentative, en plus du budget d'iterations", ou "la marge couvre la pose elle-meme",
+ * a cote d'un debit estime de 3,7 iterations A* par tick. Aucun calcul de 3000 n'est
+ * cite (docs/journaux/opcodes_magiques_20261218.md) : valeur historique. L'unite est le
+ * tour du script (AIController.GetTick), ni le jour ni le tick du jeu. Une autre valeur
+ * deplacerait des echeances, donc des parties : pas sans porte. */
 const BUILD_TICK_MARGIN = 3000;
 
 /* Gain absolu minimal avant de rejouer la generation : seuil historique de 50 000 livres,
@@ -120,6 +126,7 @@ class OpexAI extends AIController {
   /* Ordonnanceur permanent : une tache utile et due par tour de file. dueCycle reporte le
    * travail inutile a un tour futur ; le calendrier du jeu ne reordonne jamais la file. */
   _taskQueue = null;
+  _reloadTaskDue = null; // Les dernieres taches sont creees par Start, apres Load.
   _failedTasks = null; // Task names quarantined after a dispatch error.
   _opcodeScrapIdle = null; // Inconnu au chargement, invalide avant rapport ou retrait.
   _guardActiveTask = null; // Transient dispatch frame observed by Save.
@@ -236,7 +243,7 @@ class OpexAI extends AIController {
   _v257PriorityRemaining = 0;
   /* V250 : cadence mensuelle, villes ciblees, villes dont le creneau a deja ete journalise. */
   _v250Month = -1;
-  _v250Targets = null;  // Initialise au niveau 3 seulement, y compris avant le premier achat.
+  _v250Targets = null;  // Initialise au niveau 2 seulement, y compris avant le premier achat.
   _v250Freed = {};
   /* V259 : renouvellement des ponts */
   _v259KnownBridgesCount = -1;
@@ -338,7 +345,7 @@ class OpexAI extends AIController {
   /* Dates C69/C75 lues dans la sauvegarde, restaurees par _reconcileAfterLoad(). */
   _reloadC69BuildDates = null;
   _reloadC75PassDates = null;
-  /* V250 : appliques par _reconcileAfterLoad seulement au niveau 3. */
+  /* V250 : appliques par _reconcileAfterLoad seulement au niveau 2. */
   _reloadV250Targets = null;
   _reloadV250Freed = null;
   /* V259 : ponts et queue recharges */
@@ -578,8 +585,7 @@ class OpexAI extends AIController {
   function _dispatchExclusiveRights(task, year);
   function _dispatchPubCampaign(task, year);
   function _bridgeRenewScanTypes();
-  function _bridgeRenewPrepareQueue();
-  function _bridgeRenewStepQueue();
+  function _bridgeRenewStepQueue() { return true; } // consume a restored intention even when disabled
   function _bridgeRenewEvalAndBuild(item);
   function _recordLayerRegenMetric(kind, ops, days, year, reason = "unknown");
   function _recordAvoidedLayerRegen(year);
@@ -683,12 +689,13 @@ require("task_rail_long_extension.nut");
 require("task_rail_long_fleet.nut");
 require("double_grow_geometry.nut");
 require("rail_loop.nut");
+require("rail_loop_resume.nut");
 require("rail_double_link.nut");
 require("rail_fill.nut");
 require("rail_densify.nut");
 require("task_exclusive_rights.nut");
 require("task_pub_campaign.nut");
-require("task_bridge_renew.nut");
+OpexLoadBridgeRenew();
 require("air_replacement.nut");
 require("probe_rail_abandon_autopsy.nut");
 require("probe_terrain_blocks.nut");
@@ -721,11 +728,20 @@ function OpexAI::Start()
   this._initRailSearchSlots();
   /* Apres les phases V147 : un index insere avant elles decalerait taskCursor. */
   if (this._taskQueue != null) {
+    local firstLateTask = this._taskQueue.len();
     this._taskQueue.append({ name = "v249_statue", dueCycle = 0, enabled = true });
     this._taskQueue.append({ name = "v252_air_engine_refresh", dueCycle = 0, enabled = true });
     this._taskQueue.append({ name = "v250_rights", dueCycle = 0, enabled = this._v250Targets != null });
-    /* En facile et moyen, ajouter les campagnes en fin de file pour conserver les indices. */
+    /* En Easy, ajouter les campagnes en fin de file pour conserver les indices. */
     if (OpexPubCampaignEnabled()) this._taskQueue.append({ name = "pub_campaign", dueCycle = 0, enabled = true });
+    if (this._reloadTaskDue != null) {
+      for (local i = firstLateTask; i < this._taskQueue.len(); i++) {
+        local task = this._taskQueue[i];
+        if (task.name in this._reloadTaskDue && typeof this._reloadTaskDue[task.name] == "integer")
+          task.dueCycle = this._reloadTaskDue[task.name];
+      }
+      this._reloadTaskDue = null;
+    }
   }
 
   /* Normalise aussi les stades conserves dans les anciennes sauvegardes. */
@@ -899,7 +915,9 @@ function OpexAI::Start()
 require("air_rail_arbitrage.nut");
 require("rail_second_depot.nut");
 require("invest_queue.nut");
+OpexLoadRailLotFresh();
 OpexLoadModePrioAbsorb();
+OpexLoadRailProximityLean();
 OpexLoadRailPaxHub();
 require("rail_pax_marginal_first.nut");
 OpexLoadRailServiceRating();
@@ -912,13 +930,40 @@ OpexLoadAirEstimLigne();
 OpexLoadRailEstimVivier();
 OpexLoadEstimAge();
 OpexLoadAirScanFix();
-OpexLoadOpsLean();
+require("rail_band.nut");
+require("air_supply_bound.nut");
+OpexLoadEventsLean();
+OpexLoadAirPublishRows();
+OpexLoadCatalogLean();
 OpexLoadBusDistrictSettings();
 OpexLoadScaleFix();
 OpexLoadAirMailLean();
 OpexLoadAirTownShuttle();
 OpexLoadAirHangarOrders();
+OpexLoadAirFirstLoad();
 if (LOAN_GATE_OFF) require("loan_gate_off.nut");
+OpexLoadAirCatalogCompact();
+OpexLoadRailScanLean();
+OpexLoadFeederLean();
+OpexLoadPortfolioRefreshLean();
+OpexLoadProjectSelectionLean();
 OpexLoadReviewOpcode();
-// En dernier : ses enveloppes reprennent les fonctions liees par les modules precedents.
+OpexLoadRefillLean();
+OpexLoadRailBandKeep();
+OpexLoadRailArrivalAccept();
+OpexLoadAgendaProbe();
+OpexLoadRailPaxBigMap();
+OpexLoadRailWeakSlope();
+OpexLoadProjectListMix();
+OpexLoadAirFullRest();
+OpexLoadRailDepotPass();
+OpexLoadRailExtendResume();
+OpexLoadRailBackFree();
+OpexLoadTownFeederWait();
+OpexLoadRailPlansLean();
+OpexLoadPostBuildLean();
+OpexLoadCargodistFix();
+// En dernier, dans cet ordre : leurs enveloppes reprennent les fonctions liees par les modules precedents.
 if (INVEST_ARBITRAGE) require("invest_arbitrage.nut");
+OpexLoadModePrioSlices();
+OpexLoadRailListFirst();

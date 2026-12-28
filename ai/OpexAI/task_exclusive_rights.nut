@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 jrdoublet
 /* V250 : droits de transport exclusifs (AITown.TOWN_ACTION_BUY_RIGHTS).
- * Niveau 3 uniquement. Un achat couvre douze mois economiques.
+ * Hard uniquement. Un achat couvre douze mois economiques.
  * L'echeance est relue via IsActionAvailable (exclusive_counter != 0 refuse
  * l'achat, town_cmd.cpp). GetExclusiveRightsCompany / Duration existent en
  * API 15 mais le mode compagnie de la premiere rend une date sauvee inutile.
@@ -96,10 +96,8 @@ function OpexRightsFirstAvailableTownId(ordered)
 
 function OpexRightsCountTargets(ai)
 {
-  local n = 0;
   if (ai == null || ai._v250Targets == null) return 0;
-  foreach (townId, mark in ai._v250Targets) n++;
-  return n;
+  return ai._v250Targets.len();
 }
 
 function OpexRightsWatchTownSlot(ai, townId, date, ownCounts)

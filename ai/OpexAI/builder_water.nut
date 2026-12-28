@@ -2,12 +2,10 @@
 // Copyright (C) 2026 jrdoublet
 /* Liaison maritime passagers v1 : pas de canal, ecluse ni bouee. */
 /* Pools 12/4, distance 45, sondes 720/96, marge BFS 24 et plafond 12000 :
- * bornes historiques sans derivation citee en revue du 07/12, etape 21 P3-1.
- * Le plafond 8 ne borne pas les quatre voisins cardinaux d'un quai. */
+ * bornes historiques sans derivation citee en revue du 07/12, etape 21 P3-1. */
 WATER_TOWN_POOL <- 12;
 WATER_TOWN_MIN_DISTANCE <- 45;
 WATER_MAX_SITE_PROBES <- 720;
-WATER_MAX_WATER_TILES <- 8;
 WATER_MAX_DEPOT_PROBES <- 96;
 WATER_BFS_MARGIN <- 24;
 WATER_BFS_MAX_NODES <- 12000;
@@ -65,7 +63,6 @@ function OpexWaterAdjacentTiles(dock)
   local y = AIMap.GetTileY(dock);
   local offsets = [[1, 0], [-1, 0], [0, 1], [0, -1]];
   foreach (offset in offsets) {
-    if (out.len() >= WATER_MAX_WATER_TILES) break;
     local nx = x + offset[0];
     local ny = y + offset[1];
     if (!OpexWaterInMap(nx, ny)) continue;
@@ -241,7 +238,7 @@ function OpexWaterFindConnection(siteA, siteB)
  * sur carte non carree (OpenTTD 15.3, map_func.h:385-388). Garder quatre
  * entrees, meme en bordure, pour les reprises PO01C dans l'ordre initial.
  * La table des destinations evite un parcours par noeud defile. */
-function OpexWaterFindIndexed(siteA, siteB)
+function OpexWaterFindConnectionIndexed(siteA, siteB)
 {
   local ax = AIMap.GetTileX(siteA.dock);
   local ay = AIMap.GetTileY(siteA.dock);
@@ -345,11 +342,9 @@ function OpexWaterEconomics(catalog, navigableDistance, tariffDistance, orderDis
     if (oneWayDays < 1) oneWayDays = 1;
     local roundTripDays = 2 * oneWayDays;
     local headwayDays = roundTripDays;
-    /* Division entiere Squirrel corrigee (bug 2026-09-09) : un aller simple de 35 jours donnait
-     * 30/35 = 0, force a 1, ce qui triplait la capacite transportee sur les longs trajets.
-     * Le mois de 30 jours reste une approximation historique du mois calendaire. */
+    // Both passenger legs earn revenue. A crossing longer than the model's
+    // 30-day month contributes only a fraction of a shipload per month.
     local tripsPerMonth = 30.0 / oneWayDays.tofloat();
-    if (tripsPerMonth < 1.0) tripsPerMonth = 1.0;
     local stationRating = OpexStationRatingForHeadway(headwayDays);
     local offered = (monthlyPax * stationRating) / 100;
     local monthlyCapacity = (ship.capacity * tripsPerMonth).tointeger();

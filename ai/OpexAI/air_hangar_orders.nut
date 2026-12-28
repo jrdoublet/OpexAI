@@ -310,24 +310,24 @@ function OpexAhoStep(owner)
   }
 }
 
-function OpexAhoMailStep(owner)
+function OpexAirMailStepServiced(owner)
 {
-  OpexAhoBaseMailStep(owner);
+  OpexAirMailStepBeforeServiced(owner);
   OpexAhoStep(owner);
 }
 
-function OpexAhoUnloadBeforeHangar(line, v)
+function OpexAirUnloadBeforeHangarServiced(line, v)
 {
   OpexAhoStrip(v);
-  OpexAhoBaseUnload(line, v);
+  OpexAirUnloadBeforeHangarPreServiced(line, v);
 }
 
 /* La loi n'est ecrite que pour les pannes reduites : a zero il n'y a rien a eviter, et en pannes
  * normales le hangar ne remet pas le compteur a zero. */
 if (AIGameSettings.IsValid("difficulty.vehicle_breakdowns")
     && AIGameSettings.GetValue("difficulty.vehicle_breakdowns") == 1) {
-  ::OpexAhoBaseMailStep <- OpexAirMailStep;
-  ::OpexAirMailStep = OpexAhoMailStep;
-  ::OpexAhoBaseUnload <- OpexAirUnloadBeforeHangar;
-  ::OpexAirUnloadBeforeHangar = OpexAhoUnloadBeforeHangar;
+  ::OpexAirMailStepBeforeServiced <- OpexAirMailStep;
+  ::OpexAirMailStep = OpexAirMailStepServiced;
+  ::OpexAirUnloadBeforeHangarPreServiced <- OpexAirUnloadBeforeHangar;
+  ::OpexAirUnloadBeforeHangar = OpexAirUnloadBeforeHangarServiced;
 }

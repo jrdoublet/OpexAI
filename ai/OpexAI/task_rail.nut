@@ -1277,41 +1277,8 @@ function OpexAI::_arbitrageRecordAttempt(candidate, result, posPacked, year, rai
                              + candidate.trains + "|" + result.trains + "|"
                              + result.doubleTrack);
     }
-    local lineBridges = [];
-    if ("bridges" in result && result.bridges != null && result.bridges.len() > 0) {
-      lineBridges = result.bridges;
-    } else if (BRIDGE_RENEW_MODE > 0) {
-      local activePlan = (railPlan != null) ? railPlan : (("railPlan" in result) ? result.railPlan : null);
-      local rType = AIRail.GetCurrentRailType();
-      local t1 = ("tiles" in result && result.tiles != null) ? result.tiles : (activePlan != null && ("tiles" in activePlan) ? activePlan.tiles : null);
-      local s1 = ("structures" in result && result.structures != null) ? result.structures : (activePlan != null && ("structures" in activePlan) ? activePlan.structures : null);
-      if (t1 != null) {
-        for (local i = 1; i < t1.len() - 1; i++) {
-          local c = t1[i];
-          local n = t1[i + 1];
-          if (AIMap.DistanceManhattan(c, n) > 1) {
-            local kind = OpexPlannedStructureKind(s1, c, n);
-            if (kind != "tunnel" && (kind == "bridge" || AITunnel.GetOtherTunnelEnd(c) != n)) {
-              lineBridges.append({ start = c, end = n, vtype = AIVehicle.VT_RAIL, railType = rType });
-            }
-          }
-        }
-      }
-      local t2 = ("tiles2" in result && result.tiles2 != null) ? result.tiles2 : (activePlan != null && ("tiles2" in activePlan) ? activePlan.tiles2 : null);
-      local s2 = ("structures2" in result && result.structures2 != null) ? result.structures2 : (activePlan != null && ("structures2" in activePlan) ? activePlan.structures2 : null);
-      if (("doubleTrack" in result) && result.doubleTrack == 1 && t2 != null) {
-        for (local i = 1; i < t2.len() - 1; i++) {
-          local c = t2[i];
-          local n = t2[i + 1];
-          if (AIMap.DistanceManhattan(c, n) > 1) {
-            local kind = OpexPlannedStructureKind(s2, c, n);
-            if (kind != "tunnel" && (kind == "bridge" || AITunnel.GetOtherTunnelEnd(c) != n)) {
-              lineBridges.append({ start = c, end = n, vtype = AIVehicle.VT_RAIL, railType = rType });
-            }
-          }
-        }
-      }
-    }
+    local lineBridges = ("bridges" in result && result.bridges != null && result.bridges.len() > 0)
+        ? result.bridges : [];
     OpexAirInvalidateSiteValidity();
     this._lines.append({
       stationA = result.stationA, stationB = result.stationB,
@@ -1349,6 +1316,7 @@ function OpexAI::_arbitrageRecordAttempt(candidate, result, posPacked, year, rai
       opcodeRatio = ("opcodeRatio" in candidate) ? candidate.opcodeRatio : -1,
       lineId = idx,
     });
+    if (BRIDGE_RENEW_MODE) OpexBridgeRenewChanged(this, this._lines.top(), this._lines.len() - 1);
     if (("originCargoKeep" in candidate) && DECISION_LOG)
       OpexDecide("ORIGIN_CARGO_BUILT", "line=" + idx + " src=" + candidate.src + " dst=" + candidate.dst
           + " cargo=" + candidate.cargo + " distance=" + candidate.distance + " trains=" + result.trains
@@ -1521,21 +1489,8 @@ function OpexAI::_consumeRailUpgrade()
     }
     if (BRIDGE_RENEW_MODE > 0 && state.search != null) {
       if (!("bridges" in line) || line.bridges == null) line.bridges <- [];
-      local rType = AIRail.GetCurrentRailType();
-      local t2 = OpexResolveSearchTiles(state.search);
-      local s2 = OpexResolveSearchStructures(state.search);
-      if (t2 != null) {
-        for (local i = 1; i < t2.len() - 1; i++) {
-          local c = t2[i];
-          local n = t2[i + 1];
-          if (AIMap.DistanceManhattan(c, n) > 1) {
-            local kind = OpexPlannedStructureKind(s2, c, n);
-            if (kind != "tunnel" && (kind == "bridge" || AITunnel.GetOtherTunnelEnd(c) != n)) {
-              line.bridges.append({ start = c, end = n, vtype = AIVehicle.VT_RAIL, railType = rType });
-            }
-          }
-        }
-      }
+      OpexBridgeRenewCollect(line.bridges, OpexResolveSearchTiles(state.search));
+      OpexBridgeRenewChanged(this, line);
     }
     if (PROBE_CHRONOLOGY_ENABLED) {
       if (CHRONO_NON_EXPANSION_LEDGER != null) CHRONO_NON_EXPANSION_LEDGER.rail.double_built++;
