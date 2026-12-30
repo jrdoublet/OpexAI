@@ -21,7 +21,7 @@
  *          des groupes et du stock. Seul, ce bit ne charge pas le module.
  * Bit 32 : meme apprentissage que le bit 1, sur le seul fret.
  * Bit 64 : avec le bit 32, l'a priori du fret est le profil reel/prevu mesure
- *          par distance (corpus DUEL, ESTIM_RAIL_KR_PROFILE_*), plus l'identite :
+ * par distance (ESTIM_RAIL_KR_PROFILE_*), plus l'identite,
  *          les bandes apprennent l'ecart des lignes de la partie a ce profil.
  *          Seul, ce bit ne charge pas le module.
  * Les facteurs des bits 1, 8 et 32 se recalculent depuis les lignes sauvegardees,
@@ -54,7 +54,7 @@ function OpexRailPoolEstimateEnabled(line)
 function OpexRailPoolEstimatePriced(project)
 {
   return project != null && OpexRailPoolEstimateEnabled(project)
-      && !(("v161NetMarginalModeled" in project) && project.v161NetMarginalModeled)
+      && !(("hasModeledNetMargin" in project) && project.hasModeledNetMargin)
       && !(("estimMarginalModeled" in project) && project.estimMarginalModeled)
       && !(("profitIsObserved" in project) && project.profitIsObserved)
       && ("revenueAnnual" in project) && project.revenueAnnual > 0 && ("distance" in project);
@@ -95,9 +95,9 @@ function OpexRailPoolEstimateBandFactor(distance, obs, k)
 }
 
 /* Bit 64. Avant toute ligne mure, une bande courte herite du niveau de sa mere,
- * or reel/prevu du fret croit avec la distance (rejeu du 21/12, premier exercice
- * plein de 5 024 lignes de 1930 : 0,62 de 16 a 31 cases, 0,80 de 32 a 63, 1,00
- * de 64 a 127 ; docs/journaux/estimateurs3_20261221.md). Le profil DUEL
+ * alors que le rapport entre recettes reelles et prevues du fret peut
+ * augmenter avec la distance. Conserver cette variation tant que le
+ * trafic observe ne permet pas de l'estimer. Le profil de distance
  * porte cette pente : OpexEstimRailRevenueFactor le rend multiplie par le niveau
  * global ESTIM_K_R.rail et divise par son centre, que l'on retire ici pour ne
  * garder que la droite mesuree et sa plage de distances. */
@@ -161,7 +161,7 @@ function OpexRailPoolEstimateObserve(line)
   }
 }
 
-/* Le facteur appris remplace tout le produit ESTIM_K_R.rail * profil DUEL
+/* Le facteur appris remplace tout le produit ESTIM_K_R.rail * profil
  * normalise. Seules les classes non activees alimentent le cumul global. */
 function OpexEstimAccumulateLinePool(line, year, vehCount, currentRevenue, sums)
 {
@@ -267,7 +267,7 @@ function OpexEstimRecomputeRevenueFactorsCapital(lines)
   return OpexEstimRecomputeFactorsPreCapital(lines);
 }
 
-/* Droite et bornes du corpus DUEL 15..250, OpexEstimRailScoreCapital.
+/* Utiliser la droite de OpexEstimRailScoreCapital entre 15 et 250 tuiles.
  * La distance reste non bornee pour le choix de la bande. */
 function OpexRailPoolEstimateCapitalPrior(distance)
 {

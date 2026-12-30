@@ -2,11 +2,11 @@
 // Copyright (C) 2026 jrdoublet
 /* ROAD1Y-K : A* routier leger pour les paires de bus site-first.
  *
- * Constat du 02/11 (3 graines, 3 ans, route seule) : les candidats bus de
- * 96 a 192 tuiles sont les plus nombreux et les mieux estimes (profit median
- * 6-10 kGBP contre 4-5 kGBP sous 64), mais AUCUN n'est construit au-dela de 128 :
- * tous meurent en TRACEX, faute de voirie continue (BFS) et de L constructible.
- * AAA trace ces liaisons avec un vrai pathfinder.
+ * Une paire de villes distantes peut etre rentable meme lorsque la voirie
+ * existante ne les relie pas. Un obstacle sur chacun des deux traces en L
+ * suffit a faire echouer la recherche simple. Explorer aussi les detours
+ * permet de rejoindre les troncons existants et de contourner un obstacle
+ * sans imposer un seul virage entre les deux arrets.
  *
  * Ce solveur ne pose aucune AITestMode par voisin (cout mesure de ROAD100-16) :
  * il explore sur des predicats de tuile bon marche, puis valide le trace complet

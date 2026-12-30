@@ -2,10 +2,10 @@
 // Copyright (C) 2026 jrdoublet
 /* rail_pax_site (GARES-LOIN, 17/12) : gares voyageurs dans l'autorite de leur ville.
  *
- * Constat (#66, 12 graines mm1930 sur 10 ans, docs/journaux/gares_loin_20261217.md) : sur
- * 383 gares voyageurs distinctes, 23 ont leur tuile nord gouvernee par une AUTRE ville que la
- * ville servie (AITile.GetTownAuthority) ; 14 d'entre elles sont des bouts faibles, contre 2
- * sur les 360 gouvernees par la ville servie. Aucun bout faible n'a d'arret joint.
+ * L'autorite qui decide du chantier peut etre celle d'une ville voisine.
+ * AITile.GetTownAuthority tient compte de la tuile nord de la gare.
+ * Verifier sa ville avant de retenir un emplacement evite de perdre la
+ * desserte du centre lorsque la gare se trouve entre deux villes.
  *
  * Mecanisme (town_cmd.cpp:3920, OpenTTD 15.3) : CheckIfAuthorityAllowsNewStation refuse toute
  * gare dont la tuile nord a pour ville d'autorite (ClosestTownFromTile, distance de Manhattan

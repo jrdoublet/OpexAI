@@ -34,8 +34,8 @@ function OpexAirLazyLinesSignature(lines)
 function OpexAirLazyRestorePrepare(ctx)
 {
   local state = ctx.resumeState;
-  if (!("v278Prepare" in state)) return false;
-  local memo = state.v278Prepare;
+  if (!("sitePreparationMemo" in state)) return false;
+  local memo = state.sitePreparationMemo;
   if (memo.catalog != ctx.catalog) return false;
   foreach (key, value in memo.fields) ctx.rawset(key, value);
   local signature = OpexAirLazyLinesSignature(ctx.lines);
@@ -56,8 +56,8 @@ function OpexAirLazyRestorePrepare(ctx)
   ctx.perfProbesCount = state.perfProbesCount;
   ctx.perfCheapSkip = state.perfCheapSkip;
   ctx.perfSitesFound = state.perfSitesFound;
-  OPEX_AIR_PLAN_PERF_STATS = state.c121PlanPerf;
-  OPEX_AIR_ENDPOINT_CACHE = state.c121EndpointCache;
+  OPEX_AIR_PLAN_PERF_STATS = state.airPlanCounters;
+  OPEX_AIR_ENDPOINT_CACHE = state.airEndpointCache;
   return true;
 }
 
@@ -82,10 +82,10 @@ function OpexAirLazyHubIndex(lines)
 function OpexAirLazyStorePrepare(ctx)
 {
   local fields = {};
-  foreach (key in ["combos", "servedDiag", "hubIndex", "c83TopTownIds", "towns", "limit",
-      "c78Year", "c78Gen", "stationLimitedTowns", "infrastructureMaintenance"])
+  foreach (key in ["combos", "servedDiag", "hubIndex", "topSlotTownIds", "towns", "limit",
+      "airSiteScanYear", "logAirSiteScan", "stationLimitedTowns", "infrastructureMaintenance"])
     fields.rawset(key, ctx[key]);
-  ctx.resumeState.v278Prepare <- { catalog = ctx.catalog, fields = fields,
+  ctx.resumeState.sitePreparationMemo <- { catalog = ctx.catalog, fields = fields,
       lines = OpexAirLazyLinesSignature(ctx.lines), epoch = OPEX_AIR_LAZY_SITE_EPOCH,
       tick = -1 };
 }
@@ -138,7 +138,7 @@ function OpexAirLazyBuildPair(towns, a, b)
 function OpexAirLazyInitState(ctx, comboIndex)
 {
   local state = ctx.resumeState;
-  if ("v278Lazy" in state) return state.v278Lazy;
+  if ("deferredSiteScan" in state) return state.deferredSiteScan;
   /* Meme ensemble de villes que master, puis population decroissante.
    * Figer aussi les valeurs : le catalogue peut muter entre deux tranches. */
   local pool = [];
@@ -156,7 +156,7 @@ function OpexAirLazyInitState(ctx, comboIndex)
       scan = null, probes = { left = AIR_MAX_SITE_PROBES, townsLeft = ctx.limit,
           tested = 0, cheapSkip = 0, stationLimitedTowns = ctx.stationLimitedTowns },
       pairsDone = false };
-  state.v278Lazy <- lazy;
+  state.deferredSiteScan <- lazy;
   return lazy;
 }
 
@@ -178,11 +178,11 @@ function OpexAirLazyExtendSites(ctx, comboIndex, combo, airport, plane, lazy)
   }
   local work = OpexAirLazyCopyContext(ctx);
   work.towns = lazy.towns;
-  work.v278ScanEnd <- lazy.end;
+  work.siteScanEnd <- lazy.end;
   work.resumeState = lazy.scan;
   /* Le premier lot est deja sous StepFindSites ; les extensions sont sous
    * StepNewPairs et ont besoin de leur propre span sites (pas de double compte). */
-  local mark = PROBE_SPAN_TRACE && ("v278ExtendingPairs" in ctx)
+  local mark = PROBE_SPAN_TRACE && ("extendingPairSites" in ctx)
       ? OpexSpanBegin("air.sites") : null;
   local ok = OpexAirPlansFindSites(work, comboIndex, combo, airport, plane, false);
   if (mark != null) OpexSpanEnd(mark);
@@ -235,9 +235,9 @@ function OpexAirLazyFindSites(ctx, comboIndex, combo, airport, plane)
 
 function OpexAirLazyEvalPairs(ctx, comboIndex, combo, airport, plane, minDist)
 {
-  local lazy = ctx.resumeState.v278Lazy;
+  local lazy = ctx.resumeState.deferredSiteScan;
   if (lazy.pairsDone) return true;
-  ctx.v278ExtendingPairs <- true;
+  ctx.extendingPairSites <- true;
   local progress = false;
   while (lazy.heap.len() > 0) {
     if (progress && OpexAirLazyBudgetSpent(ctx)) return OpexAirLazyCheckpoint(ctx);
@@ -269,7 +269,7 @@ function OpexAirLazyEvalPairs(ctx, comboIndex, combo, airport, plane, minDist)
     work.sliced = false;
     work.resumeState = null;
     work.sites = [siteA, siteB];
-    work.v278SinglePair <- true;
+    work.singleSitePair <- true;
     /* Une seule paire atomique, comme la garantie de progres historique.
      * Pas de copie de l'economie C121 ni de ses filtres d'admission. */
     OpexAirPlansNewPairs(work, comboIndex, combo, airport, plane, minDist, false);

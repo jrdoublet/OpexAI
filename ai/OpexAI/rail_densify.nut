@@ -43,7 +43,7 @@ RAIL_DENSIFY_CASH_MONTH <- -1;
 RAIL_DENSIFY_RECONCILED <- false;  // reprise des clones orphelins, une fois par VM
 RAIL_DENSIFY_IDLE_MONTH <- -1;     // dernier mois journalise sans excedent
 /* Cadences 7/60/730 jours, 12 lignes, retour en 3 ans et devis de 16 cases :
- * bornes historiques sans derivation citee en revue du 07/12, etape 28 P3-6.
+ * bornes historiques sans derivation citee.
  * Le verrou de 31 jours plus bas est aussi un delai fixe, non un mois AIDate. */
 RAIL_DENSIFY_PERIOD <- 7;          // jours entre deux passes
 RAIL_DENSIFY_SCAN <- 12;           // lignes fret examinees par passe
@@ -169,9 +169,9 @@ function OpexRailDensifyArrivals(owner, line, live, waiting, now)
 
 /* Rendement de croisement : une rame seule roule librement ; sur la boucle les
  * rames se suivent par cantons ; sur un evitement elles s'attendent.
- * 0.8 donne le gain suppose de 60 % pour deux rames, rapproche de la mesure
- * historique citee dans PaxEval. 0.9 reste une hypothese de boucle ; aucune
- * calibration separee n'est citee en revue du 07/12, etape 28 P3-6. */
+ * Pour un evitement, 0,8 correspond a un gain estime de 60 % pour deux
+ * rames. Une boucle permet une circulation a sens unique. Le rendement
+ * de 0,9 retenu dans ce cas reste une hypothese. */
 function OpexRailDensifyEfficiency(kind, trains)
 {
   if (trains <= 1) return 1.0;
@@ -202,7 +202,7 @@ function OpexRailDensifyPays(ev)
   if (ev.infra < 0 || ev.train < 0) return false;
   local maintenance = 0;
   /* Annuitisation forfaitaire historique de 1/20 du capital, pas un cout
-   * d'entretien lu dans l'API (revue 28 P3-6). */
+   * d'entretien lu dans l'API. */
   if (AIGameSettings.IsValid("economy.infrastructure_maintenance")
       && AIGameSettings.GetValue("economy.infrastructure_maintenance") != 0) maintenance = ev.infra / 20;
   ev.margin = (ev.revenue - ev.running - maintenance).tointeger();
@@ -352,8 +352,8 @@ function OpexRailDensifyOffer(owner, line, live, kind, waiting, station, arrival
  * quai. Meme condition que OpexRailDensifyBackPlan, en lecture seule (ni
  * journal ni commande d'essai) : une ligne dont l'arriere-quai est occupe
  * (voie, industrie, autre gare) ne consomme plus le choix de la passe et
- * passe directement a l'evitement. Mesure 5x10 rail seul : 14 boucles sur 20
- * non demarrees pour cette raison. */
+ * passe directement a l'evitement. Cela laisse la recherche de boucle
+ * disponible pour les lignes dont les deux sorties sont libres. */
 function OpexRailDensifyBackFree(line)
 {
   foreach (platform in [line.platformA, line.platformB]) {
@@ -369,22 +369,22 @@ function OpexRailDensifyBackFree(line)
 }
 
 /* Gardes bon marche, puis voie de capacite. Rend { reason, kind, live, waiting, station }. */
-function OpexRailServiceRatingScreenDirect(owner, line, now, pax = false)
+function OpexRailServiceRatingScreenDirect(owner, line, now, pax = false, minimumAge = 180)
 {
   local out = { reason = "", kind = "", live = null, waiting = 0, station = -1 };
   if (("railDensifyLockUntil" in line) && now < line.railDensifyLockUntil) { out.reason = "growth_reserved"; return out; }
   if (("railDensifyNext" in line) && now < line.railDensifyNext) { out.reason = "cooldown"; return out; }
   if (("railDensifyBan" in line) && now < line.railDensifyBan) { out.reason = "ban"; return out; }
-  if ((("doubleTrack" in line) && line.doubleTrack != 0) || (("v271Tandem" in line) && line.v271Tandem)
+  if ((("doubleTrack" in line) && line.doubleTrack != 0) || (("tandemTrains" in line) && line.tandemTrains)
       || (("scrapping" in line) && line.scrapping)
-      || !("buildDate" in line) || now - line.buildDate < 180
+      || !("buildDate" in line) || now - line.buildDate < minimumAge
       || !("platformA" in line) || line.platformA == null || !("platformB" in line) || line.platformB == null
       || !("depot" in line) || line.depot == null || !AIRail.IsRailDepotTile(line.depot)) { out.reason = "shape"; return out; }
   if (!("lastProfit" in line) || line.lastProfit <= 0) { out.reason = "no_profit"; return out; }
   if (("railLoopDate" in line) && now < line.railLoopDate + RAIL_DENSIFY_COOLDOWN) { out.reason = "cooldown"; return out; }
   /* Une transaction en cours sur la ligne decide seule. */
   local busy = OpexRailGrowBusy(owner);
-  if ((busy && owner._v284State.pending.lineId == line.lineId)
+  if ((busy && owner._trainGrowthState.pending.lineId == line.lineId)
       || (owner._v257Pending != null && owner._v257Pending.lineId == line.lineId)
       || (("railLoop" in line) && line.railLoop == 1)) { out.reason = "pending"; return out; }
   out.live = OpexRailLoopLiveVehicles(line);
@@ -422,8 +422,8 @@ function OpexRailServiceRatingScreenDirect(owner, line, now, pax = false)
   }
   if (!OpexRailVehicleSlotAvailable()) { out.reason = "slot"; return out; }
   if (OpexLongGoodsCheckInputTarget(line) || OpexIsLongGoodsCandidate(line)
-      || (owner._v284State != null && (line.lineId in owner._v284State.dates)
-          && now < owner._v284State.dates[line.lineId])) { out.reason = "growth_reserved"; return out; }
+      || (owner._trainGrowthState != null && (line.lineId in owner._trainGrowthState.dates)
+          && now < owner._trainGrowthState.dates[line.lineId])) { out.reason = "growth_reserved"; return out; }
   /* Voie de capacite. */
   if (("railLoop" in line) && line.railLoop == 2) {
     local cap = ("railLoopCap" in line) ? line.railLoopCap : 2;
@@ -432,10 +432,10 @@ function OpexRailServiceRatingScreenDirect(owner, line, now, pax = false)
     out.kind = "loop";
     return out;
   }
-  if (owner._v284State != null && (line.lineId in owner._v284State.loops)) {
+  if (owner._trainGrowthState != null && (line.lineId in owner._trainGrowthState.loops)) {
     /* rail_densify_pax_extend : une rame de plus sur une ligne voyageurs dont
      * l'evitement porte ses extremites (plans d'evitement ecrits depuis le 08/12). */
-    local plan = owner._v284State.loops[line.lineId];
+    local plan = owner._trainGrowthState.loops[line.lineId];
     if (pax && !busy
         && n >= 2 && plan != null && ("spans" in plan)) {
       if ("railDensifyExtendTried" in line) { out.reason = "extend_tried"; return out; }
@@ -554,8 +554,8 @@ function OpexRailDensifyReconcile(owner)
   }
   if (owner._vehiclesToRetire != null) foreach (v, _ in owner._vehiclesToRetire) known.rawset(v, true);
   if (OpexRailGrowBusy(owner)) {
-    known.rawset(owner._v284State.pending.vehicle, true);
-    known.rawset(owner._v284State.pending.newVehicle, true);
+    known.rawset(owner._trainGrowthState.pending.vehicle, true);
+    known.rawset(owner._trainGrowthState.pending.newVehicle, true);
   }
   if (owner._v257Pending != null) {
     if ("vehicle" in owner._v257Pending) known.rawset(owner._v257Pending.vehicle, true);
@@ -565,7 +565,7 @@ function OpexRailDensifyReconcile(owner)
     if (line == null || !("mode" in line) || line.mode != "rail"
         || !(("railDensifyN" in line) || (("railLoop" in line) && line.railLoop == 2))) continue;
     if ((owner._v257Pending != null && owner._v257Pending.lineId == line.lineId)
-        || (OpexRailGrowBusy(owner) && owner._v284State.pending.lineId == line.lineId)
+        || (OpexRailGrowBusy(owner) && owner._trainGrowthState.pending.lineId == line.lineId)
         || (("scrapping" in line) && line.scrapping)) continue;
     local live = OpexRailLoopLiveVehicles(line);
     if (live.len() == 0) continue;
@@ -700,7 +700,7 @@ function OpexRailDensifyPaxGain(line, ev, gain)
  * roule toujours, meme sans croisement possible : au moins une rame avant.
  * gain = apres x E(n+1) / (avant x E(n)) - 1. nBefore et nAfter sont des
  * flottants, que la sauvegarde refuse : ils quittent le plan ici, avant que
- * le plan entre dans _v284State. */
+ * le plan entre dans _trainGrowthState. */
 function OpexRailServiceRatingExtendDirect(line, ev, plan)
 {
   if (!("nBefore" in plan) || !("nAfter" in plan)) return;
@@ -726,14 +726,14 @@ function OpexRailServiceRatingExtendDirect(line, ev, plan)
  *  - saturation : stock des deux gares >= deux rames, et au moins une
  *    demi-rame a chaque bout (regle d'AAAHogEx : stock > capacite / 2) ;
  *  - gain : revenu realise x (2 x rendement d'evitement - 1), soit +60 %.
- *    Mesure rail seul 5x10 : onze lignes voyageurs passees de 1 a 2 rames
- *    (doublement historique) gagnent +27 a +30 k GBP/an pour 45 k avant,
- *    temoins a une rame -1 k ;
+ * La seconde rame partage la voie avec la premiere. Le calcul tient
+ * compte du temps perdu a attendre le croisement pour ne pas compter
+ * deux fois le revenu d'une rame seule.
  *  - retour <= 3 ans sur l'evitement + demi-rame (OpexRailDensifyPays). */
 function OpexRailServiceRatingPaxEvalDirect(line, live, waitingA)
 {
   /* Cycle de repli 60 jours et sejour 10 jours plus bas : approximations
-   * historiques du journal, sans calibration citee en revue 28 P3-6. */
+   * historiques du journal, sans calibration citee. */
   local ev = { reason = "", kind = "siding", n = live.len(), q1 = 0.0, capNow = 0.0, capNext = 0.0,
                production = 0, stations = 2, arrivals = 0, peers = 0.0, rNow = 0, rNext = 0.0, waiting = waitingA, trainCap = 0,
                carriedNow = 0.0, carriedNext = 0.0, extra = 0.0, cycle = 60.0, k = 1.0,
@@ -1044,8 +1044,8 @@ function OpexRailDensifyGrowReserved(line)
   local v = line.vehicles[0];
   if (!AIVehicle.IsValidVehicle(v)) return true;
   local length = OpexRailGrowMaxTrainLength(line);
-  /* Marge fixe de 8 unites GetLength (une demi-tuile), sans dimensionnement
-   * mesure cite en revue du 07/12, etape 28 P3-6. */
+  /* Garder 8 unites GetLength de marge, soit une demi-tuile.
+   * Cela permet de detecter une rame deja proche de la limite du quai. */
   return AIVehicle.GetNumWagons(v) - 1 >= OpexRailNominalMaxWagons(length)
       || AIVehicle.GetLength(v) + 8 > length * 16;
 }
@@ -1169,7 +1169,7 @@ function OpexRailDensifyCutInsert(cuts, lo, hi)
  * fois par cycle. Un troncon d'extremite garde en plus la rame a quai pendant
  * l'arret, arret = (cycleDays - 2 x oneWayDays) / 2 (modele de cycle de
  * PaxEval) : la ligne densifiable n'a qu'un quai par bout, l'ecran exclut
- * doubleTrack et v271Tandem, seules formes a quais platformA2 / platformB2.
+ * doubleTrack et tandemTrains, seules formes a quais platformA2 / platformB2.
  *   n = cycleDays / (2 x d x oneWayDays / R + bouts x arret),
  * bouts = gares touchees par le troncon (0 : troncon interieur,
  * n = cycleDays x R / (2 x oneWayDays x d) ; 1 : troncon d'extremite ;

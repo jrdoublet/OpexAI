@@ -4,11 +4,11 @@
 // Same dated, private snapshot as OpexAsyncCatchmentRefreshCover. No station
 // survives into another snapshot. In particular do not reuse a rectangle
 // by station ID: a platform can disappear without changing the line count.
-OpexPairOriginalRefresh <- OpexAsyncCatchmentRefreshCover;
-function OpexPairRefresh(box, context)
+OpexAsyncCatchmentRefreshCoverPreCached <- OpexAsyncCatchmentRefreshCover;
+function OpexAsyncCatchmentRefreshCoverCached(box, context)
 {
-  if (OpexAsyncCatchmentCoverage != OpexPairCoverage || OpexAsyncCatchmentMarkRect != OpexRailPaxTierMarkRect)
-    return OpexPairOriginalRefresh(box, context);
+  if (OpexAsyncCatchmentCoverage != OpexRailPaxTierCoverageCached || OpexAsyncCatchmentMarkRect != OpexRailPaxTierMarkRect)
+    return OpexAsyncCatchmentRefreshCoverPreCached(box, context);
   return OpexPairStations(box, context);
 }
 
@@ -77,17 +77,17 @@ function OpexPairStations(box, context)
 // A rectangle is stored by reference in every cell it touches. Replaying
 // the same intersection only repeats max(pax) and max(mail). Keep its
 // first visit, including when several DIFFERENT rectangles overlap.
-function OpexPairCoverage(po01dResult, po01fContext, center, cargo, radius)
+function OpexRailPaxTierCoverageCached(generatorResult, catchmentWork, center, cargo, radius)
 {
-  local cover = po01fContext.cover;
+  local cover = catchmentWork.cover;
   local box = { value = null };
   local child = null;
   if ("rects" in cover) {
     // La date du contexte est fixe : ce qu'il a lu vaut jusqu'a sa fin.
     local key = center + "|" + cargo + "|" + radius;
-    if (key in cover.cache) { po01dResult.value = cover.cache[key]; return; }
+    if (key in cover.cache) { generatorResult.value = cover.cache[key]; return; }
   } else {
-    child = OpexAsyncCatchmentRefreshCover(box, po01fContext);
+    child = OpexAsyncCatchmentRefreshCover(box, catchmentWork);
     while (child.getstatus() != "dead") {
       resume child;
       if (child.getstatus() != "dead") yield null;
@@ -112,7 +112,7 @@ function OpexPairCoverage(po01dResult, po01fContext, center, cargo, radius)
             if (r[0] > right || r[2] < left || r[1] > bottom || r[3] < top) continue;
             if (r in seen) continue;
             seen.rawset(r, true);
-            child = OpexAsyncCatchmentMarkRectBeforeTiers(box, po01fContext, own, r[0] > left ? r[0] : left,
+            child = OpexAsyncCatchmentMarkRectBeforeTiers(box, catchmentWork, own, r[0] > left ? r[0] : left,
                 r[1] > top ? r[1] : top, r[2] < right ? r[2] : right, r[3] < bottom ? r[3] : bottom, r[4]);
             while (child.getstatus() != "dead") {
               resume child;
@@ -126,7 +126,7 @@ function OpexPairCoverage(po01dResult, po01fContext, center, cargo, radius)
     cover.own = cover.near[near];
   }
   // Le contexte n'a qu'un lecteur : la table de la ville y tient lieu de la table entiere.
-  child = OpexAsyncCatchmentCoverageBeforeTiers(po01dResult, po01fContext, center, cargo, radius);
+  child = OpexAsyncCatchmentCoverageBeforeTiers(generatorResult, catchmentWork, center, cargo, radius);
   while (child.getstatus() != "dead") {
     resume child;
     if (child.getstatus() != "dead") yield null;
@@ -134,28 +134,28 @@ function OpexPairCoverage(po01dResult, po01fContext, center, cargo, radius)
   cover.own = full;
 }
 
-::OpexRailPaxTierCoverage = OpexPairCoverage;
-::OpexAsyncCatchmentRefreshCover = OpexPairRefresh;
+::OpexRailPaxTierCoverage = OpexRailPaxTierCoverageCached;
+::OpexAsyncCatchmentRefreshCover = OpexAsyncCatchmentRefreshCoverCached;
 
 // Installed before project_update_lean. Its fallback receives the revenue
 // observations. Use its ordered partition with a private receiver, never
 // the cost trees. Annual publication and Load replace the observation
 // arrays, even when the number of mature lines has stayed the same.
 if ("OpexRailPoolEstimateBandFactor" in this) {
-  OpexPairOriginalFactor <- OpexRailPoolEstimateBandFactor;
+  OpexRailPoolEstimateBandFactorPreCached <- OpexRailPoolEstimateBandFactor;
   OpexPairRevenue <- { PROJECT_CAPITAL_BANDS = { freight = null, pax = null },
       RAIL_POOL_ESTIMATE_CAPITAL = { freight = { obs = null }, pax = { obs = null } } };
 
-  function OpexPairFactor(distance, obs, prior)
+  function OpexRailPoolEstimateBandFactorCached(distance, obs, prior)
   {
     if (!obs.len() || !PROJECT_UPDATE_LEAN || !(RAIL_ESTIM_VIVIER & 8) ||
         (obs != RAIL_POOL_ESTIMATE_OBS && obs != RAIL_POOL_ESTIMATE_FREIGHT.obs))
-      return OpexPairOriginalFactor(distance, obs, prior);
+      return OpexRailPoolEstimateBandFactorPreCached(distance, obs, prior);
     local groups = OpexPairRevenue.RAIL_POOL_ESTIMATE_CAPITAL;
     groups.pax.obs = RAIL_POOL_ESTIMATE_OBS;
     groups.freight.obs = RAIL_POOL_ESTIMATE_FREIGHT.obs;
     if (!("factor" in OpexPairRevenue)) OpexPairRevenue.factor <- OpexProjectCapitalFactor;
     return OpexPairRevenue.factor(distance, obs, prior);
   }
-  ::OpexRailPoolEstimateBandFactor = OpexPairFactor;
+  ::OpexRailPoolEstimateBandFactor = OpexRailPoolEstimateBandFactorCached;
 }

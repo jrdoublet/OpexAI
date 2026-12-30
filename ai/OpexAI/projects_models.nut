@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 jrdoublet
-/* Extrait de projects.nut (R14) : cles, facteurs de realisation C70/C121, calibration ESTIM et scores. Requis depuis projects.nut. */
+/* Extrait de projects.nut : cles, facteurs de realisation par mode et par type de liaison aerienne, calibration ESTIM et scores. Requis depuis projects.nut. */
 
 /* Cle stable d'un projet dans candidateGroups. */
 function OpexProjectKeyFor(project)
 {
   if (project.mode == "fleet") {
-    /* C34.2 : un achat d'avion n'a pas d'origine-destination -- il appartient a UNE ligne. */
+    /* un achat d'avion n'a pas d'origine-destination -- il appartient a UNE ligne. */
     local lid = (("payload" in project) && project.payload != null
                  && ("line" in project.payload) && ("lineId" in project.payload.line))
                 ? project.payload.line.lineId : -1;
@@ -18,7 +18,7 @@ function OpexProjectKeyFor(project)
   }
   /* Garde de forme conservee pour le cout d'opcodes historique. La generation d'extensions
    * route a disparu, mais retirer ces tests de table deplace les frontieres de suspension NoAI
-   * et change les resultats deterministes du smoke. */
+   * et peut changer le deroulement de la partie a graine identique. */
   if (("payload" in project) && project.payload != null
       && ("isRoadExtension" in project.payload) && project.payload.isRoadExtension) {
     return "road_extension|" + project.payload.targetLineId + "|"
@@ -37,7 +37,7 @@ function OpexProjectPairKey(kind, cargo, src, dst)
   return kind + "|" + cargo + "|" + src + "|" + dst;
 }
 
-/* C70 : facteurs par mode recalcules depuis les cumuls par ligne (sauvegardes avec les lignes).
+/* facteurs par mode recalcules depuis les cumuls par ligne (sauvegardes avec les lignes).
  * Meme formule que le rapport annuel (task_report.nut) : pseudo-ligne a 1. Appele au chargement
  * pour ne pas repartir de k = 1 jusqu'au rapport suivant. */
 function OpexRealizationRecomputeAll(lines)
@@ -46,8 +46,8 @@ function OpexRealizationRecomputeAll(lines)
   if (lines != null) {
     foreach (line in lines) {
       if (line == null || !("mode" in line) || !(line.mode in sums)) continue;
-      if (!("c70Pred" in line) || !("c70Real" in line) || line.c70Pred <= 0) continue;
-      sums[line.mode][0] += line.c70Real.tofloat() / line.c70Pred.tofloat();
+      if (!("cumulativePredictedProfit" in line) || !("cumulativeRealizedProfit" in line) || line.cumulativePredictedProfit <= 0) continue;
+      sums[line.mode][0] += line.cumulativeRealizedProfit.tofloat() / line.cumulativePredictedProfit.tofloat();
       sums[line.mode][1]++;
     }
   }
@@ -57,7 +57,7 @@ function OpexRealizationRecomputeAll(lines)
   }
 }
 
-/* C121 emploie le meme facteur de recette AIR pour toutes les liaisons. */
+/* Le modele emploie le meme facteur de recette AIR pour toutes les liaisons. */
 function OpexAirRealizationArmFactor(plan)
 {
   return ESTIM_K_R.air;
@@ -103,11 +103,11 @@ function OpexAirRecomputeRealization(lines)
   if (lines != null) {
     foreach (line in lines) {
       if (line == null || !("mode" in line) || line.mode != "air"
-          || !("c121Arm" in line) || !(line.c121Arm in sums)
-          || !("c121RealizationPm" in line) || !("c121RealizationYear" in line)
-          || line.c121RealizationYear < year - 1) continue;
-      sums[line.c121Arm][0] += line.c121RealizationPm;
-      sums[line.c121Arm][1]++;
+          || !("airRouteKind" in line) || !(line.airRouteKind in sums)
+          || !("airRevenueRatioPermille" in line) || !("airRevenueRatioYear" in line)
+          || line.airRevenueRatioYear < year - 1) continue;
+      sums[line.airRouteKind][0] += line.airRevenueRatioPermille;
+      sums[line.airRouteKind][1]++;
     }
   }
   OpexAirApplyRealizationSums(sums, year, "reload");
@@ -119,17 +119,17 @@ function OpexAirProjectUsesRealization(project)
       || !("payload" in project) || project.payload == null) return false;
   if (project.mode == "air") {
     return ("economics" in project.payload) && project.payload.economics != null
-        && ("c121RealizationApplied" in project.payload.economics)
-        && project.payload.economics.c121RealizationApplied;
+        && ("airRealizationApplied" in project.payload.economics)
+        && project.payload.economics.airRealizationApplied;
   }
   if (project.mode == "fleet" && ("line" in project.payload) && project.payload.line != null) {
     local line = project.payload.line;
-    return ("c121MarginalProfit" in line) && ("c121MarginalRevenue" in line);
+    return ("extraPlaneProfit" in line) && ("extraPlaneRevenue" in line);
   }
   return false;
 }
 
-/* C70 : facteur du mode d'un projet. Un projet de flotte ajoute des avions a une ligne aerienne. */
+/* facteur du mode d'un projet. Un projet de flotte ajoute des avions a une ligne aerienne. */
 function OpexRealizationModeFactor(project)
 {
   local mode = ("mode" in project) ? project.mode : "unknown";
@@ -142,24 +142,24 @@ function OpexRealizationModeFactor(project)
 /* Repli pour les observations, la flotte et les projets sans recette. */
 function OpexRealizationAdjustedProfit(project)
 {
-  /* V161 : la recette marginale est deja calibree (C121 ou ESTIM), la perte
+  /* la recette marginale est deja calibree (modele aerien ou estimation), la perte
    * des voisines et les couts sont decomptes ; ne pas recalibrer le profit. */
-  if (project != null && ("v161NetMarginalModeled" in project)
-      && project.v161NetMarginalModeled) return project.profitAnnual;
+  if (project != null && ("hasModeledNetMargin" in project)
+      && project.hasModeledNetMargin) return project.profitAnnual;
   if (project != null
       && ("estimMarginalModeled" in project) && project.estimMarginalModeled)
     return project.profitAnnual;
-  /* R2 : une observation n'est pas une prediction a recalibrer. Le marqueur
+  /* une observation n'est pas une prediction a recalibrer. Le marqueur
    * vient de la branche qui a fourni profitAnnual, pas de l'etat actuel de la ligne. */
   if (project != null && ("profitIsObserved" in project) && project.profitIsObserved)
     return project.profitAnnual;
-  /* Eviter une seconde calibration C70 apres une correction C121 non neutre. */
+  /* Eviter une seconde calibration par mode apres une correction aerienne non neutre. */
   if (OPEX_AIR_DIRECT_REAL_ACTIVE && project != null && ("mode" in project)
       && project.mode == "air" && OpexAirProjectUsesRealization(project)
       && ("realizationFactor" in project.payload.economics)
       && project.payload.economics.realizationFactor != 1.0)
     return project.profitAnnual;
-  /* Dans ce chemin C70, une flotte portant deja sa realisation C121 conserve sa marge.
+  /* Dans ce chemin de calibration, une flotte portant deja sa realisation aerienne conserve sa marge.
    * Les autres projets qui atteignent le retour final recoivent le facteur de leur mode. */
   if (project != null && ("mode" in project) && project.mode == "fleet"
       && OpexAirProjectUsesRealization(project)) return project.profitAnnual;
@@ -206,12 +206,12 @@ function OpexEstimRailScoreCapital(project, decisionFinanceCapital)
 }
 
 /* ESTIM-1 : P = P_modele - (1 - k_R) * R. Le facteur corrige la recette, jamais le
- * profit : un projet a faible marge peut devenir negatif. AIR C121 porte deja k_R dans son
- * economie (OpexC121RealizationFactor). Flotte et observations : logique historique (lot 3). */
+ * profit : un projet a faible marge peut devenir negatif. AIR porte deja k_R dans son
+ * economie (OpexAirRealizationArmFactor). La flotte et les observations gardent leur calcul. */
 function OpexEstimProfit(project)
 {
-  if (project != null && ("v161NetMarginalModeled" in project)
-      && project.v161NetMarginalModeled) return project.profitAnnual;
+  if (project != null && ("hasModeledNetMargin" in project)
+      && project.hasModeledNetMargin) return project.profitAnnual;
   if (project != null
       && ("estimMarginalModeled" in project) && project.estimMarginalModeled)
     return project.profitAnnual;
@@ -227,19 +227,19 @@ function OpexEstimProfit(project)
 }
 
 /* ESTIM-1 : cumul par ligne, annees pleines (age >= 2) a flotte de construction, sans
- * normalisation par la flotte. Recette predite brute : AIR = recette C121 avant facteur. */
+ * normalisation par la flotte. Recette predite brute : AIR = recette aerienne avant facteur. */
 function OpexEstimAccumulateLine(line, year, vehCount, currentRevenue, sums)
 {
   local mode = ("mode" in line) ? line.mode : "unknown";
   if (!(mode in sums)) return;
-  /* predRevenue AIR contient deja k_R. Quand le shadow C121 n'a
+  /* predRevenue AIR contient deja k_R. Quand le calcul parallele n'a
    * pas pu fournir la recette brute, ne jamais apprendre sur cette valeur
    * deja calibree (ce qui ferait artificiellement tendre k_R vers 1). */
-  if (mode == "air" && (!("c121RawRevenueAnnual" in line)
-      || line.c121RawRevenueAnnual <= 0)) return;
+  if (mode == "air" && (!("rawAirRevenueAnnual" in line)
+      || line.rawAirRevenueAnnual <= 0)) return;
   local age = ("year" in line) ? year - line.year : -1;
   local n0 = ("trains0" in line) ? line.trains0 : 0;
-  local pred = mode == "air" ? line.c121RawRevenueAnnual
+  local pred = mode == "air" ? line.rawAirRevenueAnnual
       : (("predRevenue" in line) ? line.predRevenue : 0);
   if (age >= 2 && n0 > 0 && vehCount == n0 && pred > 0
       && (!("initialRailWagons" in line) || (RAIL_BUILD_OPTIONS_MASK & 128) == 0
@@ -263,12 +263,12 @@ function OpexEstimRevenueSums()
 
 /* magic_fix bit 16 : a priori sans valeur choisie. Les trois valeurs de
  * globals_pre.nut (AIR 2,00, RAIL 0,75, poids 15) sont le point gagnant d'une
- * grille 1970 (docs/estim31_default_validation_20261030.md), pas une mesure. Ici le facteur
- * d'avant toute observation est l'identite du modele : AIR 1 (la recette C121 telle que
+ * grille 1970, pas une mesure. Ici le facteur
+ * d'avant toute observation est l'identite du modele : AIR 1 (la recette aerienne telle que
  * calculee), RAIL le centre du profil mesure (OpexEstimRailRevenueFactor rend alors le profil
  * lui-meme). Le poids est celui d'une seule observation (a priori d'information unitaire) :
  * une annee-ligne, l'unite de n. k_R rejoint ensuite le rapport mesure en partie, a toute
- * epoque. ROUTE garde 0,57, mesure (docs/estim1_modele_unifie_20261027.md:145). */
+ * epoque. ROUTE garde 0,57, mesure. */
 function OpexEstimNeutralPriors()
 {
   ESTIM_K_R_PRIOR.air = 1.0;
@@ -289,7 +289,7 @@ function OpexEstimPublishRevenueFactors(sums, year, phase)
     local changed = ESTIM_K_R[m] != k;
     ESTIM_K_R[m] = k;
     if (m == "air" && changed) airChanged = true;
-    /* Le catalogue C121 met en cache l'economie par bras : invalider quand k_R AIR change. */
+    /* Le catalogue aerien met en cache l'economie par bras : invalider quand k_R AIR change. */
     if (m == "air" && changed) {
       foreach (arm in ["newpair", "hubsite", "hubhub"])
         OPEX_AIR_CAT_ARM_LEARN_REV.rawset(arm,

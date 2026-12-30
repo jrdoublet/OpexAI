@@ -322,8 +322,8 @@ function OpexAirRankedSpiralRest(town, airport, probes, requiredSlotTownId, key,
     foreach (anchor, anchorX in ring) {
       if (used >= allowance || probes.left <= 0) break;
       if (OpexAirDistanceToRect(town.tile, anchor, w, h) > 25) continue;
-      local c4 = anchor + AIMap.GetTileIndex(offX, offY);
-      if (AITile.IsWaterTile(c4) || AITile.IsCoastTile(c4)) continue;
+      local oppositeAirportCorner = anchor + AIMap.GetTileIndex(offX, offY);
+      if (AITile.IsWaterTile(oppositeAirportCorner) || AITile.IsCoastTile(oppositeAirportCorner)) continue;
 
       {
         if (!OpexAirFootprintCheapOk(anchor, airport)) {

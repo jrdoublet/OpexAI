@@ -250,8 +250,8 @@ function OpexAirFindSiteListed(town, airport, probes, requiredSlotTownId, key, u
     foreach (anchor, anchorX in ring) {
       if (used >= allowance || probes.left <= 0) break;
       if (OpexAirDistanceToRect(town.tile, anchor, w, h) > 25) continue;
-      local c4 = anchor + AIMap.GetTileIndex(offX, offY);
-      if (AITile.IsWaterTile(c4) || AITile.IsCoastTile(c4)) continue;
+      local oppositeAirportCorner = anchor + AIMap.GetTileIndex(offX, offY);
+      if (AITile.IsWaterTile(oppositeAirportCorner) || AITile.IsCoastTile(oppositeAirportCorner)) continue;
 
       {
         if (!OpexAirFootprintCheapOk(anchor, airport)) {
@@ -395,9 +395,9 @@ function OpexAirSearchSite(town, airport, probes, requiredSlotTownId = -1)
     local ax = AIMap.GetTileX(cachedAnchor);
     local ay = AIMap.GetTileY(cachedAnchor);
     if (ax + offX < mapX && ay + offY < mapY) {
-      local c4 = cachedAnchor + AIMap.GetTileIndex(offX, offY);
-      if (!AITile.IsWaterTile(cachedAnchor) && !AITile.IsCoastTile(cachedAnchor) && !AITile.IsWaterTile(c4)
-          && !AITile.IsCoastTile(c4) && AIAirport.GetNearestTown(cachedAnchor, airport.type) == town.id && (OpexAirFootprintCheapOk(cachedAnchor, airport))
+      local oppositeAirportCorner = cachedAnchor + AIMap.GetTileIndex(offX, offY);
+      if (!AITile.IsWaterTile(cachedAnchor) && !AITile.IsCoastTile(cachedAnchor) && !AITile.IsWaterTile(oppositeAirportCorner)
+          && !AITile.IsCoastTile(oppositeAirportCorner) && AIAirport.GetNearestTown(cachedAnchor, airport.type) == town.id && (OpexAirFootprintCheapOk(cachedAnchor, airport))
           && (OpexAirSiteHasCatchment(cachedAnchor, airport, OpexAirDemandPaxCargo()))) {
         if (OpexAirAnchorSlotLimited(probes, town, cachedAnchor)) {
           saw771 = true;

@@ -71,7 +71,7 @@ function OpexFreightBelowFloor(cat, cargo, d, monthly, cruise)
   return (profit * 1000) / cap.iterations < RAIL_FREIGHT_MIN_OPCODE_RATIO;
 }
 
-function OpexCatalogBoundMake(cat, kind, cargo, src, dst, monthly, served, stats,
+function OpexMakeCandidateBounded(cat, kind, cargo, src, dst, monthly, served, stats,
     transformer = false, profile = null, cruise = null, secondary = null, longGood = false)
 {
   if (kind == "freight" && monthly > 0 && profile == null
@@ -88,9 +88,9 @@ function OpexCatalogBoundMake(cat, kind, cargo, src, dst, monthly, served, stats
       return null;
     }
   }
-  return OpexCatalogBeforeBound(cat, kind, cargo, src, dst, monthly, served, stats,
+  return OpexMakeCandidateBeforeBounded(cat, kind, cargo, src, dst, monthly, served, stats,
       transformer, profile, cruise, secondary, longGood);
 }
 
-::OpexCatalogBeforeBound <- OpexMakeCandidate;
-::OpexMakeCandidate = OpexCatalogBoundMake;
+::OpexMakeCandidateBeforeBounded <- OpexMakeCandidate;
+::OpexMakeCandidate = OpexMakeCandidateBounded;

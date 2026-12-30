@@ -2,36 +2,36 @@
 // Copyright (C) 2026 jrdoublet
 /* Le modele economique d'une ligne : du REVENU au PROFIT.
  *
- * L'etage 1 estimait le revenu brut et supposait implicitement que toute la production etait
- * captee. Les deux hypotheses sont fausses, et docs/mecanique_jeu.md dit exactement en quoi :
+ * Une ligne rapporte la recette des livraisons, diminuee des frais de service.
+ * La production mensuelle indique ce qui pourrait voyager. La part remise
+ * a la gare depend de sa note et de la desserte des gares concurrentes.
  *
- *  - S3 : "un pourcentage des marchandises disponibles EGAL A LA NOTE DE LA GARE lui est
- *    distribue toutes les 2,5 journees". Le cargo capte est donc production x note, pas
- *    production.
- *  - S3 : le plus gros facteur de cette note (51 %) est le DELAI DEPUIS LE DERNIER RAMASSAGE.
- *    La frequence bat la capacite -- d'ou le nombre de convois calcule ci-dessous a partir d'un
- *    intervalle cible, et non d'une constante arbitraire.
- *  - S2 : 100 km/h ~ 3,6 tuiles par jour. L'ancien TILES_PER_DAY = 2 etait faux d'un facteur ~3,
- *    ce qui surestimait le temps de trajet, donc les penalites de retard, donc sous-estimait le
- *    revenu D'AUTANT PLUS QUE LA LIGNE EST LONGUE.
- *  - S1 : les penalites de retard sont deja dans AICargo.GetCargoIncome ; on ne les reimplemente
- *    pas, on lui passe un nombre de jours honnete.
+ * Pour estimer le volume disponible, appliquer la note a la production.
+ * La frequence des ramassages influe a son tour sur la note. Une rame
+ * plus longue peut donc offrir davantage de places et transporter moins
+ * de voyageurs que deux rames plus courtes desservant la meme gare.
+ *
+ * Le temps de trajet determine la penalite de retard. A vitesse constante,
+ * 100 km/h correspondent a environ 3,6 tuiles par jour dans le jeu.
+ * Le trajet reel comprend aussi les attentes et les ralentissements.
+ * AICargo.GetCargoIncome applique les penalites de retard au nombre de
+ * jours indique. Une seconde deduction compterait deux fois le retard.
  */
 
 /* Note de gare supposee en regime etabli, en pourcent.
- * Origine historique : calibration du 2026-08-28 sur 9 lignes pax (2 campagnes de 10 ans, graine 42, OpenTTD
- * 15.3) : AIStation.GetCargoRating() mesure en regime etabli donne 49-55 par ligne (moyenne
- * 52,8), tres loin des 75 supposes ici avant. Voir results/opex_predict_vs_actual.json et le rapport
- * de la tache "predit vs reel" pour le detail ligne par ligne. Cette provenance ne qualifie
- * pas la prediction du code courant (resultats anterieurs au 09/09, AGENTS.md). */
+ * La valeur initiale de 50 % est une approximation. La note reelle varie
+ * avec la frequence de passage, les vehicules et le fret qui attend.
+ * AIStation.GetCargoRating donne la note une fois la gare en service.
+ * Le calcul doit aussi pouvoir comparer des lignes encore sur le papier,
+ * avant de disposer de la moindre observation. */
 const STATION_RATING_PCT = 50;
 
-/* Valeur initiale identique au reglage actif (ancien reglage rail_terrain_factor=100, retire en V236).
- * L'ancien initialiseur 170 etait aussitot ecrase par OpexLoadSettings et
- * sa reactivation isolee a echoue a la porte A du 07/10. */
+/* Le facteur de terrain est exprime en pourcentage du cout ferroviaire.
+ * A 100, le modele garde le devis sans majoration pour le relief.
+ * Le cout des travaux deja compris dans ce devis reste donc compte une fois. */
 RAIL_TERRAIN_FACTOR <- 100;
 
-/* Revue 07/12, 08 P2-1 (revue_p2_fix bit 1) : AICargo.GetCargoIncome rend le revenu d'UNE unite,
+/* AICargo.GetCargoIncome rend le revenu d'UNE unite,
  * tronque a la livre ; le jeu ne tronque qu'une fois par livraison. Sur 20 tuiles, 7,62 GBP de
  * voyageur deviennent 7 (-8 %), ce qui penalise les lignes courtes. Le moteur calcule
  * dist x facteur_temps x unites, lineaire en dist x unites : demander le revenu a une distance
@@ -46,7 +46,7 @@ function OpexCargoIncomeUnit(cargo, distance, days)
   return AICargo.GetCargoIncome(cargo, distance * k, days).tofloat() / k;
 }
 
-/* Cout d'opportunite du capital immobilise en transit, en pour mille (docs/taches.md S3 quater & C9).
+/* Cout d'opportunite du capital immobilise en transit, en pour mille.
  * 0 = inerte, 1000 = cout complet inspire de lostOpportunity dans AAAHogEx. */
 TRANSIT_COST_PERMILLE <- 0;
 
@@ -90,7 +90,7 @@ function OpexCeilDiv(a, b)
   return floor < quotient ? floor + 1 : floor;
 }
 
-/* [!] TRAJETS CHARGES PAR MOIS -- corrige le 2026-08-29 (docs/mecanique_jeu.md S1 ter).
+/* Trajets charges par mois. Distinguer une rotation et un aller charge.
  *
  * La grandeur utile n'est pas "aller-retours par mois" mais "trajets CHARGES par mois", et les deux
  * ne coincident que pour le fret :
@@ -120,8 +120,14 @@ function OpexCeilDiv(a, b)
  * Les 5 unites par tranche sont l'hypothese vanilla load_amount, non une mesure NewGRF. */
 function OpexRailStationDwellDays(wagon)
 {
+  // OpenTTD 15.3 : timer_game_tick.h (DAY_TICKS), EST-16, chargement vanilla.
+  const RAIL_DWELL_DAY_TICKS = 74.0;
+  const RAIL_DWELL_BATCH_TICKS = 40.0;
+  const RAIL_DWELL_BATCH_UNITS = 5;
+  const RAIL_DWELL_ROUND_UP = 4; // taille du lot moins un, avant division entiere
   if (wagon == null || wagon.capacity <= 0) return 0.0;
-  return 2.0 * 40.0 * ((wagon.capacity + 4) / 5) / 74.0;
+  return 2.0 * RAIL_DWELL_BATCH_TICKS
+      * ((wagon.capacity + RAIL_DWELL_ROUND_UP) / RAIL_DWELL_BATCH_UNITS) / RAIL_DWELL_DAY_TICKS;
 }
 
 function OpexLoadedTripsPerMonth(oneWayDays, roundTripDays, bidirectional)
@@ -134,22 +140,22 @@ function OpexLoadedTripsPerMonth(oneWayDays, roundTripDays, bidirectional)
   return OpexEstimDaysPerMonth() / legDays;
 }
 
-/* Le bareme du jeu donne 130 / 95 / 50 / 25 points de ramassage sous 6,8 / 13,5 / 27 / 47 jours
- * (docs/mecanique_jeu.md section 3). STATION_RATING_PCT = 50 a ete calibre sur des lignes dont le
- * headway cible etait 7 jours, donc dans la tranche 95. Les autres facteurs observes a ce regime
- * valent 50 % * 255 - 95 = 32,5 points ; on les conserve et on ne fait varier QUE le facteur que
- * le nombre de convois change reellement. Ce n'est pas une nouvelle constante calibree : c'est la
- * decomposition algebrique du 50 % deja mesure et du bareme documente.
+/* La note initiale de 50 % represente 127,5 points sur les 255 du jeu.
+ * Le modele en attribue 95 au delai entre ramassages. Il conserve donc
+ * 32,5 points pour les autres facteurs quand la frequence change.
+ * Ce calcul separe l'effet estime de la cadence des autres contributions,
+ * telles que l'age et la vitesse des vehicules. Les seuils de la fonction
+ * ci-dessous proviennent du compteur de ramassage du jeu.
  *
  * Elle rend visible le conflit que l'ancien `max(headway, volume)` cachait : ajouter une locomotive
  * raccourcit le headway et augmente le cargo capte, mais coute son capital et son entretien. */
-/* economy_fix : les seuils ci-dessus (6,8 / 13,5 / 27 / 47) ne correspondent PAS au source du
- * moteur. docs/mecanique_jeu.md S8.4 enregistre la lecture de la 15.3 : `time_since_pickup` est
- * compare a 3 / 6 / 12 / 21 CYCLES, et un cycle vaut STATION_RATING_TICKS / DAY_TICKS = 185 / 74,
- * soit ~2,5 jours. Les vrais seuils sont donc 7,5 / 15 / 30 / 52,5 jours : chaque palier etait
- * ~10 % trop strict. Le plus couteux est le premier -- TARGET_HEADWAY_DAYS vaut 7, qui tombe entre
- * 6,8 et 7,5 : le modele notait sa PROPRE cible de conception a 95 points quand le moteur en
- * accorde 130 (docs/taches.md S0 octies, trouvaille 3). */
+/* Dans OpenTTD 15.3, time_since_pickup avance par cycles de notation.
+ * Le jeu compare le compteur aux seuils de 3, 6, 12 et 21 cycles.
+ * Un cycle vaut STATION_RATING_TICKS / DAY_TICKS = 185 / 74 jours,
+ * soit 2,5 jours. Les seuils correspondent donc a 7,5, 15, 30 et 52,5 jours.
+ * Un intervalle de sept jours rapporte encore 130 points. A partir de
+ * 7,5 jours, il n'en rapporte plus que 95. Les comparaisons strictes
+ * ci-dessous font passer chaque valeur limite au palier suivant. */
 function OpexPickupRatingPoints(headwayDays)
 {
   {
@@ -170,16 +176,16 @@ function OpexStationRatingForHeadway(headwayDays)
    * modele reproduise STATION_RATING_PCT au headway de calibration quels que soient les seuils.
    * Elle a ete implantee, essayee, et RETIREE le 2026-09-02 :
    *
-   * 1. Elle repose sur une hypothese que la revue avait explicitement signalee comme non verifiee
-   *    (docs/taches.md S0 octies) : la decomposition utilise le headway CIBLE des lignes de
+   * L'intervalle de sept jours est un objectif de conception.
+   * La decomposition initiale utilise cet intervalle cible des lignes de
    *    calibration, jamais leur roundTripDays / trains reellement mesure. Si leur headway reel
    *    depassait 7,5 jours, elles n'etaient pas dans la tranche 130 et l'ancre 95 est la bonne.
    * 2. Elle donnerait otherPoints = -2,5, c'est-a-dire que TOUS les autres facteurs de note du
    *    moteur (vitesse, age du materiel, cargo en attente, statue) contribueraient ensemble ~0.
    *    C'est invraisemblable au vu du source.
-   * 3. Smoke test 3 graines x 1 an avec la re-derivation : les trois graines s'effondrent et la 42
-   *    sort a -185 GBP de profit. A n=3 ce n'est pas une preuve statistique, mais un profit negatif
-   *    est un changement qualitatif, pas du bruit de trajectoire.
+   * Garder l'ancre fixe permet de faire varier la seule part liee au ramassage.
+   * Quand le nombre de convois augmente, le delai change et peut franchir un
+   * seuil de notation sans que les autres facteurs aient change.
    *
    * Les seuils corriges, eux, sont conserves : ils viennent du source et ne deplacent la courbe
    * qu'au voisinage des bandes-frontieres. Trancher l'ancre demande de MESURER le headway reel des
@@ -277,9 +283,9 @@ function OpexLineEconomics(catalog, cargo, distance, monthlyUnits, kind, fixedPl
   local calibrationRating = OpexStationRatingForHeadway(referenceRoundTripDays / maxTrains);
   local calibrationOffered = (monthlyUnits * calibrationRating) / 100.0;
   if (longModel) calibrationOffered /= 2.0; // deux rames partageant le debit observe.
-  /* RAIL-CONSIST : AAAHogEx exploite des rames fret ~2,7x plus capacitaires (240 contre 90
-   * unites, 40x5 rail seul du 02/11) et garde une note de gare ~210/255 contre ~143 : une rame
-   * plus longue reste a quai en chargement complet. Borne par le quai et max_train_length. */
+  /* Une rame de fret plus longue reste davantage a quai en chargement
+   * complet, ce qui peut ameliorer la note de la gare. Sa longueur reste
+   * bornee par le quai et le reglage max_train_length. */
   if (RAIL_CONSIST_PCT > 100 && kind != "pax") calibrationOffered = calibrationOffered * RAIL_CONSIST_PCT / 100.0;
   if (calibrationOffered <= 0) return null;
   /* RAIL-CONSIST-HEADROOM (defaut 0) : rame fret dimensionnee pour (100 + marge) % de l'offre
@@ -389,7 +395,7 @@ function OpexLineEconomics(catalog, cargo, distance, monthlyUnits, kind, fixedPl
     infraCost = 2 * travelDist * effectiveTrackCost + 4 * platformLength * catalog.costStation;
   }
   /* Repli historique de 20 ans si l'age du catalogue est inconnu ; aucune duree physique
-   * de locomotive n'est garantie par cette valeur (revue 07/12, rapport 08). */
+   * de locomotive n'est garantie par cette valeur. */
   local locoLife = loco.ageYears > 0 ? loco.ageYears : 20;
   if (freightSetupDetail) {
     profile.freightEconomicsCapitalOps += OpexOpsMeasureEnd(capitalMark);
@@ -411,7 +417,7 @@ function OpexLineEconomics(catalog, cargo, distance, monthlyUnits, kind, fixedPl
     local headwayDays = roundTripDays / trains;
     local effectiveHeadway = headwayDays;
     if (kind == "freight") {
-      /* D4/D5 (docs/taches.md S0 septentrigesies / S0 quadragesies) :
+      /* Pour le fret, tenir compte du temps passe a charger.
        * Un convoi de fret charge a 100 % (OF_FULL_LOAD_ANY, builder_rail.nut:1188).
        * Tant que le train charge a quai, time_since_pickup = 0 (130 points de ramassage).
        * La gare n'est vide que pendant le trajet aller-retour moins le temps passe en chargement. */
@@ -457,7 +463,7 @@ function OpexLineEconomics(catalog, cargo, distance, monthlyUnits, kind, fixedPl
      * `capital` -- or c'est `roi` que le portefeuille classe en aval. Ajouter un convoi augmente
      * presque toujours profitAnnual et BAISSE roi : le modele livrait donc au portefeuille, pour
      * chaque ligne, la variante la plus gourmande en capital de toutes celles qu'il avait
-     * evaluees (docs/taches.md S0 octies, trouvaille 2). On choisit desormais la variante sur le
+     * evaluees. On choisit desormais la variante sur le
      * MEME objectif que celui qui l'arbitrera ensuite, le profit par livre de capital, en
      * departageant les egalites -- roi est quantifie par sa division entiere -- au profit absolu. */
     local better = false;
@@ -632,7 +638,7 @@ function OpexApplyRailActualCapital(candidate, actualCapital)
 }
 
 /* Recalibre l'economie d'un candidat routier apres decouverte des sites d'arret reels et du trace
- * (D4 : docs/taches.md S0 quadragesies / S0 trenonagies).
+ * pour tenir compte de la distance payee et du temps de parcours.
  *
  * La distance centre-a-centre utilisait le vol d'oiseau entre centres urbains ; les arrets reels
  * sont situes en peripherie ou decales (D_real / D_pred in [0.55, 1.20]), ce qui faussait
@@ -664,8 +670,8 @@ function OpexApplyRoadEconomics(candidate, economics, actualDistance = null)
  * Le modele rail ci-dessus n'est PAS transposable tel quel, pour trois raisons mesurees ou
  * documentees, et chacune donne une constante propre :
  *
- *  1. Le plafond de quai. docs/mecanique_jeu.md S11 : "un arret de bus n'accueille au plus que
- *     DEUX bus a la fois", idem pour une aire de chargement camion. Au-dela les vehicules font la
+ * 1. Le plafond de quai. Dans OpenTTD, un arret de bus n'accueille que
+ * DEUX bus a la fois, comme une aire de chargement pour camions. Au-dela les vehicules font la
  *     queue SUR LA ROUTE et se bloquent. Le modele rail a son propre plafond OpexEstimRailPhysicalTrainCap et
  *     prescrirait donc une flotte auto-congestionnee. OpexRoadPhysicalVehicleCap(1, 1) = 2 est la traduction
  *     directe de la regle du jeu, pas une precaution. Le classement ici reste borne a 2.
@@ -708,7 +714,7 @@ function OpexRoadLineEconomics(catalog, cargo, distance, monthlyUnits, engine, k
   local travelDist = (routeDistance != null && routeDistance > distance) ? routeDistance : distance;
   local transitDays = (travelDist * 1000) / (36 * effectiveSpeed);
   if (transitDays < 1) transitDays = 1;
-  /* D4 (docs/taches.md S0 quadragesies / S0 trenonagies) : Dwell time de chargement/dechargement
+  /* Ajouter au trajet des bus le temps de chargement et de dechargement
    * a la station pour les bus passagers (~6 jours par arret). */
   local dwellDays = (kind == "pax") ? ROAD_PAX_STOP_DWELL_DAYS : 0;
   local oneWayDays = transitDays + dwellDays;
@@ -721,7 +727,7 @@ function OpexRoadLineEconomics(catalog, cargo, distance, monthlyUnits, engine, k
   local offered = (monthlyUnits * volumeRating) / 100;
   if (offered <= 0) return null;
 
-  /* D4 (docs/taches.md S0 quadragesies / S0 trenonagies) :
+  /* Eviter de saturer les arrets lors de l'achat initial.
    * Le dimensionnement routier se fait sur le VOLUME physiquement offert (vehiclesForVolume),
    * et non sur le TARGET_HEADWAY_DAYS ferroviaire (7 jours) qui forcerait 4 a 6 bus sur un
    * simple arret de village, provoquant surendettement, couts d'exploitation destructeurs
@@ -796,13 +802,13 @@ function OpexRoadLineEconomics(catalog, cargo, distance, monthlyUnits, engine, k
     if (credited < 0) credited = 0;
     infraDist = credited;
   }
-  /* Revue 08 P2-3 (revue_p2_fix bit 2) : BT_ROAD est le prix d'UNE piece (demi-tuile) ; une tuile
+  /* BT_ROAD est le prix d'UNE piece (demi-tuile) ; une tuile
    * neuve en porte deux, comme le comptent les feeders (airport_feeder_siting.nut, city_feeder.nut). */
   local roadPieces = (ECON_DISTANCE_AND_ROAD_MASK & 2) != 0 ? 2 : 1;
   local infraCost = infraDist * roadPieces * catalog.costRoadPerTile + 2 * stopCost + catalog.costRoadDepot;
 
   /* Repli historique de 12 ans, distinct du repli rail ; ce n'est pas une valeur
-   * lue dans l'API du moteur (revue 07/12, rapport 08, inventaire des nombres). */
+   * lue dans l'API du moteur. */
   local life = engine.ageYears > 0 ? engine.ageYears : 12;
   local amortAnnual = vehicleCost / life + ((infraCost * INFRA_AMORT_PCT / 100) / INFRA_LIFE_YEARS);
   local runningAnnual = vehicles * engine.runningCost;
@@ -858,10 +864,10 @@ function OpexProbeRailEquipmentRoi(catalog, candidate, fixedPlatformLength, rout
   local bestRoiId = -1;
   local viable = 0;
   foreach (wagon in alternatives) {
-    if (!("m3LocoChoices" in wagon) || wagon.m3LocoChoices == null) continue;
+    if (!("compatibleLocomotives" in wagon) || wagon.compatibleLocomotives == null) continue;
     local economics = OpexLineEconomics(catalog, candidate.cargo, candidate.distance,
         candidate.monthly, candidate.kind, fixedPlatformLength, routeDistance, null, null,
-        wagon, wagon.m3LocoChoices);
+        wagon, wagon.compatibleLocomotives);
     if (economics == null) continue;
     viable++;
     if (bestProfit == null || economics.profitAnnual > bestProfit.profitAnnual ||

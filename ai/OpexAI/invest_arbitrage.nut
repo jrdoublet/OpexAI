@@ -2,10 +2,10 @@
 // Copyright (C) 2026 jrdoublet
 
 /* ARBITRAGE GLOBAL (reglage invest_arbitrage, defaut 0) : patienter pour un projet plus rentable
- * que la caisse ne couvre pas encore. Conception et mesures :
- * docs/journaux/arbitrage_global_conception_20261215.md.
+ * que la caisse ne couvre pas encore. Le temps necessaire pour reunir
+ * les fonds depend du revenu net des lignes en service.
  *
- * Constat (multimodal 1930, graines 42, 12345 et 723002) : la selection ecarte ce que la caisse
+ * La selection ecarte ce que la caisse
  * ne couvre pas avant de classer, donc le meilleur projet payable passe devant un projet plus
  * rentable qui attend sa caisse ; les taches mensuelles depensent sans regarder ce projet des que
  * la garde du pret ne les retient plus.
@@ -101,7 +101,7 @@ function OpexArbCandidate(project, budget, kDec)
       && project.decisionFinanceCapital > 0)
     denom = project.decisionFinanceCapital;
   local exempt = fleet && !OpexAirProjectUsesRealization(project)
-      && !(("v161NetMarginalModeled" in project) && project.v161NetMarginalModeled);
+      && !(("hasModeledNetMargin" in project) && project.hasModeledNetMargin);
   if (kDec > denom && !exempt) denom = kDec;
   return { project = project, cost = cost, gain = gain, score = OpexProjectScore(gain, denom),
            count = count, key = null };

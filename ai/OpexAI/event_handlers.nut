@@ -54,6 +54,11 @@ function OpexAI::_onVehicleAutoreplaced(event)
       foreach (line in this._lines) {
         local lineMode = ("mode" in line) ? line.mode : "unknown";
         if ("vehicles" in line) {
+          if ("citySellPending" in line && line.citySellPending == oldVehicle) {
+            line.citySellPending = newVehicle;
+            local owner = this;
+            OpexDropFleetProjection("_queueOwner" in owner ? owner._queueOwner : owner, line);
+          }
           local hasNew = false;
           foreach (vehicle in line.vehicles) {
             if (vehicle == newVehicle) { hasNew = true; break; }

@@ -26,7 +26,7 @@
 
 TOP_K <- 20;
 MIN_RATIO <- 500;
-/* Plancher fret : borne historique, sans mesure ; commun au generateur et au rejeu B6. */
+/* Plancher fret : borne historique, sans mesure ; commun au generateur et au rejeu du classement. */
 const RAIL_FREIGHT_MIN_OPCODE_RATIO = 200;
 const PAX_BAND_ALL = 0;
 const PAX_BAND_AIR_ONLY = 1;
@@ -76,7 +76,7 @@ function OpexFreightCargoOrder(catalog)
   return cargos;
 }
 
-/* Etage 2 : le cout, AJUSTE sur la campagne v3 (1997 lignes reelles, OpenTTD 13.4).
+/* Etage 2. Cout ajuste sur 1 997 lignes construites dans OpenTTD 13.4.
  *
  * La grandeur utile n'est pas "iterations d'une tentative" mais "iterations par ligne REUSSIE",
  * qui absorbe l'echec : iterations_moyennes / P(construite).
@@ -101,9 +101,9 @@ function OpexRailIterations(distance)
     local d1 = distances[i];
     if (distance <= d1) {
       local d0 = distances[i - 1];
-      local v0 = knots[i - 1];
-      local v1 = knots[i];
-      return v0 + ((v1 - v0) * (distance - d0)) / (d1 - d0);
+      local lowerKnotIterations = knots[i - 1];
+      local upperKnotIterations = knots[i];
+      return lowerKnotIterations + ((upperKnotIterations - lowerKnotIterations) * (distance - d0)) / (d1 - d0);
     }
   }
   /* Au-dela du dernier noeud, la complexite empirique d'un pathfinder A* sur grille 2D croit
@@ -125,7 +125,7 @@ function OpexPlaneSpeedDivisor()
 function OpexTicksPerDay(catalog)
 {
   /* AIController.GetTick n'est pas une horloge moteur continue : il n'avance
-   * pas pendant toutes les suspensions du script. Le banc 1024^2 donnait ainsi
+   * pas pendant toutes les suspensions du script. Sur une carte de 1024^2 le compteur donnait ainsi
    * 18 ticks/jour apres le premier refresh contre les 74 ticks calendaires du
    * moteur, quadruplant artificiellement les manoeuvres aeroportuaires. */
   return 74.0;
@@ -202,7 +202,7 @@ function OpexGetEpochRailProfile(catalog, cargoId, distance = 20)
 function OpexAirManeuverDays(engineId, srcType, dstType, ticksPerDay, planeDiv)
 {
   /* Modele historique : roulage 150, repli 12 cases et phase verticale 300 ticks.
-   * Revue 07/12 etape 09 P3-4 : aucune mesure citee pour ces trois valeurs.
+   * Aucune mesure disponible pour ces trois valeurs.
    * Le repli 74 est DAY_TICKS d'OpenTTD 15.3 (ticks de jeu, pas ticks IA). */
   local maxSpeed = AIEngine.GetMaxSpeed(engineId).tofloat();
   if (maxSpeed < 1.0) maxSpeed = 1.0;
@@ -226,7 +226,7 @@ function OpexCargoTransitHorizon(cargo, distance)
 {
   /* Seuil historique de 30 % du tarif initial, recherche limitee a 250 jours,
    * repli 20 jours. Ce ne sont pas des limites de cargo de l'API ; provenance
-   * de calibration non documentee (revue 07/12 etape 09 P2-2). */
+   * de calibration non documentee. */
   if (cargo < 0 || distance < 1) return 20;
   local maxInc = AICargo.GetCargoIncome(cargo, distance, 0);
   if (maxInc <= 0) return 20;
@@ -348,8 +348,8 @@ function OpexComputeAirMaxDistance(bestPlane, ticksPerDay, airportType, paxCargo
 /* VITESSE-UNITES, bit 8 de speed_units_fix : borne d'offre de l'avion.
  *
  * Avec la vitesse API exacte (bit 2), la bascule cinematique rail/avion tombe vers 50 cases.
- * Le diagnostic du 09/12 (graines 12345 et 723002, 3 ans) montre que la perte ne vient pas du
- * temps de trajet : le nombre d'aeroports reste le meme, les lignes courtes se partagent les
+ * A nombre d'aeroports constant, le temps de trajet ne suffit pas a estimer le revenu.
+ * Les lignes courtes d'une ville se partagent les
  * memes voyageurs, et le profit par aeroport suit la distance moyenne des lignes.
  *
  * Deux regles du jeu l'expliquent. Le tarif d'un voyageur est proportionnel a la distance
@@ -573,11 +573,11 @@ function OpexRailPaxPairInBand(bounds, distance, paxBand)
 /* Une origine rail est constructible s'il existe, dans le bassin, une tuile de TERRE qui voit
  * le cargo et qui n'est pas le batiment d'industrie lui-meme. Sans ce test, des origines fret
  * dont tout le bassin est de l'eau (ou du batiment) entraient au TOP_K puis mouraient en SITEA
- * a ~14 M d'opcodes (mesure 2026-08-29, graine 42 : 7 a 15 SITEA fret, nCargo=0, nCmd=0). */
+ * apres une recherche couteuse qui ne pouvait trouver aucun cargo accessible. */
 function OpexRailOriginSitable(tile, cargo, coverage, wantProduction)
 {
   /* Marge historique de trois cases au-dela du captage ; aucune derivation
-   * geometrique citee dans la revue 07/12 etape 09 P3-4. */
+   * geometrique citee. */
   local radius = coverage + 3;
   for (local r = 0; r <= radius; r++) {
     for (local dx = -r; dx <= r; dx++) {
@@ -599,7 +599,7 @@ function OpexRailOriginSitable(tile, cargo, coverage, wantProduction)
   return false;
 }
 
-/* C60 : Rend true si la tolerance municipale est permissive (difficulty.town_council_tolerance == 0).
+/* Rend true si la tolerance municipale est permissive (difficulty.town_council_tolerance == 0).
  * Sous ce reglage de partie, OpenTTD autorise toujours la construction de gares et d'infrastructures
  * independamment de la note de la compagnie. */
 function OpexTownCouncilTolerancePermissive()
@@ -610,7 +610,7 @@ function OpexTownCouncilTolerancePermissive()
   return false;
 }
 
-/* C60 : Extrait de facon robuste les IDs de ville aux deux extremites d'un candidat ou projet.
+/* Extrait de facon robuste les IDs de ville aux deux extremites d'un candidat ou projet.
  * 1. Lit srcTown/dstTown depuis la charge utile ou le candidat direct (couvre la route,
  *    le rail pax, et le fret a destination/origine urbaine).
  * 2. Pour les liaisons passager, convertit les tuiles via AITile.GetClosestTown si non renseigne.
@@ -666,14 +666,14 @@ function OpexTownRatingAllowStation(townId)
   return true;
 }
 
-/* C60 : Sonde d'observation d'exposition aux notes municipales. */
+/* Sonde d'observation d'exposition aux notes municipales. */
 function OpexObserveTownRatingExposure(mode, phase, townId)
 {
   if (!AITown.IsValidTown(townId)) return true;
   local rating = AITown.GetRating(townId, AICompany.COMPANY_SELF);
   /* La sonde doit mesurer exactement le predicat comportemental. En particulier,
    * town_council_tolerance=0 rend la construction permissive quelle que soit la note :
-   * compter alors VERY_POOR/APPALLING comme des refus cree une fausse exposition C60. */
+   * compter alors VERY_POOR/APPALLING comme des refus cree une fausse exposition aux refus de gare. */
   local allowed = OpexTownRatingAllowStation(townId);
 
   if (LEDGER_TOWN_RATING_EXPOSURE != null) {
@@ -705,7 +705,7 @@ function OpexObserveTownRatingExposure(mode, phase, townId)
   return allowed;
 }
 
-// Existing V233L long-GOOD tariff window, in Manhattan tiles, used at admission and build.
+// Existing long-GOOD tariff window, in Manhattan tiles, used at admission and build.
 const LONG_GOODS_DISTANCE_MIN = 150;
 const LONG_GOODS_DISTANCE_MAX = 300;
 
@@ -754,12 +754,12 @@ function OpexMakeCandidate(catalog, kind, cargo, srcTile, dstTile, monthly, orig
    * [!] profile.paxSitableCalls compte desormais les CALCULS reels, pas les invocations : c'est
    * ce qu'on veut mesurer, mais ce n'est plus comparable aux releves anterieurs au memo.
    *
-   * MESURE (2026-09-09, 3 graines x 2 ans, 256x256, c41_rail_pax_candidate_profile=1) :
-   * graine 42 865 calculs pour 4 298 appels (5,0x), graine 100 920 pour 4 398 (4,8x),
-   * graine 7 1 148 pour 6 197 (5,4x) -- ~100 opcodes par calcul reel. Le facteur de
-   * reutilisation est borne par le nombre de voisins a portee d'une ville source : il vaut
-   * ~5 sur 256x256 et croit avec la taille de carte, donc le gain est le plus grand la ou il
-   * sert le plus (C46, cartes 1024x1024). */
+   * Plusieurs destinations peuvent partager la meme ville de depart.
+   * La possibilite de poser une gare a cette origine ne depend pas du
+   * choix de la destination. Reutiliser la reponse pour toutes les paires
+   * qui ont la meme origine et la meme cargaison. Le nombre de lectures
+   * evitees augmente avec le nombre de voisins a portee, tandis que le
+   * nombre d'entrees depend du nombre d'origines distinctes. */
   local sitable = true;
   local sitableKey = srcTile * 64 + cargo;
   if (sitableKey in ::OpexSitableCache) {
@@ -803,8 +803,8 @@ function OpexMakeCandidate(catalog, kind, cargo, srcTile, dstTile, monthly, orig
     profile.freightEconomicsCalls++;
   }
   if (EQUIPMENT_ROI_PROBE) {
-    local m3Candidate = { cargo = cargo, distance = distance, monthly = monthly, kind = kind };
-    OpexProbeRailEquipmentRoi(catalog, m3Candidate, 0, null, economics, "pre_admission");
+    local equipmentProbeCandidate = { cargo = cargo, distance = distance, monthly = monthly, kind = kind };
+    OpexProbeRailEquipmentRoi(catalog, equipmentProbeCandidate, 0, null, economics, "pre_admission");
   }
   if (economics == null) {
     stats.economicsUnavailable++;
@@ -947,7 +947,7 @@ function OpexCandidatePortfolioKey(candidate, kDec)
 }
 
 /* Insertion stable, avec departage par la recette annuelle a score egal entre rails.
- * K_dec : valeur du jour (OpexC69CachedKDec), lue une fois par appel et
+ * K_dec : valeur du jour (OpexGetCachedDiscountFactor), lue une fois par appel et
  * seulement si la liste contient un candidat RAIL. */
 function OpexTopKPortfolio(all, k)
 {
@@ -981,11 +981,11 @@ function OpexTopKPortfolio(all, k)
   return best;
 }
 
-/* Exclusion a la GENERATION plutot qu'au FILTRAGE (2026-08-28). Mesure sur graine 42/20 ans
- * (results/opex_full_campaign_20y.json) : les stalles restants de la campagne sont 20/20 candidats du
- * TOP_K rejetes par _tooClose (main.nut) pour la MEME raison -- une origine deja desservie, jamais
- * une proximite physique (near=20/far=0 a chaque annee bloquee). Le classement n'a alors aucune
- * chance de contenir un candidat constructible : TOP_K entier gaspille sur des origines mortes.
+/* Ecarter les paires deja desservies avant de classer les candidats.
+ * Si toutes les places du TOP_K reviennent a des origines deja desservies,
+ * _tooClose peut rejeter le classement entier, meme quand les gares sont tres
+ * eloignees les unes des autres. Une paire constructible moins bien classee
+ * reste alors invisible et la passe ne peut rien construire.
  * Exclure ici, avant OpexMakeCandidate, libere le TOP_K pour des candidats reellement
  * constructibles et evite le calcul economique (OpexLineEconomics) sur un candidat deja perdu.
  * Duplique deliberement le test ORIGIN_SEPARATION de _tooClose (meme rayon, meme regle "un seul
@@ -1015,7 +1015,7 @@ function OpexOriginServed(lines, tile, includeRoad)
   return false;
 }
 
-/* Lot O 09. Pendant une generation synchrone les lignes sont immuables (C41.44).
+/* Pendant une generation synchrone les lignes sont immuables.
  * Indexer les references, jamais les StationID : une lecture de station garde sa
  * place, y compris si la VM a suspendu. A distance stricte < 1, seule la tuile
  * elle-meme convient. Sinon |dx| < separation est une condition necessaire.
@@ -1091,7 +1091,7 @@ function OpexInstallOriginIndex()
   ::OpexBuildCandidates = OpexBuildCandidatesIndexed;
 }
 
-/* C41.18 : index spatial exact de la meme predicate que OpexOriginServed(..., true).
+/* index spatial exact de la meme predicate que OpexOriginServed(..., true).
  * ORIGIN_SEPARATION = 3 est petit : materialiser son losange de rayon 2 pour chaque extremite
  * economise les appels DistanceManhattan repetees sur toutes les villes et industries. Ce helper
  * est volontairement local au fret route ; rail et controles de construction gardent
@@ -1109,7 +1109,7 @@ function OpexRoadFreightServedIndex(lines, cargoFilter = null)
     if (cargoFilter != null && ("cargo" in line) && line.cargo != cargoFilter) continue;
     /* Opt-in airport passenger feeders (including incomplete recovery
      * tickets) are NOT freight services. Their airport/town anchors must
-     * never reserve freight origins in PO01C's shared spatial index. */
+     * never reserve freight origins in the asynchronous generator's shared spatial index. */
     if (("purpose" in line) && (
         line.purpose == "airport_feeder"
         || line.purpose == "city_feeder"
@@ -1135,7 +1135,7 @@ function OpexRoadFreightServedIndex(lines, cargoFilter = null)
   return served;
 }
 
-/* C41.20 : les villes qui n'acceptent pas une unite pleine ne pourront jamais devenir un puits
+/* les villes qui n'acceptent pas une unite pleine ne pourront jamais devenir un puits
  * fret. La liste est construite une fois par cargo et garde l'ordre croissant historique des
  * villes ; la boucle source->ville conserve donc l'ordre de tous les candidats admissibles. */
 function OpexRoadFreightAcceptedTowns(towns, servedTown, cargo, truckCoverage)
@@ -1214,8 +1214,8 @@ function OpexOriginCargoExempt(candidate, line, lineEnd, entryName)
   return OpexOriginCargoRelease(line, lineEnd, candidate.cargo) != null;
 }
 
-/* Biens courts : une ville plus proche que V233L_DISTANCE_MIN,
- * offerte a une usine suivie par V233L comme une paire de biens ordinaire. railMin reste
+/* Biens courts : une ville plus proche que LONG_GOODS_DISTANCE_MIN,
+ * offerte a une usine suivie pour les trajets longs comme une paire de biens ordinaire. railMin reste
  * controle par OpexMakeCandidate ; la destination suit la regle ordinaire. */
 function OpexOriginCargoShortGood(catalog, lines, out, stats, abandonedPairs, profile, cruiseCache,
                                   cargo, source, monthly, town, townServiceCache, why)
@@ -1249,7 +1249,7 @@ function OpexOriginCargoShortGood(catalog, lines, out, stats, abandonedPairs, pr
  * ligne, moyenne 22 % sur 9 lignes pax reelles. C'etait le biais deja signale, non calibre, dans
  * le commentaire precedent : AITown.GetLastMonthProduction porte sur la ville ENTIERE, une gare
  * n'en couvre qu'un rayon local. Domine le gap x10 predit/reel bien plus que STATION_RATING_PCT
- * (~1,4x seulement) : voir results/opex_predict_vs_actual.json.
+ * (~1,4x seulement).
  * Ne s'applique QU'aux paires de villes : une industrie produit depuis une seule tuile, elle n'a
  * pas cette dilution geometrique -- non mesure ici, donc non touche. */
 const TOWN_CATCHMENT_SHARE_PCT = 22;
@@ -1262,11 +1262,17 @@ const TOWN_CATCHMENT_SHARE_PCT = 22;
  * economy_func.h:90-96 arrondit chaque tirage avant de sommer la ville. */
 function OpexBinomialTownPaxRate()
 {
+  const TOWN_DAY_TICKS = 74;
+  const TOWN_VISIT_TICKS = 256;
+  const TOWN_VISITS_PER_DRAW = 4;
+  const TOWN_RESIDENTS_PER_BIT = 8;
+  const TOWN_BIT_OUTCOMES = 2;
   if (AIGameSettings.GetValue("economy.town_cargogen_mode") != 1) return null;
   local scale = AIGameSettings.GetValue("economy.town_cargo_scale");
   if (scale <= 0 || scale % 100 != 0) return null;
-  local monthTicks = OpexRailGrowMonthDays(AIDate.GetCurrentDate()) * 74;
-  return monthTicks.tofloat() * (scale / 100) / (256 * 4 * 8 * 2);
+  local monthTicks = OpexRailGrowMonthDays(AIDate.GetCurrentDate()) * TOWN_DAY_TICKS;
+  return monthTicks.tofloat() * (scale / 100)
+      / (TOWN_VISIT_TICKS * TOWN_VISITS_PER_DRAW * TOWN_RESIDENTS_PER_BIT * TOWN_BIT_OUTCOMES);
 }
 
 /* Paires de villes pour les passagers. */
@@ -1275,13 +1281,13 @@ function OpexPaxCandidates(catalog, lines, out, stats, abandonedPairs = null, pr
   local cargo = catalog.paxCargo;
   if (cargo < 0) return;
   if (catalog.locoByCargoWagons != null && !(cargo in catalog.locoByCargoWagons)) return;
-  /* V275 bit 4 retire le 24/10 (decision utilisateur) : plus d'attente du rail voyageurs ; les priorites passent par la calibration. */
+  /* Plus d'attente du rail voyageurs ; les priorites passent par la calibration. */
   local towns = catalog.towns;
   local n = towns.len();
   local produced = [];
   local served = [];
-  /* V275 bit 1 : villes ou nous avons deja un aeroport. Le rail y partagerait les memes
-   * maisons que nos avions (V216 : 84 % du deficit rail voyageurs vient de nos modes). */
+  /* Villes ou nous avons deja un aeroport. Le rail y partagerait les memes
+   * maisons que nos avions (84 % du deficit rail voyageurs vient de nos modes). */
   local airTowns = null;
   if (RAIL_PAX_ARBITRAGE_MASK & 1) {
     airTowns = {};
@@ -1391,8 +1397,8 @@ function OpexPaxCandidates(catalog, lines, out, stats, abandonedPairs = null, pr
   if (profile != null) profile.paxPairTotalOps += OpexOpsMeasureEnd(pairTotalMark);
 }
 
-/* V264 : une source rail neuve peut livrer une industrie deja desservie, sur la gare
- * existante. Politique V264 figee active. Pas de filtre
+/* une source rail neuve peut livrer une industrie deja desservie, sur la gare
+ * existante. Raccordement permanent. Pas de filtre
  * isTransformer : une centrale (IT_POWER_STATION) n'en est pas une et reste un puits
  * de charbon. Les puits urbains ne passent pas ici. */
 function OpexRailConvergentServiceInfo(lines, service, cargo, srcTile)
@@ -1426,7 +1432,7 @@ function OpexRailConvergentServiceInfo(lines, service, cargo, srcTile)
   return { platform = platform, stationId = stationId, lineId = service.line.lineId };
 }
 
-/* V264 : meme economie que la paire libre (OpexMakeCandidate), puis le quai a joindre.
+/* meme economie que la paire libre (OpexMakeCandidate), puis le quai a joindre.
  * joinLineId n'est pas pose : _tooClose sauterait toute la ligne, y compris l'extremite A. */
 function OpexRailEmitConvergentPair(catalog, stats, profile, cruiseCache, cargo, source, destIndustry, monthly, others2, attached)
 {
@@ -1470,7 +1476,7 @@ function OpexRailOpenCashReady(capital = 0)
  * sa recette et son surplus .
  * Le mode de caisse ouverte autorise jusqu'a trois lignes sur la gare et assouplit
  * les seuils de recette/stock. 3 lignes, 80/100 %, waiting * 4 et 75 % sont des
- * choix historiques sans calibration citee (revue 07/12 etape 09 P3-4).
+ * choix historiques sans calibration citee.
  * waiting / 12 repartit conventionnellement le stock sur douze mois. */
 function OpexRailSiblingParent(catalog, lines, service, cargo, source, monthly)
 {
@@ -1674,7 +1680,7 @@ function OpexFreightCandidates(catalog, lines, out, stats, abandonedPairs = null
         local sd = served[di];
         /* V179 : source neuve, destination deja desservie : on garde la paire, V178 la rattache.
          * Ce chemin n'est pas marque convergent : V264 ne s'execute que dans l'exclusion. */
-        local v179Keep = ss == null && sd != null;
+        local keepServedDestination = ss == null && sd != null;
         if (sibling != null && sd == null) {
           if (OpexRailOpenBAlreadyCovered(catalog, lines, cargo, industries[di].tile, sibling)) {
             stats.pairsOriginServed++;
@@ -1696,7 +1702,7 @@ function OpexFreightCandidates(catalog, lines, out, stats, abandonedPairs = null
           stats.pairsOriginServed++;
           continue;
         }
-        if (!v179Keep && (ss != null || sd != null)) {
+        if (!keepServedDestination && (ss != null || sd != null)) {
           /* Paires deja rejetees. A 0 le drapeau est faux : aucun appel, pairsOriginServed. */
           local attached = null;
           if (ss == null && sd != null) {
@@ -1722,7 +1728,7 @@ function OpexFreightCandidates(catalog, lines, out, stats, abandonedPairs = null
           profile.freightIndustryCandidateCalls++;
         }
         if (candidate != null) {
-          if (v179Keep) candidate.v179DestServed <- 1;
+          if (keepServedDestination) candidate.alreadyServedDestination <- 1;
           if (originCargoWhy != null) candidate.originCargoKeep <- originCargoWhy;
           out.append(candidate);
         }
@@ -1812,13 +1818,13 @@ function OpexFreightCandidates(catalog, lines, out, stats, abandonedPairs = null
             OpexObserveTownRatingExposure("rail", "candidate_gen", town.id);
           }
           local candidateMark = profile != null ? OpexOpsMeasureBegin() : null;
-          local v233Mark = longGood != null ? OpexOpsMeasureBegin() : null;
+          local goodsWorkStart = longGood != null ? OpexOpsMeasureBegin() : null;
           /* Diagnostic : compteurs avant l'essai, pour nommer la cause du rejet economique. */
-          local v233Before = (longGood != null && DECISION_LOG)
+          local goodsRejectionsBefore = (longGood != null && DECISION_LOG)
               ? [stats.economicsUnavailable, stats.profitNonPositive, stats.ratioTooLow] : null;
           local candidate = OpexMakeCandidate(catalog, "freight", cargo, source.tile,
                                               town.tile, townMonthly, longGood != null, stats, false, profile, cruiseCache, null, longGood != null);
-          if (longGood != null) longGood.ops += OpexOpsMeasureEnd(v233Mark);
+          if (longGood != null) longGood.ops += OpexOpsMeasureEnd(goodsWorkStart);
           if (profile != null) {
             profile.freightTownCandidateOps += OpexOpsMeasureEnd(candidateMark);
             profile.freightTownCandidateCalls++;
@@ -1828,7 +1834,7 @@ function OpexFreightCandidates(catalog, lines, out, stats, abandonedPairs = null
             if (originCargoWhy != null && longGood == null) candidate.originCargoKeep <- originCargoWhy;
             if (longGood != null) {
               candidate.v233LongGood <- true;
-              candidate.v233InputStation <- longGood.row.station;
+              candidate.goodsInputStation <- longGood.row.station;
               local siteMark = OpexOpsMeasureBegin();
               local siteCheck = OpexLongGoodsPreflightSites(catalog, candidate);
               longGood.ops += OpexOpsMeasureEnd(siteMark);
@@ -1853,10 +1859,10 @@ function OpexFreightCandidates(catalog, lines, out, stats, abandonedPairs = null
             OpexLongGoodsLog("REJECT", "industry=" + source.id + " town=" + town.id
                 + " reason=economics_or_site no_model=" + stats.economicsUnavailable
                 + " profit=" + stats.profitNonPositive + " ratio=" + stats.ratioTooLow + " sitable=" + stats.unsitable
-                + " cause=" + (v233Before == null ? "unknown"
-                    : (stats.economicsUnavailable > v233Before[0] ? "no_model"
-                    : (stats.profitNonPositive > v233Before[1] ? "profit"
-                    : (stats.ratioTooLow > v233Before[2] ? "ratio" : "other"))))
+                + " cause=" + (goodsRejectionsBefore == null ? "unknown"
+                    : (stats.economicsUnavailable > goodsRejectionsBefore[0] ? "no_model"
+                    : (stats.profitNonPositive > goodsRejectionsBefore[1] ? "profit"
+                    : (stats.ratioTooLow > goodsRejectionsBefore[2] ? "ratio" : "other"))))
                 + " monthly=" + townMonthly
                 + " distance=" + AIMap.DistanceManhattan(source.tile, town.tile));
           }
@@ -1909,7 +1915,7 @@ function OpexBuildCandidates(catalog, budget, lines, abandonedPairs = null, prof
    * Une table explicite evite une closure imbriquee, non portable dans le Squirrel du scenario. */
   local stats = OpexRailCandidateStats();
 
-  /* V166 : seul point d'entree des candidats rail (pax, fret). */
+  /* seul point d'entree des candidats rail (pax, fret). */
   if (!MODE_RAIL) {
     generatePax = false;
     generateFreight = false;
@@ -2011,9 +2017,9 @@ function OpexBuildCandidates(catalog, budget, lines, abandonedPairs = null, prof
 
 /* Meilleur rapport atteint dans chaque bande de distance.
  *
- * Diagnostic, pas decision : il sert a confronter la FORME de notre modele a la courbe mesuree
- * sur la campagne v3 (optimum profit/iteration a 48-63 tuiles, results/opex_cost_model.json). Si
- * notre modele prefere systematiquement une autre bande, c'est lui qui est faux, pas la mesure. */
+ * Ce diagnostic compare la forme du modele a la distribution observee du profit
+ * par iteration. Une preference systematique pour une autre bande signale que
+ * le cout estime ou la probabilite de reussite peut demander un recalibrage. */
 BAND_EDGES <- [25, 45, 70, 110, 200];
 
 function OpexBands(all)
@@ -2054,12 +2060,12 @@ function OpexBands(all)
  * plus imposer une priorite modale. */
 ROAD_TOP_K <- 48;
 
-/* Repere historique de profit, conserve pour RS et les campagnes comparables. Il ne coupe plus
- * aucun candidat rentable avant l'arbitrage modal : profitNonPositive compte le seul rejet
- * economique, profitBelowFloorKept compte les projets positifs sous ce repere qui RESTENT dans
- * le vivier. profitTooLow reste un agregat legacy interne pour compatibilite. Mesure 2026-08-30
- * (results/opex_road_predict_vs_actual.json) : 12 pax, mediane reel/predit 3,91 ; fret temoin 1,21.
- * La valeur n'est donc plus un parametre de decision.
+/* Le panneau RS conserve le seuil historique pour comparer les distributions de profit.
+ * Avant l'arbitrage modal, profitNonPositive compte les rejets pour profit nul ou negatif.
+ * profitBelowFloorKept compte les projets positifs sous le seuil qui restent dans le
+ * vivier. profitTooLow reste un agregat interne pour compatibilite.
+ * Les ecarts entre prevision et resultat varient selon le cargo.
+ * Ce seuil ne suffit donc pas pour ecarter un candidat.
  */
 const ROAD_MIN_PROFIT_ANNUAL = 1000;
 
@@ -2067,14 +2073,14 @@ const ROAD_MIN_PROFIT_ANNUAL = 1000;
  * acceptation en huitiemes d'unite ; le moteur exige 8 (une unite pleine) pour livrer quoi que
  * ce soit. En dessous la gare accepterait le cargo a l'affichage sans que la livraison paie.
  * Renomme le 2026-09-08 (ex ROAD_ACCEPTANCE_MIN) apres avoir failli etre confondu avec les
- * planchers reglables de la famille 2 de l'audit C43/E3 (docs/taches.md) -- jamais expose en
+ * planchers reglables de profit -- jamais expose en
  * reglage, et ne doit pas l'etre : l'abaisser ferait construire des lignes qui ne paient jamais. */
 const ROAD_ACCEPTANCE_FULL_UNIT = 8;
 
 /* Cout en "iterations equivalentes" d'une tentative routiere, pour rester dans la meme unite que
  * le rail (1 iteration ~ 2 700 opcodes).
  *
- * Mesure 2026-08-30 (results/opex_road_rb_calibrate.json, panneau RB, campagne TRACEX 5 graines,
+ * Le panneau RB permet de separer le cout du plan de celui de la pose.
  * n = 10). Plan OK mediane 31 440 opcodes (~11,7 iter) contre 20+d ~ 42,5 (rapport 0,29).
  * BASE impliquee plan seul : -9. TRACEX 70-107 k. Le build (mediane 287 k) est maintenant inclus
  * dans expectedOpcodes, comme la transaction rail : l'unite commune ne sert qu'a ordonner sous
@@ -2101,10 +2107,10 @@ function OpexMakeRoadCandidate(catalog, kind, cargo, src, dst, srcTown, dstTown,
   local economics = OpexRoadLineEconomics(catalog, cargo, distance, monthly, engine, kind,
                                           null, fleetCapOverride);
   if (EQUIPMENT_ROI_PROBE) {
-    local m3Candidate = {
+    local equipmentProbeCandidate = {
       cargo = cargo, distance = distance, monthly = monthly, kind = kind, engine = engine
     };
-    OpexProbeRoadEquipmentRoi(catalog, m3Candidate, distance, null, economics, "pre_admission");
+    OpexProbeRoadEquipmentRoi(catalog, equipmentProbeCandidate, distance, null, economics, "pre_admission");
   }
   if (economics == null) {
     stats.economicsUnavailable++;
@@ -2138,7 +2144,7 @@ function OpexMakeRoadCandidate(catalog, kind, cargo, src, dst, srcTown, dstTown,
     distance = distance,
     monthly = monthly,
     engine = engine,
-    /* B3 diagnostic-only : garder la cible brute sans remplacer la cible comportementale. */
+    /* Diagnostic : garder la cible brute sans remplacer la cible comportementale. */
     vehiclesForVolume = economics.vehiclesForVolume,
     roadBerthCapacity = economics.roadBerthCapacity,
     roadVehicleCap = economics.roadVehicleCap,
@@ -2212,7 +2218,7 @@ function OpexTownBusPaxServed(lines, townId)
   return false;
 }
 
-/* ROAD100 : candidats PAX destines aux seuls bancs ROAD. La selection et le chantier
+/* candidats PAX destines aux seuls scenarios routiers. La selection et le chantier
  * continuent d'utiliser le portefeuille normal ; la garde de ville deja servie
  * reste en place. Trier par demande des villes evite de consacrer le vivier aux
  * premieres villes dans l'ordre du catalogue. Aucun etat persistant. */
@@ -2245,7 +2251,7 @@ function OpexRoadSoloPaxCandidates(catalog, lines, out, stats,
       if (monthly <= 0) continue;
       local houses = ("houses" in town && town.houses > 0) ? town.houses : (town.pop / 25);
       if (houses < 1) houses = 1;
-      /* Meme capture prudente que le generateur de bus historique V231 :
+      /* Meme capture prudente que le generateur de bus historique :
        * une dizaine de maisons dans le rayon de l'arret, au plus 86 % du flux.
        * Le site reel devra encore etre valide par le constructeur. */
       local pct = (10 * 100) / houses;
@@ -2316,11 +2322,11 @@ function OpexRoadSoloPaxCandidates(catalog, lines, out, stats,
  *
  * Aucune dilution de bassin n'est appliquee au producteur : une industrie produit depuis une seule
  * tuile, elle n'a pas la dilution geometrique d'une ville (cf. TOWN_CATCHMENT_SHARE_PCT). */
-/* C41.17 : `profile` ne sert qu'a separer le cout du fret en checkpoints candidats. Les trois
+/* `profile` ne sert qu'a separer le cout du fret en checkpoints candidats. Les trois
  * tranches restent synchrones : aucune ne modifie le vivier ni n'est reprise entre deux tours. */
 /* ROAD100-21 : la meme liste d'admission est utilisee par les chemins
- * synchrones ET PO01C, sans multiplier les appels au generateur PAX.
- * V276 possede deja ses propres unites fret par cargo : ne pas les doubler. */
+ * synchrones et asynchrones, sans multiplier les appels au generateur PAX.
+ * Le generateur par tranches possede deja ses propres unites fret par cargo : ne pas les doubler. */
 function OpexRoadDiverseFreightSet(catalog, primary)
 {
   local allowed = {};
@@ -2522,16 +2528,16 @@ function OpexRoadFreightCandidates(catalog, lines, out, stats, abandonedPairs = 
 
 /* Classement routier complet. Rendu a part de celui du rail : les deux ne partagent ni leur unite
  * de cout (cf. ROAD_PLAN_ITERATIONS_BASE) ni leur phase de construction. */
-/* C41.16 : `profile` est fourni seulement par la sonde du scheduler. Il n'influence jamais les
+/* `profile` est fourni seulement par la sonde du scheduler. Il n'influence jamais les
  * filtres, l'ordre ni le vivier ; les compteurs mesurent les trois familles et le TopK qui suit
  * le budget historique. */
 
-function OpexBuildRoadCandidates(catalog, budget, lines, abandonedPairs = null, profile = null, freightCargo = null, targetKind = null, targetId = -1, v276Pair = false)
+function OpexBuildRoadCandidates(catalog, budget, lines, abandonedPairs = null, profile = null, freightCargo = null, targetKind = null, targetId = -1, buildingSinglePair = false)
 {
-  if (CANDIDATE_SLICES_MODE > 0 && !v276Pair) {
+  if (CANDIDATE_SLICES_MODE > 0 && !buildingSinglePair) {
     OpexRequestCandidateSlices(catalog, targetKind, targetId);
-    if (CANDIDATE_SLICE_TASK != null && ("v276Road" in CANDIDATE_SLICE_TASK))
-      return OpexCloneCandidateBatch(CANDIDATE_SLICE_TASK.v276Road);
+    if (CANDIDATE_SLICE_TASK != null && ("slicedRoadCandidates" in CANDIDATE_SLICE_TASK))
+      return OpexCloneCandidateBatch(CANDIDATE_SLICE_TASK.slicedRoadCandidates);
     return OpexProjectEmptyRoad();
   }
   local all = [];
@@ -2539,15 +2545,15 @@ function OpexBuildRoadCandidates(catalog, budget, lines, abandonedPairs = null, 
     pairsInBand = 0, noMonthly = 0, noEngine = 0, townRejected = 0, townAcceptancePrefiltered = 0,
     economicsUnavailable = 0, profitTooLow = 0, profitNonPositive = 0,
     profitBelowFloorKept = 0, accepted = 0,
-    /* C43/E3 famille 2 : ROAD_MIN_DISTANCE/ROAD_MAX_DISTANCE mordent-elles ? */
+    /* ROAD_MIN_DISTANCE/ROAD_MAX_DISTANCE mordent-elles ? */
     roadDistanceShort = 0, roadDistanceLong = 0,
   };
   if (catalog.roadType < 0 || (catalog.roadEngineByCargo != null && catalog.roadEngineByCargo.len() == 0)) return { all = 0, candidates = [], best = [], stats = stats, opcodes = 0, profile = profile };
 
   budget.begin();
-  /* Les marques C41.17 internes ne doivent jamais etre imbriquees dans une mesure globale :
-   * un suspend peut sinon faire compter le tick-frontiere deux fois. C41.16 porte deja le total
-   * fret de reference ; C41.17 ne publie que ses intervalles disjoints. */
+  /* Les marques internes ne doivent jamais etre imbriquees dans une mesure globale :
+   * un suspend peut sinon faire compter le tick-frontiere deux fois. Le profil global porte deja le total
+   * fret de reference ; le profil detaille ne publie que ses intervalles disjoints. */
   local freightMark = (profile != null && !PROFILE_ROAD_FREIGHT && !PROFILE_ROAD_FREIGHT_TOWN)
       ? OpexOpsMeasureBegin() : null;
   if (ROAD_FREIGHT_DIST_BANDS && targetKind == null && targetId < 0) {
@@ -2661,7 +2667,7 @@ function OpexBoostTownRating(townId, targetRating = 700, maxTrees = 35)
 {
   /* Le plafond 35 arbres et le rayon 7 ci-dessous sont des choix historiques,
    * distincts du gain/plafond de note du moteur documentes plus bas
-   * (revue 07/12 etape 09 P3-4 : aucune calibration de ces deux budgets). */
+   * (aucune calibration de ces deux budgets). */
   if (!AITown.IsValidTown(townId)) return;
   /* [!] AITown.GetRating rend un ENUM de 0 a 8 (script_town.hpp:83 : NONE, APPALLING, VERY_POOR,
    * POOR, MEDIOCRE, GOOD, VERY_GOOD, EXCELLENT, OUTSTANDING), PAS la note brute -1000..1000.
@@ -2704,7 +2710,7 @@ function OpexBoostTownRating(townId, targetRating = 700, maxTrees = 35)
   }
 }
 
-/* C42 : Verifie si une offre de subvention est deja couverte par une ligne du reseau (tout mode).
+/* Verifie si une offre de subvention est deja couverte par une ligne du reseau (tout mode).
  * Recherche toujours dynamiquement dans les lignes actives vivantes (sans cache fige pour survivre a la mise au rebut). */
 function OpexSubsidyMatchingLineId(sub, lines)
 {
@@ -2738,13 +2744,13 @@ function OpexSubsidyMatchingLineId(sub, lines)
   return -1;
 }
 
-/* C42 : Estimation physique du delai de mise en service jusqu'a la 1ere livraison (spec C42, docs/cible.md S5-6) :
+/* Estimation physique du delai de mise en service jusqu'a la 1ere livraison :
  * - 30j de latence d'arbitrage portefeuille (attente du tour de batch mensuel)
  * - 30j pour sortie depot et premier chargement complet a l'arret source
  * - 10j de marge de voirie, carrefours et trafic
  * - oneWayDays : temps de trajet physique aller simple calcule par OpexRoadLineEconomics.
- * Repli minimum si oneWayDays inconnu : 75j. Ces 70/75 jours sont l'hypothese C42
- * ci-dessus, pas une duree mesuree ici (revue 07/12 etape 09 P3-4). */
+ * Repli minimum si oneWayDays inconnu : 75j. Ces 70/75 jours sont l'hypothese de mise en service
+ * ci-dessus, pas une duree mesuree ici. */
 function OpexSubsidyChantierDays(oneWayDays = -1)
 {
   local setupDays = 70; // 30j cycle + 30j chargement/depot + 10j marge
@@ -2752,11 +2758,11 @@ function OpexSubsidyChantierDays(oneWayDays = -1)
   return 75;
 }
 
-/* C42 : Genere des candidats de portefeuille pour les offres de subvention actives.
+/* Genere des candidats de portefeuille pour les offres de subvention actives.
  * Une subvention multiplie les revenus par subsidy_multiplier (1.5x a 4x) pendant
  * difficulty.subsidy_duration annees (0 a 5000 annees, defaut 1 an) des la premiere livraison.
  * Les filtres 30 jours restants, population 150 et quatre lignes par ville sont des
- * heuristiques C42, sans calibration citee par la revue 07/12 etape 09 P3-4.
+ * heuristiques de delai, sans calibration documentee.
  * Les replis de production pop*15/100 (voyageurs) et 20 unites (autres cargos)
  * sont egalement historiques : ils ne lisent pas la formule des maisons du moteur. */
 function OpexGenerateSubsidyCandidates(catalog, lines, activeSubsidies, stats, abandonedPairs)
@@ -2838,7 +2844,7 @@ function OpexGenerateSubsidyCandidates(catalog, lines, activeSubsidies, stats, a
       if (monthlyProd <= 0) monthlyProd = 20;
     }
 
-    // 4b. Acceptation a la destination (systematique, cf. C42 revue [P2])
+    // 4b. Acceptation a la destination (systematique)
     if (sub.dstType == AISubsidy.SPT_INDUSTRY) {
       if (!AIIndustry.IsCargoAccepted(sub.dstId, cargo)) continue;
     } else if (sub.dstType == AISubsidy.SPT_TOWN && !isPax) {
@@ -2883,7 +2889,7 @@ function OpexGenerateSubsidyCandidates(catalog, lines, activeSubsidies, stats, a
     local economics = OpexRoadLineEconomics(catalog, cargo, distance, monthlyProd, engine, kind);
     if (economics == null || economics.profitAnnual <= 0) continue;
 
-    // Garde temporelle physique : comparaison au temps de chantier estime (spec C42)
+    // Garde temporelle physique : comparaison au temps de chantier estime
     local chantierDays = OpexSubsidyChantierDays(economics.oneWayDays);
     if (daysLeft < chantierDays) continue;
     local slackDays = daysLeft - chantierDays;

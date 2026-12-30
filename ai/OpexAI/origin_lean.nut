@@ -25,7 +25,7 @@ function OpexOriginPairPass(s, u, a, b, lines)
   return { lines = lines, exact = true, buckets = buckets };
 }
 
-function OpexOriginPairEvaluate(s, u, a, b, lines, abandonedPairs, budget)
+function OpexEvaluateCandidatePairNearby(s, u, a, b, lines, abandonedPairs, budget)
 {
   if (u.mode != "rail" || !MODE_RAIL || lines == null || ORIGIN_SEPARATION != 1 || OPEX_ORIGIN_PASS != null)
     return OpexOriginBeforePair(s, u, a, b, lines, abandonedPairs, budget);
@@ -52,5 +52,5 @@ function OpexOriginPairEvaluate(s, u, a, b, lines, abandonedPairs, budget)
 // Same installation guard as OpexInstallOriginIndex in settings.nut.
 if (OPMAGIC_FIX & 4194304) {
   ::OpexOriginBeforePair <- OpexEvaluateCandidatePair;
-  ::OpexEvaluateCandidatePair = OpexOriginPairEvaluate;
+  ::OpexEvaluateCandidatePair = OpexEvaluateCandidatePairNearby;
 }

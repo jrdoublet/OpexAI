@@ -34,28 +34,28 @@ function OpexListDueRead(s, child)
   }
 }
 
-function OpexListDueRest(owner, snapshot)
+function OpexRailListRestDue(owner, snapshot)
 {
-  if (!OpexListRestBase(owner, snapshot)) return false;
+  if (!OpexRailListRestBeforeDue(owner, snapshot)) return false;
   local s = owner._po01cJob;
   return s == null || snapshot != s.snapshot || OpexListDueIndex(owner, s) < 0;
 }
 
-function OpexListDueStep(owner)
+function OpexAsyncRegenStepDue(owner)
 {
   local s = owner._po01cJob;
-  if (s == null || !("listUnits" in s)) return OpexListDueBase(owner);
+  if (s == null || !("listUnits" in s)) return OpexAsyncRegenStepBeforeDue(owner);
   s.listUntil = 0;
-  if (owner._portfolioInvalidated || owner._c76ForceReloadRegen || OpexListDueIndex(owner, s) < 0) {
+  if (owner._portfolioInvalidated || owner._regenerateAfterLoad || OpexListDueIndex(owner, s) < 0) {
     s.listMark <- null;
-    return OpexListDueBase(owner);
+    return OpexAsyncRegenStepBeforeDue(owner);
   }
   local tick = AIController.GetTick();
   // Pay back the previous slice's overrun before admitting another.
   local share = ("listMark" in s) && s.listMark != null ? tick - s.listMark : 0;
   if (share < 0) return false;
   s.listUntil = tick + share;
-  local ran = OpexListDueBase(owner);
+  local ran = OpexAsyncRegenStepBeforeDue(owner);
   // Never bank a succession of refusals (air, worker or pool hold).
   if (!ran) {
     s.listMark <- tick;
@@ -73,8 +73,8 @@ require("rail_list_due_generated.nut");
 ::OpexAsyncGenerateRail = OpexAsyncGenerateRailDue;
 ::OpexRailBandsLogged = OpexRailBandsLoggedDue;
 if (LIST_DUE_REST) {
-  ::OpexListRestBase <- OpexRailListRest;
-  ::OpexRailListRest = OpexListDueRest;
+  ::OpexRailListRestBeforeDue <- OpexRailListRest;
+  ::OpexRailListRest = OpexRailListRestDue;
 }
-::OpexListDueBase <- OpexAsyncRegenStep;
-::OpexAsyncRegenStep = OpexListDueStep;
+::OpexAsyncRegenStepBeforeDue <- OpexAsyncRegenStep;
+::OpexAsyncRegenStep = OpexAsyncRegenStepDue;

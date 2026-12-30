@@ -5,9 +5,9 @@
 
 function OpexRailLongFleetPending(owner)
 {
-  return owner != null && owner._v284State != null
-      && ("pending" in owner._v284State) && owner._v284State.pending != null
-      && ("railLongV2" in owner._v284State.pending)
-      && owner._v284State.pending.railLongV2;
+  return owner != null && owner._trainGrowthState != null
+      && ("pending" in owner._trainGrowthState) && owner._trainGrowthState.pending != null
+      && ("railLongV2" in owner._trainGrowthState.pending)
+      && owner._trainGrowthState.pending.railLongV2;
 }
 

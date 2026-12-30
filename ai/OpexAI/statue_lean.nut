@@ -2,7 +2,7 @@
 // Copyright (C) 2026 jrdoublet
 // V249 and advertising ask only whether the active fleet is empty.
 // Keep the full inventory for all pricing and maintenance calls.
-function OpexFirstActiveStation(line, end)
+function OpexEndBActiveStationIdFirst(line, end)
 {
   local station = ::OpexLineStationId(line, end);
   if (station < 0 || (("scrapping" in line) && line.scrapping)) return -1;
@@ -24,4 +24,4 @@ function OpexFirstActiveStation(line, end)
   return -1;
 }
 
-::OpexEndBActiveStationId = OpexFirstActiveStation;
+::OpexEndBActiveStationId = OpexEndBActiveStationIdFirst;

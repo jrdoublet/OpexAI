@@ -81,8 +81,8 @@ function OpexRailEconomicDistances()
 
 /* Part du trajet supposee en rampe montante : hypothese de terrain avant A*.
  * Les distances 48/96/192, la note 0.5, l'echantillon de 16 producteurs et la tolerance de
- * 3 % du choix economique sont aussi des parametres historiques : aucune calibration de
- * ces valeurs n'est citee dans la revue du 07/12 (rapport 08, inventaire, bit 8). */
+ * 3 % du choix economique sont aussi des parametres historiques. Ces valeurs
+ * restent fixes pendant le jeu, meme quand les moteurs disponibles changent. */
 RAIL_GRADE_FRACTION <- 0.125;
 /* Bande d'ex aequo economique (pour cent) du choix de locomotive. */
 RAIL_ENGINE_TIE_PCT <- 3;
@@ -508,12 +508,12 @@ function OpexRailAcceleration(loco, wagon, wagons, speed)
 /* Vitesse moyenne entre deux arrets, pas vitesse catalogue. Le moteur met a jour deux fois par tick
  * et il y a 74 ticks/jour : l'acceleration calculee ci-dessus devient a * 148 / 256 km/h par jour.
  * On integre un profil trapezoidal (ou triangulaire si la distance est trop courte) avec la conversion
- * verifiee de docs/mecanique_jeu.md section 2 : 0.036 tuile/jour par km/h.
+ * du jeu, soit 0,036 tuile par jour pour chaque km/h.
  *
  * Les virages, pentes, ponts et temps de chargement restent INCONNUS avant A*. Le source impose
  * 61 km/h sur un angle droit et 111 a courbure 2 ; aucun pourcentage de virages n'est invente.
- * Mesure 2026-08-30 (results/opex_speed_yield.json, n=832) : mediane reel/catalogue 0,96,
- * reel/traction 1,18. Le 70 % etait trop pessimiste. Pas de retuning. */
+ * La vitesse de croisiere est donc une estimation avant construction.
+ * L'acceleration compte surtout pour les trajets courts. */
 function OpexRailEffectiveSpeed(loco, wagon, wagons, distance, profile = null, cruiseCache = null, freightCruiseProfile = false, freightSpeedDetailProfile = false, freightAccelerationCache = false, freightEffectiveSpeedProfile = false)
 {
   local cruiseKey = loco.id + "|" + wagon.id + "|" + wagons;
@@ -641,8 +641,8 @@ class OpexCatalog {
   roadType = -1;              // route normale (pas tram), ou -1 si indisponible
   /* cargo -> {id, capacity, speed, price, runningCost, ageYears}. Un SEUL vehicule retenu par
    * cargo (le plus capacitaire), bus comme camion : le choix du type d'arret ne se deduit pas du
-   * moteur mais du cargo (CC_PASSENGERS => arret de bus, sinon aire de chargement), cf.
-   * docs/mecanique_jeu.md S11 -- un bus ne chargera JAMAIS sur une aire de chargement camion. */
+   * moteur mais du cargo (CC_PASSENGERS pour les bus, aire de chargement sinon).
+   * Un bus ne peut pas charger sur une aire pour camions. */
   roadEngineByCargo = null;
   roadEngineChoicesByCargo = null; // M3 probe only: cargo -> vehicules compatibles
   maxRoadVehiclePrice = 0;
@@ -807,9 +807,9 @@ function OpexRailIndexChoices(catalog, maxWagons, cachedOnly = false)
 /* Le materiel roulant disponible AUJOURD'HUI, et ce que coute la voie.
  *
  * Necessaire a l'etage 1 : sans la vitesse du convoi on ne sait pas estimer le temps de trajet,
- * donc pas les penalites de retard, qui sont la moitie du revenu (docs/mecanique_jeu.md S1-2).
- * Le parc evolue reellement : sur 20 ans le nombre de moteurs routiers passe de 12 a 22 et les
- * avions de 13 a 18 (results/catalogue_churn.json) -- d'ou le rafraichissement annuel. */
+ * ni les penalites de retard appliquees par le jeu au revenu du trajet.
+ * De nouveaux modeles apparaissent et les anciens peuvent disparaitre.
+ * Relire les moteurs disponibles chaque annee pour en tenir compte. */
 function OpexCatalog::_refreshRail()
 {
   this.loco = null;
@@ -837,7 +837,7 @@ function OpexCatalog::_refreshRail()
    * SORT_BY_VALUE DECROISSANT (script_list.cpp:397-403), donc le Valuate ci-dessus change cet
    * ordre. L'ancien "le dernier gagne" rendait le type de rail dependant du tri -- invisible a
    * 3 ans de partie ou un seul type est disponible, et instable des qu'il y en a plusieurs.
-   * Voir docs/mecanique_jeu.md S15.1. */
+   * Comparer les identifiants pour rendre le choix independant de ce tri. */
   /* OPCODE-AILIST L3 : la cle de tri native est l'ID, pas la valeur disponible=1.
    * Begin() rend le maximum historique, ou le minimum sous bit 4 (actif au defaut). */
   types.Sort(AIList.SORT_BY_ITEM, AIList.SORT_DESCENDING);
@@ -931,18 +931,18 @@ function OpexCatalog::_refreshRail()
    *
    * La dichotomie est ecrite ici, plutot que par les appels imbriques OpexRailCruiseSpeed(),
    * OpexRailForce() et OpexRailResistance(). A 12 tuiles, au plus 23 wagons et 16 iterations par
-   * moteur, les appels Squirrel faisaient monter ce seul cache a 1,12 M opcodes/an au smoke 42,
-   * soit 52 fois les 21 492 du catalogue mesure. Les memes equations, deroulees sans fermeture ni
-   * appel, gardent le cout annualise et mesurable par `cat_rail`, sans payer ce facteur 52.
+   * moteur, les memes operations reviennent dans la boucle interne.
+   * Garder les equations dans la boucle evite les appels Squirrel repetes.
+   * Le temps de calcul reste inclus dans le cout annuel du catalogue.
    *
    * Les profils sont tries par vitesse decroissante avant ce cache. Si le premier soutient son
    * plafond, un moteur dont le plafond est inferieur ne peut mathematiquement ni le depasser ni
    * l'egaler : il est saute. Les seuls ex aequo possibles (meme plafond de wagon ou de moteur)
    * restent evalues pour conserver le departage acceleration, cout annuel, capital. C'est une
    * equivalence, pas un echantillonnage : si le plus rapide ne soutient pas son plafond, tous les
-   * moteurs sont de nouveau evalues. Le smoke 42 mesure apres ce garde 175 768 opcodes en 1970,
-   * soit 0,066 % du meme budget ou 21 492 valaient 0,008 % : c'est un cout annuel borne et non
-   * le million repete qui aurait rendu le catalogue disproportionne. */
+   * moteurs sont de nouveau evalues. Un moteur moins rapide a vide peut
+   * soutenir une meilleure vitesse avec cette charge. Il suffit de comparer
+   * les moteurs dont le plafond peut encore atteindre cette vitesse. */
   if ((RAIL_ENGINE_VALUE & 8) != 0) {
     this.railLocos = OpexRailLocosForType(chosen);
     this.wagonByCargo = OpexRailWagonsForType(chosen, this.freightTrainMultiplier);
@@ -1030,7 +1030,7 @@ function OpexCatalog::_refreshRail()
       if (!(cargo in this.wagonByCargo) || !(cargo in this.locoByCargoWagons)) continue;
       local selectedId = this.wagonByCargo[cargo].id;
       foreach (wagon in wagons) {
-        wagon.m3LocoChoices <- (wagon.id == selectedId)
+        wagon.compatibleLocomotives <- (wagon.id == selectedId)
             ? this.locoByCargoWagons[cargo]
             : OpexProbeRailLocoChoices(this.railLocos, wagon, maxWagons);
       }
@@ -1208,11 +1208,11 @@ function OpexCatalog::_refreshWater()
  * OpexRoadCandidates). Le cout des DEUX types d'arret est releve, car le type est impose par le
  * cargo, pas choisi.
  *
- * [!] Vehicules articules ECARTES : ils ne peuvent pas utiliser un arret en cul-de-sac, et c'est la
- * seule disposition que builder_road.nut sait poser (les arrets traversants ont ete mesures puis
- * abandonnes -- 912 232 opcodes pour aucun gain, cf. docs/opexai_mode_route et le commentaire en
- * tete de builder_road.nut). Les laisser entrer donnerait un moteur que le depot accepte de
- * construire et que l'arret refuse de charger. */
+ * Les vehicules articules ne peuvent pas utiliser les arrets en cul-de-sac.
+ * Le catalogue filtre ces modeles avant de comparer les capacites et les
+ * couts. Le depot pourrait les construire mais ils ne pourraient pas
+ * charger aux arrets prevus. Le meme choix de moteur doit convenir aux
+ * deux extremites de la ligne. */
 function OpexCatalog::_refreshRoad()
 {
   this.roadType = -1;
@@ -1233,9 +1233,9 @@ function OpexCatalog::_refreshRoad()
 
   /* Deux passes plutot qu'une boucle imbriquee sur AIEngineList : les predicats chers
    * (IsBuildable, CanRunOnRoad, HasPowerOnRoad, IsArticulated) sont evalues UNE fois par moteur,
-   * et seul CanRefitCargo -- le seul qui depende du cargo -- est repaye pour chaque paire. Sur le
-   * parc mesure (12 a 22 moteurs routiers en 20 ans, results/catalogue_churn.json) et une douzaine de
-   * cargos, cela reste tres en dessous du budget annuel du catalogue. */
+   * et seul CanRefitCargo depend du cargo. Le relire pour chaque paire de
+   * moteur et de cargaison permet de reutiliser la liste des vehicules
+   * admissibles pour tous les transports routiers. */
   local usable = [];
   local engines = AIEngineList(AIVehicle.VT_ROAD);
   engines.Valuate(AIEngine.IsBuildable);
@@ -1312,7 +1312,7 @@ function OpexCatalog::_refreshTowns()
     foreach (cargo in this.cargos) {
       if (cargo == this.paxCargo) continue;
       /* Rayon de repli historique 4 si le catalogue rail n'en fournit pas ; il n'est pas
-       * deduit ici du mode consommateur (revue 07/12, rapport 08, P3-7). */
+       * deduit ici du mode consommateur. */
       local acceptance = AITile.GetCargoAcceptance(tile, cargo, 2, 2, this.railCoverage > 0 ? this.railCoverage : 4);
       local acceptValid = acceptance >= 8; // EB-10 (adopte le 20/11/2026) : plus d'acceptation express fictive.
       if (acceptValid) {
@@ -1327,8 +1327,8 @@ function OpexCatalog::_refreshTowns()
 }
 
 /* Revision par ville : 5 % et au moins 20 habitants. Seuils historiques pour limiter
- * les invalidations ; aucune mesure de leur effet sur le choix C121 n'est citee dans
- * la revue du 07/12 (rapport 08, inventaire des nombres). */
+ * les invalidations du catalogue lorsque la population varie peu.
+ * Le seuil absolu protege les petites villes des variations en pourcentage. */
 function OpexAirCatalogSeedTownPops(towns)
 {
   foreach (town in towns) {
@@ -1344,8 +1344,8 @@ function OpexAirCatalogSeedTownPops(towns)
   }
 }
 
-/* Huit villes au plus par tour catalogue : quota historique, sans calibration d'opcodes
- * citee dans la revue du 07/12. La production n'a pas d'evenement NoAI ; chaque ville
+/* Limiter la verification a huit villes par tour du catalogue.
+ * NoAI ne signale pas les changements de production. Chaque ville
  * revient au plus apres ceil(N/8) tours utiles. */
 function OpexAirCatalogAuditTownBatch(catalog)
 {
@@ -1543,9 +1543,9 @@ function OpexCatalog::refresh(budget, year)
   if (spStep != null) OpexSpanEnd(spStep);
   budget.end("cat_water");
 
-  /* Le catalogue route n'est rafraichi que si le mode est actif : a road_mode = 0, le chemin
-   * d'opcodes de la baseline rail reste EXACTEMENT celui des campagnes anterieures, ce qui rend le
-   * banc apparie lisible (une trajectoire ne diverge que par une decision, pas par un debit). */
+  /* Eviter le parcours des moteurs routiers quand la construction de
+   * lignes routieres est desactivee. Le budget du catalogue reste ainsi
+   * disponible pour les modes qui proposent effectivement des lignes. */
   if (ROAD_BUILD_ENABLED) {
     budget.begin();
     spStep = PROBE_SPAN_TRACE ? OpexSpanBegin("catalog.refresh.road") : null;
@@ -1555,7 +1555,7 @@ function OpexCatalog::refresh(budget, year)
   } else if (AIRoad.IsRoadTypeAvailable(AIRoad.ROADTYPE_ROAD)) {
     /* Sans catalogue route, aucun type de route courant n'est pose : les arrets joints aux
      * aeroports (et leur prevision B9) echouaient alors tous en silence. Ce sont des arrets de
-     * l'aeroport, sans vehicule routier : un banc air seul (mode_road = 0) doit les garder. */
+     * l'aeroport, sans vehicule routier. Ils restent utiles avec mode_road = 0. */
     AIRoad.SetCurrentRoadType(AIRoad.ROADTYPE_ROAD);
   }
 

@@ -15,9 +15,9 @@
  * Si r_a * T >= 1, l'air s'est rembourse avant que le rail ne soit deploye : aucun r_r ne
  * peut l'emporter, la decision se prend sans attendre le vivier rail.
  *
- * T = 1/2 an : le rail absorbe le capital de depart au fil de l'annee de depart (mesure en
- * rail seul : 212 a 300 k sur 300 k, docs/journaux/mode_prioritaire_mesures_20261205.md,
- * section 10) ; absorbe a rythme constant, il attend en moyenne la moitie de cette annee.
+ * T = 1/2 an. Le modele suppose que le rail utilise le capital initial
+ * a rythme constant durant la premiere annee. Dans ce cas chaque livre
+ * attend en moyenne la moitie de cette annee avant d'etre investie.
  *
  * Etats (MODE_PRIO_STATE, sauvegarde) :
  *   0 = aucun projet air payable vu : regime historique ;

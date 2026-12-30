@@ -2,12 +2,12 @@
 // Copyright (C) 2026 jrdoublet
 
 // Only loaded with the explicit compact loop diagnostic.
-function OpexLoopReducedSigns()
+function OpexBenchSignsOnlyReduced()
 {
   return true;
 }
 
-function OpexLoopTimedDispatch(task, year, dispatch)
+function OpexDispatchTaskGuardedTimed(task, year, dispatch)
 {
   local annual = task.name == "report" && this._lastReportYear != year;
   local mark = OpexLoopBegin();
@@ -22,7 +22,7 @@ function OpexLoopTimedDispatch(task, year, dispatch)
   local ops = mark.left - AIController.GetOpsTillSuspend();
   local ticks = AIController.GetTick() - mark.tick;
   ops += ticks * OPS_PER_TICK;
-  OpexLoopProfAddRaw("task." + task.name, ops, ticks, mark);
+  OpexLoopProfAddRaw("task." + OpexTaskExternalName(task), ops, ticks, mark);
   if (annual) OpexLoopProfAddRaw("annual", ops, ticks, mark);
   if (trace) {
     OpexDiagLog("LOOP_PROJECT end y=" + OPEX_LOOP_PROF_YEAR + " tk=" + ticks + " ops=" + ops
@@ -44,9 +44,9 @@ function OpexLoopVisible(ops, ticks)
 
 // Keep the original aggregate and sign counters unchanged. Flush a
 // companion block just before its matching annual or monthly snapshot.
-function OpexLoopTimedAdd(post, ops, ticks, mark = null)
+function OpexLoopProfAddRawTimed(post, ops, ticks, mark = null)
 {
-  OpexLoopRaw(post, ops, ticks, mark);
+  OpexLoopProfAddRawBeforeTimed(post, ops, ticks, mark);
   local state = OpexLoopWait;
   if (post == "turn") state.head = true;
   if (post == "events") state.head = false;
@@ -66,7 +66,7 @@ function OpexLoopTimedAdd(post, ops, ticks, mark = null)
   }
 }
 
-function OpexLoopTimedFlush()
+function OpexLoopProfFlushAnnualTimed()
 {
   local date = AIDate.GetCurrentDate();
   local year = AIDate.GetYear(date);
@@ -85,15 +85,15 @@ function OpexLoopTimedFlush()
   if (year != last) {
     state.rows = {};
   }
-  OpexLoopFlush();
+  OpexLoopProfFlushAnnualBeforeTimed();
 }
 
-OpexBenchSignsOnly = OpexLoopReducedSigns;
-OpexAI._dispatchTaskGuarded <- OpexLoopTimedDispatch;
-OpexLoopRaw <- OpexLoopProfAddRaw;
-OpexLoopProfAddRaw = OpexLoopTimedAdd;
-OpexLoopFlush <- OpexLoopProfFlushIfNewYear;
-OpexLoopProfFlushIfNewYear = OpexLoopTimedFlush;
+OpexBenchSignsOnly = OpexBenchSignsOnlyReduced;
+OpexAI._dispatchTaskGuarded <- OpexDispatchTaskGuardedTimed;
+OpexLoopProfAddRawBeforeTimed <- OpexLoopProfAddRaw;
+OpexLoopProfAddRaw = OpexLoopProfAddRawTimed;
+OpexLoopProfFlushAnnualBeforeTimed <- OpexLoopProfFlushIfNewYear;
+OpexLoopProfFlushIfNewYear = OpexLoopProfFlushAnnualTimed;
 OpexLoopWait <- { rows = {}, head = false, task = false, budget = 0 };
 local key = "script.script_max_opcode_till_suspend";
 if (AIGameSettings.IsValid(key)) OpexLoopWait.budget = AIGameSettings.GetValue(key);

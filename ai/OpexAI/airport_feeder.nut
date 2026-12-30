@@ -18,13 +18,13 @@
  * aussi les certificats geometriques externes, meme "complete=true" :
  * l'exhaustivite doit etre implementee et validee separement.
  */
-/* Montants fixes historiques, sans calibration citee en revue du 07/12,
- * etape 21 P3-2 ; MIN_RESERVE ne sert qu'au chemin non-ville historique. */
+/* Les montants sont fixes et ne suivent pas l'inflation.
+ * MIN_RESERVE ne sert qu'au chemin non-ville historique. */
 OPEX_AIRPORT_FEEDER_MAX_SPEND <- 120000;
 OPEX_AIRPORT_FEEDER_MIN_RESERVE <- 150000;
 /* 4 recherches aller/retour (source-hub, depot-source) de 128
  * expansions maximum chacune, 4 voisins cardinaux au plus par expansion.
- * Le plafond 128 est historique, sans derivation mesuree citee en revue 21 P3-2. */
+ * Le plafond 128 est historique, sans derivation mesuree citee. */
 OPEX_AIRPORT_FEEDER_MAX_BFS <- 128;
 
 /* Limite exactement celle du moteur OpenTTD : le plafond 2 est SUPPRIME
@@ -458,6 +458,9 @@ function OpexAirportFeederBuild(catalog, lines, plan, classifyTown = null,
     before = OpexAvailableCapital();
     if (before - price < reserve) { result.reason = "CASH"; return result; }
   }
+  // Available capital can exclude a committed train. Measure only the
+  // vehicle commands, including a possible sale if the orders fail.
+  local costs = AIAccounting();
   local bus = AIVehicle.BuildVehicleWithRefit(plan.depot, checked.engine.id, cargo);
   if (!AIVehicle.IsValidVehicle(bus)) {
     result.reason = "BUILD_BUS"; return result;
@@ -468,7 +471,7 @@ function OpexAirportFeederBuild(catalog, lines, plan, classifyTown = null,
     plan.recoveryTicket.vehicles = [bus];
     plan.recoveryTicket.recoveryEngine = AIVehicle.GetEngineType(bus);
   }
-  result.actualCost = before - AICompany.GetBankBalance(AICompany.COMPANY_SELF);
+  result.actualCost = costs.GetCosts();
   local validBus = AIVehicle.IsStoppedInDepot(bus)
       && AIVehicle.GetVehicleType(bus) == AIVehicle.VT_ROAD
       && AIVehicle.GetCapacity(bus, cargo) > 0
@@ -504,7 +507,7 @@ function OpexAirportFeederBuild(catalog, lines, plan, classifyTown = null,
       AIVehicle.SendVehicleToDepot(bus);
       result.reason = "PENDING_SELL";
     }
-    result.actualCost = before - AICompany.GetBankBalance(AICompany.COMPANY_SELF);
+    result.actualCost = costs.GetCosts();
     if (("recoveryTicket" in plan) && plan.recoveryTicket != null) {
       plan.recoveryTicket.vehicle = result.vehicle;
       plan.recoveryTicket.vehicles = result.vehicle != null

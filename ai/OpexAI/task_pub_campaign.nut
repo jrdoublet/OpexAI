@@ -6,7 +6,7 @@
  * depasse son cout mesure. Le mois d'une passe achevee est sauvegarde. Le travail decoupe reste
  * transitoire : une passe interrompue est reconstruite apres le chargement.
  *
- * Mecanique OpenTTD 15.3 (docs/diag/pub_campagne_mecanique.md) :
+ * Regles de publicite dans OpenTTD 15.3.
  * - TownActionAdvertise{Small,Medium,Large} (src/town_cmd.cpp:3412-3446) appelle
  *   ModifyStationRatingAround(t->xy, compagnie, hausse, rayon) ;
  * - ModifyStationRatingAround (src/station_cmd.cpp:4388-4399) ajoute la hausse a tous les
@@ -39,7 +39,7 @@ const PUB_RATING_STEP = 2;
 /* Plancher de la note rivale inconnue : OPEX_SHARED_RIVAL_RATING_FLOOR (task_v249.nut). */
 /* Jours par mois du calendrier economique : 365,25 / 12, src/timer/timer_game_common.h:149-151. */
 PUB_DAYS_PER_MONTH <- 30.4375;
-/* Tuiles parcourues par jour pour 1 km/h, docs/mecanique_jeu.md par. 2 (meme facteur que C121). */
+/* Une vitesse de 1 km/h correspond a 0,036 tuile par jour de jeu. */
 PUB_TILES_PER_DAY_PER_KMH <- 0.036;
 
 /* Les trois tailles de campagne et leurs parametres exacts du moteur. */
@@ -499,12 +499,12 @@ function OpexPubStepUnit(ai, work)
 
 /* Lecture decoupee : au moins une unite par appel, puis on continue tant que les ops deja
  * depensees dans l'appel plus la plus grosse unite mesuree de la phase tiennent dans un tick
- * de budget (OPS_PER_TICK, budget.nut, verifie dans le binaire 15.3). Le smoke du 06/12 avec
- * un arret au changement de tick mettait plus de trois mois a finir une passe : la tache ne
- * revient qu'une fois par tour de file. Une unite qui lance une campagne (seuil V249 puis
- * commande, qui suspend le script) termine l'appel : elle a son propre maximum (maxAct) et ne
- * sert pas a prevoir les evaluations seules (smoke du 06/12 : 18 000 a 20 000 ops contre
- * 2 000 a 6 000, ce qui limitait chaque appel a une seule ville). */
+ * de budget (OPS_PER_TICK, budget.nut). La tache ne revient qu'une fois par tour de file.
+ * S'arreter au premier changement de tick peut donc retarder la fin du balayage.
+ * Une unite qui lance une campagne execute une commande et suspend le script.
+ * Elle termine aussitot l'appel et son cout est suivi separement dans maxAct.
+ * Cela evite que le cout d'un achat impose a chaque visite le budget d'une
+ * commande, meme quand la visite se limite a comparer les villes. */
 function OpexPubStep(ai, work)
 {
   local spent = 0;

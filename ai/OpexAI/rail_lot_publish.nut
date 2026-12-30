@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 jrdoublet
 
-// Only ordinary EB14 freight was scanned. V233 has its own site preflight,
+// Only ordinary banded freight was scanned. The long-haul planner has its own site preflight,
 // and subsidies have their own keys even for the same pair of endpoints.
 function OpexLotRevisitMatch(p, unit)
 {
@@ -10,7 +10,7 @@ function OpexLotRevisitMatch(p, unit)
       && !("v233LongGood" in p.payload && p.payload.v233LongGood);
 }
 
-// The same key may belong to a newer V276 portfolio and the unfinished
+// The same key may belong to a newer sliced portfolio and the unfinished
 // batch. Keep the first rail slot and all non-rail alternatives in order.
 function OpexLotRevisitGroup(groups, key, fresh, unit)
 {
@@ -46,7 +46,7 @@ function OpexLotRevisitPublish(owner, s, generated, unit, candidates, stats)
   // A pair retained by a synchronous rebuild can also need a replacement,
   // even when a closed source no longer generated any candidate at all.
   foreach (key, group in groups) {
-    if (key in s.eb14Published) continue;
+    if (key in s.publishedRailPairs) continue;
     foreach (p in (typeof group == "array" ? group : [group]))
       if (OpexLotRevisitMatch(p, unit)) quotes.rawset(key, null);
   }
@@ -83,14 +83,14 @@ function OpexLotRevisitPublish(owner, s, generated, unit, candidates, stats)
         if (replaced) changed = true;
         delete quotes[key];
         if (p == null) {
-          if (key in s.eb14Published) delete s.eb14Published[key];
+          if (key in s.publishedRailPairs) delete s.publishedRailPairs[key];
           continue;
         }
         // A withdrawal can erase the live slot and its key while this
         // batch is suspended. Only the normal publisher may readmit it.
-        if (!(key in s.eb14Published)) {
+        if (!(key in s.publishedRailPairs)) {
           if (!replaced) continue;
-          s.eb14Published.rawset(key, true);
+          s.publishedRailPairs.rawset(key, true);
         }
       }
       projects.append(p);
@@ -101,7 +101,7 @@ function OpexLotRevisitPublish(owner, s, generated, unit, candidates, stats)
     foreach (key, p in quotes) {
       if (OpexLotRevisitGroup(groups, key, p, unit)) changed = true;
       if (p == null) continue;
-      s.eb14Published.rawset(key, true);
+      s.publishedRailPairs.rawset(key, true);
       projects.append(p);
       payloads.append(p.payload);
     }
@@ -116,7 +116,7 @@ function OpexLotRevisitPublish(owner, s, generated, unit, candidates, stats)
     if ("tier" in unit) {
       local newPairs = [];
       foreach (c in candidates)
-        if (!(OpexProjectPairKey(c.kind, c.cargo, c.src, c.dst) in s.eb14Published)) newPairs.append(c);
+        if (!(OpexProjectPairKey(c.kind, c.cargo, c.src, c.dst) in s.publishedRailPairs)) newPairs.append(c);
       candidates = newPairs;
     }
     ::OpexAsyncPublishRailBand(owner, s, generated, unit, candidates, stats);
@@ -127,6 +127,6 @@ function OpexLotRevisitPublish(owner, s, generated, unit, candidates, stats)
     OpexProjectsRecountGroups(portfolio);
     owner._projects = OpexReselectProjects(portfolio, OpexAvailableCapital(), owner._abandonedPairs, owner._lines);
     owner._ranked = owner._projects.rail;
-    if (OpexAsyncRepublishActive(owner)) s.eb14HandTick <- true;
+    if (OpexAsyncRepublishActive(owner)) s.yieldTickToBuild <- true;
   }
 }

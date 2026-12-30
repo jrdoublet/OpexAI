@@ -23,7 +23,7 @@ function OpexStatueStation(line, end)
 
 function OpexStatueFleetService(env) {}
 
-function OpexStatueFleetVisit(ai, ym, year)
+function OpexStatueDispatchMarginalFleet(ai, ym, year)
 {
   local env = { fleets={}, OpexLineStationId=OpexStatueStation,
       OpexLineVehicleIds=OpexStatueVehicles, OpexEndBLineVehicleIds=OpexStatueVehicles };
@@ -34,8 +34,8 @@ function OpexStatueFleetVisit(ai, ym, year)
   env.OpexStatueLineGrossRevenue <- OpexStatueLineGrossRevenue.bindenv(env);
   env.OpexStatueLineServiceInfo <- OpexStatueLineServiceInfo.bindenv(env);
   OpexStatueFleetService(env);
-  return OpexStatueBeforeFleet.bindenv(env)(ai, ym, year);
+  return OpexStatueDispatchMarginalBeforeFleet.bindenv(env)(ai, ym, year);
 }
 
-::OpexStatueBeforeFleet <- OpexStatueDispatchMarginal;
-::OpexStatueDispatchMarginal = OpexStatueFleetVisit;
+::OpexStatueDispatchMarginalBeforeFleet <- OpexStatueDispatchMarginal;
+::OpexStatueDispatchMarginal = OpexStatueDispatchMarginalFleet;

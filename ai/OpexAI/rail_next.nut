@@ -2,9 +2,9 @@
 // Copyright (C) 2026 jrdoublet
 // rail_pax_big_map 64. The queue lives only as long as this EB14 pass.
 // Load discards the generator and starts a fresh pass, just like the reserve.
-function OpexNextUnits(catalog)
+function OpexAsyncBuildRailUnitsQueued(catalog)
 {
-  local units = OpexNextOriginalUnits(catalog);
+  local units = OpexAsyncBuildRailUnitsBeforeQueued(catalog);
   if (!units.len() || !("tier" in units[0])) return units;
   // Keep the opening three tiers intact. Each later pair belongs to
   // exactly one slice, the one containing its larger endpoint rank.
@@ -59,7 +59,7 @@ function OpexNextFull(owner)
   foreach (c in pool.spare) {
     if ("joinEnd" in c || c.src in taken || c.dst in taken) continue;
     local p = OpexProjectFromCandidate(c);
-    if (p == null || OpexProjectKeyFor(p) in pool.job.eb14Published) continue;
+    if (p == null || OpexProjectKeyFor(p) in pool.job.publishedRailPairs) continue;
     if (!OpexCandidateStillValidIndexed(p, lines, owner._abandonedPairs, ctx)) continue;
     valid.append(c);
     if (c.src in used || c.dst in used) continue;
@@ -92,10 +92,10 @@ function OpexNextAdvance(owner, state)
   units[pos] = tier;
 }
 
-function OpexNextPublish(owner, s, generated, unit, candidates, stats)
+function OpexAsyncPublishRailBandQueued(owner, s, generated, unit, candidates, stats)
 {
   local first = generated.projects.len();
-  OpexNextOriginalPublish(owner, s, generated, unit, candidates, stats);
+  OpexAsyncPublishRailBandBeforeQueued(owner, s, generated, unit, candidates, stats);
   if ("nextQueue" in unit && unit.nextQueue != null) {
     s.nextRead <- { units = unit.nextQueue, pos = 0, pax = null, freight = null };
     delete unit.nextQueue;
@@ -108,20 +108,20 @@ function OpexNextPublish(owner, s, generated, unit, candidates, stats)
   OpexNextAdvance(owner, state);
 }
 
-OpexNextOriginalUnits <- OpexAsyncBuildRailUnits;
-OpexNextOriginalPublish <- OpexAsyncPublishRailBand;
-::OpexAsyncBuildRailUnits = OpexNextUnits;
-::OpexAsyncPublishRailBand = OpexNextPublish;
+OpexAsyncBuildRailUnitsBeforeQueued <- OpexAsyncBuildRailUnits;
+OpexAsyncPublishRailBandBeforeQueued <- OpexAsyncPublishRailBand;
+::OpexAsyncBuildRailUnits = OpexAsyncBuildRailUnitsQueued;
+::OpexAsyncPublishRailBand = OpexAsyncPublishRailBandQueued;
 
 require("rail_next_freight.nut");
-function OpexNextScan(s, unit, out, stats)
+function OpexAsyncScanRailBandQueued(s, unit, out, stats)
 {
   if (unit.kind == "freight" && "nextRead" in s) {
-    local bounded = OpexNextFreightScan(s, unit, out, stats, OpexNextOriginalScan);
+    local bounded = OpexNextFreightScan(s, unit, out, stats, OpexAsyncScanRailBandBeforeQueued);
     return bounded;
   }
-  local child = OpexNextOriginalScan(s, unit, out, stats);
+  local child = OpexAsyncScanRailBandBeforeQueued(s, unit, out, stats);
   return child;
 }
-OpexNextOriginalScan <- OpexAsyncScanRailBand;
-::OpexAsyncScanRailBand = OpexNextScan;
+OpexAsyncScanRailBandBeforeQueued <- OpexAsyncScanRailBand;
+::OpexAsyncScanRailBand = OpexAsyncScanRailBandQueued;

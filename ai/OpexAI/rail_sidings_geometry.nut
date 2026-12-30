@@ -134,7 +134,7 @@ function OpexSidingExistingRouteIssue(route)
 }
 
 /* Plafond historique de 256 essais natifs par plan, commun aux variantes.
- * Aucune derivation mesuree citee en revue du 07/12, etape 29 P3-3. */
+ * Aucune derivation mesuree citee. */
 const SIDING_RAIL_TEST_LIMIT = 256;
 
 function OpexSidingRailOps(path, first, last, budget = null)
@@ -279,7 +279,7 @@ function OpexSidingExtendSwitchAxis(path,target,budget,bounds,forbidden,stopOps,
   local length=AIMap.DistanceManhattan(current,target);
   if(path.len()+length>maxLen) return false;
   local step=sameX?(target>current?w:-w):(target>current?1:-1);
-  if(!("r52RailCache" in budget)) budget.r52RailCache <- {};
+  if(!("railSiteByTile" in budget)) budget.railSiteByTile <- {};
   for(local k=0;k<length;k++) {
     if(OpexOpsMeasureEnd(budget.mark)>=stopOps) return false;
     local next=path[path.len()-1]+step;
@@ -292,9 +292,9 @@ function OpexSidingExtendSwitchAxis(path,target,budget,bounds,forbidden,stopOps,
     local repeated=false;
     foreach(t in path) if(t==next) {repeated=true;break;}
     if(repeated) return false;
-    if(!(next in budget.r52RailCache))
-      budget.r52RailCache.rawset(next,OpexSidingRailSite(next));
-    if(!budget.r52RailCache[next]) return false;
+    if(!(next in budget.railSiteByTile))
+      budget.railSiteByTile.rawset(next,OpexSidingRailSite(next));
+    if(!budget.railSiteByTile[next]) return false;
     path.append(next);
   }
   return true;
@@ -369,8 +369,8 @@ function OpexSidingPlanOffsetLoop(route,first,last,trainTiles,lateral,budget)
   /* The same 48-test allowance also includes any failed direct native test
    * previously attempted by LoopAt before this pretrace. */
   local forbidden={};
-  local testsBegin=("r52LoopTestsStart" in budget)
-      ?budget.r52LoopTestsStart:budget.tests;
+  local testsBegin=("testsBeforeLoop" in budget)
+      ?budget.testsBeforeLoop:budget.tests;
   foreach(knots in OpexSidingBendPatterns(start,finish)) {
     if(OpexOpsMeasureEnd(budget.mark)>=prepCap) return null;
     local path=[route[first-1],route[first],start],valid=true;
@@ -578,8 +578,8 @@ function OpexSidingSourcePlan(line, route, trainTiles, excludedSource = null)
    * The historical gap<=4 pass precedes the gap5/6 fallback, and the exact
    * 60k opcode/8 attempts/256 native-command caps are unchanged. */
   local best=null,bestCost=0,attempts=0;
-  local r52SeenAnchors={};
-  local r52RadiusOrder=[1,2,6,3,9,4,12,5,7,10,8,11];
+  local visitedAnchorTiles={};
+  local anchorSearchRadiiTiles=[1,2,6,3,9,4,12,5,7,10,8,11];
   foreach(phase in [0,1]) {
   /* Reserve a final 15k of the exact same 60k cap for the wider gap5/6
    * fallback instead of ranking all 136 gap1..4 candidates after time is
@@ -590,7 +590,7 @@ function OpexSidingSourcePlan(line, route, trainTiles, excludedSource = null)
   local ranked=AIList();ranked.Sort(AIList.SORT_BY_VALUE,true);
   if(phase==1 && (best!=null || attempts>=8 || budget.nodes>=4096
       || budget.tests>=256 || OpexOpsMeasureEnd(budget.mark)>=SIDING_TOTAL_OPS)) break;
-  foreach(radius in r52RadiusOrder) {
+  foreach(radius in anchorSearchRadiiTiles) {
   if(budget.candidates>=192 || budget.nodes>=4096
       || OpexOpsMeasureEnd(budget.mark)>=phaseLimit) break;
   for(local gap=1;gap<=min(6,radius) && budget.candidates<192 && budget.nodes<4096
@@ -604,8 +604,8 @@ function OpexSidingSourcePlan(line, route, trainTiles, excludedSource = null)
         || OpexOpsMeasureEnd(budget.mark)>=phaseLimit) break;
     local shift=displacement*shiftSign;
     local anchor = oldAnchor + shift*d + side*gap*lateral;
-    if(anchor in r52SeenAnchors) continue;
-    r52SeenAnchors.rawset(anchor,true);
+    if(anchor in visitedAnchorTiles) continue;
+    visitedAnchorTiles.rawset(anchor,true);
     budget.candidates++;
     if(excludedSource!=null && anchor==excludedSource.stationOp.tile) continue;
     /* R40: reject an unusable berth BEFORE spending up to 2*38 native
@@ -774,8 +774,8 @@ function OpexSidingLoopPath(route, first, last, trainTiles, lateral, preferredGa
   local open=AIList();open.Sort(AIList.SORT_BY_VALUE,true);
   open.AddItem(0,100*AIMap.DistanceManhattan(start,end));
   local seen={},offsets=[1,-1,w,-w],startNodes=budget.nodes;
-  local startTests=("r52LoopTestsStart" in budget)
-      ?budget.r52LoopTestsStart:budget.tests;
+  local startTests=("testsBeforeLoop" in budget)
+      ?budget.testsBeforeLoop:budget.tests;
   while(!open.IsEmpty() && budget.nodes-startNodes<160
       && budget.tests-startTests<48 && budget.nodes<4000 && budget.tests<256
       && OpexOpsMeasureEnd(budget.mark)<SIDING_TOTAL_OPS
@@ -910,55 +910,55 @@ function OpexSidingLoopDirectPath(route, first, last, lateral, gap, cache = null
  * No A*, no topology mutation; the existing LoopAt/No90/RailOps/PBS/owner
  * must approve the whole route. A leg is >=1 tile and <=4 sideways; along
  * the mainline, travel <=18. Native 6500-attempt and 42k/60k remain strict. */
-function OpexSidingFourSegDogleg(route,first,last,length,lateral,budget,r84Cap)
+function OpexSidingFourSegDogleg(route,first,last,length,lateral,budget,doglegLimitOps)
 {
   if(route==null || budget==null || first<2 || last+2>=route.len()
-      || OpexOpsMeasureEnd(budget.mark)>=r84Cap) return null;
-  local r84Start=route[first],r84End=route[last],r84D=route[first+1]-r84Start;
-  local r84W=AIMap.GetMapSizeX();
-  if((abs(r84D)!=1 && abs(r84D)!=r84W)
-      || route[first]-route[first-1]!=r84D
-      || route[last+1]-route[last]!=r84D) return null;
-  local r84Along=(abs(r84D)==1
-      ?(AIMap.GetTileX(r84End)-AIMap.GetTileX(r84Start))
-      :(AIMap.GetTileY(r84End)-AIMap.GetTileY(r84Start)))*(r84D>0?1:-1);
-  local r84Side=(abs(r84D)==1
-      ?(AIMap.GetTileY(r84End)-AIMap.GetTileY(r84Start))
-      :(AIMap.GetTileX(r84End)-AIMap.GetTileX(r84Start)))*(lateral>0?1:-1);
-  if(r84Along<2 || r84Along>18 || r84Side<1 || r84Side>3) return null;
-  local r84Tries=0;
-  for(local r84Out=r84Side+1;r84Out<=min(4,r84Side+3);r84Out++) {
-    for(local r84Forward=r84Along-1;r84Forward>=1;r84Forward--) {
-      if(r84Tries>=24 || OpexOpsMeasureEnd(budget.mark)>=r84Cap)
+      || OpexOpsMeasureEnd(budget.mark)>=doglegLimitOps) return null;
+  local doglegStartTile=route[first],doglegEndTile=route[last],doglegRouteStep=route[first+1]-doglegStartTile;
+  local doglegMapWidthTiles=AIMap.GetMapSizeX();
+  if((abs(doglegRouteStep)!=1 && abs(doglegRouteStep)!=doglegMapWidthTiles)
+      || route[first]-route[first-1]!=doglegRouteStep
+      || route[last+1]-route[last]!=doglegRouteStep) return null;
+  local doglegLengthTiles=(abs(doglegRouteStep)==1
+      ?(AIMap.GetTileX(doglegEndTile)-AIMap.GetTileX(doglegStartTile))
+      :(AIMap.GetTileY(doglegEndTile)-AIMap.GetTileY(doglegStartTile)))*(doglegRouteStep>0?1:-1);
+  local doglegOffsetTiles=(abs(doglegRouteStep)==1
+      ?(AIMap.GetTileY(doglegEndTile)-AIMap.GetTileY(doglegStartTile))
+      :(AIMap.GetTileX(doglegEndTile)-AIMap.GetTileX(doglegStartTile)))*(lateral>0?1:-1);
+  if(doglegLengthTiles<2 || doglegLengthTiles>18 || doglegOffsetTiles<1 || doglegOffsetTiles>3) return null;
+  local doglegAttempts=0;
+  for(local doglegOutwardTiles=doglegOffsetTiles+1;doglegOutwardTiles<=min(4,doglegOffsetTiles+3);doglegOutwardTiles++) {
+    for(local doglegForwardTiles=doglegLengthTiles-1;doglegForwardTiles>=1;doglegForwardTiles--) {
+      if(doglegAttempts>=24 || OpexOpsMeasureEnd(budget.mark)>=doglegLimitOps)
         return null;
-      r84Tries++;
-      local r84Back=r84Out-r84Side,r84Finish=r84Along-r84Forward;
+      doglegAttempts++;
+      local doglegReturnTiles=doglegOutwardTiles-doglegOffsetTiles,doglegFinalTiles=doglegLengthTiles-doglegForwardTiles;
       /* Exactly four legs: lateral, forward, reverse lateral, forward. */
-      local r84Legs=[{delta=lateral,n=r84Out},
-                     {delta=r84D,n=r84Forward},
-                     {delta=-lateral,n=r84Back},
-                     {delta=r84D,n=r84Finish}];
-      local r84Path=[route[first-1],r84Start],r84Cur=r84Start,r84Good=true;
-      foreach(r84Leg in r84Legs) {
-        for(local r84J=0;r84J<r84Leg.n;r84J++) {
-          local r84Next=r84Cur+r84Leg.delta;
-          if(!AIMap.IsValidTile(r84Next)
-              || AIMap.DistanceManhattan(r84Cur,r84Next)!=1) {
-            r84Good=false;break;
+      local doglegLegs=[{delta=lateral,n=doglegOutwardTiles},
+                     {delta=doglegRouteStep,n=doglegForwardTiles},
+                     {delta=-lateral,n=doglegReturnTiles},
+                     {delta=doglegRouteStep,n=doglegFinalTiles}];
+      local doglegPath=[route[first-1],doglegStartTile],doglegCurrentTile=doglegStartTile,doglegValid=true;
+      foreach(doglegLeg in doglegLegs) {
+        for(local doglegStepIndex=0;doglegStepIndex<doglegLeg.n;doglegStepIndex++) {
+          local doglegNextTile=doglegCurrentTile+doglegLeg.delta;
+          if(!AIMap.IsValidTile(doglegNextTile)
+              || AIMap.DistanceManhattan(doglegCurrentTile,doglegNextTile)!=1) {
+            doglegValid=false;break;
           }
-          r84Path.append(r84Next);r84Cur=r84Next;
+          doglegPath.append(doglegNextTile);doglegCurrentTile=doglegNextTile;
         }
-        if(!r84Good) break;
+        if(!doglegValid) break;
       }
-      if(!r84Good || r84Cur!=r84End || r84Path.len()+1<length+8)
+      if(!doglegValid || doglegCurrentTile!=doglegEndTile || doglegPath.len()+1<length+8)
         continue;
-      r84Path.append(route[last+1]);
+      doglegPath.append(route[last+1]);
       /* R90: return geometric proposal. Exactly unchanged OpexRSLoopAt
        * immediately checks OpexRSRailOps (RailSite/No90/AITestMode for
        * each tile), outer switch No90, PBS, depot, ownership and command
        * integrity. Do not spend scarce 1800 shaping opcodes duplicating
        * that entire native preflight before the 6500-attempt authority. */
-      return r84Path;
+      return doglegPath;
     }
   }
   return null;
@@ -1007,8 +1007,8 @@ function OpexSidingLoopAt(route, first, length, side, rejects = null, serviceDep
     return OpexSidingLoopReject(rejects,"SIDING_TERRAIN_OCCUPIED");
   if(budget==null) budget={nodes=0,tests=0,tested={},mark=OpexOpsMeasureBegin()};
   /* R52: one 48-test window shared by pretrace AND A*. */
-  if("r52LoopTestsStart" in budget) budget.r52LoopTestsStart=budget.tests;
-  else budget.r52LoopTestsStart <- budget.tests;
+  if("testsBeforeLoop" in budget) budget.testsBeforeLoop=budget.tests;
+  else budget.testsBeforeLoop <- budget.tests;
   local found=null;
   local direct=preparedDirect;
   if(direct==null) direct=OpexSidingLoopDirectPath(route,first,last,lateral,gap,budget);
@@ -1232,18 +1232,18 @@ function OpexSidingPlan(line, route = null, excludedLoop = null, excludedSource 
      * Rank by abs(PHYSICAL distance - desired), not by smallest first index;
      * a source-near site may rank only if no closer legal direct candidate. */
     if(found==null && OpexOpsMeasureEnd(planMark)<SIDING_DIRECT_OPS) {
-      local r52DirectRanked=AIList();r52DirectRanked.Sort(AIList.SORT_BY_VALUE,true);
-      local r52DirectWindows=[];
+      local rankedDirectWindows=AIList();rankedDirectWindows.Sort(AIList.SORT_BY_VALUE,true);
+      local directWindowPlans=[];
       /* Keep the first screening pass in only the first 5.5k of the original
        * 12k cheap-direct preflight, and never expand the global 60k cap. */
       /* A coarse whole-corridor pass precedes finer residues. This avoids
        * spending the entire preflight quota on the earliest indices only. */
-      local r52Reach=max(1,route.len()-length-9-minFirst);
-      local r52Stride=max(1,(r52Reach+23)/24);
-      for(local scanPhase=0;scanPhase<r52Stride
+      local windowSearchLengthTiles=max(1,route.len()-length-9-minFirst);
+      local windowStepTiles=max(1,(windowSearchLengthTiles+23)/24);
+      for(local scanPhase=0;scanPhase<windowStepTiles
           && OpexOpsMeasureEnd(planMark)<SIDING_SCAN_OPS;scanPhase++) {
       for(local first=minFirst+scanPhase;first+length+6<route.len()-3
-          && OpexOpsMeasureEnd(planMark)<SIDING_SCAN_OPS;first+=r52Stride) {
+          && OpexOpsMeasureEnd(planMark)<SIDING_SCAN_OPS;first+=windowStepTiles) {
         local last=first+length+4;
         if(last+2>=route.len()) continue;
         local d=route[first+1]-route[first];
@@ -1259,17 +1259,17 @@ function OpexSidingPlan(line, route = null, excludedLoop = null, excludedSource 
               && (!("span" in excludedLoop) || excludedLoop.span==0)) continue;
           local direct=OpexSidingLoopDirectPath(route,first,last,lateral,1,loopBudget);
           if(direct==null) continue;
-          local id=r52DirectWindows.len();
-          r52DirectWindows.append({first=first,side=side,path=direct});
+          local id=directWindowPlans.len();
+          directWindowPlans.append({first=first,side=side,path=direct});
           /* Same desired physical target, with deterministic tie preference. */
-          r52DirectRanked.AddItem(id,abs(distance[first]-desired)*100+(side==1?1:0));
+          rankedDirectWindows.AddItem(id,abs(distance[first]-desired)*100+(side==1?1:0));
         }
       }
       }
-      while(!r52DirectRanked.IsEmpty() && found==null
+      while(!rankedDirectWindows.IsEmpty() && found==null
           && OpexOpsMeasureEnd(planMark)<SIDING_DIRECT_OPS) {
-        local id=r52DirectRanked.Begin();r52DirectRanked.RemoveItem(id);
-        local candidate=r52DirectWindows[id];
+        local id=rankedDirectWindows.Begin();rankedDirectWindows.RemoveItem(id);
+        local candidate=directWindowPlans[id];
         found=OpexSidingLoopAt(route,candidate.first,length,candidate.side,
                            loopRejects,line.depot,1,0,loopBudget,true,candidate.path);
       }
@@ -1323,146 +1323,146 @@ function OpexSidingPlan(line, route = null, excludedLoop = null, excludedSource 
      * expensive direct witness, then test it at +6500 opcodes.
      * No global cap or rail/PBS/No90 relaxation; original diverse
      * A* remains last fallback. */
-    local r60Start=OpexOpsMeasureEnd(planMark);
-    local r55CurvedCandidate=null;
+    local spreadStartOps=OpexOpsMeasureEnd(planMark);
+    local curvedLoopCandidate=null;
     /* R55 TEST ONLY: prioritize a few short and distributed complete paths.
      * Screening is capped by the SAME planMark; total 60k, diverse 42k,
      * SOURCE 45k/60k and 13k, native tests 256/48 remain unchanged.
      * Shortlist is provisional until the original LoopAt verifies all rails,
      * two PBS signals, exclusive old track, depot and transaction geometry.
      */
-    if(found==null && r60Start<SIDING_SPREAD_START_OPS) {
-      local r55Direct=[],r55Seen={},r55SeenCount=0;
-      local r55Focus=[minFirst,
+    if(found==null && spreadStartOps<SIDING_SPREAD_START_OPS) {
+      local directLoopCandidates=[],visitedSpreadWindows={},spreadWindowCount=0;
+      local spreadSearchCenters=[minFirst,
                       max(minFirst,(minFirst+center)/2-(length+6)),
                       (minFirst+center)/2,center,
                       route.len()/2,(route.len()*3)/4];
-      local r55Spans=length<=3?[0,8,20]:[8,0,20];
+      local extraSpanOptionsTiles=length<=3?[0,8,20]:[8,0,20];
       /* Search nearby, intermediate and distant windows in successive waves;
        * never assume a 100-tile site or a simple parallel translation. */
-      foreach(r55Delta in [2,10,0,4,8,6,12,16]) {
-        foreach(r55Origin in r55Focus) {
-          foreach(r55Sign in [1,-1]) {
-            if(OpexOpsMeasureEnd(planMark)>=r60Start+SIDING_SPREAD_SCAN_OPS || r55SeenCount>=96) break;
-            local r55First=r55Origin+r55Sign*r55Delta;
-            if(r55First<minFirst || r55First+length+6>=route.len()-3) continue;
-            local r55D=route[r55First+1]-route[r55First];
-            if((abs(r55D)!=1 && abs(r55D)!=AIMap.GetMapSizeX())
-                || route[r55First]-route[r55First-1]!=r55D) continue;
-            foreach(r55Span in r55Spans) {
-              local r55Last=r55First+length+4+r55Span;
-              if(r55Last+2>=route.len()) continue;
-              local r55Out=route[r55Last+1]-route[r55Last];
-              if((abs(r55Out)!=1 && abs(r55Out)!=AIMap.GetMapSizeX())
-                  || route[r55Last+1]-route[r55Last]!=r55Out) continue;
-              foreach(r55Side in [-1,1]) {
-                if(OpexOpsMeasureEnd(planMark)>=r60Start+SIDING_SPREAD_SCAN_OPS || r55SeenCount>=96) break;
-                local r55Lateral=r55Side*(abs(r55D)==1?AIMap.GetMapSizeX():1);
-                local r55Key=r55First+":"+r55Last+":"+r55Lateral;
-                if(r55Key in r55Seen) continue;
-                r55Seen.rawset(r55Key,true);
-                r55SeenCount++;
-                if(excludedLoop!=null && r55First==excludedLoop.first
-                    && r55Lateral==excludedLoop.lateral
-                    && (!("span" in excludedLoop) || r55Span==excludedLoop.span)) continue;
-                if(!OpexSidingPathHasNoSharpTurn([route[r55First-2],route[r55First-1],
-                      route[r55First],route[r55First]+r55Lateral])) continue;
+      foreach(spreadOffsetTiles in [2,10,0,4,8,6,12,16]) {
+        foreach(spreadCenterIndex in spreadSearchCenters) {
+          foreach(spreadDirection in [1,-1]) {
+            if(OpexOpsMeasureEnd(planMark)>=spreadStartOps+SIDING_SPREAD_SCAN_OPS || spreadWindowCount>=96) break;
+            local spreadStartIndex=spreadCenterIndex+spreadDirection*spreadOffsetTiles;
+            if(spreadStartIndex<minFirst || spreadStartIndex+length+6>=route.len()-3) continue;
+            local spreadEntryStep=route[spreadStartIndex+1]-route[spreadStartIndex];
+            if((abs(spreadEntryStep)!=1 && abs(spreadEntryStep)!=AIMap.GetMapSizeX())
+                || route[spreadStartIndex]-route[spreadStartIndex-1]!=spreadEntryStep) continue;
+            foreach(extraSpanTiles in extraSpanOptionsTiles) {
+              local spreadEndIndex=spreadStartIndex+length+4+extraSpanTiles;
+              if(spreadEndIndex+2>=route.len()) continue;
+              local spreadExitStep=route[spreadEndIndex+1]-route[spreadEndIndex];
+              if((abs(spreadExitStep)!=1 && abs(spreadExitStep)!=AIMap.GetMapSizeX())
+                  || route[spreadEndIndex+1]-route[spreadEndIndex]!=spreadExitStep) continue;
+              foreach(spreadSide in [-1,1]) {
+                if(OpexOpsMeasureEnd(planMark)>=spreadStartOps+SIDING_SPREAD_SCAN_OPS || spreadWindowCount>=96) break;
+                local spreadLateralStep=spreadSide*(abs(spreadEntryStep)==1?AIMap.GetMapSizeX():1);
+                local spreadWindowKey=spreadStartIndex+":"+spreadEndIndex+":"+spreadLateralStep;
+                if(spreadWindowKey in visitedSpreadWindows) continue;
+                visitedSpreadWindows.rawset(spreadWindowKey,true);
+                spreadWindowCount++;
+                if(excludedLoop!=null && spreadStartIndex==excludedLoop.first
+                    && spreadLateralStep==excludedLoop.lateral
+                    && (!("span" in excludedLoop) || extraSpanTiles==excludedLoop.span)) continue;
+                if(!OpexSidingPathHasNoSharpTurn([route[spreadStartIndex-2],route[spreadStartIndex-1],
+                      route[spreadStartIndex],route[spreadStartIndex]+spreadLateralStep])) continue;
                 /* One whole alternative route, no speculative half-rail. */
-                local r55Path=OpexSidingLoopDirectPath(route,r55First,r55Last,
-                                      r55Lateral,1,loopBudget);
-                if(r55Path==null) {
+                local spreadLoopPath=OpexSidingLoopDirectPath(route,spreadStartIndex,spreadEndIndex,
+                                      spreadLateralStep,1,loopBudget);
+                if(spreadLoopPath==null) {
                   /* A curved/obstructed mainline cannot be translated.
                    * Retain just one non-direct pair for an unchanged A*;
                    * this is a search opportunity, never an acceptance. */
-                  if(r55CurvedCandidate==null
-                      && OpexSidingRailSite(route[r55First]+r55Lateral))
-                    r55CurvedCandidate={first=r55First,side=r55Side,
-                                        span=r55Span};
+                  if(curvedLoopCandidate==null
+                      && OpexSidingRailSite(route[spreadStartIndex]+spreadLateralStep))
+                    curvedLoopCandidate={first=spreadStartIndex,side=spreadSide,
+                                        span=extraSpanTiles};
                   continue;
                 }
-                local r55Joined=[route[r55First-2]];
-                foreach(r55Tile in r55Path) r55Joined.append(r55Tile);
-                r55Joined.append(route[r55Last+2]);
-                if(!OpexSidingPathHasNoSharpTurn(r55Joined)) continue;
-                r55Direct.append({first=r55First,side=r55Side,
-                                  span=r55Span,path=r55Path});
+                local extendedLoopPath=[route[spreadStartIndex-2]];
+                foreach(spreadPathTile in spreadLoopPath) extendedLoopPath.append(spreadPathTile);
+                extendedLoopPath.append(route[spreadEndIndex+2]);
+                if(!OpexSidingPathHasNoSharpTurn(extendedLoopPath)) continue;
+                directLoopCandidates.append({first=spreadStartIndex,side=spreadSide,
+                                  span=extraSpanTiles,path=spreadLoopPath});
               }
             }
           }
         }
       }
-      local r55Attempts=0,r55TriedFirst={};
-      foreach(r55Candidate in r55Direct) {
-        if(found!=null || r55Attempts>=2 || OpexOpsMeasureEnd(planMark)>=min(SIDING_LOOP_OPS,r60Start+SIDING_SPREAD_OPS))
+      local spreadAttemptCount=0,triedStartAndSpanPairs={};
+      foreach(spreadCandidate in directLoopCandidates) {
+        if(found!=null || spreadAttemptCount>=2 || OpexOpsMeasureEnd(planMark)>=min(SIDING_LOOP_OPS,spreadStartOps+SIDING_SPREAD_OPS))
           break;
         /* Do not let both orientations of one turnout pair consume the
          * entire early window before testing another physical location. */
-        local r55Pair=r55Candidate.first+":"+r55Candidate.span;
-        if(r55Pair in r55TriedFirst) continue;
-        r55TriedFirst.rawset(r55Pair,true);
-        r55Attempts++;
-        local r55AttemptCap=min(SIDING_LOOP_OPS,OpexOpsMeasureEnd(planMark)+SIDING_ATTEMPT_OPS);
-        loopBudget.phaseLimit <- r55AttemptCap;
-        found=OpexSidingLoopAt(route,r55Candidate.first,length,r55Candidate.side,
-                 loopRejects,line.depot,1,r55Candidate.span,loopBudget,
-                 true,r55Candidate.path);
+        local startAndSpanKey=spreadCandidate.first+":"+spreadCandidate.span;
+        if(startAndSpanKey in triedStartAndSpanPairs) continue;
+        triedStartAndSpanPairs.rawset(startAndSpanKey,true);
+        spreadAttemptCount++;
+        local spreadAttemptLimitOps=min(SIDING_LOOP_OPS,OpexOpsMeasureEnd(planMark)+SIDING_ATTEMPT_OPS);
+        loopBudget.phaseLimit <- spreadAttemptLimitOps;
+        found=OpexSidingLoopAt(route,spreadCandidate.first,length,spreadCandidate.side,
+                 loopRejects,line.depot,1,spreadCandidate.span,loopBudget,
+                 true,spreadCandidate.path);
         loopBudget.rawdelete("phaseLimit");
       }
       if(DECISION_LOG) OpexDiagLog("RS_R60_SHORTLIST line="+line.lineId
-          +" checked="+r55SeenCount+" direct="+r55Direct.len()
-          +" curved="+(r55CurvedCandidate!=null?1:0)
-          +" attempts="+r55Attempts+" spent="+OpexOpsMeasureEnd(planMark)
+          +" checked="+spreadWindowCount+" direct="+directLoopCandidates.len()
+          +" curved="+(curvedLoopCandidate!=null?1:0)
+          +" attempts="+spreadAttemptCount+" spent="+OpexOpsMeasureEnd(planMark)
           +" found="+(found!=null?1:0));
     }
     /* R84: use exactly one complete four-leg dogleg before the old fallback.
      * The parent early/direct phase remains untouched. This replaces the
      * expensive R82 single A* curved probe, not the original broader search. */
-    if(found==null && r55CurvedCandidate!=null
+    if(found==null && curvedLoopCandidate!=null
         && OpexOpsMeasureEnd(planMark)<SIDING_LOOP_OPS) {
-      local r84Start=OpexOpsMeasureEnd(planMark);
-      local r84AttemptCap=min(SIDING_LOOP_OPS,r84Start+SIDING_ATTEMPT_OPS);
+      local doglegStartOps=OpexOpsMeasureEnd(planMark);
+      local doglegAttemptLimitOps=min(SIDING_LOOP_OPS,doglegStartOps+SIDING_ATTEMPT_OPS);
       /* Keep time for exact native RailOps/PBS/depot authority after shaping. */
-      local r84ShapeCap=min(r84AttemptCap,r84Start+SIDING_SHAPE_OPS);
-      local r84First=r55CurvedCandidate.first;
-      local r84Last=r84First+length+4+r55CurvedCandidate.span;
-      local r84D=route[r84First+1]-route[r84First];
-      local r84Lateral=r55CurvedCandidate.side
-          *(abs(r84D)==1?AIMap.GetMapSizeX():1);
-      loopBudget.phaseLimit <- r84AttemptCap;
-      local r84Path=OpexSidingFourSegDogleg(route,r84First,r84Last,length,
-                                  r84Lateral,loopBudget,r84ShapeCap);
-      local r84ShapeSpent=OpexOpsMeasureEnd(planMark)-r84Start;
+      local doglegShapeLimitOps=min(doglegAttemptLimitOps,doglegStartOps+SIDING_SHAPE_OPS);
+      local doglegStartIndex=curvedLoopCandidate.first;
+      local doglegEndIndex=doglegStartIndex+length+4+curvedLoopCandidate.span;
+      local doglegRouteStep=route[doglegStartIndex+1]-route[doglegStartIndex];
+      local doglegLateralStep=curvedLoopCandidate.side
+          *(abs(doglegRouteStep)==1?AIMap.GetMapSizeX():1);
+      loopBudget.phaseLimit <- doglegAttemptLimitOps;
+      local doglegPath=OpexSidingFourSegDogleg(route,doglegStartIndex,doglegEndIndex,length,
+                                  doglegLateralStep,loopBudget,doglegShapeLimitOps);
+      local doglegShapeSpentOps=OpexOpsMeasureEnd(planMark)-doglegStartOps;
       /* R92: recover the EXACT original R84 all-new-rail invariant AFTER
        * the 1800-opcode geometric shaping step, BEFORE any native RailOps.
        * OpexRSRailOps alone would permit an existing OWNED rail when before
        * != 0, which is not equivalent to OpexRSRailSite on all new tiles.
        * Fail closed under the SAME 6500/42000 phase limit, no new allowance. */
-      local r92SiteOK=(r84Path!=null && typeof r84Path=="array"
-                        && r84Path.len()>=length+8);
-      local r92Sites=0,r92Reject=r92SiteOK?"NONE":"NO_PATH";
-      if(r92SiteOK) {
-        for(local r92K=2;r92K<r84Path.len()-2;r92K++) {
-          if(OpexOpsMeasureEnd(planMark)>=r84AttemptCap) {
-            r92SiteOK=false;r92Reject="SITE_BUDGET";break;
+      local doglegSitesValid=(doglegPath!=null && typeof doglegPath=="array"
+                        && doglegPath.len()>=length+8);
+      local doglegSitesChecked=0,doglegRejectReason=doglegSitesValid?"NONE":"NO_PATH";
+      if(doglegSitesValid) {
+        for(local doglegSiteIndex=2;doglegSiteIndex<doglegPath.len()-2;doglegSiteIndex++) {
+          if(OpexOpsMeasureEnd(planMark)>=doglegAttemptLimitOps) {
+            doglegSitesValid=false;doglegRejectReason="SITE_BUDGET";break;
           }
-          if(!OpexSidingRailSite(r84Path[r92K])) {
-            r92SiteOK=false;r92Reject="SITE_OCCUPIED";break;
+          if(!OpexSidingRailSite(doglegPath[doglegSiteIndex])) {
+            doglegSitesValid=false;doglegRejectReason="SITE_OCCUPIED";break;
           }
-          r92Sites++;
+          doglegSitesChecked++;
         }
       }
       /* A single expensive engine query can overshoot its entry allowance;
        * never enter LoopAt when even the next budget check has expired. */
-      if(r92SiteOK && OpexOpsMeasureEnd(planMark)<r84AttemptCap)
-        found=OpexSidingLoopAt(route,r84First,length,r55CurvedCandidate.side,
-                 loopRejects,line.depot,1,r55CurvedCandidate.span,loopBudget,
-                 true,r84Path);
-      else if(r92SiteOK) r92Reject="NATIVE_BUDGET";
+      if(doglegSitesValid && OpexOpsMeasureEnd(planMark)<doglegAttemptLimitOps)
+        found=OpexSidingLoopAt(route,doglegStartIndex,length,curvedLoopCandidate.side,
+                 loopRejects,line.depot,1,curvedLoopCandidate.span,loopBudget,
+                 true,doglegPath);
+      else if(doglegSitesValid) doglegRejectReason="NATIVE_BUDGET";
       if(DECISION_LOG) OpexDiagLog("RS_R92_DOGLEG line="+line.lineId
-          +" first="+r84First+" last="+r84Last
-          +" length="+(r84Path==null?0:r84Path.len())
-          +" shaping="+r84ShapeSpent+" site_checks="+r92Sites
-          +" site_ok="+(r92SiteOK?1:0)+" reason="+r92Reject
+          +" first="+doglegStartIndex+" last="+doglegEndIndex
+          +" length="+(doglegPath==null?0:doglegPath.len())
+          +" shaping="+doglegShapeSpentOps+" site_checks="+doglegSitesChecked
+          +" site_ok="+(doglegSitesValid?1:0)+" reason="+doglegRejectReason
           +" spent="+OpexOpsMeasureEnd(planMark)
           +" found="+(found!=null?1:0));
       loopBudget.rawdelete("phaseLimit");
@@ -1619,15 +1619,15 @@ function OpexSidingPlan(line, route = null, excludedLoop = null, excludedSource 
    * never accepted by geometry alone. No demolition, ownership alteration,
    * 90-degree relaxation, or globally increased search budget. */
   if(sink==null) {
-    local r63Mark=OpexOpsMeasureBegin();
-    local r63Checked=0,r63Native=0;
-    local r63Min=max(loops[loops.len()-1].last+length+2,route.len()-12);
-    for(local k=route.len()-2;k>r63Min;k--) {
-      if(r63Native>=3 || OpexOpsMeasureEnd(r63Mark)>=SIDING_ATTEMPT_OPS) break;
+    local terminalSignalOpsMark=OpexOpsMeasureBegin();
+    local terminalBendsChecked=0,terminalSignalTests=0;
+    local terminalSearchLowerIndex=max(loops[loops.len()-1].last+length+2,route.len()-12);
+    for(local k=route.len()-2;k>terminalSearchLowerIndex;k--) {
+      if(terminalSignalTests>=3 || OpexOpsMeasureEnd(terminalSignalOpsMark)>=SIDING_ATTEMPT_OPS) break;
       if(!OpexSidingPlain(route[k]) || OpexTileTrackCount(route[k])!=1
           || route[k]-route[k-1]==route[k+1]-route[k]) continue;
-      r63Checked++;
-      r63Native++;
+      terminalBendsChecked++;
+      terminalSignalTests++;
       if(OpexSidingExistingPathSignalsReady(route,k,k+1,AIRail.SIGNALTYPE_PBS)) {
         sink={kind="signal",tile=route[k],front=route[k+1],
               type=AIRail.SIGNALTYPE_PBS};
@@ -1635,8 +1635,8 @@ function OpexSidingPlan(line, route = null, excludedLoop = null, excludedSource 
       }
     }
     if(DECISION_LOG) OpexDiagLog("RS_R63_SINK_CURVE line="+line.lineId
-        +" checked="+r63Checked+" native="+r63Native
-        +" ops="+OpexOpsMeasureEnd(r63Mark)
+        +" checked="+terminalBendsChecked+" native="+terminalSignalTests
+        +" ops="+OpexOpsMeasureEnd(terminalSignalOpsMark)
         +" found="+(sink!=null?1:0));
   }
   if (sink == null) {OpexDiagLog("RS_PLAN line="+line.lineId+" reason=SINK");return null;}

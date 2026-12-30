@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 jrdoublet
-/* Genere par sweeps/rail_weak_slope_generate.py : ne pas editer. rail_weak_slope bit 2 (diagnostic).
+/* rail_weak_slope bit 2. Comparer les couts de pente pendant la recherche.
  * FindPath et _PushExits de rail_path/rail_path.nut (OpexRailPath) et de rail_path/price.nut
  * (OpexRailTerrainPath), ou la pente relevee de V294j (cost.slope pose par OpexRailApplySlopeEngineCosts,
  * builder_rail.nut) n'est payee qu'aux pas ou AAAHogEx la paie (pathfinder.nut:675-690) : pas d'une case,

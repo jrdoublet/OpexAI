@@ -14,7 +14,7 @@ OPEX_RELOAD_LEVEL <- null;
 OPEX_LEVEL_LIMITS <- false;
 
 OPEX_DIFFICULTY_MIN_LEVEL <- {
-  v250_rights = 2,
+  exclusive_rights = 2,
   water_depot_dock_front = 2,
   second_airport_same_town = 2,
 
@@ -41,7 +41,7 @@ function OpexLevelAllows(feature)
 // Save peut interrompre Start avant la publication du niveau actif.
 function OpexSavedRightsAllowed(level)
 {
-  return level == OPEX_DIFFICULTY_MIN_LEVEL.v250_rights;
+  return level == OPEX_DIFFICULTY_MIN_LEVEL.exclusive_rights;
 }
 
 /* Campagnes municipales dans toutes les villes en facile. */

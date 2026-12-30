@@ -12,7 +12,7 @@ RAIL_EXTEND_SEARCH <- { seek = null, cut = false, turn = -1 };  // etat d'un ess
 
 /* OpexSidingShapeWindow, appele par OpexRailDensifyExtendPlan seul. Une place trouvee garde le depart
  * de sa tranche : si un autre troncon demande une tranche de plus, elle y est retrouvee. */
-function OpexRailExtendWindow(line, route, length, minFirst, maxFirst, rejects, budget, stats)
+function OpexSidingShapeWindowResumed(line, route, length, minFirst, maxFirst, rejects, budget, stats)
 {
   local search = RAIL_EXTEND_SEARCH;
   local key = route.len() + ":" + length + ":" + minFirst + ":" + maxFirst;
@@ -28,12 +28,12 @@ function OpexRailExtendWindow(line, route, length, minFirst, maxFirst, rejects, 
   return null;
 }
 
-function OpexRailExtendPlan(owner, line, trainLength16, trains, oneWayDays, cycleDays, oldPlan)
+function OpexRailDensifyExtendPlanResumed(owner, line, trainLength16, trains, oneWayDays, cycleDays, oldPlan)
 {
   local search = RAIL_EXTEND_SEARCH;
   if (!("railExtendSeek" in line)) line.railExtendSeek <- {};
   search.seek = line.railExtendSeek;
-  local plan = OpexRailExtendPlanDirect(owner, line, trainLength16, trains, oneWayDays, cycleDays, oldPlan);
+  local plan = OpexRailDensifyExtendPlanBeforeResumed(owner, line, trainLength16, trains, oneWayDays, cycleDays, oldPlan);
   search.seek = null;
   if (plan != null) search.cut = false;
   if (!search.cut) line.rawdelete("railExtendSeek");
@@ -43,10 +43,10 @@ function OpexRailExtendPlan(owner, line, trainLength16, trains, oneWayDays, cycl
 
 /* Une recherche coupee n'est pas un refus : ni essai consomme, ni attente d'un an (reponse du premier
  * evitement, lue par OpexRailServiceRatingApplyDirect). */
-function OpexRailExtendBegin(owner, line, vehicle, waiting, ev)
+function OpexRailServiceRatingBeginDirectResume(owner, line, vehicle, waiting, ev)
 {
   RAIL_EXTEND_SEARCH.cut = false;
-  local why = OpexRailExtendBeginDirect(owner, line, vehicle, waiting, ev);
+  local why = OpexRailServiceRatingBeginPreResume(owner, line, vehicle, waiting, ev);
   return why == "geometry" && RAIL_EXTEND_SEARCH.cut ? "geometry_resume" : why;
 }
 
@@ -72,9 +72,9 @@ function OpexRailExtendPick(owner, line, now, limit)
 
 /* Apres la passe voyageurs, qui garde la priorite : une tranche pour une seule ligne en attente, a tour
  * de role. Memes gardes que la passe (OpexPaxFirstScan), sauf sa date. */
-function OpexRailExtendSelect(owner, year)
+function OpexRailDensifyPaxSelectResumed(owner, year)
 {
-  if (OpexRailExtendSelectDirect(owner, year)) return true;
+  if (OpexRailDensifyPaxSelectBeforeResumed(owner, year)) return true;
   if (!MODE_RAIL || owner == null || owner._lines == null) return false;
   if (OpexRailGrowBusy(owner) || owner._v257Pending != null || owner._railExpansion != null
       || (owner._railSearch != null && ("kind" in owner._railSearch) && owner._railSearch.kind == "upgrade"))
@@ -96,10 +96,10 @@ function OpexRailExtendSelect(owner, year)
   return false;
 }
 
-OpexRailExtendPlanDirect <- OpexRailDensifyExtendPlan;
-OpexRailExtendBeginDirect <- OpexRailServiceRatingBeginDirect;
-OpexRailExtendSelectDirect <- OpexRailDensifyPaxSelect;
-::OpexSidingShapeWindow = OpexRailExtendWindow;
-::OpexRailDensifyExtendPlan = OpexRailExtendPlan;
-::OpexRailServiceRatingBeginDirect = OpexRailExtendBegin;
-::OpexRailDensifyPaxSelect = OpexRailExtendSelect;
+OpexRailDensifyExtendPlanBeforeResumed <- OpexRailDensifyExtendPlan;
+OpexRailServiceRatingBeginPreResume <- OpexRailServiceRatingBeginDirect;
+OpexRailDensifyPaxSelectBeforeResumed <- OpexRailDensifyPaxSelect;
+::OpexSidingShapeWindow = OpexSidingShapeWindowResumed;
+::OpexRailDensifyExtendPlan = OpexRailDensifyExtendPlanResumed;
+::OpexRailServiceRatingBeginDirect = OpexRailServiceRatingBeginDirectResume;
+::OpexRailDensifyPaxSelect = OpexRailDensifyPaxSelectResumed;

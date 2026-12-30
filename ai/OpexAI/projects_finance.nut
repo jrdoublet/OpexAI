@@ -5,7 +5,7 @@
 /* P1 : cout a comparer a la tresorerie mobilisable. budgetCapital reste le
  * cout economique utilise par les scores historiques ; il ne faut pas y injecter
  * un multiplicateur global. Le repli de financabilite applique rail 1,0x et route
- * 1,21x (decision du 26/09, reprise dans docs/estim1_modele_unifie_20261027.md).
+ * 1,21x pour tenir compte de l'incertitude sur le cout des travaux.
  * Si le trace a deja fourni un devis reel, capitalIsActual fait utiliser
  * ce montant. Les marges et le capital immobilise restent inchanges. */
 /* ESTIM-1 M5 : cout de decaissement commun au choix et au chantier, aux facteurs

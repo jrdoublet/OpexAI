@@ -29,7 +29,9 @@ OPEX_SETTING_DEFAULTS <- {
   road1y_mail_on_pax = 1,
   road1y_pax_sites = 1,
   v269_rail_late_relax = 5,
+  rail_goods_bypass = 0,
   v233_funnel_center_test = 1,
+  rail_goods_partial = 0,
   v276_cand_slices = 3,
   v259_bridge_renew = 1,
   v277_air_pub_fast = 3,
@@ -40,6 +42,7 @@ OPEX_SETTING_DEFAULTS <- {
   air_airport_upgrade = 13,
   feeder_slice = 0,
   rail_platform_extend = 0,
+  rail_siding_ranks = 0,
   rail_densify = 0,
   rail_trace_structure = 1,
   rail_net_probe = 0,
@@ -76,6 +79,10 @@ OPEX_SETTING_DEFAULTS <- {
   events_lean = 1,
   portfolio_refresh_lean = 1,
   project_selection_lean = 1,
+  feeder_origins = 0,
+  road_recovery_scan = 0,
+  selection_rank_once = 0,
+  air_cadence_trip = 0,
   selection_reuse_lean = 1,
   lay_commands_lean = 7,
   project_update_lean = 1,
@@ -92,7 +99,12 @@ OPEX_SETTING_DEFAULTS <- {
   rail_plans_lean = 1,
   rail_depot_pass = 0,
   rail_extend_resume = 0,
+  rail_band_split = 0,
+  rail_grow_yield = 0,
+  rail_sibling_once = 0,
+  game_data_rules = 0,
   rail_back_free = 0,
+  rail_review_cases = 0,
   rail_arrival_accept = 3,
   pax_pair_lean = 1,
   pax_scan_lean = 1,
@@ -241,8 +253,8 @@ function OpexLoadSettings()
   /* V276/V278 (defaut auto depuis le 20/10, decision utilisateur) : qualifies ensemble a 1024x1024
    * seulement (portes A +631 k et B +1,11 M), sans gain mesure a 256x256 ; actifs des 1024x1024 tuiles. */
   local bigMap = AIMap.GetMapSizeX() * AIMap.GetMapSizeY() >= 1024 * 1024;
-  local v278 = OpexGetSetting("v278_air_lazy_sites");
-  OPEX_AIR_LAZY_SITES_ENABLED = v278 == 1 || (v278 == 2 && bigMap);
+  local lazyAirSitesSetting = OpexGetSetting("v278_air_lazy_sites");
+  OPEX_AIR_LAZY_SITES_ENABLED = lazyAirSitesSetting == 1 || (lazyAirSitesSetting == 2 && bigMap);
   /* V277/V279 (defaut auto depuis le 20/10, decision utilisateur) : qualifies a 1024x1024 par V287
    * (porte B +680 k, porte A +237 k non significative) ; negatifs a 256x256 (banc PC -195 k, 6/14).
    * V279 suit toujours la surface de la carte. */
@@ -349,9 +361,9 @@ function OpexLoadSettings()
   RAIL_PAX_CATCHMENT_PCT = MODE_AIR ? 0 : RAIL_PAX_CATCHMENT_NO_AIR_PCT;
   RAIL_PAX_WITH_MAIL = !MODE_AIR;
   RAIL_PAX_JOINED_STOPS_MAX = MODE_AIR ? 0 : RAIL_PAX_JOINED_STOPS_NO_AIR;
-  local v277Pub = OpexGetSetting("v277_air_pub_fast");
-  if (v277Pub == 3) v277Pub = AIMap.GetMapSizeX() * AIMap.GetMapSizeY() >= 1024 * 1024 ? 1 : 0;
-  OPEX_AIR_FAST_PUBLISH_MODE = (v277Pub != null && v277Pub >= 0 && v277Pub <= 2) ? v277Pub : 0;
+  local airPublishSetting = OpexGetSetting("v277_air_pub_fast");
+  if (airPublishSetting == 3) airPublishSetting = AIMap.GetMapSizeX() * AIMap.GetMapSizeY() >= 1024 * 1024 ? 1 : 0;
+  OPEX_AIR_FAST_PUBLISH_MODE = (airPublishSetting != null && airPublishSetting >= 0 && airPublishSetting <= 2) ? airPublishSetting : 0;
   /* V294f est fige a 300 iterations, sans nouveau reglage experimental. */
   local railEngineValue = OpexGetSetting("rail_engine_value");
   RAIL_ENGINE_VALUE = (railEngineValue != null && railEngineValue > 0) ? railEngineValue : 0;
@@ -571,7 +583,7 @@ function OpexLoadSettings()
   }
   PROBE_EVENT_EXPOSURE = probeEvents;
   if (PROBE_EVENT_EXPOSURE) {
-    local c52EventFields = [
+    local eventCounterNames = [
       "vehicle_crashed", "crashed_train", "crashed_other", "vehicle_waiting_in_depot",
       "industry_open", "industry_close", "town_founded", "engine_available", "vehicle_lost",
       "subsidy_offer", "subsidy_offer_expired", "subsidy_awarded", "subsidy_expired",
@@ -579,10 +591,10 @@ function OpexLoadSettings()
       "aircraft_dest_too_far", "station_first_vehicle", "road_reconstruction", "engine_preview",
       "exclusive_transport_rights", "other",
     ];
-    local c52EventTotals = {};
-    foreach (field in c52EventFields) c52EventTotals.rawset(field, 0);
+    local eventCounterTotals = {};
+    foreach (field in eventCounterNames) eventCounterTotals.rawset(field, 0);
     EVENT_EXPOSURE_LEDGER = {
-      fields = c52EventFields, totals = c52EventTotals, unprofitable_vehicles = {},
+      fields = eventCounterNames, totals = eventCounterTotals, unprofitable_vehicles = {},
       vehicle_crashed = 0, crashed_train = 0, crashed_other = 0, vehicle_waiting_in_depot = 0,
       industry_open = 0, industry_close = 0, town_founded = 0, engine_available = 0,
       vehicle_lost = 0, subsidy_offer = 0, subsidy_offer_expired = 0, subsidy_awarded = 0,
@@ -617,8 +629,8 @@ function OpexLoadSettings()
   local railConsist = OpexGetSetting("rail_consist_pct");
   RAIL_CONSIST_PCT = (railConsist != null && railConsist > 100 && railConsist <= 400) ? railConsist : 100;
   REUSE_HUB_LAST_MONTH = -1;
-  local v276 = OpexGetSetting("v276_cand_slices");
-  CANDIDATE_SLICES_MODE = (v276 == 3) ? (bigMap ? 2 : 0) : v276;
+  local candidateSliceSetting = OpexGetSetting("v276_cand_slices");
+  CANDIDATE_SLICES_MODE = (candidateSliceSetting == 3) ? (bigMap ? 2 : 0) : candidateSliceSetting;
   CANDIDATE_SLICE_TASK = null;
   CARGO_ORDER_YEAR = -1;
   CARGO_ORDER_MONTH = -1;
@@ -959,18 +971,18 @@ function OpexLoadRailEstimVivier()
   }
   require("rail_estim_vivier.nut");
   OpexRailPoolEstimateInstall(RAIL_ESTIM_VIVIER);
+  RAIL_SIBLING_ONCE = OpexGetSetting("rail_sibling_once") == 1;
+  if (RAIL_SIBLING_ONCE && (RAIL_ESTIM_VIVIER & 32)) require("rail_sibling_once.nut");
 }
 
-/* Lot O : installer les huit surcharges apres AIR, bus, sauvegarde et emprunt,
- * avant de creer l'instance. Les hubs et les parcours d'eau sont deja integres. */
+/* Lot O : apres AIR, bus, sauvegarde et emprunt, avant de creer l'instance. */
 function OpexLoadReviewOpcode()
 {
   // Apres loan_gate_off et avant invest_arbitrage, qui enveloppe le renouvellement.
   if (SAVE_REVIEW_FIX & SAVE_REVIEW_PROFIT_BIT) require("replaced_profit.nut");
   OpexLoadAirUpgradeInPlace(); // apres replaced_profit.nut, qui remplace l'achat de l'echange
   local mask = OpexGetSetting("opmagic_fix");
-  // Portes #117 et #118 du 18/12 : bits 2^15 a 2^26, soit (1 << 27) - (1 << 15) ;
-  // portes #151 et #152 du 19/12 : + 2^28 (parcours en anneau des gares).
+  // #117/118 (18/12) : bits 15 a 26. #151/152 (19/12) : bit 28 (parcours en anneau des gares).
   OPMAGIC_FIX = (mask != null && mask >= 0 && mask <= 536870911) ? mask : 402620416;
   // Les dix optimisations du 15/12 restent permanentes, meme avec un masque nul.
   if (OpexGetSetting("statue_lean") == 1) require("statue_lean.nut");
@@ -979,6 +991,8 @@ function OpexLoadReviewOpcode()
   if (OpexGetSetting("events_index") == 1) require("events_index.nut");
   OpexInstallDepotIndex();
   OpexInstallOpcodeWater();
+  // Installer la vue partielle avant la capture par origin_lean.
+  if (OpexGetSetting("rail_goods_partial") == 1) require("rail_goods_partial.nut");
   require("review_opcode_generated.nut");
   OpexCatalog._uncachedRail <- OpexCatalog._refreshRail;
   OpexCatalog._refreshRail <- OpexRefreshRailIndexed;
@@ -990,7 +1004,7 @@ function OpexLoadReviewOpcode()
     ::OpexPublishCandidatesByScan <- OpexPublishCandidates;
     ::OpexPublishCandidates = OpexPublishCandidatesIndexed;
   }
-  if (OPMAGIC_FIX & (8388608 | 33554432)) require("opmagic_tasks_generated.nut");
+  if (OPMAGIC_FIX & (8388608 | 33554432)) require("rail_task_shortcuts_generated.nut");
   if (OPMAGIC_FIX & 8388608) OpexAI._refillRailFromAirHubs <- OpexRefillRailFromAirHubsNearby;
   if (OPMAGIC_FIX & 33554432) {
     OpexAI._expandRailLines <- OpexExpandRailLinesEligible;
@@ -999,7 +1013,7 @@ function OpexLoadReviewOpcode()
   if (OPMAGIC_FIX & 2097152) ::OpexMailReserveByScan = OpexMailReserveByScanBinary;
   if (OPMAGIC_FIX & 524288) OpexInstallAirOrigins();
   if (OPMAGIC_FIX & 262144) {
-    require("air_opmagic_generated.nut");
+    require("air_demand_sample_generated.nut");
     ::OpexAirThroughputStep = OpexAirThroughputStepDemand;
     if (OpexGetSetting("sample_lean") == 1) require("sample_lean.nut");
   }
@@ -1021,7 +1035,7 @@ function OpexLoadReviewOpcode()
       ::OpexRoadBfsPath = OpexRoadBfsPathByArea;
     }
     if (OPMAGIC_FIX & 268435456) {
-      require("opmagic_station_generated.nut");
+      require("rail_station_search_generated.nut");
       // Garder l'enveloppe voyageurs deja installee et ne remplacer que son parcours.
       ::OpexRailPassengerSitePlansDirect = OpexRailPassengerSitePlansDirectRing;
     }
@@ -1050,10 +1064,17 @@ function OpexLoadRailServiceRating()
   require("rail_service_rating.nut");
 }
 
-/* Seule la revue des voitures utilise la longueur libre de l'evitement. */
 function OpexLoadRailSidingFull()
 {
+  if (OpexGetSetting("rail_siding_ranks") == 1) require("rail_siding_ranks.nut");
   require("rail_siding_full.nut");
+}
+
+// Avant que le module voyageurs memorise le selecteur de fret.
+function OpexLoadRailGrowYield()
+{
+  RAIL_GROW_YIELD = OpexGetSetting("rail_grow_yield") == 1;
+  if (RAIL_GROW_YIELD) require("rail_grow_yield_generated.nut");
 }
 
 /* FOULES-EN-GARE, apres le chargeur des evitements : la revue des voitures lit leur
@@ -1070,21 +1091,21 @@ function OpexLoadRailPaxCrowd()
  * reprend la transaction, ou sa rame ses ordres. Sinon la rame s'arreterait au depot pour toujours. */
 function OpexReloadRailPaxCrowd(owner)
 {
-  if (RAIL_PAX_CROWD || owner._v284State.crowdParked == null) return;
+  if (RAIL_PAX_CROWD || owner._trainGrowthState.crowdParked == null) return;
   require("rail_pax_crowd.nut");
   OpexCrowdReturn(owner);
 }
 
-/* TRACEUR-OUVRAGES : a 0, ni module ni substitution ; OpexV284Trace reste celui
- * de task_v284.nut. */
+/* Detour GOOD et traceur V284, independants. A 0, ni module ni substitution. */
 function OpexLoadRailTraceStructure()
 {
+  RAIL_GOODS_BYPASS = OpexGetSetting("rail_goods_bypass") == 1;
+  if (RAIL_GOODS_BYPASS) require("rail_goods_bypass.nut");
   RAIL_TRACE_STRUCTURE = OpexGetSetting("rail_trace_structure") == 1 ? 1 : 0;
   if (!RAIL_TRACE_STRUCTURE) return;
   require("rail_trace_structure.nut");
   OpexTraceStructureInstall();
 }
-
 /* Avant Start : charger la classe tarifee pour les recherches hors voie 2. */
 function OpexLoadRailTracePrice()
 {
@@ -1188,6 +1209,35 @@ function OpexLoadAirTownShuttle()
   }
 }
 
+function OpexLoadGameDataRules()
+{
+  local mask = OpexGetSetting("game_data_rules");
+  GAME_DATA_RULES = mask < 0 || mask > 4194303 ? 0 : mask;
+  if (!GAME_DATA_RULES) return;
+  if ((GAME_DATA_RULES & 1) && (AIR_TOWN_SHUTTLE & 1)) require("shuttle_opening_quote.nut");
+  if (GAME_DATA_RULES & 2) require("siding_quote.nut");
+  if (GAME_DATA_RULES & 4) require("truck_frequency.nut");
+  if (GAME_DATA_RULES & 8) require("airport_passenger_forecast.nut");
+  if (GAME_DATA_RULES & 16) require("passenger_round_trip.nut");
+  if (GAME_DATA_RULES & 32) require("airport_opening_fleet.nut");
+  if (GAME_DATA_RULES & 64) require("coach_ticket_sales.nut");
+  if (GAME_DATA_RULES & 128) require("statue_spare_capacity.nut");
+  if (GAME_DATA_RULES & 256) require("air_service_year.nut");
+  if (GAME_DATA_RULES & 512) require("air_extra_profit.nut");
+  if (GAME_DATA_RULES & 1024) require("centre_stop_acceptance.nut");
+  if (GAME_DATA_RULES & 2048) require("ferry_passengers.nut");
+  if (GAME_DATA_RULES & 4096) require("truck_load.nut");
+  if ((GAME_DATA_RULES & 8192) && (AIR_TOWN_SHUTTLE & 1)) require("shuttle_flight_days.nut");
+  if (GAME_DATA_RULES & 16384) require("shuttle_vehicle_capacity.nut");
+  if ((GAME_DATA_RULES & 32768) && (AIR_TOWN_SHUTTLE & 1)) require("shuttle_plane_capacity.nut");
+  if (GAME_DATA_RULES & 65536) require("freight_dispatches.nut");
+  if (GAME_DATA_RULES & 131072) require("freight_waiting_stock.nut");
+  if (GAME_DATA_RULES & 262144) require("mail_refit_cost.nut");
+  if (GAME_DATA_RULES & 524288) require("train_journey_fare.nut");
+  if (GAME_DATA_RULES & 1048576) require("town_production_shares.nut");
+  if (GAME_DATA_RULES & 2097152) require("coach_station_fare.nut");
+}
+
 function OpexLoadAirPublishRows()
 {
   ::AIR_PUBLISH_ROWS = OpexGetSetting("air_publish_rows") == 1 ? 1 : 0;
@@ -1230,8 +1280,17 @@ function OpexLoadProjectSelectionLean()
 {
   ::PROJECT_SELECTION_LEAN = OpexGetSetting("project_selection_lean") == 1 ? 1 : 0;
   if (PROJECT_SELECTION_LEAN) require("project_selection_lean.nut");
+  ::SELECTION_RANK_ONCE = OpexGetSetting("selection_rank_once") == 1;
+  if (SELECTION_RANK_ONCE && PROJECT_SELECTION_LEAN) require("selection_rank_once.nut");
   ::SELECTION_REUSE_LEAN = OpexGetSetting("selection_reuse_lean") == 1 ? 1 : 0;
   if (SELECTION_REUSE_LEAN) require("selection_reuse_lean.nut");
+  ::FEEDER_ORIGINS = OpexGetSetting("feeder_origins") == 1;
+  if (FEEDER_ORIGINS) require("feeder_origins.nut");
+  ::AIR_CADENCE_TRIP = OpexGetSetting("air_cadence_trip") == 1;
+  if (AIR_CADENCE_TRIP) require("air_cadence_trip.nut");
+  // Apres road_note_fix, une fois ROAD_ONLY connu et la methode installee.
+  ::ROAD_RECOVERY_SCAN = OpexGetSetting("road_recovery_scan") == 1;
+  if (ROAD_RECOVERY_SCAN && !ROAD_ONLY) require("road_recovery_scan.nut");
 }
 
 function OpexLoadPostBuildLean()
@@ -1246,6 +1305,8 @@ function OpexLoadPostBuildLean()
   if (POST_BUILD_LEAN) require("post_build_lean.nut");
   ::PROJECT_UPDATE_LEAN = OpexGetSetting("project_update_lean") == 1 ? 1 : 0;
   if (PROJECT_UPDATE_LEAN && (RAIL_ESTIM_VIVIER & 8)) require("project_update_lean.nut");
+  RAIL_BAND_SPLIT = OpexGetSetting("rail_band_split") == 1;
+  if (RAIL_BAND_SPLIT && PROJECT_UPDATE_LEAN && (RAIL_ESTIM_VIVIER & 8)) require("rail_band_split.nut");
 }
 
 function OpexLoadCatalogLean()
@@ -1345,6 +1406,15 @@ function OpexLoadRailExtendResume()
   if (mask & 1) require("rail_extend_resume.nut");
   if (mask & 6) require("rail_extend_works.nut");
   if (mask & 4) ::RAIL_EXTEND_NO_HOLD = true;
+}
+
+function OpexLoadRailReviewCases()
+{
+  local mask = OpexGetSetting("rail_review_cases");
+  if (!mask || (mask & ~255)) return;
+  RAIL_REVIEW_CASES = mask;
+  require("rail_review_cases.nut");
+  OpexInstallRailReviewCases();
 }
 
 /* Apres OpexLoadRailWeakSlope et OpexLoadRailExtendResume : enveloppe la preparation d'une route de fret et la

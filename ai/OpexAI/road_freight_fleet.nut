@@ -63,8 +63,10 @@ function OpexRoadFreightTrimAndTargetFleet(line, have, capacity, waitingA, year)
   /* Vente d'un camion envoye au depot par un retrait precedent. */
   if (("road1yTruckSell" in line) && line.road1yTruckSell >= 0) {
     local pending = line.road1yTruckSell;
-    if (!AIVehicle.IsValidVehicle(pending)) {
+    if (!AIVehicle.IsValidVehicle(pending)
+        || !OpexPendingSaleMatches(line, vehicles, pending, AIVehicle.VT_ROAD)) {
       line.road1yTruckSell = -1;
+      return have;
     } else if (AIVehicle.IsStoppedInDepot(pending)) {
       if (AIVehicle.SellVehicle(pending)) {
         line.road1yTruckSell = -1;

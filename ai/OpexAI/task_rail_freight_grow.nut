@@ -8,16 +8,16 @@
 
 function OpexRailGrowBusy(owner)
 {
-  return owner._v284State != null && owner._v284State.pending != null;
+  return owner._trainGrowthState != null && owner._trainGrowthState.pending != null;
 }
 
 /* Les anciennes sauvegardes peuvent encore contenir une transaction
  * INVEST-STALL a terminer ou annuler. */
 function OpexInvestStallPending(owner)
 {
-  if (owner == null || owner._v284State == null
-      || !("pending" in owner._v284State)) return false;
-  local pending = owner._v284State.pending;
+  if (owner == null || owner._trainGrowthState == null
+      || !("pending" in owner._trainGrowthState)) return false;
+  local pending = owner._trainGrowthState.pending;
   return pending != null && ("investStall" in pending) && pending.investStall;
 }
 
@@ -352,7 +352,8 @@ function OpexEstimRailGrowProject(line, vehicle, wagon, number, loco, add, waiti
    * ferait varier l'amortissement entre 1971 et 1972. Age nul : candidat exclu. */
   local maxAge = AIEngine.GetMaxAge(loco.id);
   if (maxAge <= 0) return null;
-  local years = maxAge.tofloat() / 366.0;
+  const RAIL_ENGINE_LIFE_YEAR_DAYS = 366.0;
+  local years = maxAge.tofloat() / RAIL_ENGINE_LIFE_YEAR_DAYS;
   if (years <= 0) return null;
   return OpexEstimVProject("rail", newRevenue - current.revenue,
       newRunning - oldRunning, netVehiclePrice / years, netVehiclePrice + loopCost,
@@ -381,8 +382,8 @@ function OpexRailGrowSelectEquipment(line, vehicle, wagon, number, add = false, 
     local loco = OpexLocoReplaceBuildSpec(engine, line.cargo, false);
     local nextSpeed = OpexRailEffectiveSpeed(loco, wagon, number, distance);
     /* RAIL-GROW : tout wagon ajoute ralentit la mise en vitesse, donc la regle "aucune perte de
-     * vitesse" refusait presque tout (diagnostic 3x5 : no_equipment sur des lignes a 5-18 rames
-     * de stock). Le critere devient le debit : capacite x vitesse doit augmenter ; l'estimateur
+     * vitesse" rejetterait meme des rames dont la capacite compense le ralentissement.
+     * Le produit capacite x vitesse doit augmenter. L'estimateur
      * compare ensuite les scores marginaux. */
     if (!add ? (nextSpeed * number <= speed * oldNumber)
                           : (nextSpeed < speed || loco.speed < current.speed)) continue;
@@ -400,32 +401,32 @@ function OpexRailGrowDiscountFactor()
   return OpexComputeDiscountFactor().K_dec;
 }
 
-function OpexRailGrowSelectBase(owner, year, v233Input = false)
+function OpexRailGrowSelectBase(owner, year, checkGoodsInput = false)
 {
   if (OpexRailGrowBusy(owner)) return true;
   if (!SAVE_FULL_STATE || owner._v257Pending != null || owner._railExpansion != null
       || owner._catalog == null || owner._lines == null) return false;
   if (owner._railSearch != null && owner._railSearch.kind == "upgrade") return false;
-  if (owner._v284State == null) owner._v284State = { nextDate = 0, dates = {}, loops = {}, pending = null };
-  local state = owner._v284State;
+  if (owner._trainGrowthState == null) owner._trainGrowthState = { nextDate = 0, dates = {}, loops = {}, pending = null };
+  local state = owner._trainGrowthState;
   local date = AIDate.GetCurrentDate();
-  if (!v233Input && date < state.nextDate) return false;
+  if (!checkGoodsInput && date < state.nextDate) return false;
   /* Production industrielle et comptes du mois : le mois economique (AIDate),
    * pas 14 ni 30. La quinzaine serait une autre decoupe arbitraire du mois. */
-  if (!v233Input)
+  if (!checkGoodsInput)
     state.nextDate = date + OpexRailGrowMonthDays(date);
   local best = null;
   local kDec = OpexRailGrowDiscountFactor();
-  if (DECISION_LOG && !v233Input) OpexRailGrowDiag(owner, state, date, kDec);
-  local growMark = (DECISION_LOG && !v233Input) ? OpexOpsMeasureBegin() : null;
-  local v233Mark = v233Input ? OpexOpsMeasureBegin() : null;
+  if (DECISION_LOG && !checkGoodsInput) OpexRailGrowDiag(owner, state, date, kDec);
+  local growMark = (DECISION_LOG && !checkGoodsInput) ? OpexOpsMeasureBegin() : null;
+  local goodsWorkStart = checkGoodsInput ? OpexOpsMeasureBegin() : null;
   foreach (line in owner._lines) {
-    if (v233Input && OpexOpsMeasureEnd(v233Mark) >= LONG_GOODS_SLICE_OPS) break;
-    if (v233Input && !OpexLongGoodsCheckInputTarget(line)) continue;
+    if (checkGoodsInput && OpexOpsMeasureEnd(goodsWorkStart) >= LONG_GOODS_SLICE_OPS) break;
+    if (checkGoodsInput && !OpexLongGoodsCheckInputTarget(line)) continue;
     if (!("mode" in line) || line.mode != "rail" || !("kind" in line) || line.kind != "freight"
         || !("platformLength" in line) || !("depot" in line) || !("distance" in line)) continue;
     if (line.vehicles.len() != 1 || line.trains != 1 || OpexRailSecondaryWagons(line) > 0) continue;
-    if (("v271Tandem" in line) && line.v271Tandem) continue;
+    if (("tandemTrains" in line) && line.tandemTrains) continue;
     if (("doubleTrack" in line) && line.doubleTrack != 0) continue;
     if (OpexIsRailGrowLineReserved(line)) continue;
     if (("scrapping" in line) && line.scrapping) continue;
@@ -433,7 +434,7 @@ function OpexRailGrowSelectBase(owner, year, v233Input = false)
     /* RAIL_PLATFORM_EXTEND >= 2 : memoire de la demande, avant le
      * quota (un refus geometry met la ligne au plafond en quota un an, et le juge
      * de demande plus bas ne voit que les rames sous le plafond). */
-    if (RAIL_PLATFORM_EXTEND >= 2 && !v233Input) OpexRailGrowNoteWant(line, date);
+    if (RAIL_PLATFORM_EXTEND >= 2 && !checkGoodsInput) OpexRailGrowNoteWant(line, date);
     if ((line.lineId in state.dates) && date < state.dates[line.lineId]) continue;
     if (line.depot == null || !AIRail.IsRailDepotTile(line.depot)) continue;
     local vehicle = line.vehicles[0];
@@ -457,16 +458,16 @@ function OpexRailGrowSelectBase(owner, year, v233Input = false)
     local maxWagons = OpexRailNominalMaxWagons(length);
     /* La longueur mesuree protege aussi les compositions NewGRF plus longues. */
     local atLimit = number >= maxWagons || AIVehicle.GetLength(vehicle) + 8 > length * 16;
-    if (v233Input && !OpexLongGoodsHasSustainedBacklog(line, waiting, atLimit ? capacity : wagon.capacity)) continue;
+    if (checkGoodsInput && !OpexLongGoodsHasSustainedBacklog(line, waiting, atLimit ? capacity : wagon.capacity)) continue;
     if (atLimit && (waiting < capacity || !OpexRailVehicleSlotAvailable())) continue;
     /* Seule la seconde rame hors V233 attend trois ans. */
-    if (!v233Input) {
+    if (!checkGoodsInput) {
       if (OpexAvailableCapital() < OpexRailGrowWagonFloorPrice(wagon, number, atLimit)) continue;
       if (atLimit && year < OPEX_START_YEAR + 3) continue;
     }
     if (("railLoop" in line) && line.railLoop == 1) continue;
-    if (!v233Input && !atLimit && ("railGrowStop" in line) && date < line.railGrowStop) continue;
-    if (!v233Input && !atLimit
+    if (!checkGoodsInput && !atLimit && ("railGrowStop" in line) && date < line.railGrowStop) continue;
+    if (!checkGoodsInput && !atLimit
         && !OpexRailGrowWants(line, vehicle, wagon, number, waiting, capacity)) continue;
     if (atLimit && (line.lineId in state.loops)) continue;
     local score = 0;
@@ -474,7 +475,7 @@ function OpexRailGrowSelectBase(owner, year, v233Input = false)
     /* RAIL-GROW : sans la porte de 1 M GBP le balayage tourne toute la partie. Le parc de
      * locomotives n'est parcouru que pour la ligne retenue (stock x distance), pas pour
      * chaque ligne candidate (budget d'opcodes). */
-    if (!atLimit && !v233Input) {
+    if (!atLimit && !checkGoodsInput) {
       score = line.distance.tofloat() * waiting / capacity;
     } else {
       candidateEquipment = OpexRailGrowSelectEquipment(line, vehicle, wagon,
@@ -498,7 +499,7 @@ function OpexRailGrowSelectBase(owner, year, v233Input = false)
   if (best.equipment == null)
     best.equipment = OpexRailGrowSelectEquipment(line, best.vehicle, best.wagon, number, best.add, best.waiting, kDec);
   local equipment = best.equipment;
-  local railFillPlan = (!best.add && !v233Input)
+  local railFillPlan = (!best.add && !checkGoodsInput)
       ? OpexRailFillPlan(line, best.vehicle, best.wagon, best.number,
           OpexRailNominalMaxWagons(OpexRailGrowMaxTrainLength(line)), 0, -1) : null;
   if (railFillPlan != null) { number = railFillPlan.number; equipment = railFillPlan.equipment; }
@@ -563,10 +564,10 @@ function OpexRailGrowSelectBase(owner, year, v233Input = false)
    * une rame allongee de n'importe ou (growAnywhere) et ne lit pas la distance. */
   state.pending.derived <- true;
   state.pending.leadDays <- derivedLead;
-  local railFillPending = !best.add && !v233Input;
+  local railFillPending = !best.add && !checkGoodsInput;
   if (!railFillPending)
     state.pending.approachTiles <- OpexRailGrowApproachRadius(line, best.vehicle, best.wagon, best.number);
-  if (v233Input) state.pending.v233Input <- true;
+  if (checkGoodsInput) state.pending.checksGoodsInput <- true;
   if (railFillPending) state.pending.railFill <- true;
   OpexRailGrowLog("pick", "line=" + line.lineId + " kind=" + (best.add ? "train" : "wagon")
       + " waiting=" + best.waiting + " capacity=" + best.capacity + " distance=" + line.distance
@@ -586,8 +587,8 @@ function OpexRailServiceRatingBeginDirect(owner, line, vehicle, waiting, ev)
   if (!SAVE_FULL_STATE || owner._v257Pending != null || owner._railExpansion != null) return "busy";
   if (!AIVehicle.IsValidVehicle(vehicle) || line.depot == null || !AIRail.IsRailDepotTile(line.depot))
     return "vehicle";
-  if (owner._v284State == null) owner._v284State = { nextDate = 0, dates = {}, loops = {}, pending = null };
-  local state = owner._v284State;
+  if (owner._trainGrowthState == null) owner._trainGrowthState = { nextDate = 0, dates = {}, loops = {}, pending = null };
+  local state = owner._trainGrowthState;
   /* rail_densify_pax_extend : la ligne a deja ses evitements, on en ajoute. */
   local extend = ("extend" in ev) && ev.extend;
   if (!extend && (line.lineId in state.loops)) return "has_siding";
@@ -925,7 +926,7 @@ function OpexRailGrowAdoptBase(owner, line, pending)
   local present = OpexWaterContains(line.vehicles, newVehicle);
   if (pending.add) {
     if (!present) line.vehicles.append(newVehicle);
-    owner._v284State.loops.rawset(line.lineId, pending.loopPlan);
+    owner._trainGrowthState.loops.rawset(line.lineId, pending.loopPlan);
   } else {
     for (local index = line.vehicles.len() - 1; index >= 0; index--) {
       if (line.vehicles[index] != pending.vehicle) continue;
@@ -962,7 +963,7 @@ function OpexRailGrowAdoptBase(owner, line, pending)
         + " new_vehicle=" + newVehicle + " capacity="
         + AIVehicle.GetCapacity(newVehicle, line.cargo));
   }
-  if (("v233Input" in pending) && DECISION_LOG)
+  if (("checksGoodsInput" in pending) && DECISION_LOG)
     OpexLongGoodsLog("INPUT_GROW", "line=" + line.lineId + " trains=" + line.trains + " wagons=" + line.wagons);
 }
 
@@ -980,7 +981,7 @@ function OpexRailGrowCancel(owner, pending, reason)
 function OpexRailServiceRatingTickDirect(owner)
 {
   if (!OpexRailGrowBusy(owner)) return;
-  local pending = owner._v284State.pending;
+  local pending = owner._trainGrowthState.pending;
   local line = owner._findLineById(pending.lineId);
   if (owner._coachRecovery || ("coach" in pending)) { OpexCoachTick(owner, line, pending); return; }
   local oldVehicle = pending.vehicle;
@@ -1018,14 +1019,14 @@ function OpexRailServiceRatingTickDirect(owner)
       if (pending.phase == "committed" && !pending.add) OpexLocoReplaceDiscardTrain(owner, oldVehicle);
       else if (!AIVehicle.StartStopVehicle(oldVehicle)) return;
     }
-    owner._v284State.pending = null;
+    owner._trainGrowthState.pending = null;
     return;
   }
   if (pending.phase == "approach") {
     if (AIDate.GetCurrentDate() > pending.deadline) {
       OpexRailGrowLog("skip", "line=" + pending.lineId + " reason=approach_timeout");
       if (("densify" in pending) && pending.densify) OpexRailDensifyGrowEnd(owner, pending, "approach_timeout");
-      owner._v284State.pending = null; return;
+      owner._trainGrowthState.pending = null; return;
     }
     /* Un retour a vide evite de jeter le chargement d'une rame remplacee. */
     /* RAIL-GROW : sur une ligne saturee la rame recharge des son arrivee ; la fenetre "vide et a
@@ -1072,7 +1073,7 @@ function OpexRailServiceRatingTickDirect(owner)
       if (cancelStop) OpexRailDoubleLinkCancel(line, oldVehicle, "v284_timeout");
       OpexRailGrowLog("skip", "line=" + pending.lineId + " reason=depot_timeout");
       if (("densify" in pending) && pending.densify) OpexRailDensifyGrowEnd(owner, pending, "depot_timeout");
-      owner._v284State.pending = null;
+      owner._trainGrowthState.pending = null;
     }
     return;
   }
@@ -1104,8 +1105,8 @@ function OpexRailServiceRatingTickDirect(owner)
   pending.depot = held ? AIVehicle.GetLocation(oldVehicle) : line.depot;
   /* rail_depot_guard bit 2 : SendVehicleToDepot (approche ci-dessus, sans contrainte
    * de distance sous RAIL-GROW) a laisse OpenTTD choisir le depot le plus proche, qui
-   * peut appartenir a une autre ligne (graine 924377 : rame 7 -> 9 wagons de la ligne
-   * 97-98 nee au depot de la ligne 103-104, perdue). La rame neuve, ajoutee ou de
+   * peut appartenir a une autre ligne. Un achat dans ce depot peut laisser
+   * le train sans chemin vers ses ordres. La rame neuve, ajoutee ou de
    * remplacement, nait au premier depot de la ligne : prix, type de rail, clone, achat,
    * inventaire de rollback et depot d'evitement lisent tous pending.depot. L'ancienne
    * rame reste ou elle est : vendue en "committed" (OpexV257Discard, sans condition de
@@ -1147,7 +1148,7 @@ function OpexRailServiceRatingTickDirect(owner)
       || !AIEngine.HasPowerOnRail(pending.engine, AIRail.GetRailType(pending.depot))
       || pending.wagons > OpexRailNominalMaxWagons(limit)
       || AICompany.GetBankBalance(AICompany.COMPANY_SELF) < cashNeed) {
-    /* Revue 30 P2-4 (18/12) : cause de l'annulation au depot, journal seul. 7 % des choix
+    /* cause de l'annulation au depot, journal seul. 7 % des choix
      * V284 finissaient en depot_recheck dans 128 parties, sans dire laquelle des six
      * conditions avait echoue. */
     if (DECISION_LOG) OpexRailGrowLog("depot_recheck", "line=" + pending.lineId
@@ -1249,7 +1250,7 @@ function OpexRailServiceRatingTickDirect(owner)
 function OpexRailGrowReconcile(owner)
 {
   if (!OpexRailGrowBusy(owner)) return;
-  local pending = owner._v284State.pending;
+  local pending = owner._trainGrowthState.pending;
   if (owner._coachRecovery || ("coach" in pending)) return; // Reprise par OpexCoachTick.
   local line = owner._findLineById(pending.lineId);
   /* Le moteur peut sauvegarder juste apres StartStop et avant la mise a jour

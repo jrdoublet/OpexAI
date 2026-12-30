@@ -7,7 +7,7 @@
  * Bit 1 : la fiche de plein chargement du comportement adopte est posee avant le premier
  * StartStopVehicle au lieu d'apres l'inscription de la ligne. La copie generee d'OpexBuildAirRoute
  * appelle OpexAirFirstLoadPrepare juste avant la boucle des demarrages. La preparation joue
- * OpexAirFirstLoadPose, copie generee d'OpexAirPickupSet (sweeps/air_first_load_generate.py), sur
+ * OpexAirFirstLoadPose, copie du traitement de OpexAirPickupSet, sur
  * une ligne provisoire : memes conditions, meme ordre (bout A puis bout B), meme avion (le
  * fondateur), memes commandes, meme fiche. A l'inscription, OpexAirPickupSet adopte cette fiche ;
  * si la preparation n'a rien pose, la pose historique s'applique telle quelle. Le pas, la levee et
@@ -67,12 +67,12 @@ function OpexAirFirstLoadPrepare(plan, airportA, airportB, built, cargo)
 
 // Remplace OpexAirPickupSet. La fiche preparee est adoptee si elle porte sur cet avion et sur ces
 // deux gares ; sinon elle est retiree et la pose de base s'applique.
-function OpexAirFirstLoadSet(owner, line, plane, buildPlan)
+function OpexAirPickupSetFirstLoad(owner, line, plane, buildPlan)
 {
   local pending = AIR_FIRST_PENDING;
   if (pending == null || !("airPickup" in pending)) {
     ::AIR_FIRST_PENDING = null;
-    OpexAirFirstLoadBaseSet(owner, line, plane, buildPlan);
+    OpexAirPickupSetBeforeFirstLoad(owner, line, plane, buildPlan);
     return;
   }
   local pickup = pending.airPickup;
@@ -80,7 +80,7 @@ function OpexAirFirstLoadSet(owner, line, plane, buildPlan)
       || pickup.stations[0] != OpexAirLineStationId(line, 0)
       || pickup.stations[1] != OpexAirLineStationId(line, 1)) {
     OpexAirFirstLoadDrop();
-    OpexAirFirstLoadBaseSet(owner, line, plane, buildPlan);
+    OpexAirPickupSetBeforeFirstLoad(owner, line, plane, buildPlan);
     return;
   }
   // La ligne porte la fiche avant que la ligne provisoire ne la lache.
@@ -96,9 +96,9 @@ function OpexAirFirstLoadSet(owner, line, plane, buildPlan)
   if (DECISION_LOG) OpexAirFirstLoadLogSet(line, pending, held);
 }
 
-function OpexAirFirstLoadSave()
+function OpexSaveFirstLoad()
 {
-  local data = this._firstLoadBaseSave();
+  local data = this._saveBeforeFirstLoad();
   local line = AIR_FIRST_PENDING;
   if (line != null && ("airPickup" in line)) {
     // Ne jamais etendre AIR_PICKUP_RELEASE, que la sauvegarde complete rend tel quel.
@@ -198,8 +198,8 @@ function OpexAirFirstLoadStep(now)
   }
 }
 
-::OpexAirFirstLoadBaseSet <- OpexAirPickupSet;
-::OpexAirPickupSet = OpexAirFirstLoadSet;
-::OpexBuildAirRoute = OpexAirFirstLoadBuildAirRoute;
-OpexAI._firstLoadBaseSave <- OpexAI.Save;
-OpexAI.Save <- OpexAirFirstLoadSave;
+::OpexAirPickupSetBeforeFirstLoad <- OpexAirPickupSet;
+::OpexAirPickupSet = OpexAirPickupSetFirstLoad;
+::OpexBuildAirRoute = OpexBuildAirRouteFirstLoad;
+OpexAI._saveBeforeFirstLoad <- OpexAI.Save;
+OpexAI.Save <- OpexSaveFirstLoad;

@@ -1,6 +1,31 @@
 OpexAI changelog
 ================
 
+1.0.4 (AI version 13) - 2026-12-30
+----------------------------------
+
+Keep a copy of your saved game before upgrading. Games saved with 1.0.3
+keep their difficulty level. Older versions may lose track of work in
+progress if you load a game saved with 1.0.4.
+
+- Trains, buses, trucks and planes could stay stopped after the game
+  replaced them in a depot or hangar. OpexAI can now restart them when
+  they no longer need to stay there.
+- If you save after OpexAI records a replacement passenger plane, it
+  can finish assigning orders and start the plane when you reload.
+- If you save while OpexAI records a mail plane crash, it remembers
+  that one plane needs replacing when you reload.
+- If you save during the annual review, OpexAI keeps the last complete
+  report on its routes.
+- Before some delayed sales, OpexAI checks that the vehicle still
+  serves both stations on its route.
+- Emergency aircraft sales stop when cash and available credit cover
+  one month of estimated expenses.
+- When replacing a rail bridge, OpexAI looks for a cheaper bridge that
+  can still handle the trains' speed.
+- On long freight routes with two tracks, OpexAI checks the second
+  track and its platforms before building the line.
+
 1.0.3 (AI version 12) - 2026-12-29
 ----------------------------------
 

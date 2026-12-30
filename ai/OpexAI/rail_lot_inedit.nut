@@ -2,7 +2,7 @@
 // Copyright (C) 2026 jrdoublet
 require("rail_lot_blocked.nut");
 
-// Match OpexPassSelection.pay, not the later construction checks.
+// Match OpexEnsureSelectionPassLog.pay, not the later construction checks.
 // The reserve's live entries are already in the portfolio. Only spare
 // pairs can supply a new cut.
 function OpexLotMissing(owner)
@@ -35,7 +35,7 @@ function OpexLotUnread(scope, kind)
 
 // Do not sort the suffix. Move only one unit, keeping the relative order
 // of the replays and of every cargo's lean windows. In a double shortage
-// the tier goes first: it alone can also precede the advanced V233 scan.
+// the tier goes first: it alone can also precede the advanced long-haul goods scan.
 function OpexLotAdvance(scope, factory)
 {
   local pos = scope.index;
@@ -84,9 +84,9 @@ function OpexLotServiceFactory(scope)
 }
 
 // Keep the ordinary iterator byte-for-byte unchanged for masks 0..63.
-// The VM contract compares this body to OpexLotRevisitGenerate with only
-// the two marked boundary hooks. No queue survives a discarded job.
-function OpexLotIneditGenerate(owner, s)
+// Only the two marked boundaries differ from the ordinary lot iterator.
+// Discard the queue with its job so a later scan starts with current data.
+function OpexRailLotGenerateMissing(owner, s)
 {
   local lines = s.lines;
   local abandoned = s.abandoned;
@@ -130,7 +130,7 @@ function OpexLotIneditGenerate(owner, s)
           && !("tier" in scope.units[scope.index])) {
         while (OpexRailListRest(owner, s.snapshot)) {
           s.listWaiting <- true;
-          s.eb14HandTick <- true;
+          s.yieldTickToBuild <- true;
           yield null;
         }
       }
@@ -158,4 +158,4 @@ function OpexLotIneditGenerate(owner, s)
   s.abandoned = abandoned;
 }
 
-::OpexRailLotGenerate = OpexLotIneditGenerate;
+::OpexRailLotGenerate = OpexRailLotGenerateMissing;

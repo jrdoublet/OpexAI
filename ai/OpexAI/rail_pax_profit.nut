@@ -24,8 +24,8 @@ if (RAIL_PAX_BIG_MAP & 8) {
       if (c == null || c.profitAnnual <= 0 || c.revenueAnnual <= 0 || c.capital <= 0) return null;
       return { mode = c.mode, kind = c.kind, cargo = c.cargo, src = c.src, dst = c.dst, payload = c };
     },
-    OpexPublishBeforeReserve = function(owner, job, generated, unit, ready, stats) {
-      ::OpexPublishBeforeReserve(owner, job, generated, unit, ready, stats);
+    OpexAsyncPublishRailBandBeforeReserve = function(owner, job, generated, unit, ready, stats) {
+      ::OpexAsyncPublishRailBandBeforeReserve(owner, job, generated, unit, ready, stats);
     }
   };
   OpexReserveDrain = OpexReserveDrain.bindenv(RAIL_PAX_FILTER_SCOPE);

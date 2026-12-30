@@ -3,7 +3,7 @@
 /* Decision prise au premier arbitrage air-rail et conservee au chargement. */
 OPEX_AIR_RAIL_ARBITRAGE_CHOICE <- -1; // -1 attend la premiere observation, 0 conserve, 1 active
 
-/* C65 : deplace depuis main.nut (passe 1, deplacement pur, aucun corps retouche). */
+/* Methodes de la tache, chargees apres la declaration de la classe OpexAI. */
 function OpexSaveRailExpansion(state)
 {
   if (state == null || typeof state != "table") return null;
@@ -82,8 +82,8 @@ function OpexCopyBoolTable(source)
 
 function OpexSaveReactiveQueue(queue)
 {
-  /* Payload integral : inclut c77DeferDate (date entiere du premier report), sans whitelist.
-   * Le format court n'enregistre ni file ni date ; il ne restaure donc aucune attente C77. */
+  /* Payload integral : inclut firstDeferralDate (date entiere du premier report), sans whitelist.
+   * Le format court n'enregistre ni file ni date ; il ne restaure donc aucune attente de subvention. */
   if (queue == null) return [];
   local rawList = (typeof queue == "instance" && ("toArray" in queue)) ? queue.toArray() : queue;
   if (rawList == null || typeof rawList != "array") return [];
@@ -112,6 +112,11 @@ function OpexLoadReactiveQueue(data)
     local enqueuedDate = ("enqueuedDate" in item) ? item.enqueuedDate : AIDate.GetCurrentDate();
     local count = ("count" in item) ? item.count : 1;
     local payload = ("payload" in item) ? item.payload : null;
+    local oldDate = "c77DeferDate";
+    if (typeof payload == "table" && oldDate in payload) {
+      if (!("firstDeferralDate" in payload)) payload.firstDeferralDate <- payload[oldDate];
+      delete payload[oldDate];
+    }
     q.restoreItem(item.key, item.kind, payload, enqueuedDate, count);
   }
   return q;
@@ -122,7 +127,7 @@ function OpexSaveActiveWorker(worker)
   if (worker == null || typeof worker != "table") return null;
   if (!("kind" in worker) || !("state" in worker) || worker.state == null || typeof worker.state != "table") return null;
   if (worker.kind == "rail_search" || worker.kind == "rail_stock") {
-    /* C80 : _railSearch contient un pathfinder C++ non serialisable.
+    /* _railSearch contient un pathfinder C++ non serialisable.
      * On ne sauvegarde pas le pathfinder dans le savegame. */
     return {
       kind = worker.kind,
@@ -131,7 +136,7 @@ function OpexSaveActiveWorker(worker)
   }
 
   if (worker.kind == "regen_candidates") {
-    /* C78.4 : la tranche AIR contient temporairement des plans/economics avec
+    /* la tranche AIR contient temporairement des plans/economics avec
      * des flottants, interdits par le format de sauvegarde. Rien n'est publie
      * dans candidateGroups avant DONE : on peut donc jeter uniquement la
      * tranche AIR en cours et reprendre ce mode depuis son debut apres Load. */
@@ -387,14 +392,14 @@ function OpexAI::_rearmPersistedRailRepairTasks()
 {
   if (this._taskQueue == null) return;
   foreach (task in this._taskQueue) {
-    if (task.name == "c41_rail_signals") {
-      local active = RAIL_LOST_SIGNAL_REPAIR && this._c41RailSignalLines != null &&
-          this._c41RailSignalLines.len() > 0;
+    if (task.name == "repair_rail_signals") {
+      local active = RAIL_LOST_SIGNAL_REPAIR && this._signalRepairLines != null &&
+          this._signalRepairLines.len() > 0;
       task.enabled = active;
       task.dueCycle = active ? this._taskCycle : 2147483647;
-    } else if (task.name == "c41_rail_junction") {
-      local active = RAIL_LOST_JUNCTION_REPAIR && this._c41RailJunctionLines != null &&
-          this._c41RailJunctionLines.len() > 0;
+    } else if (task.name == "repair_rail_junction") {
+      local active = RAIL_LOST_JUNCTION_REPAIR && this._junctionRepairLines != null &&
+          this._junctionRepairLines.len() > 0;
       task.enabled = active;
       task.dueCycle = active ? this._taskCycle : 2147483647;
     }
@@ -408,18 +413,18 @@ function OpexSaveExclusiveRights(saveObj, ai)
 {
   if (saveObj == null || ai == null) return;
   local targets = {};
-  if (ai._v250Targets != null) {
-    foreach (townId, mark in ai._v250Targets) targets.rawset(townId, mark);
+  if (ai._rightsTargetsByTown != null) {
+    foreach (townId, mark in ai._rightsTargetsByTown) targets.rawset(townId, mark);
   }
   local freed = {};
-  if (ai._v250Freed != null) {
-    foreach (townId, mark in ai._v250Freed) freed.rawset(townId, 1);
+  if (ai._freedRightsTowns != null) {
+    foreach (townId, mark in ai._freedRightsTowns) freed.rawset(townId, 1);
   }
-  saveObj.v250Targets <- targets;
-  saveObj.v250Freed <- freed;
+  saveObj.exclusiveRightsTargets <- targets;
+  saveObj.townsFreedFromRights <- freed;
 }
 
-/* R20 : Load precede les reglages. Tampon prive a la persistance, consomme
+/* Load precede les reglages. Tampon prive a la persistance, consomme
  * par _reconcileAfterLoad ; ni cache catalogue ni nouveau reglage public. */
 OPEX_RELOAD_AIR_STRATEGY <- null;
 
@@ -435,7 +440,7 @@ function OpexSaveAirStrategy(saveObj)
       towns = clone OPEX_AIR_PRESSURE_ACCUM.towns,
     };
   }
-  saveObj.c121Strategy <- {
+  saveObj.airStrategyState <- {
     version = 1,
     regime = OPEX_AIR_REAL_REGIME,
     yearsObserved = OPEX_AIR_REAL_YEARS_OBSERVED,
@@ -514,28 +519,28 @@ function OpexRestoreAirStrategy(data)
    * normalement l'annee et respecte un regime deja verrouille. */
 }
 
-/* C121 : les snapshots actual/target/capacite/opcodes servent uniquement aux
+/* aerien : les snapshots actual/target/capacite/opcodes servent uniquement aux
  * probes de la partie courante. Les recopier pour 100+ lignes dans Save()
  * finit par depasser le budget NoAI. Conserver en revanche les petits
  * scalaires necessaires aux decisions apres reload (marginal*, arm,
  * rawRevenue, realization, amortissement, targetAirPlanes historique). */
 OPEX_SAVE_LINE_SKIP <- {
-  c121PaxCapacity = true, c121MailCapacity = true,
-  c121DemandOps = true, c121DemandTicks = true,
-  c121EvalOps = true, c121EvalTicks = true,
-  c121ActualCarriedPax = true, c121ActualCarriedMail = true,
-  c121ActualCarried = true, c121ActualRevenueAnnual = true,
-  c121ActualProfitAnnual = true, c121ActualRunningAnnual = true,
-  c121ActualVehicleRunningAnnual = true, c121ActualAmortAnnual = true,
-  c121ActualPlanes = true, c121ActualOneWayDays = true,
-  c121ActualHeadwayDays = true, c121ActualStationRating = true,
-  c121TargetCarriedPax = true, c121TargetCarriedMail = true,
-  c121TargetCarried = true, c121TargetRevenueAnnual = true,
-  c121TargetProfitAnnual = true, c121TargetPlanes = true,
+  aircraftPassengerCapacity = true, aircraftMailCapacity = true,
+  airDemandEstimateOps = true, airDemandEstimateTicks = true,
+  airBuildEstimateOps = true, airBuildEstimateTicks = true,
+  builtAirCarriedPax = true, builtAirCarriedMail = true,
+  builtAirCarried = true, builtAirRevenueAnnual = true,
+  builtAirProfitAnnual = true, builtAirRunningAnnual = true,
+  builtAirVehicleRunningAnnual = true, builtAirAmortAnnual = true,
+  builtAirPlanes = true, builtAirOneWayDays = true,
+  builtAirHeadwayDays = true, builtAirStationRating = true,
+  plannedAirCarriedPax = true, plannedAirCarriedMail = true,
+  plannedAirCarried = true, plannedAirRevenueAnnual = true,
+  plannedAirProfitAnnual = true, c121TargetPlanes = true,
 };
 
 /* Copie serialisable d'une ligne. `clone` copie la table en natif ; on ne
- * touche ensuite qu'aux exceptions : diagnostics C121, floats a scalariser et
+ * touche ensuite qu'aux exceptions : diagnostics aeriens, floats a scalariser et
  * types non serialisables. La copie est superficielle : tableaux et tables
  * imbriques restent partages avec la ligne vivante. */
 OPEX_SAVE_TYPES <- { integer = true, string = true, bool = true,
@@ -561,8 +566,8 @@ function OpexSaveProjectLine(line)
 
 /* Projection mensuelle des lignes hors de Save(). Save() s'execute sous un
  * plafond fixe de 100k opcodes ; recopier champ par champ ~150 lignes l'a
- * depasse (graine 314, mi-1978 : "This script took too long to Save", script
- * tue). La boucle et les invalidations peuvent chevaucher plusieurs ticks. Sous
+ * depasse, avec pour effet l'arret du script pendant la sauvegarde. Les calculs
+ * de projection et les invalidations peuvent chevaucher plusieurs ticks. Sous
  * SAVE_PROJECTION_MIN_LINES lignes, rien ne change : Save() projette tout. Les
  * scalaires d'une ligne peuvent dater d'au plus un mois au rechargement. */
 SAVE_PROJECTION_MIN_LINES <- 64;
@@ -580,8 +585,8 @@ function OpexSaveProjectionBuild(owner, reuse, loadedLines = null, pending = nul
   local lines = loadedLines != null ? loadedLines : owner._lines;
   local cache = { lines = lines, list = [], index = {}, dirty = [], removing = null,
     first = lines[0], last = lines.top(), bumping = false,
-    rev = ("_c76Revisions" in owner && owner._c76Revisions != null)
-        ? owner._c76Revisions.lines : -1 };
+    rev = ("_layerRevisions" in owner && owner._layerRevisions != null)
+        ? owner._layerRevisions.lines : -1 };
   foreach (i, line in lines) {
     local copy = line;
     if (typeof line == "table") {
@@ -602,9 +607,40 @@ function OpexSaveProjectionBuild(owner, reuse, loadedLines = null, pending = nul
   return cache;
 }
 
+// Save peut interrompre le bilan entre deux opcodes. Tant que le nouveau
+// cache ET son annee ne sont pas publies, rendre le bilan precedent entier.
+// Les lignes du cache sont deja serialisables. Isoler aussi les credits
+// consommes en place et les rejets de villes. Le weakref expire sur exception.
+function OpexBeginReport(owner)
+{
+  local cache = owner._saveProjection;
+  local lines = [];
+  foreach (line in owner._lines) {
+    local copy = cache != null && (line in cache) ? cache[line] : OpexSaveProjectLine(line);
+    if ("replacedProfit" in line) {
+      copy = clone copy;
+      copy.replacedProfit <- clone line.replacedProfit;
+    }
+    // The annual bridge totals are written separately on the first span.
+    // Keep the pre-report values even when the projection shares the array.
+    if (BRIDGE_RENEW_MODE != 0 && "bridges" in line && line.bridges != null
+        && line.bridges.len() > 0 && "mode" in line && line.mode == "rail") {
+      copy = clone copy;
+      copy.bridges <- clone line.bridges;
+      copy.bridges[0] = clone line.bridges[0];
+    }
+    lines.append(copy);
+  }
+  local before = { lines = lines, year = owner._lastReportYear,
+    abandoned = owner._abandonedPairs != null ? clone owner._abandonedPairs : {},
+    counts = owner._abandonCounts != null ? clone owner._abandonCounts : {} };
+  owner._reportBefore = before.weakref();
+  return before;
+}
+
 // _scrapDeadLines can remove many lines in descending index order. Mirror
 // each completed removal before announcing the next. Save can observe
-// either side of the native remove. Rebuild the index once at the C76 bump.
+// either side of the native remove. Rebuild the index once at the layer bump.
 function OpexAI::_prepareSaveRemoval(i)
 {
   local cache = this._saveProjection;
@@ -705,8 +741,8 @@ function OpexAI::_refreshSaveProjection()
     cache = this._saveProjection;
     if (("list" in cache) && cache.removing == null && cache.lines == this._lines && cache.list.len() == this._lines.len()
         && cache.first == this._lines[0] && cache.last == this._lines.top()
-        && cache.rev == (("_c76Revisions" in this && this._c76Revisions != null)
-            ? this._c76Revisions.lines : -1)) {
+        && cache.rev == (("_layerRevisions" in this && this._layerRevisions != null)
+            ? this._layerRevisions.lines : -1)) {
       if (cache.dirty.len() == 0) return;
       local line = cache.dirty.top();
       if (!(line in cache)) cache[line] <- OpexSaveProjectLine(line);
@@ -721,15 +757,15 @@ function OpexAI::_refreshSaveProjection()
   this._saveProjectionMonth = month;
 }
 
-/* EB-14: completed RAIL bands are useful evidence, but their projects live only
+/* completed RAIL bands are useful evidence, but their projects live only
  * in _projects (which Save never serializes). Never use this journal to skip a
  * producer after Load: published opportunities MUST be re-estimated first.
  * All work needed to build this small, bounded table happens outside Save(). */
 const RAIL_BAND_JOURNAL_VERSION = 1;
 const RAIL_BAND_JOURNAL_MAX_UNITS = 128;
 const RAIL_BAND_JOURNAL_MAX_KEY = 96;
-/* As with OPEX_RELOAD_C121_STRATEGY above, the NoAI process owns one AI. Keep
- * these slots here so the frozen main.nut PO01D path remains byte-identical. */
+/* As with OPEX_RELOAD_AIR_STRATEGY above, the NoAI process owns one AI. Keep
+ * these slots here so the frozen main.nut path remains byte-identical. */
 RAIL_BAND_JOURNAL_STATE <- null;
 RAIL_BAND_JOURNAL_RELOAD <- null;
 
@@ -749,7 +785,7 @@ function OpexRailBandJournalUnitKey(kind, cargo, low, high)
   return key.len() <= RAIL_BAND_JOURNAL_MAX_KEY ? key : null;
 }
 
-/* Each checkpoint records only a FINISHED band and the C76 snapshot at which
+/* Each checkpoint records only a FINISHED band and the layer snapshot at which
  * it was scanned; never the coroutine, candidate payloads, current selection,
  * or a claimed resume cursor. This hook may be called after EB14_RAIL band_done. */
 function OpexRailBandJournalRecord(owner, unit, snapshot, produced, admitted)
@@ -785,7 +821,7 @@ function OpexRailBandJournalRecord(owner, unit, snapshot, produced, admitted)
 
 /* Load() precedes OpexLoadSettings() and forbids world checks. Strictly
  * validate/copy the complete primitive graph here; reject malformed saves
- * atomically and let PO01C regenerate from scratch. */
+ * atomically and let asynchrones regenerate from scratch. */
 function OpexRailBandJournalDecode(data)
 {
   if (data == null || typeof data != "table"
@@ -830,7 +866,7 @@ function OpexAI::_reconcileRailBandJournal()
   RAIL_BAND_JOURNAL_RELOAD = null;
   if (RAIL_BAND_JOURNAL_STATE == null) RAIL_BAND_JOURNAL_STATE = OpexRailBandJournalInit();
   /* No published project/ticket is recovered by this schema. All rail units
-   * remain due; the historical PO01C/C76 reload reconstruction stays enabled. */
+   * remain due; the historical asynchronous layer-based reload reconstruction stays enabled. */
   if (DECISION_LOG) OpexDecide("EB14_RELOAD",
       "journal_units=" + RAIL_BAND_JOURNAL_STATE.observed.len()
       + " dropped=" + RAIL_BAND_JOURNAL_STATE.dropped + " replay_required=1");
@@ -915,9 +951,9 @@ function OpexAI::Save()
     };
     if (this._pendingLines) shortSave.lines <- this._pendingLines;
     {
-      shortSave.c76Revisions <- this._saveLayerRevisions();
+      shortSave.savedLayerRevisions <- this._saveLayerRevisions();
     }
-    if (this._v250Targets != null) OpexSaveExclusiveRights(shortSave, this);
+    if (this._rightsTargetsByTown != null) OpexSaveExclusiveRights(shortSave, this);
     OpexSaveAirStrategy(shortSave);
     if (OPEX_AIR_ROLLBACKS.len() > 0) shortSave.airRollbacks <- OPEX_AIR_ROLLBACKS;
     if (AIR_PICKUP_ARMED.len() > 0 || AIR_PICKUP_RELEASE.len() > 0) {
@@ -926,23 +962,23 @@ function OpexAI::Save()
       if (release.len() > 0) shortSave.airPickupRelease <- release;
     }
     if (BRIDGE_RENEW_MODE != 0) {
-      shortSave.v259KnownBridgesCount <- this._v259KnownBridgesCount;
+      shortSave.knownBridgeCount <- this._knownBridgeCount;
       // Rebase the unprocessed suffix before LoadQueue filters vanished bridges.
-      shortSave.v259Cursor <- 0;
-      shortSave.v259Queue <- OpexBridgeRenewSaveQueue(
-        this._v259Queue != null && this._v259Cursor < this._v259Queue.len()
-          ? this._v259Queue.slice(this._v259Cursor) : []);
+      shortSave.bridgeQueueIndex <- 0;
+      shortSave.bridgeRenewalQueue <- OpexBridgeRenewSaveQueue(
+        this._bridgeReviewQueue != null && this._bridgeQueueIndex < this._bridgeReviewQueue.len()
+          ? this._bridgeReviewQueue.slice(this._bridgeQueueIndex) : []);
     }
-    if (this._v292LastHqTryYear >= 0) shortSave.v292LastHqTryYear <- this._v292LastHqTryYear;
-    if (this._v249StatueMonth >= 0) shortSave.v249StatueMonth <- this._v249StatueMonth;
+    if (this._lastHeadquartersAttemptYear >= 0) shortSave.lastHeadquartersAttemptYear <- this._lastHeadquartersAttemptYear;
+    if (this._lastStatueMonth >= 0) shortSave.lastStatueReviewMonth <- this._lastStatueMonth;
     // -1 is the initial month sentinel (main.nut): unfinished PUB work is rebuilt after Load.
     shortSave.pubCampaignMonth <- this._pubCampaignWork == null ? this._pubCampaignMonth : -1;
-    if (this._v252RefreshMonth >= 0) shortSave.v252RefreshMonth <- this._v252RefreshMonth;
+    if (this._lastAirRenewalReviewMonth >= 0) shortSave.lastAirRenewalReviewMonth <- this._lastAirRenewalReviewMonth;
     if (RAIL_BAND_JOURNAL_STATE != null)
-      shortSave.eb14RailJournal <- RAIL_BAND_JOURNAL_STATE;
-    shortSave.po02LastPublishDate <- ASYNC_LAST_PUBLISH_DATE;
-    shortSave.po02DeferSince <- ASYNC_DEFER_SINCE_DATE;
-    shortSave.eb7Ledger <- CAPEX_SPEND_LEDGER;
+      shortSave.railBandJournal <- RAIL_BAND_JOURNAL_STATE;
+    shortSave.lastPublicationByMode <- ASYNC_LAST_PUBLISH_DATE;
+    shortSave.generationDeferredSince <- ASYNC_DEFER_SINCE_DATE;
+    shortSave.capitalSpendLedger <- CAPEX_SPEND_LEDGER;
     local failures = this._failedTasks;
     local active = this._guardActiveTask;
     /* The VM can stop on the very first catch opcode. Unwinding has already
@@ -962,7 +998,7 @@ function OpexAI::Save()
       local tCount = (this._taskQueue != null) ? this._taskQueue.len() : 0;
       OpexDecide("V262_SAVE", "ops=" + opsSpent + " budget=" + SAVE_OPS_BUDGET + " lines=" + lCount + " abandons=" + aCount + " abandonCounts=" + hCount + " tasks=" + tCount + " full=0");
     }
-    shortSave.v275Choice <- OPEX_AIR_RAIL_ARBITRAGE_CHOICE;
+    shortSave.airRailArbitrationChoice <- OPEX_AIR_RAIL_ARBITRAGE_CHOICE;
     return shortSave;
   }
 
@@ -975,7 +1011,7 @@ function OpexAI::Save()
   if (taskDue == null) {
     taskDue = {};
     if (this._taskQueue != null)
-      foreach (task in this._taskQueue) taskDue[task.name] <- task.dueCycle;
+      foreach (task in this._taskQueue) taskDue[OpexTaskExternalName(task)] <- task.dueCycle;
   }
   /* Certains modeles economiques (surtout air) laissent des flottants dans des metriques
    * predites, type que le format de sauvegarde OpenTTD refuse. Toujours projeter chaque ligne
@@ -986,6 +1022,8 @@ function OpexAI::Save()
   // Tant que le filtrage du Load n'est pas fini, _lines est encore vide.
   // Les lignes chargees sont deja serialisables, sans nouvelle projection.
   local saveLines = this._pendingLines;
+  local before = this._reportBefore;
+  if (before != null) saveLines = before.lines;
   if (saveLines == null && this._lines) {
     /* Les lignes deja projetees par _refreshSaveProjection sont reprises telles
      * quelles : Save() ne fait plus qu'une recherche par ligne. Seules les lignes
@@ -998,8 +1036,8 @@ function OpexAI::Save()
         && (ordered.removing != null ||
             (ordered.list.len() <= this._lines.len() && ordered.first == this._lines[0]
             && ordered.last == this._lines[ordered.list.len() - 1]
-            && (ordered.bumping || ordered.rev == (("_c76Revisions" in this && this._c76Revisions != null)
-                ? this._c76Revisions.lines : -1))))) {
+            && (ordered.bumping || ordered.rev == (("_layerRevisions" in this && this._layerRevisions != null)
+                ? this._layerRevisions.lines : -1))))) {
       // Native slice copies references without a Squirrel loop. Never change
       // the suspended writer's array or consume an outstanding invalidation.
       projectedLines = ordered.list.slice(0);
@@ -1046,25 +1084,25 @@ function OpexAI::Save()
   local saveObj = {
     level = OpexResolveDifficulty(),
     version = 1,
-    /* C69/C75 : sans ces dates, tau repart de 0 chantier sur une fenetre de 365 jours et K_dec /
-     * K_pass explosent pendant un an apres chargement (docs/19_rechargement_partie.md). Entiers. */
-    c69BuildDates = DISCOUNT_BUILD_DATES,
-    c75PassDates = CHAIN_BUILD_PASS_DATES,
+    /* sans ces dates, tau repart de 0 chantier sur une fenetre de 365 jours et K_dec /
+     * K_pass explosent pendant un an apres chargement. Entiers. */
+    discountBuildDates = DISCOUNT_BUILD_DATES,
+    chainBuildPassDates = CHAIN_BUILD_PASS_DATES,
     generationStage = this._generationStage,
     generationStageMonth = this._generationStageMonth,
     lastFreightCargo = this._lastFreightCargo,
     bootstrapFreightCargo = this._bootstrapFreightCargo,
     nextLineId = this._nextLineId,
     lastCatalogMonth = this._lastCatalogMonth,
-    lastReportYear = this._lastReportYear,
+    lastReportYear = before != null ? before.year : this._lastReportYear,
     startYear = this._startYear,
-    abandonedPairs = abandoned,
+    abandonedPairs = before != null ? before.abandoned : abandoned,
     airBuilt = this._airBuilt,
     modePrioState = MODE_PRIO_STATE,
     modePrioRa = MODE_PRIO_RA,
     waterBuilt = this._waterBuilt,
     lines = saveLines,
-    abandonCounts = this._abandonCounts,
+    abandonCounts = before != null ? before.counts : this._abandonCounts,
     lastRepayMonth = this._lastRepayMonth,
     taskCycle = this._taskCycle,
     taskCursor = this._taskCursor,
@@ -1074,22 +1112,22 @@ function OpexAI::Save()
     taskDue = taskDue,
     railExpansion = OpexSaveRailExpansion(this._railExpansion),
     railSearchPending = this._railSearch != null,
-    c41RailSignalLines = OpexCopyBoolTable(this._c41RailSignalLines),
-    c41RailJunctionLines = OpexCopyBoolTable(this._c41RailJunctionLines),
+    signalRepairLines = OpexCopyBoolTable(this._signalRepairLines),
+    junctionRepairLines = OpexCopyBoolTable(this._junctionRepairLines),
     stateVersion = 2,
   };
-  saveObj.c80ReactiveQueue <- OpexSaveReactiveQueue(this._reactiveQueue);
-  saveObj.c80ActiveWorker <- OpexSaveActiveWorker(this._activeWorker);
+  saveObj.savedReactiveQueue <- OpexSaveReactiveQueue(this._reactiveQueue);
+  saveObj.savedActiveWorker <- OpexSaveActiveWorker(this._activeWorker);
   {
-    saveObj.c76Revisions <- this._saveLayerRevisions();
+    saveObj.savedLayerRevisions <- this._saveLayerRevisions();
   }
-  if (this._v250Targets != null) OpexSaveExclusiveRights(saveObj, this);
+  if (this._rightsTargetsByTown != null) OpexSaveExclusiveRights(saveObj, this);
 
   /* Hors projection mensuelle : la transaction et le curseur doivent etre exacts. */
-  saveObj.v257RailRefresh <- { cursor = this._v257Cursor, state = this._v257State,
+  saveObj.locomotiveRenewalState <- { cursor = this._v257Cursor, state = this._v257State,
     pending = this._v257Pending, engineRevision = this._v257EngineRevision,
     priorityRemaining = this._v257PriorityRemaining };
-  saveObj.v284Growth <- this._v284State;
+  saveObj.trainGrowthState <- this._trainGrowthState;
   if (this._railLongV2Pending != null)
     saveObj.railLongV2Upgrade <- this._railLongV2Pending;
   saveObj.v233LongGood <- LONG_GOODS_STATE;
@@ -1098,22 +1136,22 @@ function OpexAI::Save()
   if (OPEX_AIR_ROLLBACKS.len() > 0) saveObj.airRollbacks <- OPEX_AIR_ROLLBACKS;
   if (AIR_PICKUP_RELEASE.len() > 0) saveObj.airPickupRelease <- AIR_PICKUP_RELEASE;
   if (BRIDGE_RENEW_MODE != 0) {
-    saveObj.v259KnownBridgesCount <- this._v259KnownBridgesCount;
+    saveObj.knownBridgeCount <- this._knownBridgeCount;
     // Same suffix and zero-based cursor as the compact save.
-    saveObj.v259Cursor <- 0;
-    saveObj.v259Queue <- OpexBridgeRenewSaveQueue(
-      this._v259Queue != null && this._v259Cursor < this._v259Queue.len()
-        ? this._v259Queue.slice(this._v259Cursor) : []);
+    saveObj.bridgeQueueIndex <- 0;
+    saveObj.bridgeRenewalQueue <- OpexBridgeRenewSaveQueue(
+      this._bridgeReviewQueue != null && this._bridgeQueueIndex < this._bridgeReviewQueue.len()
+        ? this._bridgeReviewQueue.slice(this._bridgeQueueIndex) : []);
   }
-  if (this._v292LastHqTryYear >= 0) saveObj.v292LastHqTryYear <- this._v292LastHqTryYear;
-  if (this._v249StatueMonth >= 0) saveObj.v249StatueMonth <- this._v249StatueMonth;
+  if (this._lastHeadquartersAttemptYear >= 0) saveObj.lastHeadquartersAttemptYear <- this._lastHeadquartersAttemptYear;
+  if (this._lastStatueMonth >= 0) saveObj.lastStatueReviewMonth <- this._lastStatueMonth;
   saveObj.pubCampaignMonth <- this._pubCampaignWork == null ? this._pubCampaignMonth : -1;
-  if (this._v252RefreshMonth >= 0) saveObj.v252RefreshMonth <- this._v252RefreshMonth;
+  if (this._lastAirRenewalReviewMonth >= 0) saveObj.lastAirRenewalReviewMonth <- this._lastAirRenewalReviewMonth;
   if (RAIL_BAND_JOURNAL_STATE != null)
-    saveObj.eb14RailJournal <- RAIL_BAND_JOURNAL_STATE;
-  saveObj.po02LastPublishDate <- ASYNC_LAST_PUBLISH_DATE;
-  saveObj.po02DeferSince <- ASYNC_DEFER_SINCE_DATE;
-  saveObj.eb7Ledger <- CAPEX_SPEND_LEDGER;
+    saveObj.railBandJournal <- RAIL_BAND_JOURNAL_STATE;
+  saveObj.lastPublicationByMode <- ASYNC_LAST_PUBLISH_DATE;
+  saveObj.generationDeferredSince <- ASYNC_DEFER_SINCE_DATE;
+  saveObj.capitalSpendLedger <- CAPEX_SPEND_LEDGER;
   local failures = this._failedTasks;
   local active = this._guardActiveTask;
   /* The VM can stop on the very first catch opcode. Unwinding has already
@@ -1133,59 +1171,159 @@ function OpexAI::Save()
     local tCount = (this._taskQueue != null) ? this._taskQueue.len() : 0;
     OpexDecide("V262_SAVE", "ops=" + opsSpent + " budget=" + SAVE_OPS_BUDGET + " lines=" + lCount + " abandons=" + aCount + " abandonCounts=" + hCount + " tasks=" + tCount + " full=1");
   }
-  saveObj.v275Choice <- OPEX_AIR_RAIL_ARBITRAGE_CHOICE;
+  saveObj.airRailArbitrationChoice <- OPEX_AIR_RAIL_ARBITRAGE_CHOICE;
   local loopWork = OpexRailLoopSaved(this);
   if (loopWork != null) saveObj.railLoopWork <- loopWork;
   saveObj.railPriceHistory <- OPEX_PRICE_HISTORY;
   // Start peut prendre plusieurs tours. Jusqu'a publication de chaque registre,
   // conserver sa source de Load, meme si les lignes sont deja publiees.
   if (this._loadedFromSave) {
-    if (OPEX_RELOAD_AIR_STRATEGY != null) saveObj.c121Strategy = OPEX_RELOAD_AIR_STRATEGY;
-    if (typeof this._reloadC69BuildDates == "array") saveObj.c69BuildDates = this._reloadC69BuildDates;
-    if (typeof this._reloadC75PassDates == "array") saveObj.c75PassDates = this._reloadC75PassDates;
-    if (this._v233LReload != null) saveObj.v233LongGood = this._v233LReload;
+    if (OPEX_RELOAD_AIR_STRATEGY != null) saveObj.airStrategyState = OPEX_RELOAD_AIR_STRATEGY;
+    if (typeof this._loadedBuildDates == "array") saveObj.discountBuildDates = this._loadedBuildDates;
+    if (typeof this._loadedBuildPassDates == "array") saveObj.chainBuildPassDates = this._loadedBuildPassDates;
+    if (this._loadedLongGoodsState != null) saveObj.v233LongGood = this._loadedLongGoodsState;
     if (this._reloadDroppedRailSearch) saveObj.railSearchPending = true;
-    if (typeof RAIL_BAND_JOURNAL_RELOAD == "table") saveObj.eb14RailJournal <- RAIL_BAND_JOURNAL_RELOAD;
-    if ((this._reloadV250Targets != null || this._reloadV250Freed != null)
+    if (typeof RAIL_BAND_JOURNAL_RELOAD == "table") saveObj.railBandJournal <- RAIL_BAND_JOURNAL_RELOAD;
+    if ((this._loadedRightsTargets != null || this._loadedFreedTowns != null)
         && OpexSavedRightsAllowed(saveObj.level)) {
-      if (typeof this._reloadV250Targets == "table") saveObj.v250Targets <- this._reloadV250Targets;
-      if (typeof this._reloadV250Freed == "table") saveObj.v250Freed <- this._reloadV250Freed;
+      if (typeof this._loadedRightsTargets == "table") saveObj.exclusiveRightsTargets <- this._loadedRightsTargets;
+      if (typeof this._loadedFreedTowns == "table") saveObj.townsFreedFromRights <- this._loadedFreedTowns;
     }
     if (BRIDGE_RENEW_MODE != 0) {
-      if (typeof this._reloadV259KnownBridgesCount == "integer")
-        saveObj.v259KnownBridgesCount = this._reloadV259KnownBridgesCount;
-      if (typeof this._reloadV259Queue == "array") {
-        saveObj.v259Queue = this._reloadV259Queue;
-        if (typeof this._reloadV259Cursor == "integer") saveObj.v259Cursor = this._reloadV259Cursor;
+      if (typeof this._loadedBridgeCount == "integer")
+        saveObj.knownBridgeCount = this._loadedBridgeCount;
+      if (typeof this._loadedBridgeQueue == "array") {
+        saveObj.bridgeRenewalQueue = this._loadedBridgeQueue;
+        if (typeof this._loadedBridgeQueueIndex == "integer") saveObj.bridgeQueueIndex = this._loadedBridgeQueueIndex;
       }
     }
   }
   return saveObj;
 }
+// Les grandes flottes peuvent depasser le temps accorde a Load. Renommer les
+// champs au debut de Start, avant toute reparation. Si le jeu sauvegarde au
+// milieu de la reprise, la valeur existe toujours sous au moins un des noms.
+function OpexRestoreLineFieldNames(lines)
+{
+  if (typeof lines != "array") return;
+  local previousNames = {
+    airRouteKind = "c121Arm",
+    lastExtraPlaneProfit = "c121LastMarginalProfit",
+    lastExtraPlaneRevenue = "c121LastMarginalRevenue",
+    extraPlaneDepreciation = "c121MarginalAmort",
+    extraPlaneQuoteFleetSize = "c121MarginalBaseVehicles",
+    profitBeforeAirGrowth = "c121MarginalBaselineProfit",
+    revenueBeforeAirGrowth = "c121MarginalBaselineRevenue",
+    planesBeforeAirGrowth = "c121MarginalBaselineVehicles",
+    airGrowthReviewYear = "c121MarginalObserveYear",
+    extraPlaneProfit = "c121MarginalProfit",
+    extraPlaneRevenue = "c121MarginalRevenue",
+    extraPlaneRunningCost = "c121MarginalRunning",
+    airGrowthSampleCount = "c121MarginalSamples",
+    rawAirRevenueAnnual = "c121RawRevenueAnnual",
+    airRevenueRatioPermille = "c121RealizationPm",
+    openingAirRevenueRatioPermille = "c121RealizationPmAtBuild",
+    airRevenueRatioYear = "c121RealizationYear",
+    depreciationPerPlane = "c121VehicleAmortPerPlane",
+    railCashRefusalMonth = "c50_rail_cash_ym",
+    roadReviewCountedMonth = "c50_road_ym",
+    airDemandCountedMonth = "c50_want_ym",
+    cumulativePredictedProfit = "c70Pred",
+    cumulativeRealizedProfit = "c70Real",
+    railSiteRepaired = "eb6Repaired",
+    directionalRailLine = "v190Directional",
+    sharedFreightStationId = "v233SharedStationId",
+    tandemTrains = "v271Tandem",
+  };
+  foreach (line in lines) {
+    if (typeof line != "table") continue;
+    // Finish an interrupted postal purge before identity repair can adopt
+    // other aircraft. A second Save here can safely repeat the same calculation.
+    if ("mailPurgeTotal" in line) {
+      line.airMailReplace = line.mailPurgeTotal - line.mailPlanes.len();
+      delete line.mailPurgeTotal;
+    }
+    foreach (current, previous in previousNames) {
+      if (!(previous in line)) continue;
+      if (!(current in line)) line[current] <- line[previous];
+      delete line[previous];
+    }
+  }
+}
+
 function OpexAI::Load(version, data)
 {
+  // Anciennes parties : lire aussi les noms employes jusqu'a la version 1.0.3.
+  // Une valeur deja enregistree sous le nouveau nom a priorite, meme si elle vaut zero.
+  if (typeof data == "table") {
+    local previousNames = {
+      airStrategyState = "c121Strategy",
+      junctionRepairLines = "c41RailJunctionLines",
+      signalRepairLines = "c41RailSignalLines",
+      discountBuildDates = "c69BuildDates",
+      chainBuildPassDates = "c75PassDates",
+      savedLayerRevisions = "c76Revisions",
+      savedActiveWorker = "c80ActiveWorker",
+      savedReactiveQueue = "c80ReactiveQueue",
+      railBandJournal = "eb14RailJournal",
+      capitalSpendLedger = "eb7Ledger",
+      generationDeferredSince = "po02DeferSince",
+      lastPublicationByMode = "po02LastPublishDate",
+      lastStatueReviewMonth = "v249StatueMonth",
+      townsFreedFromRights = "v250Freed",
+      exclusiveRightsTargets = "v250Targets",
+      lastAirRenewalReviewMonth = "v252RefreshMonth",
+      locomotiveRenewalState = "v257RailRefresh",
+      bridgeQueueIndex = "v259Cursor",
+      knownBridgeCount = "v259KnownBridgesCount",
+      bridgeRenewalQueue = "v259Queue",
+      airRailArbitrationChoice = "v275Choice",
+      trainGrowthState = "v284Growth",
+      lastHeadquartersAttemptYear = "v292LastHqTryYear",
+    };
+    foreach (current, previous in previousNames) {
+      if (!(current in data) && previous in data) data[current] <- data[previous];
+    }
+  }
+
   OPEX_RELOAD_LEVEL = OpexRestoreLevel(version, data);
   this._failedTasks = data != null && ("failedTasks" in data) && typeof data.failedTasks == "table"
       ? clone data.failedTasks : {};
+  // Une tache arretee apres une erreur doit le rester, meme si la partie
+  // enregistree l'inscrit encore sous son ancien nom.
+  if (this._failedTasks.len() > 0) {
+    local previousTasks = {
+      repair_rail_signals = "c41_rail_signals",
+      repair_rail_junction = "c41_rail_junction",
+      town_statue = "v249_statue",
+      buy_exclusive_rights = "v250_rights",
+      renew_aircraft = "v252_air_engine_refresh",
+    };
+    foreach (current, previous in previousTasks) {
+      if (!(previous in this._failedTasks)) continue;
+      this._failedTasks[current] <- this._failedTasks[previous];
+      delete this._failedTasks[previous];
+    }
+  }
   /* The first portfolio needs catalog even if an older save quarantined it. */
   if ("catalog" in this._failedTasks) delete this._failedTasks.catalog;
   LONG_GOODS_STATE = null;
-  this._v233LReload = null;
+  this._loadedLongGoodsState = null;
   this._po01cJob = null;
   this._po01cPending = false;
-  this._po01cLineState = null;
-  this._po01cLastTick = -1;
+  this._asyncLineSnapshot = null;
+  this._lastAsyncGenerationTick = -1;
   RAIL_BAND_JOURNAL_STATE = null;
-  /* Settings are not loaded yet: defer EB-14 ON/OFF decision until Start(). */
-  RAIL_BAND_JOURNAL_RELOAD = data != null && ("eb14RailJournal" in data)
-      ? data.eb14RailJournal : null;
+  /* Settings are not loaded yet: defer the band ON/OFF decision until Start(). */
+  RAIL_BAND_JOURNAL_RELOAD = data != null && ("railBandJournal" in data)
+      ? data.railBandJournal : null;
   CANDIDATE_SLICE_TASK = null;
   if (this._taskQueue != null) foreach (task in this._taskQueue) {
-    if ("v276" in task) delete task.v276;
-    if ("v276Request" in task) delete task.v276Request;
-    if ("v276Rail" in task) delete task.v276Rail;
-    if ("v276Road" in task) delete task.v276Road;
-    if ("v276Batches" in task) delete task.v276Batches;
+    if ("candidateSliceState" in task) delete task.candidateSliceState;
+    if ("candidateSliceRequest" in task) delete task.candidateSliceRequest;
+    if ("slicedRailCandidates" in task) delete task.slicedRailCandidates;
+    if ("slicedRoadCandidates" in task) delete task.slicedRoadCandidates;
+    if ("slicedCandidateBatches" in task) delete task.slicedCandidateBatches;
   }
   this._loadedFromSave = true;
   this._reloadTaskDue = null;
@@ -1198,13 +1336,13 @@ function OpexAI::Load(version, data)
   ASYNC_DEFER_RETRY_STATE = null;
   if (data == null) { OPEX_AIR_RAIL_ARBITRAGE_CHOICE = 0; return; }
   if (("v233LongGood" in data) && typeof data.v233LongGood == "table")
-    this._v233LReload = data.v233LongGood;
+    this._loadedLongGoodsState = data.v233LongGood;
   if ("airRollbacks" in data) OPEX_AIR_ROLLBACKS = OpexLoadAirRollbacks(data.airRollbacks);
   if (("airPickupRelease" in data) && typeof data.airPickupRelease == "array") {
     foreach (record in data.airPickupRelease)
       if (OpexAirPickupReleaseValid(record)) AIR_PICKUP_RELEASE.append(record);
   }
-  if ("c121Strategy" in data) OPEX_RELOAD_AIR_STRATEGY = OpexLoadAirStrategy(data.c121Strategy);
+  if ("airStrategyState" in data) OPEX_RELOAD_AIR_STRATEGY = OpexLoadAirStrategy(data.airStrategyState);
   if ("generationStage" in data) this._generationStage = data.generationStage;
   if ("generationStageMonth" in data) this._generationStageMonth = data.generationStageMonth;
   if ("lastFreightCargo" in data) this._lastFreightCargo = data.lastFreightCargo;
@@ -1224,8 +1362,8 @@ function OpexAI::Load(version, data)
   }
   /* Copier les cinq slots pour qu'une sauvegarde sans fleet
    * ne reintroduise pas l'index manquant. */
-  if (("po02LastPublishDate" in data) && typeof data.po02LastPublishDate == "table") {
-    local src = data.po02LastPublishDate;
+  if (("lastPublicationByMode" in data) && typeof data.lastPublicationByMode == "table") {
+    local src = data.lastPublicationByMode;
     local restored = { air = 0, rail = 0, road = 0, water = 0, fleet = 0 };
     if (("air" in src) && typeof src.air == "integer") restored.air = src.air;
     if (("rail" in src) && typeof src.rail == "integer") restored.rail = src.rail;
@@ -1235,14 +1373,14 @@ function OpexAI::Load(version, data)
     ASYNC_LAST_PUBLISH_DATE = restored;
   }
   // Load runs before settings; accept only known, non-negative integer dates.
-  if (("po02DeferSince" in data) && typeof data.po02DeferSince == "table") {
+  if (("generationDeferredSince" in data) && typeof data.generationDeferredSince == "table") {
     foreach (mode in ["road", "water", "fleet"]) {
-      if ((mode in data.po02DeferSince) && typeof data.po02DeferSince[mode] == "integer"
-          && data.po02DeferSince[mode] >= 0) ASYNC_DEFER_SINCE_DATE[mode] = data.po02DeferSince[mode];
+      if ((mode in data.generationDeferredSince) && typeof data.generationDeferredSince[mode] == "integer"
+          && data.generationDeferredSince[mode] >= 0) ASYNC_DEFER_SINCE_DATE[mode] = data.generationDeferredSince[mode];
     }
   }
-  if (("eb7Ledger" in data) && typeof data.eb7Ledger == "table")
-    CAPEX_SPEND_LEDGER = data.eb7Ledger;
+  if (("capitalSpendLedger" in data) && typeof data.capitalSpendLedger == "table")
+    CAPEX_SPEND_LEDGER = data.capitalSpendLedger;
   /* Load s'execute avant les reglages : restaurer la transaction physique
    * d'agrandissement de quais (moteur partage avec INVEST-STALL). */
   if (("railLongV2Upgrade" in data) && typeof data.railLongV2Upgrade == "table")
@@ -1251,8 +1389,8 @@ function OpexAI::Load(version, data)
   if ("lastRepayMonth" in data) this._lastRepayMonth = data.lastRepayMonth;
   if ("taskCycle" in data) this._taskCycle = data.taskCycle;
   if ("taskCursor" in data) this._taskCursor = data.taskCursor;
-  if ("v257RailRefresh" in data && typeof data.v257RailRefresh == "table") {
-    local railRefresh = data.v257RailRefresh;
+  if ("locomotiveRenewalState" in data && typeof data.locomotiveRenewalState == "table") {
+    local railRefresh = data.locomotiveRenewalState;
     this._v257Cursor = ("cursor" in railRefresh && typeof railRefresh.cursor == "integer") ? railRefresh.cursor : 0;
     this._v257State = ("state" in railRefresh && typeof railRefresh.state == "table") ? railRefresh.state : null;
     this._v257Pending = ("pending" in railRefresh && typeof railRefresh.pending == "table") ? railRefresh.pending : null;
@@ -1267,10 +1405,18 @@ function OpexAI::Load(version, data)
    * stateVersion=1 n'ont simplement pas ces champs et gardent les valeurs constructeur. */
   if ("railExpansion" in data) this._railExpansion = OpexLoadRailExpansion(data.railExpansion);
   /* Load precede OpexLoadSettings : ne pas tester la globale encore a 0 ici. */
-  if (("v284Growth" in data) && typeof data.v284Growth == "table") {
-    this._v284State = data.v284Growth;
-    this._coachRecovery = ("pending" in data.v284Growth) && data.v284Growth.pending != null
-        && ("coach" in data.v284Growth.pending);
+  if (("trainGrowthState" in data) && typeof data.trainGrowthState == "table") {
+    this._trainGrowthState = data.trainGrowthState;
+    local oldInput = "v233Input";
+    if ("pending" in this._trainGrowthState && typeof this._trainGrowthState.pending == "table") {
+      local pending = this._trainGrowthState.pending;
+      if (oldInput in pending) {
+        if (!("checksGoodsInput" in pending)) pending.checksGoodsInput <- pending[oldInput];
+        delete pending[oldInput];
+      }
+    }
+    this._coachRecovery = ("pending" in data.trainGrowthState) && data.trainGrowthState.pending != null
+        && ("coach" in data.trainGrowthState.pending);
   }
   this._reloadDroppedRailSearch = ("railSearchPending" in data) && data.railSearchPending;
   if (("dynamicBatchPending" in data) && data.dynamicBatchPending) {
@@ -1278,55 +1424,56 @@ function OpexAI::Load(version, data)
     this._ranked = null;
     this._portfolioInvalidated = true;
   }
-  if ("c41RailSignalLines" in data && data.c41RailSignalLines != null) {
-    this._c41RailSignalLines = OpexCopyBoolTable(data.c41RailSignalLines);
+  if ("signalRepairLines" in data && data.signalRepairLines != null) {
+    this._signalRepairLines = OpexCopyBoolTable(data.signalRepairLines);
   }
-  if ("c41RailJunctionLines" in data && data.c41RailJunctionLines != null) {
-    this._c41RailJunctionLines = OpexCopyBoolTable(data.c41RailJunctionLines);
+  if ("junctionRepairLines" in data && data.junctionRepairLines != null) {
+    this._junctionRepairLines = OpexCopyBoolTable(data.junctionRepairLines);
   }
   /* Cle par nom : l'ordre de la file peut evoluer entre deux versions de l'IA. */
   if ("taskDue" in data && typeof data.taskDue == "table" && this._taskQueue != null) {
     this._reloadTaskDue = data.taskDue;
     foreach (task in this._taskQueue) {
-      if (task.name in data.taskDue && typeof data.taskDue[task.name] == "integer")
-        task.dueCycle = data.taskDue[task.name];
+      local key = OpexTaskExternalName(task);
+      if (key in data.taskDue && typeof data.taskDue[key] == "integer")
+        task.dueCycle = data.taskDue[key];
     }
   }
   /* Load() precede OpexLoadSettings() : ne jamais conditionner la restauration
-   * C80/C76 aux drapeaux runtime, encore a leurs valeurs globales false ici. */
-  if ("c80ReactiveQueue" in data && data.c80ReactiveQueue != null) {
-    this._reactiveQueue = OpexLoadReactiveQueue(data.c80ReactiveQueue);
+   * la file et les revisions aux drapeaux runtime, encore a leurs valeurs globales false ici. */
+  if ("savedReactiveQueue" in data && data.savedReactiveQueue != null) {
+    this._reactiveQueue = OpexLoadReactiveQueue(data.savedReactiveQueue);
   }
-  if ("c80ActiveWorker" in data && data.c80ActiveWorker != null) {
-    this._activeWorker = OpexLoadActiveWorker(data.c80ActiveWorker);
+  if ("savedActiveWorker" in data && data.savedActiveWorker != null) {
+    this._activeWorker = OpexLoadActiveWorker(data.savedActiveWorker);
   }
-  if ("c76Revisions" in data && data.c76Revisions != null) {
-    this._loadLayerRevisions(data.c76Revisions);
+  if ("savedLayerRevisions" in data && data.savedLayerRevisions != null) {
+    this._loadLayerRevisions(data.savedLayerRevisions);
   }
-  if ("v250Targets" in data) this._reloadV250Targets = data.v250Targets;
-  if ("v250Freed" in data) this._reloadV250Freed = data.v250Freed;
-  if ("v259KnownBridgesCount" in data) this._reloadV259KnownBridgesCount = data.v259KnownBridgesCount;
-  if ("v259Cursor" in data) this._reloadV259Cursor = data.v259Cursor;
-  if ("v259Queue" in data) this._reloadV259Queue = data.v259Queue;
-  this._v292LastHqTryYear = ("v292LastHqTryYear" in data) ? data.v292LastHqTryYear : -1;
-  this._v249StatueMonth = ("v249StatueMonth" in data) ? data.v249StatueMonth : -1;
+  if ("exclusiveRightsTargets" in data) this._loadedRightsTargets = data.exclusiveRightsTargets;
+  if ("townsFreedFromRights" in data) this._loadedFreedTowns = data.townsFreedFromRights;
+  if ("knownBridgeCount" in data) this._loadedBridgeCount = data.knownBridgeCount;
+  if ("bridgeQueueIndex" in data) this._loadedBridgeQueueIndex = data.bridgeQueueIndex;
+  if ("bridgeRenewalQueue" in data) this._loadedBridgeQueue = data.bridgeRenewalQueue;
+  this._lastHeadquartersAttemptYear = ("lastHeadquartersAttemptYear" in data) ? data.lastHeadquartersAttemptYear : -1;
+  this._lastStatueMonth = ("lastStatueReviewMonth" in data) ? data.lastStatueReviewMonth : -1;
   this._pubCampaignMonth = ("pubCampaignMonth" in data) ? data.pubCampaignMonth : -1;
-  this._v252RefreshMonth = ("v252RefreshMonth" in data) ? data.v252RefreshMonth : -1;
-  /* C80 etape 2 : memoire transitoire du seuil de selection du stock rail, remise a 0 au rechargement. */
+  this._lastAirRenewalReviewMonth = ("lastAirRenewalReviewMonth" in data) ? data.lastAirRenewalReviewMonth : -1;
+  /* memoire transitoire du seuil de selection du stock rail, remise a 0 au rechargement. */
   this._railStockLastFundedScore = 0.0;
   this._railStockLastFundedDate = -1;
   /* Full saves have a lines slot even before the first line is built. */
   if ("lines" in data) {
     this._pendingLines = data.lines;
-    this._reloadC69BuildDates = ("c69BuildDates" in data) ? data.c69BuildDates : null;
-    this._reloadC75PassDates = ("c75PassDates" in data) ? data.c75PassDates : null;
+    this._loadedBuildDates = ("discountBuildDates" in data) ? data.discountBuildDates : null;
+    this._loadedBuildPassDates = ("chainBuildPassDates" in data) ? data.chainBuildPassDates : null;
   } else {
     /* Ignore legacy cadence histories in compact saves. */
-    this._reloadC69BuildDates = null;
-    this._reloadC75PassDates = null;
+    this._loadedBuildDates = null;
+    this._loadedBuildPassDates = null;
   }
   /* Une ancienne sauvegarde n'est pas une nouvelle partie sans observation. */
-  OPEX_AIR_RAIL_ARBITRAGE_CHOICE = ("v275Choice" in data) ? data.v275Choice : 0;
+  OPEX_AIR_RAIL_ARBITRAGE_CHOICE = ("airRailArbitrationChoice" in data) ? data.airRailArbitrationChoice : 0;
   RAIL_LOOP_WORK = ("railLoopWork" in data) ? data.railLoopWork : null;
   if ("railPriceHistory" in data) OPEX_PRICE_HISTORY = data.railPriceHistory;
 }
@@ -1340,32 +1487,32 @@ function OpexAirportAwaitingRepair(line)
 
 function OpexAI::_reconcileAfterLoad()
 {
-  /* R20 : appliquer seulement apres OpexLoadSettings, qui efface la pression. */
+  /* appliquer seulement apres OpexLoadSettings, qui efface la pression. */
   OpexRestoreAirStrategy(OPEX_RELOAD_AIR_STRATEGY);
   OPEX_RELOAD_AIR_STRATEGY = null;
   if ("_renewOffResume" in this && !this._renewOffResume()) OpexRenewRetryInstall(this);
   OpexAirReconcileRollbacks();
-  /* C69/C75/C70 : restaurer APRES OpexLoadSettings() et les remises a zero de Start(). */
-  if (this._reloadC69BuildDates != null && typeof this._reloadC69BuildDates == "array") {
-    DISCOUNT_BUILD_DATES = this._reloadC69BuildDates;
+  /* Restaurer les dates et facteurs APRES OpexLoadSettings() et les remises a zero de Start(). */
+  if (this._loadedBuildDates != null && typeof this._loadedBuildDates == "array") {
+    DISCOUNT_BUILD_DATES = this._loadedBuildDates;
   }
-  if (this._reloadC75PassDates != null && typeof this._reloadC75PassDates == "array") {
-    CHAIN_BUILD_PASS_DATES = this._reloadC75PassDates;
+  if (this._loadedBuildPassDates != null && typeof this._loadedBuildPassDates == "array") {
+    CHAIN_BUILD_PASS_DATES = this._loadedBuildPassDates;
   }
-  if (this._v250Targets != null) {
-    if (this._reloadV250Targets != null && typeof this._reloadV250Targets == "table") {
-      this._v250Targets = {};
-      foreach (townId, mark in this._reloadV250Targets) this._v250Targets.rawset(townId, typeof mark == "integer" ? mark : 1);
+  if (this._rightsTargetsByTown != null) {
+    if (this._loadedRightsTargets != null && typeof this._loadedRightsTargets == "table") {
+      this._rightsTargetsByTown = {};
+      foreach (townId, mark in this._loadedRightsTargets) this._rightsTargetsByTown.rawset(townId, typeof mark == "integer" ? mark : 1);
     }
-    if (this._reloadV250Freed != null && typeof this._reloadV250Freed == "table") {
-      this._v250Freed = {};
-      foreach (townId, mark in this._reloadV250Freed) this._v250Freed.rawset(townId, 1);
+    if (this._loadedFreedTowns != null && typeof this._loadedFreedTowns == "table") {
+      this._freedRightsTowns = {};
+      foreach (townId, mark in this._loadedFreedTowns) this._freedRightsTowns.rawset(townId, 1);
     }
   }
-  this._reloadV250Targets = null;
-  this._reloadV250Freed = null;
-  this._reloadC69BuildDates = null;
-  this._reloadC75PassDates = null;
+  this._loadedRightsTargets = null;
+  this._loadedFreedTowns = null;
+  this._loadedBuildDates = null;
+  this._loadedBuildPassDates = null;
 
   local saved = 0;
   local kept = 0;
@@ -1542,11 +1689,16 @@ function OpexAI::_reconcileAfterLoad()
         foreach (vehicle in line.mailPlanes)
           if (AIVehicle.IsValidVehicle(vehicle)) liveMail.append(vehicle);
         local lost = line.mailPlanes.len() - liveMail.len();
-        // Registre d'abord : un Save entre les deux perd un droit, sans le doubler.
+        // Keep the same invariant as OpexAirMailPurge across another Save.
+        local credit = lost > 0 && ("airMailReplace" in line);
+        if (credit) line.rawset("mailPurgeTotal", line.mailPlanes.len() + line.airMailReplace);
         line.mailPlanes = liveMail;
-        if (lost > 0 && ("airMailReplace" in line)) line.airMailReplace += lost;
+        if (credit) {
+          line.airMailReplace += lost;
+          delete line.mailPurgeTotal;
+        }
       }
-      /* Les sauvegardes anterieures a C52 ne portent pas le moteur de secours.
+      /* Les sauvegardes anciennes ne portent pas le moteur de secours.
        * Tant qu'un appareil/navire vit encore, migrer cette metadonnee ici pour
        * qu'un prochain crash puisse etre reconstruit sans template. */
       if ((("mode" in line) && (line.mode == "air" || line.mode == "water")) &&
@@ -1578,7 +1730,7 @@ function OpexAI::_reconcileAfterLoad()
   // Save can interrupt reconciliation before the first main loop.
   if (SAVE_FULL_STATE && liveLines.len() >= SAVE_PROJECTION_MIN_LINES)
     this._saveProjectionPrev = OpexSaveProjectionBuild(this, null, liveLines);
-  /* Load precede OpexLoadSettings : notifier les revisions V279 ici apres OpexLoadSettings(). */
+  /* Load precede OpexLoadSettings : notifier les revisions du filtre ici apres OpexLoadSettings(). */
   this._lines = liveLines;
   if (LARGE_MAP_SITE_CACHE) OPEX_LINES_REVISION++;
   if (LARGE_MAP_SITE_CACHE) OPEX_ABANDON_REVISION++;
@@ -1589,9 +1741,9 @@ function OpexAI::_reconcileAfterLoad()
   OpexLocoReplaceReconcile(this);
   if (this._railLongV2Pending != null) OpexRailLongReconcile(this);
   OpexRailGrowReconcile(this);
-  if (this._v284State != null && ("crowdParked" in this._v284State)) OpexReloadRailPaxCrowd(this);
+  if (this._trainGrowthState != null && ("crowdParked" in this._trainGrowthState)) OpexReloadRailPaxCrowd(this);
   OpexLongGoodsReconcileGrowth(this);
-  /* C70 : recalcul des facteurs APRES la reconstitution de this._lines. Appele plus haut, il
+  /* recalcul des facteurs APRES la reconstitution de this._lines. Appele plus haut, il
    * tournait sur la liste encore vide et remettait tous les facteurs a 1 (mesure 2026-09-22). */
   OpexRealizationRecomputeAll(this._lines);
   OpexAirRecomputeRealization(this._lines);
@@ -1616,19 +1768,19 @@ function OpexAI::_reconcileAfterLoad()
   }
 
   if (BRIDGE_RENEW_MODE != 0) {
-    if (this._reloadV259KnownBridgesCount != null) this._v259KnownBridgesCount = this._reloadV259KnownBridgesCount;
-    if (this._reloadV259Queue != null) {
+    if (this._loadedBridgeCount != null) this._knownBridgeCount = this._loadedBridgeCount;
+    if (this._loadedBridgeQueue != null) {
       // Legacy saves kept a cursor into the unfiltered list. Slice before filtering.
-      local pending = this._reloadV259Queue;
-      if (this._reloadV259Cursor != null && this._reloadV259Cursor > 0)
-        pending = this._reloadV259Cursor < pending.len() ? pending.slice(this._reloadV259Cursor) : [];
-      this._v259Cursor = 0;
-      this._v259Queue = OpexBridgeRenewLoadQueue(pending, this._lines);
+      local pending = this._loadedBridgeQueue;
+      if (this._loadedBridgeQueueIndex != null && this._loadedBridgeQueueIndex > 0)
+        pending = this._loadedBridgeQueueIndex < pending.len() ? pending.slice(this._loadedBridgeQueueIndex) : [];
+      this._bridgeQueueIndex = 0;
+      this._bridgeReviewQueue = OpexBridgeRenewLoadQueue(pending, this._lines);
     }
   }
-  this._reloadV259KnownBridgesCount = null;
-  this._reloadV259Queue = null;
-  this._reloadV259Cursor = null;
+  this._loadedBridgeCount = null;
+  this._loadedBridgeQueue = null;
+  this._loadedBridgeQueueIndex = null;
 
   /* rail_double_link : rames arretees a quai par une conversion en attente (etat non sauvegarde) relancees, tout reglage. */
   OpexRailDoubleLinkThawAfterLoad(this._lines);
@@ -1657,31 +1809,31 @@ function OpexAI::_reconcileAfterLoad()
   this._reloadDroppedRailSearch = false;
   this._initRailSearchSlots();
 
-  /* C80 : au rechargement, un travailleur "rail_search" ou "rail_stock" restaure sans
+  /* au rechargement, un travailleur "rail_search" ou "rail_stock" restaure sans
    * _railSearch (qui n'est pas sauvegarde) doit etre abandonne proprement. */
   if (this._activeWorker != null && (this._activeWorker.kind == "rail_search" || this._activeWorker.kind == "rail_stock") && this._railSearch == null) {
     OpexWorkerCancel(this._activeWorker);
     this._activeWorker = null;
   }
 
-  /* C80 etape 1 : le stock de traces rail est reconstructible / transitoire (non persiste). */
+  /* le stock de traces rail est reconstructible / transitoire (non persiste). */
   this._railReadyStock = {};
-  /* C80 etape 2 : la table de retrait temporaire des paires est reconstructible. */
+  /* la table de retrait temporaire des paires est reconstructible. */
   this._railStockCooldown = {};
-  /* C121 : la liste de preparation et l'A* en cours ne sont pas sauves. On recalcule. */
-  this._c121RailPrepCandidates = null;
-  this._c121RailPrepMonth = -1;
-  this._c121RailPrepHold = false;
-  this._c121RailPrepYieldLogged = false;
-  this._c121RailPrepMinAirCap = -1;
+  /* aerien : la liste de preparation et l'A* en cours ne sont pas sauves. On recalcule. */
+  this._rankedRailPrepCandidates = null;
+  this._railPrepRankingMonth = -1;
+  this._railPrepOnHold = false;
+  this._railPrepYieldLogged = false;
+  this._cheapestLiveAirCapitalGBP = -1;
 
-  /* C77 : le travailleur regen_candidates retrouve son instance (non sauvegardee). */
+  /* le travailleur regen_candidates retrouve son instance (non sauvegardee). */
   if (this._activeWorker != null && this._activeWorker.kind == "regen_candidates") {
     this._activeWorker.ai <- this;
   }
 
-  this._c41RailSignalLines = this._filterPersistedRailRepairQueue(this._c41RailSignalLines);
-  this._c41RailJunctionLines = this._filterPersistedRailRepairQueue(this._c41RailJunctionLines);
+  this._signalRepairLines = this._filterPersistedRailRepairQueue(this._signalRepairLines);
+  this._junctionRepairLines = this._filterPersistedRailRepairQueue(this._junctionRepairLines);
   this._rearmPersistedRailRepairTasks();
 
   this._purgeUnprofitableStreaks();
@@ -1695,7 +1847,7 @@ function OpexAI::_reconcileAfterLoad()
     }
   }
   {
-    this._c76ForceReloadRegen = true;
+    this._regenerateAfterLoad = true;
   }
   if (FAIR_PLAY_COURTESY && _budgetSignIds != null) {
     OpexClearBudgetSigns(_budgetSignIds);
@@ -1710,8 +1862,8 @@ function OpexAI::_reconcileAfterLoad()
              + " rail_expansion_pending_recovered=" + railExpansion.pending_recovered
              + " rail_expansion_ambiguous_aborted=" + railExpansion.ambiguous_aborted
              + " rail_search_dropped=" + droppedRailSearch
-             + " rail_signal_queue=" + this._c41RailSignalLines.len()
-             + " rail_junction_queue=" + this._c41RailJunctionLines.len());
+             + " rail_signal_queue=" + this._signalRepairLines.len()
+             + " rail_junction_queue=" + this._junctionRepairLines.len());
 
   /* Restaurer les arrets apres la validation des lignes et avant la revue. */
   foreach (line in this._lines) {

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 jrdoublet
-/* Extrait de projects.nut (R14) : Generation par mode, validation des candidats et porte stock rail. Requis depuis projects.nut. */
+/* Extrait de projects.nut : Generation par mode, validation des candidats et porte stock rail. Requis depuis projects.nut. */
 
 function OpexGenerateModeProjects(projects, catalog, budget, lines, abandonedPairs, mode,
                                   waterSiteCatalog = null, entityKind = null, entityId = -1)
@@ -56,7 +56,7 @@ function OpexGenerateModeProjects(projects, catalog, budget, lines, abandonedPai
         rail = OpexMergeRailCandidateSet(rail, extra);
         freightCargo = fallbackCargo;
         generated.freightCargo = freightCargo;
-        /* Sous C77, le mode route est traite a la tranche suivante : publier le fallback reel
+        /* Dans le traitement reactif, le mode route est traite a la tranche suivante : publier le fallback reel
          * uniquement sur cette regeneration ciblee, sans toucher au chemin normal. */
         if (targeted) projects.freightCargo = freightCargo;
         break;
@@ -178,12 +178,12 @@ function OpexRegenerateModeProjects(projects, catalog, budget, lines, abandonedP
   return applied;
 }
 
-/* C78.4 : variante reprenable du seul mode AIR pour le worker C77. Le scan de sites
+/* variante reprenable du seul mode AIR pour le travailleur reactif. Le scan de sites
  * d'un combo reste atomique, mais la boucle quadratique des paires rend la main sur
  * opsBudget/deadlineTick et reprend exactement au curseur combo/a/b. */
 function OpexRegenerateAirProjectsSlice(projects, catalog, budget, lines, abandonedPairs,
                                         sliceState, opsBudget, deadlineTick,
-                                        entityKind = null, entityId = -1, c83Race = false)
+                                        entityKind = null, entityId = -1, airportSlotRace = false)
 {
   if (projects == null || !(("candidateGroups" in projects)) || projects.candidateGroups == null) {
     return { done = true, projects = projects };
@@ -248,7 +248,7 @@ function OpexCandidateIsAbandoned(p, abandonedPairs)
   return false;
 }
 
-/* C36.1 : Revalidation rapide d'un candidat deja en memoire contre this._lines.
+/* Revalidation rapide d'un candidat deja en memoire contre this._lines.
  * Verifie qu'aucune extremite n'est devenue invalide, qu'aucune ligne identique n'a ete batie,
  * et que les contraintes physiques du mode tiennent toujours. */
 function OpexCandidateStillValid(p, lines, abandonedPairs = null)
@@ -308,7 +308,7 @@ function OpexCandidateStillValid(p, lines, abandonedPairs = null)
           if (isOriginBlocked) return false;
           if (OpexRoadPairServed(lines, p.src, p.dst)) return false;
       } else {
-        /* Fret routier : exclusivite d'origine historique (C55_FREIGHT_ORIGIN_RELAX fige a false). */
+        /* Fret routier : exclusivite d'origine historique. */
         if (PROBE_ROAD_ORIGIN_RELAX) {
           local srcServed = OpexOriginServed(lines, p.src, true);
           local dstServed = OpexOriginServed(lines, p.dst, true);
@@ -334,7 +334,7 @@ function OpexCandidateStillValid(p, lines, abandonedPairs = null)
       if (towns.srcTown >= 0) OpexObserveTownRatingExposure("rail", "incremental_valid", towns.srcTown);
       if (towns.dstTown >= 0) OpexObserveTownRatingExposure("rail", "incremental_valid", towns.dstTown);
     }
-    /* v233l_dest_shared : un candidat V233L garde sa ville desservie (gare B posee par l'entonnoir). */
+    /* un candidat de biens longue distance garde sa ville desservie (gare B posee par l'entonnoir). */
     if (OpexOriginServed(lines, p.src, false) && OpexOriginServed(lines, p.dst, false)
         && !OpexLongGoodsSharedDest(p)) {
       return false;
@@ -376,14 +376,14 @@ function OpexCandidateStillValid(p, lines, abandonedPairs = null)
   return true;
 }
 
-/* C36.1 : Point d'entree unifie de revalidation incrementale. */
+/* Point d'entree commun pour revalider les candidats apres une construction. */
 function OpexIncrementalCandidateStillValid(p, lines, abandonedPairs = null, ctx = null)
 {
   if (ctx != null) return OpexCandidateStillValidIndexed(p, lines, abandonedPairs, ctx);
   return OpexCandidateStillValid(p, lines, abandonedPairs);
 }
 
-/* V156 : Construction d'un contexte d'indexation pour la revalidation incrementale du vivier.
+/* Construction d'un contexte d'indexation pour la revalidation incrementale du vivier.
  * Indexe les predicats dependant de lines : doublons exacts, losange OpexOriginServed,
  * bus pax de ville, freight busy, paires et hubs air. */
 function OpexIncrRevalidateIndexContext(lines)
@@ -489,7 +489,7 @@ function OpexIncrRevalidateIndexContext(lines)
   return ctx;
 }
 
-/* V156 : Revalidation incrementale indexee d'un candidat du vivier contre ctx et lines.
+/* Revalidation incrementale indexee d'un candidat du vivier contre ctx et lines.
  * Structure de decision et court-circuits strictement equivalents a OpexCandidateStillValid. */
 function OpexCandidateStillValidIndexed(p, lines, abandonedPairs, ctx)
 {
@@ -544,7 +544,7 @@ function OpexCandidateStillValidIndexed(p, lines, abandonedPairs, ctx)
       if (isOriginBlocked) return false;
       if (OpexRoadPairServed(lines, p.src, p.dst)) return false;
     } else {
-      /* Fret routier : exclusivite d'origine historique (C55_FREIGHT_ORIGIN_RELAX fige a false). */
+      /* Fret routier : exclusivite d'origine historique. */
       if (PROBE_ROAD_ORIGIN_RELAX) {
         local srcServed = (p.src in ctx.servedWithRoad);
         local dstServed = (p.dst in ctx.servedWithRoad);
@@ -570,7 +570,7 @@ function OpexCandidateStillValidIndexed(p, lines, abandonedPairs, ctx)
       if (towns.srcTown >= 0) OpexObserveTownRatingExposure("rail", "incremental_valid", towns.srcTown);
       if (towns.dstTown >= 0) OpexObserveTownRatingExposure("rail", "incremental_valid", towns.dstTown);
     }
-    /* v233l_dest_shared : un candidat V233L garde sa ville desservie (gare B posee par l'entonnoir). */
+    /* un candidat de biens longue distance garde sa ville desservie (gare B posee par l'entonnoir). */
     if ((p.src in ctx.servedRailOnly) && (p.dst in ctx.servedRailOnly)
         && !OpexLongGoodsSharedDest(p)) {
       return false;
@@ -612,7 +612,7 @@ function OpexCandidateStillValidIndexed(p, lines, abandonedPairs, ctx)
   return true;
 }
 
-/* C78.2 : les sites AIR sont des predictions faites pendant un scan qui peut
+/* les sites AIR sont des predictions faites pendant un scan qui peut
  * suspendre plusieurs fois. Juste avant tout classement, retirer les plans dont
  * une extremite est devenue impossible ou dont la paire a ete abandonnee.
  * Plusieurs projets peuvent partager la meme extremite : une seule sonde par
@@ -622,7 +622,7 @@ function OpexFilterAirAlternativesStillValid(alternatives, abandonedPairs = null
   return OpexFilterAirAltsWithValidity(alternatives, abandonedPairs, lines);
 }
 
-/* V122 : meme filtre, avec le cache global de validite. Le chemin a 0
+/* meme filtre, avec le cache global de validite. Le chemin a 0
  * n'entre pas ici. La cle reste celle de keyA/keyB. stationLimitedTowns
  * est amorce depuis les villes deja plafonnees, puis complete par les
  * misses ; une entree deja stockee n'est pas recalculee. */
@@ -659,7 +659,7 @@ function OpexFilterAirAltsWithValidity(alternatives, abandonedPairs = null, line
   return live;
 }
 
-/* Preparation C121 : attache le trace pret aux alternatives rail deja elues
+/* Preparation rail : attache le trace pret aux alternatives rail deja elues
  * et ajoute les projets du stock absents du vivier. Ne retire aucun rail
  * sans retirer aucun rail du vivier. Inerte pendant l'annee AIR. */
 function OpexRailPrepMergeAlternatives(alternatives, railReadyStock)
@@ -679,7 +679,7 @@ function OpexRailPrepMergeAlternatives(alternatives, railReadyStock)
     if (("ok" in entry.plan) && !entry.plan.ok) continue;
     if (("payload" in project) && project.payload != null) {
       project.payload.rawset("railPlan", entry.plan);
-      project.payload.rawset("c121PrepStock", true);
+      project.payload.rawset("preparedDuringAirYear", true);
     }
   }
   foreach (pairKey, entry in railReadyStock) {
@@ -689,14 +689,14 @@ function OpexRailPrepMergeAlternatives(alternatives, railReadyStock)
     if (("ok" in entry.plan) && !entry.plan.ok) continue;
     if (("payload" in entry.project) && entry.project.payload != null) {
       entry.project.payload.rawset("railPlan", entry.plan);
-      entry.project.payload.rawset("c121PrepStock", true);
+      entry.project.payload.rawset("preparedDuringAirYear", true);
     }
     alternatives.push(entry.project);
   }
   return alternatives;
 }
 
-/* C38 : cle stable d'une tentative au sein d'un batch. Les plans air/eau sont des objets
+/* cle stable d'une tentative au sein d'un batch. Les plans air/eau sont des objets
  * regenerables ; l'identite doit donc reposer sur le mode, les extremites, le cargo et le type,
  * jamais sur l'adresse du payload. La flotte cible une ligne existante. */
 function OpexProjectAttemptKey(p)

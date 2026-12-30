@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 jrdoublet
-/* V250 : droits de transport exclusifs (AITown.TOWN_ACTION_BUY_RIGHTS).
+/* droits de transport exclusifs (AITown.TOWN_ACTION_BUY_RIGHTS).
  * Hard uniquement. Un achat couvre douze mois economiques.
  * L'echeance est relue via IsActionAvailable (exclusive_counter != 0 refuse
  * l'achat, town_cmd.cpp). GetExclusiveRightsCompany / Duration existent en
@@ -13,7 +13,7 @@
  *     utilisateur du 16/12 ; en octobre, sans cette garde, le mode 4 coutait 52 %
  *     de notre valeur).
  * Un creneau libere (bruit >= 1, y compris un saut 0 -> 2) est seulement
- * journalise : C83 reagit deja a GetAllowedNoise == 1. Seules les villes
+ * journalise : le suivi des creneaux reagit deja a GetAllowedNoise == 1. Seules les villes
  * saturees a l'achat (marque 1) sont suivies ; marque 2 = ville non saturee. */
 
 /* Cout que PerformTownAction paierait. AITestMode n'achete rien.
@@ -58,7 +58,7 @@ function OpexRightsBuyForTown(ai, townId, pop, mark = 1)
   if (!OpexRightsHasValueLead(cost)) return -1;
   local bought = AITown.PerformTownAction(townId, AITown.TOWN_ACTION_BUY_RIGHTS);
   if (!bought) return 0;
-  if (ai._v250Targets != null && !(townId in ai._v250Targets)) ai._v250Targets.rawset(townId, mark);
+  if (ai._rightsTargetsByTown != null && !(townId in ai._rightsTargetsByTown)) ai._rightsTargetsByTown.rawset(townId, mark);
   local noise = AITown.GetAllowedNoise(townId);
   if (DECISION_LOG) OpexDecide("V250_RIGHTS", "town=" + townId + " cost=" + cost + " mode=4 pop=" + pop + " noise=" + noise);
   return 1;
@@ -96,8 +96,8 @@ function OpexRightsFirstAvailableTownId(ordered)
 
 function OpexRightsCountTargets(ai)
 {
-  if (ai == null || ai._v250Targets == null) return 0;
-  return ai._v250Targets.len();
+  if (ai == null || ai._rightsTargetsByTown == null) return 0;
+  return ai._rightsTargetsByTown.len();
 }
 
 function OpexRightsWatchTownSlot(ai, townId, date, ownCounts)
@@ -107,17 +107,17 @@ function OpexRightsWatchTownSlot(ai, townId, date, ownCounts)
   local own = 0;
   if (ownCounts != null && (townId in ownCounts)) own = ownCounts[townId];
   if (DECISION_LOG) OpexDecide("V250_WATCH", "town=" + townId + " noise=" + noise + " own=" + own);
-  if (noise >= 1 && (ai._v250Freed == null || !(townId in ai._v250Freed))) {
-    if (ai._v250Freed == null) ai._v250Freed = {};
-    ai._v250Freed.rawset(townId, 1);
+  if (noise >= 1 && (ai._freedRightsTowns == null || !(townId in ai._freedRightsTowns))) {
+    if (ai._freedRightsTowns == null) ai._freedRightsTowns = {};
+    ai._freedRightsTowns.rawset(townId, 1);
     if (DECISION_LOG) OpexDecide("V250_SLOT_FREED", "town=" + townId + " date=" + date);
   }
 }
 
 function OpexRightsWatchTowns(ai, date, ownCounts)
 {
-  if (ai._v250Targets == null) return;
-  foreach (townId, mark in ai._v250Targets) {
+  if (ai._rightsTargetsByTown == null) return;
+  foreach (townId, mark in ai._rightsTargetsByTown) {
     if (mark == 1) OpexRightsWatchTownSlot(ai, townId, date, ownCounts);
   }
 }
@@ -159,18 +159,18 @@ function OpexRightsBuyOrderedTowns(ai, date, ordered, ownCounts)
 {
   /* Une ville sortie de la cible (nous y sommes venus, ou elle a
    * quitte le quart superieur) n'est plus rachetee. */
-  if (ai._v250Targets != null) {
+  if (ai._rightsTargetsByTown != null) {
     local keep = {};
     foreach (item in ordered) keep[item.id] <- 1;
     local drop = [];
-    foreach (townId, mark in ai._v250Targets) if (!(townId in keep)) drop.append(townId);
-    foreach (townId in drop) ai._v250Targets.rawdelete(townId);
+    foreach (townId, mark in ai._rightsTargetsByTown) if (!(townId in keep)) drop.append(townId);
+    foreach (townId in drop) ai._rightsTargetsByTown.rawdelete(townId);
   }
   local renew = [];
-  if (ai._v250Targets != null) {
-    foreach (townId, mark in ai._v250Targets) {
+  if (ai._rightsTargetsByTown != null) {
+    foreach (townId, mark in ai._rightsTargetsByTown) {
       if (!AITown.IsValidTown(townId)) continue;
-      if (ai._v250Freed != null && (townId in ai._v250Freed)) continue;
+      if (ai._freedRightsTowns != null && (townId in ai._freedRightsTowns)) continue;
       OpexRightsInsertTownByPop(renew, townId, AITown.GetPopulation(townId));
     }
   }
@@ -190,7 +190,7 @@ function OpexRightsBuyOrderedTowns(ai, date, ordered, ownCounts)
   }
   foreach (item in ordered) {
     if (OpexRightsCountTargets(ai) >= slots) break;
-    if (ai._v250Targets != null && (item.id in ai._v250Targets)) continue;
+    if (ai._rightsTargetsByTown != null && (item.id in ai._rightsTargetsByTown)) continue;
     local saturated = AITown.GetAllowedNoise(item.id) == 0
         && !(item.id in ownCounts && ownCounts[item.id] > 0);
     local bought = OpexRightsBuyForTown(ai, item.id, item.pop, saturated ? 1 : 2);
@@ -202,14 +202,14 @@ function OpexRightsBuyOrderedTowns(ai, date, ordered, ownCounts)
 
 function OpexAI::_dispatchExclusiveRights(task, year)
 {
-  if (!OpexLevelAllows("v250_rights")) return false;
+  if (!OpexLevelAllows("exclusive_rights")) return false;
   local date = AIDate.GetCurrentDate();
   local ym = year * 12 + AIDate.GetMonth(date);
-  if (this._v250Month == ym) return false;
-  this._v250Month = ym;
+  if (this._lastRightsCheckMonth == ym) return false;
+  this._lastRightsCheckMonth = ym;
   if (!OpexRightsHasValueLead(0)) return true;
-  if (this._v250Targets == null) this._v250Targets = {};
-  if (this._v250Freed == null) this._v250Freed = {};
+  if (this._rightsTargetsByTown == null) this._rightsTargetsByTown = {};
+  if (this._freedRightsTowns == null) this._freedRightsTowns = {};
   local ownCounts = OpexAirOwnSlotTownCounts();
   OpexRightsWatchTowns(this, date, ownCounts);
   return OpexRightsBuyOrderedTowns(this, date, OpexRightsRankTargetTowns(), ownCounts);

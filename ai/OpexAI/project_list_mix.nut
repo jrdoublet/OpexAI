@@ -11,10 +11,10 @@ function OpexMixLaid()
   return laid;
 }
 
-function OpexMixSettings()
+function OpexLoadSettingsMixed()
 {
   ::OpexMixLaid = OpexMixLaid.bindenv(this);
-  OpexSettingsBeforeMix();
+  OpexLoadSettingsBeforeMixed();
   // Factory insertion is bound to the current controller during settings.
   ::OpexInsertBeforeMix = OpexProjectInsertDefensive;
 }
@@ -124,18 +124,18 @@ function OpexMixList(best, offers, budget)
   return best;
 }
 
-function OpexMixSelect(alternatives, capitalBudget, limit, realSelection = true, abandonedPairs = null)
+function OpexProjectSelectAffordableMixed(alternatives, capitalBudget, limit, realSelection = true, abandonedPairs = null)
 {
   if (!realSelection || limit != PROJECT_TOP_K || alternatives.len() <= limit
       || !MODE_RAIL || OpexModePrioHoldsAir())
-    return OpexSelectBeforeMix(alternatives, capitalBudget, limit, realSelection, abandonedPairs);
+    return OpexProjectSelectAffordableBeforeMixed(alternatives, capitalBudget, limit, realSelection, abandonedPairs);
 
   local offers = [];
   local best = null;
   ::MIX_OFFERS = offers;
   ::OpexProjectInsertDefensive = OpexMixInsert;
   try {
-    best = OpexSelectBeforeMix(alternatives, capitalBudget, limit, realSelection, abandonedPairs);
+    best = OpexProjectSelectAffordableBeforeMixed(alternatives, capitalBudget, limit, realSelection, abandonedPairs);
   } catch (error) {
     ::OpexProjectInsertDefensive = OpexInsertBeforeMix;
     ::MIX_OFFERS = null;
@@ -146,8 +146,8 @@ function OpexMixSelect(alternatives, capitalBudget, limit, realSelection = true,
   return OpexMixList(best, offers, capitalBudget);
 }
 
-OpexSettingsBeforeMix <- OpexLoadSettings;
-::OpexLoadSettings = OpexMixSettings;
+OpexLoadSettingsBeforeMixed <- OpexLoadSettings;
+::OpexLoadSettings = OpexLoadSettingsMixed;
 OpexInsertBeforeMix <- OpexProjectInsertDefensive;
-OpexSelectBeforeMix <- OpexProjectSelectAffordable;
-::OpexProjectSelectAffordable = OpexMixSelect;
+OpexProjectSelectAffordableBeforeMixed <- OpexProjectSelectAffordable;
+::OpexProjectSelectAffordable = OpexProjectSelectAffordableMixed;

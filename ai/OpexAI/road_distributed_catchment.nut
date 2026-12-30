@@ -192,7 +192,7 @@ function OpexRoadSpreadStep(ai)
   }
 }
 
-/* Review 18 P2-5. The private occupied array of SpreadStops only grows:
+/* The private occupied array of SpreadStops only grows:
  * first our station tiles, then each successful build. Index the suffix
  * before every query, including the second check in acceptance order.
  * The two axes stay separate at map edges. */

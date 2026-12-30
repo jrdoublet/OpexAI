@@ -2,23 +2,23 @@
 // Copyright (C) 2026 jrdoublet
 // Un bloc vide ou isole ne peut contenir de doublon. Conserver un
 // tableau neuf comme l'original, avec les memes references de projets.
-function OpexAirDedupShortBlock(airBlock)
+function OpexAirDedupPublishedBlockShort(airBlock)
 {
   if (airBlock.len() <= 1) return clone airBlock;
-  return OpexAirDedupBeforeShortBlock(airBlock);
+  return OpexAirDedupPublishedBlockBeforeShort(airBlock);
 }
 
-::OpexAirDedupBeforeShortBlock <- OpexAirDedupPublishedBlock;
-::OpexAirDedupPublishedBlock = OpexAirDedupShortBlock;
+::OpexAirDedupPublishedBlockBeforeShort <- OpexAirDedupPublishedBlock;
+::OpexAirDedupPublishedBlock = OpexAirDedupPublishedBlockShort;
 
 // L'index de cette tranche est deja complet. Le relire une fois par
 // restauration, sans en garder une reference entre deux appels. Les
 // orphelins conservent leurs routes jusqu'au controle AC04.
-function OpexAirRefreshIndexedRoutes(ctx, orphan)
+function OpexAirRefreshHubRoutesIndexed(ctx, orphan)
 {
   local hubs = ctx.hubs;
   if (hubs == null) return;
-  if (ctx.hubIndex == null) return OpexAirRefreshBeforeIndexedRoutes(ctx, orphan);
+  if (ctx.hubIndex == null) return OpexAirRefreshHubRoutesBeforeIndexed(ctx, orphan);
   local routes = ctx.hubIndex.routes;
   local flags = orphan == null ? 0 : orphan.len();
   foreach (i, hub in hubs) {
@@ -27,13 +27,13 @@ function OpexAirRefreshIndexedRoutes(ctx, orphan)
     hub.routes = id in routes ? routes[id] : 0;
   }
 }
-::OpexAirRefreshBeforeIndexedRoutes <- OpexAirRefreshHubRoutes;
-::OpexAirRefreshHubRoutes = OpexAirRefreshIndexedRoutes;
+::OpexAirRefreshHubRoutesBeforeIndexed <- OpexAirRefreshHubRoutes;
+::OpexAirRefreshHubRoutes = OpexAirRefreshHubRoutesIndexed;
 
 // Sans autre mode, aucune intercalation. Pour un seul autre projet,
 // son mode suffit a choisir entre la tete et la fin. Les deux tableaux
 // restent prives de l'appelant, y compris si l'un des deux est vide.
-function OpexAirInsertShortGroup(others, airBlock)
+function OpexAirInsertPlanGroupShort(others, airBlock)
 {
   local n = others.len();
   if (n == 0) return clone airBlock;
@@ -41,14 +41,14 @@ function OpexAirInsertShortGroup(others, airBlock)
   if (n == 1) {
     local out = clone airBlock;
     local first = others[0];
-    // Meme predicat que OpexAirLatePriorityMode (contrat VM).
+    // Garder le meme ordre de priorite que OpexAirLatePriorityMode.
     if (first != null && ("mode" in first) && (first.mode == "water" || first.mode == "fleet"))
       out.append(first);
     else out.insert(0, first);
     return out;
   }
-  return OpexAirInsertBeforeShortGroup(others, airBlock);
+  return OpexAirInsertPlanGroupBeforeShort(others, airBlock);
 }
 
-::OpexAirInsertBeforeShortGroup <- OpexAirInsertPlanGroup;
-::OpexAirInsertPlanGroup = OpexAirInsertShortGroup;
+::OpexAirInsertPlanGroupBeforeShort <- OpexAirInsertPlanGroup;
+::OpexAirInsertPlanGroup = OpexAirInsertPlanGroupShort;

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 jrdoublet
-/* V216 (docs/plan_v216_scores_avant_premier_rail_20261016.md) : journaux des estimateurs
+/* Journaliser les valeurs utilisees pour classer les projets
  * sous le bit 536870912 de probes, et modele de captage V216a utilise par les candidats
  * rail voyageurs au defaut. Ce module n'est donc pas entierement passif hors sonde.
  * Les compteurs et caches sont transitoires, non persistes. */
@@ -12,7 +12,7 @@ ESTIM_PROBE_LAST_KDEC <- 0;
 ESTIM_PROBE_REJECTS <- [];
 ESTIM_PROBE_REJECT_COUNTS <- { profit = 0, ratio = 0 };
 
-/* Fenetre (3.1, resserree au smoke du 16/10 : chaque selection coutait 22 M opcodes en 3 ans) :
+/* Limiter le nombre de selections journalisees pour economiser les opcodes.
  * jusqu'a fin de 3e annee, une selection par semaine, plus toute selection ou un rail voyageurs
  * est dans les 3 premiers rangs (sur le point d'etre construit). */
 function OpexEstProbeSelectionWanted(funded)
@@ -35,12 +35,12 @@ function OpexProbeRailDwellDays(perTrain, wagons)
   return 40.0 * ((perWagon + 4) / 5) / 74.0;
 }
 
-ESTIM_PROBE_KEYS_PROJECT <- ["mode", "kind", "cargo", "src", "dst", "distance", "capital", "budgetCapital", "profitAnnual", "revenueAnnual", "roi", "fundScore", "decisionFinanceCapital", "portfolioProfitAnnual", "portfolioDecisionFinanceCapital", "earlySlotBonusPct", "defensiveCompetitorClaims", "defensiveOwnClaims", "profitIsObserved", "v161ModelPerPlane"];
+ESTIM_PROBE_KEYS_PROJECT <- ["mode", "kind", "cargo", "src", "dst", "distance", "capital", "budgetCapital", "profitAnnual", "revenueAnnual", "roi", "fundScore", "decisionFinanceCapital", "portfolioProfitAnnual", "portfolioDecisionFinanceCapital", "earlySlotBonusPct", "defensiveCompetitorClaims", "defensiveOwnClaims", "profitIsObserved", "modeledProfitPerPlane"];
 ESTIM_PROBE_KEYS_CANDIDATE <- ["monthly", "monthly2", "cargo2", "srcTown", "dstTown", "originServed", "trains", "wagons", "wagons2", "perTrain", "perTrain2", "oneWayDays", "effectiveSpeed", "tripsPerMonth", "headwayDays", "stationRating", "offered", "monthlyCapacity", "carried", "carried2", "revenue2", "runningAnnual", "amortAnnual", "vehicleCost", "immobilise", "platformLength", "iterations", "isLowRatio", "arm", "planes", "targetPlanes", "monthlyPax", "reuseA", "reuseB", "want", "baseVehicles", "planePrice"];
 ESTIM_PROBE_KEYS_ECON <- ["planes", "capital", "airportCapital", "revenueAnnual", "revenuePaxAnnual", "revenueMailAnnual", "rawRevenueAnnual", "realizationFactor", "runningAnnual", "amortAnnual", "profitAnnual", "roundTripDays", "oneWayDays", "flightDays", "headwayDays", "stationRating", "offeredPaxA", "offeredPaxB", "offeredMailA", "offeredMailB", "carriedPax", "carriedMail", "paxCapacity", "mailCapacity", "routeSharePaxA", "routeSharePaxB", "existingPaxRateA", "existingPaxRateB", "cannibalLossAnnual", "decisionProfitAnnual", "decisionRevenueAnnual", "decisionCapital", "decisionPlanes", "decisionKDec"];
 ESTIM_PROBE_KEYS_DEMAND <- ["paxA", "paxB", "mailA", "mailB", "paxProducedA", "paxProducedB", "currentPaxRatingA", "currentPaxRatingB"];
 
-/* Liste blanche : le vidage generique de toutes les cles coutait 43,7 M opcodes en 3 ans (smoke). */
+/* Ne lire que les cles utiles. Enumerer toute la table a chaque selection coute trop cher. */
 function OpexEstProbePickFields(prefix, t, keyList)
 {
   if (t == null || typeof t != "table") return "";
@@ -82,7 +82,7 @@ function OpexEstProbeLogProject(seq, role, rank, project, capitalBudget)
       }
     }
     if ("economics" in c) fields += OpexEstProbePickFields("e.", c.economics, ESTIM_PROBE_KEYS_ECON);
-    if ("c121Demand" in c) fields += OpexEstProbePickFields("dm.", c.c121Demand, ESTIM_PROBE_KEYS_DEMAND);
+    if ("airRouteDemand" in c) fields += OpexEstProbePickFields("dm.", c.airRouteDemand, ESTIM_PROBE_KEYS_DEMAND);
   }
   local ghostMark = OpexOpsMeasureBegin();
   local ghost = (project.mode != "air" || (rank >= 0 && rank < 3)) ? OpexEstProbeGhostFactors(project) : "";
@@ -162,7 +162,7 @@ function OpexEstProbeOnRailBuild(candidate)
 }
 
 /* 3.3 : une fois par mois, flux par ville, par industrie et par gare. AICargoMonitor est reserve
- * aux scripts de jeu (absent de l'API IA 15.3, constate au smoke du 16/10) : la prise en charge
+ * aux scripts de jeu (absent de l'API IA 15.3). La prise en charge
  * par compagnie n'est pas lisible. On journalise le total transporte (toutes compagnies), le
  * nombre de gares autour de chaque industrie (toutes compagnies) et, pour nos gares, note et
  * attente par cargo ; la part adverse se deduit hors ligne (ou des sauvegardes). */
@@ -280,7 +280,7 @@ CATCHMENT_COVER_STATE <- { ownMonth = -1, advQuarter = -1, own = {}, adv = {}, c
 function OpexCatchmentStationRadius(tile)
 {
   if (AIRail.IsRailStationTile(tile)) return AIStation.GetCoverageRadius(AIStation.STATION_TRAIN);
-  /* GetCoverageRadius(STATION_AIRPORT) vaut -1 : le rayon depend du type (smoke du 16/10). */
+  /* GetCoverageRadius(STATION_AIRPORT) vaut -1 car le rayon depend du type d'aeroport. */
   if (AIAirport.IsAirportTile(tile)) {
     local r = AIAirport.GetAirportCoverageRadius(AIAirport.GetAirportType(tile));
     return r > 0 ? r : 4;
@@ -437,8 +437,8 @@ function OpexCatchmentGainPct(center, cargo, radius, rn)
 }
 
 /* V216a : la demande du modele suppose toutes les tuiles de la ville libres. On la multiplie par
- * la moyenne des facteurs des deux extremites, a une note prevue constante de 35 % (mediane des
- * c.stationRating rail pax du smoke du 16/10) : gain net de la compagnie (une tuile deja couverte
+ * la moyenne des facteurs des deux extremites, avec une note de reference de 35 %.
+ * Retenir le gain net de la compagnie (une tuile deja couverte
  * par nous a une meilleure note ne rapporte rien). Mode adopte fige le 18/11 ; la part de la ligne
  * (ancien mode 2) est retiree. */
 CATCHMENT_REF_RATING <- 35;

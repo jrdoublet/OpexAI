@@ -60,13 +60,23 @@ function OpexAirMailCount(line)
   return count;
 }
 
+// OpexAirSelectReplacement installe le proprietaire au demarrage de l'IA.
+OPEX_SAVE_OWNER <- null;
+function OpexAirMailDropProjection(line)
+{
+  if (OPEX_SAVE_OWNER != null && OPEX_SAVE_OWNER._saveProjection != null)
+    OpexSaveProjectionDrop(OPEX_SAVE_OWNER, line);
+}
+
 /* Champs crees une fois puis modifies en place : la projection de sauvegarde mensuelle
  * (copie superficielle) partage ainsi tableau et table avec la ligne vivante. */
 function OpexAirMailInitLine(line)
 {
-  if ("mailPlanes" in line) return false;
-  line.rawset("mailPlanes", []);
-  line.rawset("airMailReplace", 0);
+  // Save may interrupt either rawset below. Only the last field proves completion.
+  if ("airMailAction" in line) return false;
+  OpexAirMailDropProjection(line);
+  if (!("mailPlanes" in line)) line.rawset("mailPlanes", []);
+  if (!("airMailReplace" in line)) line.rawset("airMailReplace", 0);
   line.rawset("airMailAction", { kind = "", vehicle = -1, since = 0, deadline = 0, gain = 0,
       paxRevenue = 0, curMail = 0, newCap = 0 });
   return true;
@@ -294,26 +304,43 @@ function OpexAirMailPurge(line)
       i++;
       continue;
     }
+    OpexAirMailDropProjection(line);
     /* Vendu par la liquidation : pas de remplacement ; ecrase ou disparu sinon : un droit. */
-    if (AIVehicle.IsValidVehicle(v) || !(("scrapping" in line) && line.scrapping)) line.airMailReplace++;
+    local replace = AIVehicle.IsValidVehicle(v) || !(("scrapping" in line) && line.scrapping);
+    if (replace) {
+      // Save can run between the credit and removal. Their sum is invariant.
+      line.rawset("mailPurgeTotal", line.mailPlanes.len() + line.airMailReplace);
+      line.airMailReplace++;
+    }
     line.mailPlanes.remove(i);
+    if (replace) delete line.mailPurgeTotal;
   }
 }
 
 /* Avion postal ayant vecu toute l'annee civile passee a perte : le pire est vendu. */
 function OpexAirMailWorstLoser(line, now)
 {
-  local yearStart = AIDate.GetDate(AIDate.GetYear(now) - 1, 1, 1);
-  local worst = -1;
-  local worstProfit = 0;
-  foreach (v in line.mailPlanes) {
-    if (now - AIVehicle.GetAge(v) > yearStart) continue;
-    local profit = AIVehicle.GetProfitLastYear(v);
-    if (profit < worstProfit) {
-      worst = v;
-      worstProfit = profit;
+  local year = AIDate.GetYear(now);
+  local worst, worstProfit;
+  do {
+    local yearStart = AIDate.GetDate(year - 1, 1, 1);
+    worst = -1;
+    worstProfit = 0;
+    foreach (v in line.mailPlanes) {
+      local age = AIVehicle.GetAge(v);
+      if (AIDate.GetCurrentDate() - age > yearStart) continue;
+      local profit = AIVehicle.GetProfitLastYear(v);
+      if (profit < worstProfit) {
+        worst = v;
+        worstProfit = profit;
+      }
     }
-  }
+    // On January 1 all last-year profits roll over together. Repeat the
+    // comparison if a suspension split it across two accounting years.
+    local current = AIDate.GetYear(AIDate.GetCurrentDate());
+    if (current == year) break;
+    year = current;
+  } while (true);
   return worst == -1 ? null : { vehicle = worst, profit = worstProfit };
 }
 
@@ -458,6 +485,7 @@ function OpexAirMailAdd(line, candidate, mail)
     if (AIVehicle.IsStoppedInDepot(v)) AIVehicle.SellVehicle(v);
     return "orders_failed";
   }
+  OpexAirMailDropProjection(line);
   line.mailPlanes.append(v);
   if (line.airMailReplace > 0) {
     line.airMailReplace--;
@@ -526,6 +554,7 @@ function OpexAirMailFinishRefit(line, v, mail)
     }
   }
   AIVehicle.StartStopVehicle(v);
+  OpexAirMailDropProjection(line);
   OpexAirMailRemove(line.vehicles, v);
   line.mailPlanes.append(v);
   if (("vehCount" in line) && line.vehCount > 0) line.vehCount--;
@@ -550,6 +579,8 @@ function OpexAirMailAdvance(line, mail, now)
   local v = act.vehicle;
   if (!AIVehicle.IsValidVehicle(v) || AIVehicle.GetState(v) == AIVehicle.VS_CRASHED)
     return OpexAirMailAbort(line, v, "vanished", false);
+  if (act.kind == "sell" && !OpexPendingSaleMatches(line, line.mailPlanes, v, AIVehicle.VT_AIR))
+    return OpexAirMailActionClear(line);
   local stopped = AIVehicle.IsStoppedInDepot(v);
   if (("scrapping" in line) && line.scrapping) {
     /* La liquidation reprend l'avion : il reste au hangar pour y etre vendu. */
@@ -573,6 +604,9 @@ function OpexAirMailAdvance(line, mail, now)
     return OpexAirMailAbort(line, v, "timeout", false);
   }
   if (act.kind == "sell") {
+    // Removing unload orders may have suspended the script.
+    if (!OpexPendingSaleMatches(line, line.mailPlanes, v, AIVehicle.VT_AIR))
+      return OpexAirMailActionClear(line);
     local engine = AIVehicle.GetEngineType(v);
     local profit = AIVehicle.GetProfitLastYear(v);
     if (!AIVehicle.SellVehicle(v)) return OpexAirMailAbort(line, v, "sell_failed", true);

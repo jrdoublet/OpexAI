@@ -29,21 +29,21 @@
 
 RAIL_LOOP_CURSOR <- 0;
 /* Budgets 200/8000, plafond 8 rames, espacement 7 et delais 180/45/365 :
- * heuristiques historiques, sans derivation citee en revue du 07/12,
- * etape 28 P3-4. Les reprises 30/60 jours, l'age de 180 jours, l'echeance
+ * ces valeurs historiques limitent la duree des recherches et des attentes.
+ * Les reprises de 30/60 jours, l'age de 180 jours, l'echeance
  * de 250 ticks IA, le devis x1.5, les 12 cases de voie 2 et les 16 lignes
  * par passe ci-dessous ont la meme limite de provenance. De meme pour la
  * marge d'espacement +2 et le multiplicateur 100 de report apres voie 2 conservee. */
 RAIL_LOOP_SLICE <- 200;          // iterations A* par passe de l'ordonnanceur
 RAIL_LOOP_BUDGET <- 8000;        // iterations A* au total pour la voie 2
 /* Plafond de rames d'une boucle certifiee : OpexRailLoopCommit prend le nombre de
- * cantons moins deux, puis le borne ici. Origine : f14ae8967 (04/11), prompt
- * "double-voie" (docs/cloud_double-voie_20261104.md, "jusqu'a 8 rames"), sans calcul :
- * valeur historique, d'ou LEGACY_. La derivation proposee par la revue du 07/12
- * (rapport 28, P3-4 : debit de l'offre / debit d'une rame) changerait des decisions :
- * pas sans porte. Un const lu a la place du slot dans OpexRailLoopCommit changerait
- * l'instruction (_OP_GETK devient _OP_LOADINT), pas le nombre d'opcodes. Le slot
- * global est garde parce que d'autres branches lisent ce nom (organic_ring.nut). */
+ * cantons moins deux, puis le borne ici. Deux cantons doivent rester libres
+ * pour que les rames puissent circuler. Le plafond de huit rames est une
+ * limite historique qui s'applique meme quand la boucle est plus longue.
+ * La limite depend de l'espacement des signaux poses sur les deux voies.
+ * Chaque voie apporte un canton de plus que son nombre de signaux.
+ * La capacite retenue reste au moins egale a deux rames, meme si le
+ * calcul donne une valeur inferieure pour une boucle courte. */
 const LEGACY_RAIL_LOOP_MAX_TRAINS = 8;
 RAIL_LOOP_MAX_TRAINS <- LEGACY_RAIL_LOOP_MAX_TRAINS;
 RAIL_LOOP_MIN_SPACING <- 7;      // espacement minimal des PBS (cases)
@@ -233,7 +233,7 @@ function OpexRailLoopEligible(line, now)
       && ("vehicles" in line) && line.vehicles != null && line.vehicles.len() == 1
       && ("trains" in line) && line.trains == 1
       && (!("doubleTrack" in line) || line.doubleTrack == 0)
-      && !(("v271Tandem" in line) && line.v271Tandem)
+      && !(("tandemTrains" in line) && line.tandemTrains)
       && !(("scrapping" in line) && line.scrapping)
       && ("platformA" in line) && line.platformA != null
       && ("platformB" in line) && line.platformB != null
@@ -670,7 +670,7 @@ function OpexRailLoopSelect(owner, year)
     if (!OpexRailLoopEligible(line, now)) continue;
     /* RAIL-GROW : jamais de boucle sur la ligne dont V284 remplace la rame (la recherche
      * echouerait en primary_changed) ; mode 2 : ni sur une rame qui n'occupe pas son quai. */
-    if (OpexRailGrowBusy(owner) && owner._v284State.pending.lineId == line.lineId) continue;
+    if (OpexRailGrowBusy(owner) && owner._trainGrowthState.pending.lineId == line.lineId) continue;
     local station = AIStation.GetStationID(line.stationA);
     if (!AIStation.IsValidStation(station)) continue;
     local live = OpexRailLoopLiveVehicles(line);
@@ -985,8 +985,8 @@ function OpexRailPlatformExtendEnd(line, platform, endName, cap)
   if (!AIStation.IsValidStation(stationId)) return null;
   /* Conventions de OpexRailLoopBackPlan : station_exit == anchor => la voie
    * part en anchor - step ; sinon station_exit est la derniere case du quai.
-   * Verifie au banc (phase=probe, 02/12) : lead == station_exit + dirFwd et
-   * la case opposee est une case du meme quai sur toutes les lignes not_rail. */
+   * La premiere case de voie est station_exit + dirFwd. L'autre bout du
+   * quai sert de point de depart a la voie de retour. */
   local endFar = platform.station_exit != platform.anchor;
   local dirFwd = endFar ? platform.step : -platform.step;
   local backExit = endFar ? platform.anchor : platform.anchor + platform.step * (platform.length - 1);
@@ -1083,11 +1083,11 @@ function OpexRailPlatformExtendSkip(owner, line, route, reject)
   if (!("kind" in line) || line.kind != "freight") return "kind";
   if (line.vehicles.len() != 1 || !("trains" in line) || line.trains != 1) return "trains";
   if (OpexRailSecondaryWagons(line) > 0) return "wagons2";
-  if (("v271Tandem" in line) && line.v271Tandem) return "tandem";
+  if (("tandemTrains" in line) && line.tandemTrains) return "tandem";
   if (("doubleTrack" in line) && line.doubleTrack != 0) return "double_track";
   if (("railLoopTrack2" in line) && line.railLoopTrack2 != null) return "track2";
   if (OpexIsRailGrowLineReserved(line)) return "reserved";
-  if (OpexRailGrowBusy(owner) && owner._v284State.pending.lineId == line.lineId) return "v284_busy";
+  if (OpexRailGrowBusy(owner) && owner._trainGrowthState.pending.lineId == line.lineId) return "v284_busy";
   if (!("depot" in line) || line.depot == null || !AIRail.IsRailDepotTile(line.depot)) return "depot";
   return "";
 }

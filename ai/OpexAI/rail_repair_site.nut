@@ -72,7 +72,7 @@ function OpexRailSiteRepairTrySingle(c, anchor, axis, sign, length, coverage, so
     if (AITile.GetSlope(t) != AITile.SLOPE_FLAT) slope = true;
   }
   if (newTerrain && !slope) return null;
-  /* v233l_foreign_platform bit 2 : le bout oppose a l'amorce ne prolonge rien a nous. */
+  /* le bout oppose a l'amorce ne prolonge rien a nous. */
   {
     local foreign = OpexForeignPlatformBack(anchor, length, p.direction, sign > 0);
     if (foreign != null) {
@@ -99,7 +99,7 @@ function OpexRailSiteRepairTrySingle(c, anchor, axis, sign, length, coverage, so
   }
   local price = OpexRailSiteRepairPrice(p, false);
   if (price == null) return null;
-  p.eb6Price <- price;
+  p.repairSitePriceGBP <- price;
   return p;
 }
 
@@ -177,7 +177,7 @@ function OpexRailSiteRepairFindEnd(c, coverage, source, length, retired, newTerr
   // A square ring has four sides of 2*r anchors; the centre is a singleton.
   for (local r = 0; r <= radius; r++) {
     for (local k = 0; k < (r == 0 ? 1 : 8*r); k++) {
-      // Same cooperative slice as the V233L platform search; a probe is atomic.
+      // Same cooperative slice as the long-haul platform search; a probe is atomic.
       mark = OpexRailSiteRepairYieldIfOverBudget(mark);
       local side = r == 0 ? 0 : k / (2*r);
       local along = r == 0 ? 0 : k % (2*r) - r;
@@ -201,7 +201,7 @@ function OpexRailSiteRepairFindEnd(c, coverage, source, length, retired, newTerr
             if (p == null || OpexRailSiteRepairOverlaps(p, retired) || OpexRailSiteRepairOverlaps(p.parallel, retired)) continue;
             local price = OpexRailSiteRepairPrice(p, true);
             if (price == null) continue;
-            p.eb6Price <- price;
+            p.repairSitePriceGBP <- price;
           } else {
             p = OpexRailSiteRepairTrySingle(c, anchor, axis, sign, length, coverage, source, joined, retired, newTerrain);
           }
@@ -278,9 +278,9 @@ function OpexRailSiteRepairStillValid(catalog, c, p, source)
         && AIRail.IsRailStationTile(c.joinPlatform.anchor)
         && AIStation.GetStationID(c.joinPlatform.anchor) == p.stationId;
   if (("stationId" in p) && p.stationId != AIStation.STATION_NEW) {
-    if (paired && ("v233Airport" in p))
+    if (paired && ("hostAirportStationId" in p))
       return OpexLongGoodsJoinHostBounds(p.stationId, c.dstTown, c.cargo).reason == "OK";
-    if (!source || !paired || p.stationId != c.v233InputStation) return false;
+    if (!source || !paired || p.stationId != c.goodsInputStation) return false;
   }
   local industry = AIIndustry.GetIndustryID(source ? c.src : c.dst);
   if (c.kind == "freight" && AIIndustry.IsValidIndustry(industry)
@@ -328,7 +328,7 @@ function OpexRailSiteRepairApply(c, plan, offer)
 function OpexRailSiteRepairAfterExec(catalog, c, plan, result)
 {
   if ("eb6Reason" in plan) {
-    if (result.ok) result.eb6Repaired <- true;
+    if (result.ok) result.railSiteRepaired <- true;
     OpexRailSiteRepairLog(c, result.ok ? "built" : "failed", "reason=" + plan.eb6Reason
         + " outcome=" + result.reason + " iters=" + result.iterations + " ops=" + result.opcodes
         + " paid=" + result.actualCost + " station_a=" + (result.ok ? AIStation.GetStationID(result.stationA) : -1)
@@ -359,7 +359,7 @@ function OpexExecuteRailPlanSiteRepair(catalog, budget, c, plan)
 function OpexRealizationAccumulateLineSiteRepair(line, year, profit, count, sums)
 {
   RAIL_SITE_REPAIR_DIRECT_REPORT(line, year, profit, count, sums);
-  if (!DECISION_LOG || !("eb6Repaired" in line) || !line.eb6Repaired) return;
+  if (!DECISION_LOG || !("railSiteRepaired" in line) || !line.railSiteRepaired) return;
   // Report the last closed year and convert the profit/revenue fraction to percent.
   OpexDecide("RAIL_SITE_REPAIR", "stage=profit line=" + line.lineId + " src=" + line.originA
       + " dst=" + line.originB + " cargo=" + AICargo.GetCargoLabel(line.cargo)

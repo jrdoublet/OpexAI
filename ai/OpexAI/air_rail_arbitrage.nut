@@ -24,8 +24,8 @@ function OpexArbitrageTouchesAirTown(p, towns)
 function OpexCandidateStillValidArbitrated(p, lines, abandoned = null, ctx = null)
 {
   if (p != null && p.mode == "rail" && p.kind == "pax") {
-    if (ctx != null && !("v275Towns" in ctx)) ctx.v275Towns <- OpexArbitrageAirTowns(lines);
-    if (OpexArbitrageTouchesAirTown(p, ctx == null ? OpexArbitrageAirTowns(lines) : ctx.v275Towns)) return false;
+    if (ctx != null && !("servedAirTowns" in ctx)) ctx.servedAirTowns <- OpexArbitrageAirTowns(lines);
+    if (OpexArbitrageTouchesAirTown(p, ctx == null ? OpexArbitrageAirTowns(lines) : ctx.servedAirTowns)) return false;
   }
   if (ctx != null) return OpexCandidateStillValidIndexedPreAirRail(p, lines, abandoned, ctx);
   return OpexCandidateStillValidBeforeArbitrated(p, lines, abandoned);
@@ -97,8 +97,8 @@ function OpexModePrioSetArbitrated(state, reason, railReturn, capitalBudget)
       /* La premiere passe ne produit que l'air. La seconde reconstruit le
        * vivier, sans prior (bootstrap par etapes exclu par mode_prio). */
       this._railReadyStock.clear();
-      this._c121RailPrepCandidates = null;
-      this._c121RailPrepHold = false;
+      this._rankedRailPrepCandidates = null;
+      this._railPrepOnHold = false;
       this._ranked = null;
       if (this._railSearch != null && this._railSearch.kind == "primary"
           && this._railSearch.candidate.kind == "pax") {
@@ -113,7 +113,7 @@ function OpexModePrioSetArbitrated(state, reason, railReturn, capitalBudget)
         if (DECISION_LOG) OpexAsyncRegenLogBatch(this, this._po01cJob, "cancel", "v275");
         this._po01cJob = null;
         this._po01cPending = true;
-        this._eb14RepublishWait = false;
+        this._waitingForRailPublication = false;
       }
       ASYNC_DEFER_RETRY_STATE = null;
       OpexArbitrageApplyChoice();

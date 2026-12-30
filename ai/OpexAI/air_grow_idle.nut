@@ -48,9 +48,9 @@ function OpexGrowOffer(owner, line, index, kDec, floorScore = 0)
   local m = OpexAirMarginalNextPlane(quote, catalog, have, neighbours);
   if (m == null || m.profit <= 0) return null;
   local project = OpexProjectFromFleet({ line = quote, want = 1, planePrice = m.price,
-      baseVehicles = have, v161BaseVehicles = have, v161DeltaR = m.revenue, v161DeltaE = m.running,
-      v161DeltaA = m.amort, v161Profit = m.profit, v161Engine = m.engine,
-      v161Source = m.source, v161Neighbours = neighbours });
+      baseVehicles = have, marginalFleetSize = have, marginalRevenueGain = m.revenue, marginalRunningCost = m.running,
+      marginalAmortization = m.amort, marginalAirProfit = m.profit, marginalAircraftEngine = m.engine,
+      marginalAirSource = m.source, marginalNeighbours = neighbours });
   local score = OpexSelectRejectScore(project, kDec);
   // Equal scores keep the first line. Only a contender needs runway checks.
   if (score <= floorScore) return null;
@@ -79,9 +79,9 @@ function OpexShortlistOffer(owner, line, shortlist, kDec, floorScore = 0)
   local m = OpexAirMarginalNextPlane(quote, catalog, have, neighbours);
   if (m == null || m.profit <= 0) return null;
   local project = OpexProjectFromFleet({ line = quote, want = 1, planePrice = m.price,
-      baseVehicles = have, v161BaseVehicles = have, v161DeltaR = m.revenue, v161DeltaE = m.running,
-      v161DeltaA = m.amort, v161Profit = m.profit, v161Engine = m.engine,
-      v161Source = m.source, v161Neighbours = neighbours });
+      baseVehicles = have, marginalFleetSize = have, marginalRevenueGain = m.revenue, marginalRunningCost = m.running,
+      marginalAmortization = m.amort, marginalAirProfit = m.profit, marginalAircraftEngine = m.engine,
+      marginalAirSource = m.source, marginalNeighbours = neighbours });
   local score = OpexSelectRejectScore(project, kDec);
   // Equal scores keep the first line. Only a contender needs runway checks.
   if (score <= floorScore) return null;
@@ -147,10 +147,10 @@ function OpexGrowVisit(owner, year)
     line.lastAirFleetYear <- AIDate.GetYear(line.lastAirFleetDate);
     OPEX_IDLE.served = line;
     if ("lastRevenue" in line) {
-      line.c121MarginalBaselineProfit <- line.lastProfit;
-      line.c121MarginalBaselineRevenue <- line.lastRevenue;
-      line.c121MarginalBaselineVehicles <- before;
-      line.c121MarginalObserveYear <- line.lastAirFleetYear + AIR_GROW_REPORTS;
+      line.profitBeforeAirGrowth <- line.lastProfit;
+      line.revenueBeforeAirGrowth <- line.lastRevenue;
+      line.planesBeforeAirGrowth <- before;
+      line.airGrowthReviewYear <- line.lastAirFleetYear + AIR_GROW_REPORTS;
     }
     OpexRecordCapexSpend("air", "vehBuy", paid);
     if (DECISION_LOG) OpexDecide("AIR_GROW_IDLE", "line=" + line.lineId + " total=" + line.vehCount

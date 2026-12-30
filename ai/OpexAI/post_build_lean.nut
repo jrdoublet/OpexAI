@@ -4,14 +4,14 @@
 // Les origines des lignes restent fixes pendant le replay. Seul cet ensemble
 // est partage : la couverture mensuelle et les tests de site restent vivants.
 // Restaurer aussi la portee appelante en cas d'erreur ou d'appel imbrique.
-function OpexPostBuildUpdate(projects, catalog, budget, lines, capitalBudget, fleetPlan = null,
+function OpexIncrementalUpdateProjectsBuilt(projects, catalog, budget, lines, capitalBudget, fleetPlan = null,
     abandonedPairs = null, airTouchedTowns = null, railReadyStock = null)
 {
   local previous = OPEX_AIR_ORIGINS;
   OPEX_AIR_ORIGINS = { lines = lines, tiles = null };
   local updated = null;
   try {
-    updated = OpexPostBuildBefore(projects, catalog, budget, lines, capitalBudget,
+    updated = OpexIncrementalUpdateProjectsBeforeBuilt(projects, catalog, budget, lines, capitalBudget,
         fleetPlan, abandonedPairs, airTouchedTowns, railReadyStock);
   } catch (error) {
     OPEX_AIR_ORIGINS = previous;
@@ -23,17 +23,17 @@ function OpexPostBuildUpdate(projects, catalog, budget, lines, capitalBudget, fl
 
 // OpexLoadReviewOpcode installe la recherche indexee et sa portee ensemble.
 if (OpexAirTownServedCatchment == OpexAirTownServedCatchmentIndexed) {
-  ::OpexPostBuildBefore <- OpexIncrementalUpdateProjects;
-  ::OpexIncrementalUpdateProjects = OpexPostBuildUpdate;
+  ::OpexIncrementalUpdateProjectsBeforeBuilt <- OpexIncrementalUpdateProjects;
+  ::OpexIncrementalUpdateProjects = OpexIncrementalUpdateProjectsBuilt;
 }
 
 // A separation 1, le losange de chaque origine se reduit a sa propre
 // tuile. Les tables touchees ne servent qu'a des tests d'appartenance.
 // Garder le constructeur complet pour les autres modes et les vieux formats.
-function OpexPostBuildIndex(lines)
+function OpexIncrRevalidateIndexContextBuilt(lines)
 {
   if (ORIGIN_SEPARATION != 1 || lines == null || lines.len() == 0)
-    return OpexPostBuildIndexBefore(lines);
+    return OpexIncrRevalidateIndexContextPreBuilt(lines);
   local rail = [], other = [];
   foreach (line in lines) {
     if (line != null && ("mode" in line) && line.mode == "rail"
@@ -41,7 +41,7 @@ function OpexPostBuildIndex(lines)
       rail.append(line);
     else other.append(line);
   }
-  local ctx = OpexPostBuildIndexBefore(other);
+  local ctx = OpexIncrRevalidateIndexContextPreBuilt(other);
   foreach (line in rail) {
     local a = line.originA, b = line.originB;
     local prefix = line.cargo + "|";
@@ -63,5 +63,5 @@ function OpexPostBuildIndex(lines)
   return ctx;
 }
 
-::OpexPostBuildIndexBefore <- OpexIncrRevalidateIndexContext;
-::OpexIncrRevalidateIndexContext = OpexPostBuildIndex;
+::OpexIncrRevalidateIndexContextPreBuilt <- OpexIncrRevalidateIndexContext;
+::OpexIncrRevalidateIndexContext = OpexIncrRevalidateIndexContextBuilt;

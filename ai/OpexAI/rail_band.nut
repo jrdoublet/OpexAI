@@ -97,7 +97,7 @@ function OpexAsyncRegenStepAnnualBanded(owner)
   OpexRailStepMonth();
   local job = owner._po01cJob;
   local slices = job != null ? job.slices : 0;
-  local held = ASYNC_KEEP_NON_AIR_ON_INVAL && !owner._c76ForceReloadRegen
+  local held = ASYNC_KEEP_NON_AIR_ON_INVAL && !owner._regenerateAfterLoad
       && owner._portfolioInvalidated == "annual_air";
   local ran = OpexAsyncRegenStepAnnualBeforeBanded(owner);
   if (held) OpexRailStepCount("annual");

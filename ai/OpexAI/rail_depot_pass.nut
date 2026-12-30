@@ -30,7 +30,7 @@ function OpexDepotPassOwnList(vehicle)
 
 /* A la place d'OpexLocoReplaceLoopSend, sans jamais rendre "deferred". Une boucle sans depot joignable
  * dans le sens de ses voies n'a pas de passage : l'envoi du jeu n'y trouverait qu'un depot refuse. */
-function OpexDepotPassSend(line, vehicle, daysLeft, from = "v257")
+function OpexLocoReplaceLoopSendOnPass(line, vehicle, daysLeft, from = "v257")
 {
   local at = OpexDepotPassFind(vehicle, AIOrder.OF_SERVICE_IF_NEEDED);
   local target = at < 0 ? -1 : AIOrder.GetOrderDestination(vehicle, at);
@@ -52,25 +52,25 @@ function OpexDepotPassEnd(vehicle)
 }
 
 /* Annuler un envoi du jeu, c'est en faire un second : la rame qui attend son passage n'en a aucun. */
-function OpexDepotPassCancel(line, vehicle, from)
+function OpexRailDoubleLinkCancelOnPass(line, vehicle, from)
 {
   if (OpexDepotPassEnd(vehicle)) return true;
-  local cancelled = OpexDepotPassCancelBefore(line, vehicle, from);
+  local cancelled = OpexRailDoubleLinkCancelBeforeOnPass(line, vehicle, from);
   return cancelled;
 }
 
 /* Arrivee : la liste redevient celle de la ligne avant que la rame neuve la copie et avant toute
  * relance. Attente abandonnee en route : la rame garde son service. */
-function OpexDepotPassStep()
+function OpexLocoReplaceStepOnPass()
 {
   local vehicle = this._v257Pending.vehicle;
   if (AIVehicle.IsStoppedInDepot(vehicle)) OpexDepotPassEnd(vehicle);
-  this._locoReplaceStepBeforePass();
+  this._locoReplaceStepBeforeOnPass();
   if (this._v257Pending == null) OpexDepotPassEnd(vehicle);
 }
 
-OpexDepotPassCancelBefore <- OpexRailDoubleLinkCancel;
-::OpexLocoReplaceLoopSend = OpexDepotPassSend;
-::OpexRailDoubleLinkCancel = OpexDepotPassCancel;
-OpexAI._locoReplaceStepBeforePass <- OpexAI._locoReplaceStep;
-OpexAI._locoReplaceStep <- OpexDepotPassStep;
+OpexRailDoubleLinkCancelBeforeOnPass <- OpexRailDoubleLinkCancel;
+::OpexLocoReplaceLoopSend = OpexLocoReplaceLoopSendOnPass;
+::OpexRailDoubleLinkCancel = OpexRailDoubleLinkCancelOnPass;
+OpexAI._locoReplaceStepBeforeOnPass <- OpexAI._locoReplaceStep;
+OpexAI._locoReplaceStep <- OpexLocoReplaceStepOnPass;

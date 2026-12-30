@@ -2,10 +2,10 @@
 // Copyright (C) 2026 jrdoublet
 /* V262 T10/T15 : releve passif des infrastructures encore a nous apres le retrait
  * d'une ligne (task_report.nut::_scrapDeadLines retire _lines, pas les ouvrages).
- * Sous DECISION_LOG seulement, une fois par an au 1er decembre : les bancs
- * s'arretent a cette date (sweeps/game_health.py expected_last_checkpoint), donc
- * le releve de janvier (_dispatchReport / _lastReportYear) manque la derniere
- * annee. Aucune decision ne lit ces lignes. Aucune demolition.
+ * Relever ces ouvrages le 1er decembre sous DECISION_LOG pour obtenir
+ * un etat de fin d'annee sans attendre le bilan de janvier.
+ * La lecture ne modifie ni les lignes ni les ordres. Aucun ouvrage
+ * n'est demoli et les decisions ne dependent pas du releve.
  *
  * Dates : mois et jour 1-based (script_date.hpp:20-21, script_date.cpp:36-49).
  * GetCurrentDate est le temps economique (script_date.cpp:23-25). L'age n'est

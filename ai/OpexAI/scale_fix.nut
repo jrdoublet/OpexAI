@@ -3,9 +3,9 @@
 
 /* GRANDES-CARTES (reglage scale_fix, masque, defaut 2023 depuis le 28/12 ; a 0, module non charge).
  *
- * Constat, docs/journaux/climats_et_grandes_cartes_20261221.md section 5 : en 512 x 512,
- * deux travaux d'un seul bloc prennent 323 a 364 jours de 1970. Leur cout suit le nombre de
- * villes et d'industries, pas la place disponible dans la boucle.
+ * Les recherches de sites et le calcul des projets peuvent occuper la boucle
+ * pendant des mois sur une grande carte. Leur cout augmente avec le nombre
+ * de villes et d'industries. Les decouper laisse du temps a la construction.
  *   bit 1 : le balayage AIR cible (reaction c83_slot_race) n'occupe plus _activeWorker, qui
  *           suspendait taches de fond, chantiers et catalogue jusqu'a sa fin ;
  *   bit 2 : le vivier rail de la preparation C121 se calcule par tranches, et sa liste est
@@ -145,7 +145,7 @@ function OpexScaleRailStart(ai)
   }
   ::OpexSitableCache = {};
   local tick = AIController.GetTick();
-  local job = { eb14Catalog = catalog, lines = OpexAsyncSnapshotLines(ai._lines),
+  local job = { railScanCatalog = catalog, lines = OpexAsyncSnapshotLines(ai._lines),
       abandoned = clone ai._abandonedPairs, paxDiagnostics = null, paxMode = RAIL_PAX_ARBITRAGE_MASK,
       units = units, stats = OpexRailCandidateStats(), top = [], bands = 0, partial = false,
       iterator = null, date = AIDate.GetCurrentDate(), mark = tick, ticks = 0, slices = 0 };
@@ -197,7 +197,7 @@ function OpexScaleRailStep(ai)
   if (job.iterator.getstatus() != "dead") return;
   job.iterator = null;
   local now = AIDate.GetCurrentDate();
-  ai._c121RailPrepCandidates = job.top;
+  ai._rankedRailPrepCandidates = job.top;
   SCALE_RAIL_DONE = { date = now, days = now - job.date };
   SCALE_RAIL = null;
   if (DECISION_LOG) OpexDecide("SCALE_RAIL", "phase=done pairs=" + job.stats.pairsTotal
@@ -216,16 +216,16 @@ function OpexAirYearPrepMaybeCatalogScaled()
     /* Au rythme mesure, le balayage finirait apres l'annee qu'il sert : les bandes lues,
      * les plus fortes d'abord, valent mieux que rien. */
     local job = SCALE_RAIL;
-    if (job.bands > 0 && (this._c121RailPrepCandidates == null || job.partial)) {
+    if (job.bands > 0 && (this._rankedRailPrepCandidates == null || job.partial)) {
       local left = AIDate.GetDate(AIDate.GetYear(now) + 1, 1, 1) - now;
       if ((now - job.date) * (job.units.len() - job.bands) > left * job.bands) {
         job.partial = true;
-        this._c121RailPrepCandidates = job.top;
+        this._rankedRailPrepCandidates = job.top;
       }
     }
     return;
   }
-  if (this._c121RailPrepCandidates != null && SCALE_RAIL_DONE != null) {
+  if (this._rankedRailPrepCandidates != null && SCALE_RAIL_DONE != null) {
     local end = SCALE_RAIL_DONE.date;
     if (now - end < SCALE_RAIL_DONE.days || (AIDate.GetMonth(now) == AIDate.GetMonth(end)
         && AIDate.GetYear(now) == AIDate.GetYear(end))) return;

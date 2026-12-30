@@ -132,7 +132,7 @@ function OpexAirBuildRoutesIndex(lines)
   return index;
 }
 
-/* C16 : Plafond physique de flotte aerienne derive de la CADENCE et non de la demande (docs/taches.md C16).
+/* La cadence des pistes borne la flotte meme quand la demande est plus forte.
  * Calcule le nombre maximal d'avions qui peuvent tourner sur la ligne sans creer d'embouteillage
  * dans le ciel (holding pattern), compte tenu de la rotation aller-retour et du partage de piste. */
 function OpexAirCadenceCap(line, catalog, lines, routesIndex = null)
@@ -196,9 +196,9 @@ function OpexAirRoutesIndexAt(airportTile, routesIndex)
  * tire de OpexAirTripModel. Tant qu'un emprunt court, la somme sur toutes les lignes Opex
  * de l'aeroport est bornee a 1 / span, sans le +1 de OpexAirCadenceCap.
  * Timing physique : AIEngine.GetMaxSpeed AIR est deja divise par
- * vehicle.plane_speed (ScriptEngine::GetMaxSpeed, cf. air_economics_c121.nut et C99) ; le /4
- * historique du modele quadruplait le temps de vol, et la borne ne mordait jamais (smoke du
- * 07/12 : somme maximale 0,028 pour 1/20, aller-retour de 296 j contre 100 j chez C121). */
+ * vehicle.plane_speed dans ScriptEngine::GetMaxSpeed. Diviser encore
+ * par quatre quadruplerait le temps de vol et reduirait artificiellement
+ * la frequence estimee des passages sur la piste. */
 function OpexAirCadenceSumRoundTrip(engine, tileA, tileB)
 {
   local apType = -1;

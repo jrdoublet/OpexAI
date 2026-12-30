@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 jrdoublet
-// Checked against the source functions by test_merge_counts.py.
+// Reuse group counts during publication to avoid another pass over the portfolio.
 // RememberAll creates nonempty groups, counting every insertion and collision.
 function OpexCommitGroupCounts(projects, scratch)
 {
@@ -96,7 +96,7 @@ function OpexAsyncRegenMergeModeCounted(projects, generated, mode)
 }
 ::OpexAsyncRegenMergeMode = OpexAsyncRegenMergeModeCounted;
 
-function OpexMergedLineState(lines)
+function OpexAsyncCaptureLineStateMerged(lines)
 {
   local state = { rail = "", road = "", air = "", water = "", airRail = "" };
   foreach (line in lines) {
@@ -126,4 +126,4 @@ function OpexMergedLineState(lines)
   }
   return state;
 }
-::OpexAsyncCaptureLineState = OpexMergedLineState;
+::OpexAsyncCaptureLineState = OpexAsyncCaptureLineStateMerged;

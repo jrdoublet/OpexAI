@@ -7,12 +7,12 @@
  * dort et que les avions partent avec des places vides.
  * Bit 2, avec le bit 1 : plusieurs villes par tour de boucle (OpexAtsTowns).
  *
- * Constat (docs/journaux/navettes_aeroports_20261222.md). AAAHogEx remplit ses avions par des
- * arrets dans la ville meme de l'aeroport : 170 a 184 liaisons par partie en 512x512, une
- * vingtaine d'aeroports servis chez nous sur une centaine. La passe de city_feeder_centre.nut
- * sert une ville par appel de la tache refleet, qui ne revient que 1 a 12 fois par an sur les
- * grandes cartes : 80 a 100 bouts de ligne n'y sont jamais examines. Sa forme (deux arrets, un
- * transfert, les protections de caisse) est gardee telle quelle : ce module ne change que le
+ * Des arrets dans la ville de l'aeroport alimentent les vols depuis
+ * des quartiers situes hors du rayon de couverture de la gare.
+ * La passe de city_feeder_centre.nut sert une ville par appel de la
+ * tache de renouvellement. Sur une grande carte, les villes en fin
+ * de liste peuvent attendre longtemps. La navette garde ses deux arrets,
+ * le transfert et les protections de caisse. Ce module ne change que le
  * rythme, l'ordre et la condition.
  *
  * Quand : la caisse depasse une annee de benefice d'exploitation et couvre tous les projets du
@@ -117,18 +117,27 @@ function OpexAirTownShuttleFill(key, i)
 /* Benefice annuel d'une paire d'arrets, par exces : ce que la ville n'expedie pas encore,
  * reduit a la part de places vides, paye au tarif du trajet entier, moins le cout reel d'un
  * vehicule par arret (entretien et prix etale sur sa duree de vie). */
-function OpexAirTownShuttleValue(catalog, line, town, cargo, fill)
+function OpexAirTownShuttleValue(catalog, line, town, cargo, fill, days, monthly)
 {
-  local engine = (cargo in catalog.roadEngineByCargo) ? catalog.roadEngineByCargo[cargo] : null;
-  if (engine == null || !("id" in engine) || !AIEngine.IsBuildable(engine.id)) return 0.0;
-  local unsold = AITown.GetLastMonthProduction(town, cargo)
-      * (100 - AITown.GetLastMonthTransportedPercentage(town, cargo)) / 100.0;
+  local engines = catalog.roadEngineByCargo;
+  if (!(cargo in engines)) return 0.0;
+  local engine = engines[cargo];
+  if (!engine) return 0.0;
+  if (!("id" in engine)) return 0.0;
+  local id = engine.id;
+  local api = AIEngine;
+  if (!api.IsBuildable(id)) return 0.0;
+  local towns = AITown;
+  local unsold = towns.GetLastMonthProduction(town, cargo)
+      * (100 - towns.GetLastMonthTransportedPercentage(town, cargo)) / 100.0;
+  if (monthly != null && monthly < unsold) unsold = monthly;
   local fare = AICargo.GetCargoIncome(cargo,
-      AIMap.DistanceManhattan(line.stationA, line.stationB), 0);
-  local age = AIEngine.GetMaxAge(engine.id);
-  local cost = AIEngine.GetRunningCost(engine.id)
-      + (age > 0 ? AIEngine.GetPrice(engine.id) * SHUTTLE_YEAR_DAYS / age : 0.0);
-  return unsold * (fill.room - fill.load) / fill.room * fare * SHUTTLE_YEAR_MONTHS - CENTRE_FEEDER_PAIR * cost;
+      AIMap.DistanceManhattan(line.stationA, line.stationB), days);
+  local age = api.GetMaxAge(id);
+  local cost = api.GetRunningCost(id);
+  if (age > 0) cost += api.GetPrice(id) * SHUTTLE_YEAR_DAYS / age;
+  local room = fill.room;
+  return unsold * (room - fill.load) / room * fare * SHUTTLE_YEAR_MONTHS - CENTRE_FEEDER_PAIR * cost;
 }
 
 /* Station et ville d'un bout, avec les conditions de OpexCityFeederCentreHub ; null si la passe
@@ -159,7 +168,7 @@ function OpexAirTownShuttleCandidate(owner, line, endB, cargos)
     if (fill.n < SHUTTLE_MIN_DEPARTURES || fill.load >= fill.room) continue;
     if (place == null) place = OpexAirTownShuttlePlace(line, endB);
     if (place == null) return null;
-    local gain = OpexAirTownShuttleValue(owner._catalog, line, place.town, cargo, fill);
+    local gain = OpexAirTownShuttleValue(owner._catalog, line, place.town, cargo, fill, 0, null);
     if (gain <= 0) continue;
     picks.append(i);
     value += gain;
@@ -297,8 +306,8 @@ function OpexAirTownShuttleYearIncome()
  * premiere condition, sans etat ni montant fixe : plus d'une annee de benefice est restee sans
  * emploi. La seconde est la regle suivante : la caisse couvre tous les projets connus,
  * et le capital des chantiers en cours. Une ouverture d'aeroport ne retient donc que son capital :
- * attendre qu'il n'en reste aucune fermait le module toute la partie en 512x512, ou la liste en
- * contient toujours une (#522). Le partage du temps (OpexAtsStep) laisse l'autre moitie aux
+ * sur une grande carte, la liste peut contenir en permanence un projet d'aeroport.
+ * Le partage du temps laisse l'autre moitie aux
  * passes. Le pret, le plancher et les offres aeriennes restent juges par
  * OpexCityFeederCentreReserve.
  *
@@ -326,9 +335,21 @@ function OpexAirTownShuttleListed(owner, room)
 {
   local projects = owner._projects;
   if (projects == null || !("best" in projects) || projects.best == null) return "portfolio";
+  // A pending primary search still has its exact candidate in best. Its
+  // capital was already deducted by OpexCityFeederEngagedCapital above.
+  local search = "_railSearch" in owner ? owner._railSearch : null;
+  local held = search != null && ("kind" in search) && search.kind == "primary"
+      && !("isStockSearch" in search && search.isStockSearch)
+      && ("candidate" in search) ? search.candidate : null;
   foreach (project in projects.best) {
     if (project == null) continue;
-    room -= OpexProjectFinanceCapital(project);
+    local cost = OpexProjectFinanceCapital(project);
+    if (held != null && ("payload" in project) && project.payload == held
+        && ("capital" in held) && held.capital > 0) {
+      cost = cost > held.capital ? cost - held.capital : 0;
+      held = null;
+    }
+    room -= cost;
     if (room <= 0) return "cash";
   }
   return room > 0 ? null : "cash";
@@ -358,8 +379,8 @@ function OpexAirTownShuttleKeepOffers(offers, chosen)
 /* Les offres du mois, a jour de la selection.
  *
  * Gardees telles quelles, elles ignoraient un projet aerien choisi depuis leur lecture : la reserve
- * l'oubliait et une ville depensait l'argent de son ouverture (19 460 livres pour 1 000 libres dans
- * le montage de la revue du 22/12). Chaque choix pose un tableau neuf dans le portefeuille, et un
+ * l'oubliait et une ville pouvait depenser l'argent reserve a cette ouverture.
+ * Chaque choix pose un tableau neuf dans le portefeuille et un
  * projet construit en sort : tant que le tableau et sa longueur sont les memes, rien n'est lu.
  * Sinon les projets aeriens choisis et absents de la lecture du mois y entrent a leur rang, avec
  * leur devis du jour, dans une copie : ceux du choix precedent n'y restent pas. Le vivier, la
@@ -532,8 +553,8 @@ function OpexAirTownShuttleStep(owner)
     if (OpexAirTownShuttleServe(owner, st.todo.pop(), now, year, month)) break;
 }
 
-/* Bit 2. En 512x512 un tour de boucle dure une a trois semaines : une ville par tour laissait encore 17
- * a 66 bouts de ligne a servir apres dix ans (#550). Un tour en sert autant que le temps passe ailleurs
+/* Bit 2. Un seul arret par tour peut laisser une partie du reseau sans navette.
+ * Un tour sert autant de villes que le temps passe ailleurs
  * depuis le test precedent en paie, la derniere duree servant de prix ; la moitie du temps reste la
  * limite. Ce temps ne donne pas de credit a la construction (scale_pace.nut, bit 32) : l'une nourrirait
  * l'autre et les taches de la file attendraient. */
@@ -578,7 +599,7 @@ function OpexCityFeederObserveServiceShuttle(line, now, owner)
 
 /* Le billet d'un chantier manque attend que son arret soit vide pour le detruire. Quand une
  * navette vivante a repris la tuile, il attendrait toujours, et il ferme la passe du centre tous
- * les mois (40 mois sur la graine 723002 en 1970). L'arret n'est plus le sien. */
+ * les mois. Conserver l'arret tant que la navette l'utilise. */
 function OpexAirportFeederRecoverShuttle(owner)
 {
   foreach (ticket in owner._lines) {

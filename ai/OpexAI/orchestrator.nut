@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 jrdoublet
 /* OpexAI -- orchestrator.nut
- * C80 : Orchestrateur a double registre (intentions / execution).
+ * Orchestrateur a double registre (intentions / execution).
  * Les producteurs reactifs et les travailleurs des regenerations utilisent ce socle.
  *
  * Deux registres decouples :
  * 1. Registre des intentions :
  *    - File REACTIVE (haute priorite) : table d'intentions avec deduplication/coalescence par cle.
- *      C76, C77 et les evenements y publient les intentions a traiter.
+ *      Les revisions, le routeur et les evenements y publient les intentions a traiter.
  *    - File de FOND (periodique / maintenance) : enveloppe sans modification la file historique
  *      _taskQueue / _runNextTaskWithSlackLedger().
  * 2. Registre d'execution :
@@ -44,9 +44,9 @@ class OpexReactiveQueue
       existing.count++;
       /* Une nouvelle notification coalescee ne repousse pas l'echeance du premier report. */
       if ((existing.kind == "c77_build" || existing.kind == "c77_subsidy")
-          && existing.payload != null && ("c77DeferDate" in existing.payload) && payload != null) {
+          && existing.payload != null && ("firstDeferralDate" in existing.payload) && payload != null) {
         payload = clone payload;
-        payload.c77DeferDate <- existing.payload.c77DeferDate;
+        payload.firstDeferralDate <- existing.payload.firstDeferralDate;
       }
       if (payload != null) existing.payload = payload;
       return existing;
@@ -72,7 +72,7 @@ class OpexReactiveQueue
     local key = this._order[this._head];
     this._head++;
     /* Compaction une fois la moitie consommee : cout amorti O(1). Le seuil 32 est
-     * un quota historique d'allocation, sans calibration citee par la revue du 07/12. */
+     * un quota historique d'allocation, sans calibration documentee. */
     if (this._head >= this._order.len()) {
       this._order = [];
       this._head = 0;
@@ -211,10 +211,10 @@ function OpexWorkerNoopCancel(worker)
 // Enregistrement du travailleur test noop
 OpexRegisterWorker("noop", OpexWorkerNoopStep, OpexWorkerNoopCancel);
 
-/* Travailleur "rail_search" (Tranche 1 de C80) :
+/* Travailleur "rail_search" :
  * Son state reference la recherche existante (this._railSearch reste la source de verite).
  * Step : avance d'une tranche via _advanceRailSearchSliceWithLedgers() (le meme appel
- *        _continueRailSearch avec les memes ledgers C41.46/C39.6 qu'aujourd'hui).
+ *        _continueRailSearch avec les memes mesures de tranche et de passe qu'aujourd'hui).
  *        "done" quand la recherche quitte la phase "search" ou que this._railSearch devient null.
  * Cancel : meme effet qu'un abandon actuel de recherche (reutilise le chemin existant,
  *          remet this._railSearch a null).
@@ -253,7 +253,7 @@ function OpexWorkerRailSearchCancel(worker)
 // Enregistrement du travailleur rail_search
 OpexRegisterWorker("rail_search", OpexWorkerRailSearchStep, OpexWorkerRailSearchCancel);
 
-/* Travailleur "rail_stock" (C80 Etape 2) :
+/* Travailleur "rail_stock" :
  * Avance l'A* de recherche rail en arriere-plan par micro-tranches avec echeance locale,
  * absorbe le reliquat d'opcodes, surveille l'echeance maximale de 180 jours de jeu,
  * et depose le plan complete dans _railReadyStock. */
@@ -265,18 +265,18 @@ function OpexWorkerRailStockStep(worker, opsBudget, deadlineTick)
   local ai = ("ai" in worker.state) ? worker.state.ai : null;
   if (ai == null || ai._railSearch == null) return "done";
 
-  /* Preparation C121, annee AIR seulement : ceder le tick si le cache de la
+  /* Preparation rail, annee AIR seulement : ceder le tick si le cache de la
    * derniere passe dit qu'un AIR vivant est financable. Le hold deja pose ne
    * rescanne pas le portefeuille. Apres l'annee, le trace en vol finit. */
   local prepSearch = (MODE_AIR && MODE_RAIL)
-      && ("isC121RailPrep" in ai._railSearch) && ai._railSearch.isC121RailPrep;
+      && ("isAirYearRailPrep" in ai._railSearch) && ai._railSearch.isAirYearRailPrep;
   if (prepSearch && ai._railSearch.phase == "search" && OPEX_AIR_CAT_FIRST_YEAR_ACTIVE) {
     if (ai._airYearPrepCashBelowAir()) {
-      if (ai._c121RailPrepHold) {
-        ai._c121RailPrepHold = false;
-        ai._c121RailPrepYieldLogged = false;
+      if (ai._railPrepOnHold) {
+        ai._railPrepOnHold = false;
+        ai._railPrepYieldLogged = false;
       }
-    } else if (ai._c121RailPrepHold) {
+    } else if (ai._railPrepOnHold) {
       return "running";
     } else {
       local yieldMark = OpexOpsMeasureBegin();
@@ -284,18 +284,18 @@ function OpexWorkerRailStockStep(worker, opsBudget, deadlineTick)
       local yieldOps = OpexOpsMeasureEnd(yieldMark);
       local yieldTicks = AIController.GetTick() - yieldMark.tick;
       if (yieldNow) {
-        ai._c121RailPrepHold = true;
-        ai._c121RailPrepYieldLogged = true;
+        ai._railPrepOnHold = true;
+        ai._railPrepYieldLogged = true;
         return "running";
       }
     }
   }
-  if (prepSearch && ai._c121RailPrepHold) {
-    ai._c121RailPrepHold = false;
-    ai._c121RailPrepYieldLogged = false;
+  if (prepSearch && ai._railPrepOnHold) {
+    ai._railPrepOnHold = false;
+    ai._railPrepYieldLogged = false;
   }
 
-  // 1. Duree maximale d'une recherche : 180 jours de jeu (stock C80 seulement)
+  // 1. Duree maximale d'une recherche : 180 jours de jeu (stock rail seulement)
   local curDate = AIDate.GetCurrentDate();
   local startDate = ("startDate" in ai._railSearch) ? ai._railSearch.startDate : curDate;
   if (!prepSearch && curDate - startDate > 180) {
@@ -307,7 +307,7 @@ function OpexWorkerRailStockStep(worker, opsBudget, deadlineTick)
   ai._advanceRailSearchSliceWithLedgers();
 
   // 3. Debit sur reliquat tant que GetOpsTillSuspend() >= seuil estime
-  local minThreshold = (ai._v89EstimatedSliceOps > 1500) ? ai._v89EstimatedSliceOps : 1500;
+  local minThreshold = (ai._estimatedRailSliceOps > 1500) ? ai._estimatedRailSliceOps : 1500;
   while (ai._railSearch != null && ai._railSearch.phase == "search"
          && AIController.GetOpsTillSuspend() >= minThreshold) {
     if (!prepSearch) {
@@ -318,7 +318,7 @@ function OpexWorkerRailStockStep(worker, opsBudget, deadlineTick)
       }
     }
     ai._advanceRailSearchSliceWithLedgers();
-    minThreshold = (ai._v89EstimatedSliceOps > 1500) ? ai._v89EstimatedSliceOps : 1500;
+    minThreshold = (ai._estimatedRailSliceOps > 1500) ? ai._estimatedRailSliceOps : 1500;
   }
 
   if (ai._railSearch == null) return "done";
@@ -349,7 +349,7 @@ function OpexWorkerRailStockCancel(worker)
 // Enregistrement du travailleur rail_stock
 OpexRegisterWorker("rail_stock", OpexWorkerRailStockStep, OpexWorkerRailStockCancel);
 
-/* Travailleur "regen_candidates" (C77) : regenere, mode par mode, les candidats d'une entite
+/* Travailleur "regen_candidates" : regenere, mode par mode, les candidats d'une entite
  * touchee par un evenement (ville, industrie) ou d'un mode dont un moteur vient d'arriver,
  * puis enfile la construction. Son state ne contient que des valeurs serialisables ;
  * l'instance vit dans worker.ai, rattachee au rechargement. */
@@ -525,11 +525,11 @@ function OpexWorkerRegenCandidatesStep(worker, opsBudget, deadlineTick)
   return "running";
 }
 
-/* C77 opt-in : le portefeuille initial appartient a catalog, y compris apres Load.
+/* Le portefeuille initial appartient a catalog, y compris apres Load.
  * Une attente sans passe de fond affamerait ses phases AIR : l'orchestrateur
  * retourne apres le worker. Le dispatch normal conserve les protections de tache
  * lorsqu'elles sont installees ; aucun rebuild direct ni acquittement ici.
- * c77AwaitInitialCatalog est transitoire : Load remet _projects a null et le
+ * waitingForInitialCatalog est transitoire : Load remet _projects a null et le
  * recree. Attendre aussi l'apply final evite de reprendre sur la publication partielle. */
 function OpexWorkerRegenCandidatesCatalogStep(worker, opsBudget, deadlineTick)
 {
@@ -542,8 +542,8 @@ function OpexWorkerRegenCandidatesCatalogStep(worker, opsBudget, deadlineTick)
   if (!("cursor" in s)) s.cursor <- 0;
   if (s.cursor >= s.modes.len()) return "done";
   if (MODE_AIR) {
-    if (owner._projects == null) s.c77AwaitInitialCatalog <- true;
-    if (("c77AwaitInitialCatalog" in s) && s.c77AwaitInitialCatalog) {
+    if (owner._projects == null) s.waitingForInitialCatalog <- true;
+    if (("waitingForInitialCatalog" in s) && s.waitingForInitialCatalog) {
       local catalog = owner._taskQueue[0];
       if (owner._projects == null || (("c78AirRebuild" in catalog)
           && catalog.c78AirRebuild != null)) {
@@ -552,7 +552,7 @@ function OpexWorkerRegenCandidatesCatalogStep(worker, opsBudget, deadlineTick)
       }
     }
   }
-  if ("c77AwaitInitialCatalog" in s) delete s.c77AwaitInitialCatalog;
+  if ("waitingForInitialCatalog" in s) delete s.waitingForInitialCatalog;
   return OpexWorkerRegenCandidatesStep(worker, opsBudget, deadlineTick);
 }
 
@@ -568,7 +568,7 @@ function OpexRegenEntitySync(owner, s)
 {
   if (owner == null || s == null || !("modes" in s) || s.modes == null) return false;
   local dummyWorker = { state = s, ai = owner };
-  /* Meme budget et echeance fraiche a chaque pas que le travailleur (tranche AIR reprenable C78.4) ;
+  /* Meme budget et echeance fraiche a chaque pas que le travailleur (tranche AIR reprenable) ;
    * borne de securite contre une tranche qui n'avancerait pas. */
   local guard = 0;
   while (guard < 10000) {
@@ -646,7 +646,7 @@ function OpexAI::_dispatchReactiveIntention(intention)
       local year = AIDate.GetYear(date);
       local modes = (this._projects != null) ? this._modeRegenTargets() : null;
       if (modes == null) {
-        /* PO01C : seule la reconstruction COMPLETE est decoupee ; une regen par mode reste
+        /* seule la reconstruction COMPLETE est decoupee ; une regen par mode reste
          * synchrone comme au defaut (elle est courte). Demande coalescee, jamais empilee. */
         if (ASYNC_REGEN_ENABLED && this._projects != null) this._po01cPending = true;
         else this._doFullLayerRegen("reactive", year);
@@ -657,23 +657,23 @@ function OpexAI::_dispatchReactiveIntention(intention)
       return true;
     }
   }
-  /* C77 defer ON : intercepter avant la garde historique regen_candidates et les retries.
+  /* Intercepter les subventions differees avant la garde historique regen_candidates et les retries.
    * scheduler_tasks : scan AIR <= 150000 ops/pas, publication au passage suivant,
    * ou apply apres scan/fallback ; bootstrap arme au cycle courant, mais aucun delai
    * calendaire maximal garanti (taille du catalogue et budget disponible variables).
    * 365 jours est une borne de securite, pas une mesure du rebuild : elle laisse aussi une
-   * marge au timeout nominal du stock rail (180 jours, hors preparation C121).
+   * marge au timeout nominal du stock rail (180 jours, hors preparation rail de premiere annee).
    * Une seule date entiere, conservee au Save/Load et quand la raison du blocage change.
    * false rend la main au worker/fond dans CE tour ; aucun Sleep ni boucle de depilage. */
   if (intention.kind == "c77_build" || intention.kind == "c77_subsidy") {
     local deferPayload = intention.payload != null ? clone intention.payload : {};
     local deferDate = AIDate.GetCurrentDate();
     local blocked = this._projects == null || this._activeWorker != null;
-    /* C77 defer 2 : conserver l'offre pendant l'annee AIR, sans prolonger sa vie.
+    /* conserver l'offre pendant l'annee AIR, sans prolonger sa vie.
      * AISubsidy.GetExpireDate est le dernier jour valide de l'offre non attribuee.
      * Ne plus reenfiler des ce jour : aucun chantier ne peut alors finir a temps.
      * Verifier aussi c77_build si l'offre expire apres son injection. */
-    /* EB-14 : une intention de construction peut utiliser un projet deja
+    /* une intention de construction peut utiliser un projet deja
      * publie et revalide pendant que le scan RAIL finit les autres bandes.
      * L'absence de portefeuille / un autre worker restent bloquants, ainsi
      * que les subventions dont les contraintes temporelles sont distinctes. */
@@ -689,12 +689,12 @@ function OpexAI::_dispatchReactiveIntention(intention)
       if (intention.kind == "c77_subsidy" && MODE_AIR && OPEX_AIR_CAT_FIRST_YEAR_ACTIVE)
         blocked = true;
     }
-    /* Fin C77 defer 2. */
-    if (blocked && !("c77DeferDate" in deferPayload)) deferPayload.c77DeferDate <- deferDate;
-    if (("c77DeferDate" in deferPayload)
-        && deferDate - deferPayload.c77DeferDate >= INTENT_MAX_DEFER_DAYS) {
+    /* Fin de la gestion des subventions differees. */
+    if (blocked && !("firstDeferralDate" in deferPayload)) deferPayload.firstDeferralDate <- deferDate;
+    if (("firstDeferralDate" in deferPayload)
+        && deferDate - deferPayload.firstDeferralDate >= INTENT_MAX_DEFER_DAYS) {
       if (DECISION_LOG) OpexDecide("C77_INTENT_EXPIRE", "kind=" + intention.kind
-          + " key=" + intention.key + " first=" + deferPayload.c77DeferDate + " date=" + deferDate
+          + " key=" + intention.key + " first=" + deferPayload.firstDeferralDate + " date=" + deferDate
           + " projects_null=" + (this._projects == null ? 1 : 0)
           + " worker=" + (this._activeWorker != null ? this._activeWorker.kind : "none"));
       return false;
@@ -704,8 +704,8 @@ function OpexAI::_dispatchReactiveIntention(intention)
       return false;
     }
   }
-  /* C77 : un travailleur regen_candidates detient le droit d'ecriture sur le vivier jusqu'a la
-   * fin de sa tranche, et un seul travailleur occupe le registre : une intention C77 qui en a
+  /* un travailleur regen_candidates detient le droit d'ecriture sur le vivier jusqu'a la
+   * fin de sa tranche, et un seul travailleur occupe le registre : une intention reactive qui en a
    * besoin (ou qui muterait le vivier en cours) attend en file sans en ecraser un autre. */
   if (this._activeWorker != null) {
     if (this._activeWorker.kind == "regen_candidates") {
@@ -836,7 +836,7 @@ function OpexAI::_enqueueEntityRefresh(modes, entityKind = null, entityId = -1, 
   return true;
 }
 
-/* Lot O 02. Filtre large pour la seule passe mensuelle V217, sans conserver
+/* Filtre large pour la seule passe mensuelle, sans conserver
  * d'identifiant de gare. Si dManhattan < seuil, les deux points sont dans
  * des cellules voisines pour un cote >= seuil. Les quatre positions d'une
  * ligne comptent. Le tri des indices restitue l'ordre de _lines, doublons
@@ -878,16 +878,16 @@ function OpexReuseHubPairTooClose(owner, view, c)
   return owner._tooClose.call({ _lines = nearby }, c);
 }
 
-/* V217 : tresorerie oisive et vivier rail vide. Diag rail7273 du 16/10 (20 parties x 5 ans,
- * multimodal) : le vivier rail n'est regenere qu'a la reconstruction complete (~1 par an, en
- * janvier) et pour UN cargo fret ; il est vide 32-36 % du temps en 1972-73 alors que la caisse
- * depasse 500 kGBP des 1973. Appele en tete de chaque tour de file (la branche " regeneration
- * evitee " de la tache catalogue n'est presque jamais atteinte sous AIR_EFFICIENCY_RESELECT : smoke
- * du 16/10). Au plus une fois par mois, seul le rail est regenere sur le
- * cargo fret suivant (rotation rail V217, sans la route), quand moins de
- * V217_POOL_MIN candidats rail du portefeuille peuvent demarrer (ni abandonnes ni trop
- * proches). Jamais pendant les deux premieres annees : le rail y prend le capital de l'AIR
- * (porte A V149 du 13/10). Ce remplissage ne regenere pas les voyageurs rail. */
+/* Le vivier ferroviaire peut s'epuiser alors que le capital disponible
+ * suffirait pour une nouvelle ligne. Une reconstruction complete n'examine
+ * qu'un cargo fret a la fois et peut attendre le changement d'annee.
+ * Verifier le vivier en tete de tour, car la selection aerienne peut
+ * empecher le catalogue d'atteindre sa branche sans regeneration.
+ * Au plus une fois par mois, completer les projets ferroviaires avec le
+ * cargo fret suivant si la tresorerie depasse le seuil et si moins de
+ * REUSE_HUB_POOL_MIN candidats peuvent demarrer. Les paires abandonnees ou
+ * trop proches ne comptent pas. Les deux premieres annees restent reservees
+ * au financement initial de l'aerien. Ni route ni voyageurs ne sont regeneres ici. */
 function OpexAI::_refillRailFromAirHubs()
 {
   if (this._projects == null || this._catalog == null) return;
@@ -930,23 +930,23 @@ function OpexAI::_refillRailFromAirHubs()
     }
   }
   local mark = DECISION_LOG ? OpexOpsMeasureBegin() : null;
-  /* La reconstruction AIR du catalogue est presque toujours en cours (smoke du 16/10) : elle
+  /* La reconstruction aerienne du catalogue peut etre en cours. Elle
    * travaille sur son propre etat et ne lit que le catalogue, les lignes et les abandons. Ne pas
    * rafraichir le catalogue ici (son curseur parcourt les villes) ; le catalogue du jour suffit,
-   * comme pour la regeneration V149. */
+   * comme pour la regeneration mensuelle. */
   this._pruneAbandonedPairs(date);
   this._projects.rawset("freightCargo", freightCargos[nextCargo]);
   REUSE_HUB_REGEN_NO_PAX = true;
-  local v269Relaxed = false;
+  local lateRailRelaxed = false;
   if (RAIL_LATE_RELAX_YEARS > 0) {
-    /* V269 : vivier vide et caisse oisive, N ans apres le depart. */
+    /* vivier vide et caisse oisive, N ans apres le depart. */
     RAIL_LATE_RELAX_TRIGGERED = year >= OPEX_START_YEAR + RAIL_LATE_RELAX_YEARS && cash >= RAIL_LATE_RELAX_MIN_CASH;
     if (RAIL_LATE_RELAX_TRIGGERED && !RAIL_LATE_RELAX_ACTIVE) {
       RAIL_LATE_RELAX_ACTIVE = true;
-      /* V178/V179 sont figes a 1 depuis V263b : plus rien a activer ici. */
+      /* La reutilisation de la gare d'arrivee est toujours permise. */
       if (DECISION_LOG) OpexDecide("V269", "action=on month=" + ym + " cash=" + cash);
     }
-    v269Relaxed = RAIL_LATE_RELAX_TRIGGERED;
+    lateRailRelaxed = RAIL_LATE_RELAX_TRIGGERED;
   }
   this._projects = OpexRegenerateModeProjects(this._projects, this._catalog, this._budget,
       this._lines, this._abandonedPairs, "rail", null, null, -1);
@@ -962,9 +962,9 @@ function OpexAI::_refillRailFromAirHubs()
         && this._projects.rail.candidates != null) ? this._projects.rail.candidates.len() : -1;
     local cargo = (("freightCargo" in this._projects) && this._projects.freightCargo != null)
         ? AICargo.GetCargoLabel(this._projects.freightCargo) : "all";
-    local v269Suffix = (RAIL_LATE_RELAX_YEARS > 0) ? (" v269=" + (v269Relaxed ? 1 : 0)) : "";
+    local lateRelaxLogSuffix = (RAIL_LATE_RELAX_YEARS > 0) ? (" v269=" + (lateRailRelaxed ? 1 : 0)) : "";
     OpexDecide("V217_RAIL_REFILL", "month=" + ym + " cash=" + cash + " startable=" + startable
-        + " cargo=" + cargo + " candidates=" + n + " ops=" + ops + v269Suffix);
+        + " cargo=" + cargo + " candidates=" + n + " ops=" + ops + lateRelaxLogSuffix);
   }
 }
 
@@ -1057,28 +1057,28 @@ function OpexAI::_injectSubsidyCandidate(subId)
   return true;
 }
 
-/* BOUCLE ORDONNANCEE C80 :
+/* BOUCLE ORDONNANCEE :
  * Arbitre les intentions, le travailleur actif et la file de fond.
  * (a) Evenements : traites dans main.nut par this._processEvents() a chaque iteration (inchange).
  * (b) Une intention reactive si la file reactive n'est pas vide.
  * (c) Une tranche du travailleur actif s'il y en a un.
  * (d) Sinon la file de fond, y compris l'avancee de la recherche rail.
  *
- * ANTI-FAMINE (Contrat 18_orchestrateur_double_registre.md S3.1.3) : aucune limite N_max
+ * ANTI-FAMINE : aucune limite N_max
  * n'est implementee. Les intentions et les travailleurs non rail peuvent reporter la file
  * de fond ; leur coalescence et leur terminaison ne sont pas une mesure de sa latence.
  */
 function OpexAI::_runOrchestratorTick()
 {
   OpexCityFeederObserve(this._lines, this._catalog, this);
-  /* EB-14 : lancer une seule passe RAIL privee apres le premier portefeuille.
-   * La regeneration initiale a deja acquitte C76 : la demande doit donc
+  /* lancer une seule passe RAIL privee apres le premier portefeuille.
+   * La regeneration initiale a deja acquitte les revisions : la demande doit donc
    * partir du tick suivant, sinon elle serait effacee par l'acquittement.
    * Bit 4 (republier d'abord) l'emporte sur le bit 1 la ou ils s'opposent :
    * la valeur 5 lance la passe meme si le portefeuille contient deja du rail. */
   if (ASYNC_REGEN_ENABLED && MODE_RAIL
       && !ASYNC_INITIAL_RAIL_JOB && this._projects != null
-      && this._c76Revisions != null && this._c76AckRevisions != null) {
+      && this._layerRevisions != null && this._acknowledgedLayerRevisions != null) {
     ASYNC_INITIAL_RAIL_JOB = true;
     if ((RAIL_BAND_GATE_MASK & (4 | 8)) == 0
         && (RAIL_BAND_GATE_MASK & 1) != 0 && OpexProjectsHasMode(this._projects, "rail")) {
@@ -1087,8 +1087,8 @@ function OpexAI::_runOrchestratorTick()
       this._bumpLayerRevision("rail");
       this._po01cPending = true;
       if ((RAIL_BAND_GATE_MASK & (4 | 8)) != 0) {
-        this._eb14RepublishWait = true;
-        this._eb14RepublishSince = AIDate.GetCurrentDate();
+        this._waitingForRailPublication = true;
+        this._railRepublishStartDate = AIDate.GetCurrentDate();
       }
       if (DECISION_LOG) OpexDecide("EB14_START", "mode=rail reason=first_portfolio");
     }
@@ -1103,7 +1103,7 @@ function OpexAI::_runOrchestratorTick()
    * ete desactive apres Load. Hors pending, chemin OFF et mode 1 identiques. */
   if (this._railLongV2Pending != null) OpexRailLongStep(this);
 
-  /* Une revision V257 par passage, hors transaction V284 ou RAIL-LONG. */
+  /* Une revision de locomotive par passage, hors transaction d'extension ou RAIL-LONG. */
   OpexRailGrowTick(this);
   if (this._railLongV2Pending == null && !OpexRailGrowBusy(this)) this._locoReplaceReactiveStep();
 
@@ -1112,11 +1112,11 @@ function OpexAI::_runOrchestratorTick()
     local intention = this._popReactive();
     if (intention != null) {
       if (LEDGER_PASS_CLOCK_ENABLED) {
-        local c39DateBefore = AIDate.GetCurrentDate();
+        local passStartDate = AIDate.GetCurrentDate();
         local mark = OpexOpsMeasureBegin();
         local dispatched = OpexTraceDispatchReactive(this, intention);
         local ops = OpexOpsMeasureEnd(mark);
-        local passDays = AIDate.GetCurrentDate() - c39DateBefore;
+        local passDays = AIDate.GetCurrentDate() - passStartDate;
         local passTicks = AIController.GetTick() - mark.tick;
         local kind = (("kind" in intention) && intention.kind != null) ? intention.kind : "unknown";
         this._recordPassClockLedger("reactive|" + kind, passDays, passTicks, ops, 0, 0, 0);
@@ -1139,10 +1139,10 @@ function OpexAI::_runOrchestratorTick()
       if (outcome == "done" || outcome == "cancelled") {
         this._activeWorker = null;
       }
-      /* C39.6 : la tranche rail_search est deja reinjectee via _railWorkerSteppedThisTick et
-       * _c41RailSliceLastOps / _c39PassClockSlice* dans scheduler.nut ; ne pas enregistrer
+      /* la tranche rail_search est deja reinjectee via _railWorkerSteppedThisTick et
+       * _lastRailSliceOps / _c39PassClockSlice* dans scheduler.nut ; ne pas enregistrer
        * worker|rail_search pour eviter la double imputation. */
-      // ORDRE PRESERVE (Contrat C80 tranche 1 S3) :
+      // ORDRE PRESERVE :
       // Apres la tranche du travailleur rail, on enchaine avec la file de fond
       // dans le MEME tick (pas de return true ici).
     } else if (this._activeWorker.kind == "rail_stock") {
@@ -1154,15 +1154,15 @@ function OpexAI::_runOrchestratorTick()
       if (LEDGER_PASS_CLOCK_ENABLED) {
         // Le stock peut ceder la main sans avancer A*. La file voit le travailleur
         // comme deja passe et ne remet donc pas ces deux mesures a zero.
-        this._c41RailSliceLastOps = -1;
-        this._c39PassClockSliceDays = -1;
-        this._c39PassClockSliceTicks = -1;
-        this._c39PassClockSliceOps = -1;
-        local c39DateBefore = AIDate.GetCurrentDate();
+        this._lastRailSliceOps = -1;
+        this._passRailSliceDays = -1;
+        this._passRailSliceTicks = -1;
+        this._passRailSliceOps = -1;
+        local passStartDate = AIDate.GetCurrentDate();
         local mark = OpexOpsMeasureBegin();
         outcome = OpexTraceWorkerStep(this._activeWorker, opsBudget, deadlineTick);
         local ops = OpexOpsMeasureEnd(mark);
-        local passDays = AIDate.GetCurrentDate() - c39DateBefore;
+        local passDays = AIDate.GetCurrentDate() - passStartDate;
         local passTicks = AIController.GetTick() - mark.tick;
         this._recordPassClockLedger("worker|rail_stock", passDays, passTicks, ops, 0, 0, 0);
       } else {
@@ -1181,11 +1181,11 @@ function OpexAI::_runOrchestratorTick()
       local outcome = null;
       if (LEDGER_PASS_CLOCK_ENABLED) {
         local workerKind = this._activeWorker.kind;
-        local c39DateBefore = AIDate.GetCurrentDate();
+        local passStartDate = AIDate.GetCurrentDate();
         local mark = OpexOpsMeasureBegin();
         outcome = OpexTraceWorkerStep(this._activeWorker, opsBudget, deadlineTick);
         local ops = OpexOpsMeasureEnd(mark);
-        local passDays = AIDate.GetCurrentDate() - c39DateBefore;
+        local passDays = AIDate.GetCurrentDate() - passStartDate;
         local passTicks = AIController.GetTick() - mark.tick;
         this._recordPassClockLedger("worker|" + workerKind, passDays, passTicks, ops, 0, 0, 0);
       } else {
@@ -1200,25 +1200,25 @@ function OpexAI::_runOrchestratorTick()
 
   // (d) Sinon file de fond = appel existant.
   /* Bit 4 : ne pas ceder ce tick a un rail deja finance avant qu'une bande
-   * ait republie. Le yield null de bande et _po01cLastTick font le relais. */
+   * ait republie. Le yield null de bande et _lastAsyncGenerationTick font le relais. */
   if (OpexAsyncRepublishHoldsBuild(this)) return true;
   return this._runBackgroundQueue();
 }
 
 /* ============================================================================
- * 4. C76 Etape 2 / C80 Tranche 3 : Revisions reelles et regeneration ciblee
+ * 4. Revisions reelles et regeneration ciblee
  * ============================================================================ */
 
 function OpexAI::_bumpLayerRevision(layer, isEvent = false)
 {
-  if (this._c76Revisions == null) return;
+  if (this._layerRevisions == null) return;
   if (layer == "towns") {
-    this._c76Revisions.towns++;
+    this._layerRevisions.towns++;
   } else if (layer == "industries") {
-    this._c76Revisions.industries++;
+    this._layerRevisions.industries++;
   } else if (layer == "lines") {
     // Close each structural edit before another can start. Vehicle updates
-    // also bump C76, but already have the correct array and need no scan.
+    // also bump the layer revision, but already have the correct array and need no scan.
     local cache = ("_saveProjection" in this) ? this._saveProjection : null;
     if (cache == null && ("_refreshSaveProjection" in this) && this._saveProjectionPrev == null) {
       // Crossing the threshold in a batch must not wait for the next loop.
@@ -1232,27 +1232,27 @@ function OpexAI::_bumpLayerRevision(layer, isEvent = false)
       }
       if (cache != null) cache.bumping = true;
     }
-    this._c76Revisions.lines++;
+    this._layerRevisions.lines++;
     if (cache != null && ("list" in cache)) {
-      cache.rev = this._c76Revisions.lines;
+      cache.rev = this._layerRevisions.lines;
       cache.bumping = false;
     }
     OpexAirCatalogRefreshStations(this._lines);
   } else if (layer == "engines.rail" || layer == "rail") {
-    this._c76Revisions.engines.rail++;
+    this._layerRevisions.engines.rail++;
     // Seule la demande initiale utilise cet alias. Ne jamais combler
     // un retard reel, meme si le moteur est arrive avant la demande.
     if (layer == "rail" && !isEvent && CATALOG_EARLY_LAYERS != null) {
       local ack = CATALOG_EARLY_LAYERS.ack;
-      if ("engines.rail" in ack && ack["engines.rail"] == this._c76Revisions.engines.rail - 1)
+      if ("engines.rail" in ack && ack["engines.rail"] == this._layerRevisions.engines.rail - 1)
         ack["engines.rail"]++;
     }
   } else if (layer == "engines.road" || layer == "road") {
-    this._c76Revisions.engines.road++;
+    this._layerRevisions.engines.road++;
   } else if (layer == "engines.air" || layer == "air") {
-    this._c76Revisions.engines.air++;
+    this._layerRevisions.engines.air++;
   } else if (layer == "engines.water" || layer == "water") {
-    this._c76Revisions.engines.water++;
+    this._layerRevisions.engines.water++;
   }
 
   // Evenement externe : enfiler une intention reactive de cle "regen" (coalescee)
@@ -1263,20 +1263,20 @@ function OpexAI::_bumpLayerRevision(layer, isEvent = false)
 
 function OpexAI::_getLayerRevision(layer)
 {
-  if (this._c76Revisions == null) return 0;
-  if (layer == "towns") return this._c76Revisions.towns;
-  if (layer == "industries") return this._c76Revisions.industries;
-  if (layer == "lines") return this._c76Revisions.lines;
-  if (layer == "engines.rail") return this._c76Revisions.engines.rail;
-  if (layer == "engines.road") return this._c76Revisions.engines.road;
-  if (layer == "engines.air") return this._c76Revisions.engines.air;
-  if (layer == "engines.water") return this._c76Revisions.engines.water;
+  if (this._layerRevisions == null) return 0;
+  if (layer == "towns") return this._layerRevisions.towns;
+  if (layer == "industries") return this._layerRevisions.industries;
+  if (layer == "lines") return this._layerRevisions.lines;
+  if (layer == "engines.rail") return this._layerRevisions.engines.rail;
+  if (layer == "engines.road") return this._layerRevisions.engines.road;
+  if (layer == "engines.air") return this._layerRevisions.engines.air;
+  if (layer == "engines.water") return this._layerRevisions.engines.water;
   return 0;
 }
 
 function OpexAI::_getModeLayerDeps(mode)
 {
-  // Matrice mode <- couches selon contrat 18_orchestrateur_double_registre.md S5.2
+  // Matrice mode <- couches pour invalider les seuls modes touches
   if (mode == "air") return ["towns", "engines.air", "lines"];
   if (mode == "rail_pax") return ["towns", "engines.rail", "lines"];
   if (mode == "rail_freight") return ["industries", "engines.rail", "lines"];
@@ -1291,9 +1291,9 @@ function OpexAI::_getModeLayerDeps(mode)
 
 function OpexAI::_modeNeedsRegen(mode)
 {
-  if (this._c76Revisions == null) return true;
+  if (this._layerRevisions == null) return true;
   local deps = this._getModeLayerDeps(mode);
-  local consumed = (mode in this._c76ModeConsumed) ? this._c76ModeConsumed[mode] : {};
+  local consumed = (mode in this._revisionsUsedByMode) ? this._revisionsUsedByMode[mode] : {};
   foreach (layer in deps) {
     local cur = this._getLayerRevision(layer);
     local ack = (layer in consumed) ? consumed[layer] : -1;
@@ -1308,7 +1308,7 @@ function OpexAI::_anyLayerChanged()
     if (MODE_RAIL && this._modeNeedsRegen("rail")) return true;
     if (MODE_ROAD && this._modeNeedsRegen("road")) return true;
   }
-  local r = this._c76Revisions, a = this._c76AckRevisions;
+  local r = this._layerRevisions, a = this._acknowledgedLayerRevisions;
   if (r == null || a == null) return false;
   if (r.towns > a.towns) return true;
   if (r.industries > a.industries) return true;
@@ -1321,7 +1321,7 @@ function OpexAI::_anyLayerChanged()
   return false;
 }
 
-/* C76 et AC06 datent les memes viviers. Le producteur V276 acquitte
+/* Le catalogue et les producteurs datent les memes viviers. Le producteur par tranches acquitte
  * lui-meme ses modes differes au moment de leur publication effective. */
 function OpexAsyncAckEnabledUnslicedModes()
 {
@@ -1338,43 +1338,43 @@ function OpexAsyncAckEnabledUnslicedModes()
 
 function OpexAI::_acknowledgeAllLayers()
 {
-  if (ASYNC_REGEN_ENABLED) this._po01cLineState = OpexAsyncCaptureLineState(this._lines);
-  if (this._c76Revisions == null) return;
-  if (this._c76AckRevisions == null) {
-    this._c76AckRevisions = {
+  if (ASYNC_REGEN_ENABLED) this._asyncLineSnapshot = OpexAsyncCaptureLineState(this._lines);
+  if (this._layerRevisions == null) return;
+  if (this._acknowledgedLayerRevisions == null) {
+    this._acknowledgedLayerRevisions = {
       towns = 0, industries = 0, lines = 0,
       engines = { rail = 0, road = 0, air = 0, water = 0 }
     };
   }
-  this._c76AckRevisions.towns = this._c76Revisions.towns;
-  this._c76AckRevisions.industries = this._c76Revisions.industries;
-  this._c76AckRevisions.lines = this._c76Revisions.lines;
-  this._c76AckRevisions.engines.rail = this._c76Revisions.engines.rail;
-  this._c76AckRevisions.engines.road = this._c76Revisions.engines.road;
-  this._c76AckRevisions.engines.air = this._c76Revisions.engines.air;
-  this._c76AckRevisions.engines.water = this._c76Revisions.engines.water;
+  this._acknowledgedLayerRevisions.towns = this._layerRevisions.towns;
+  this._acknowledgedLayerRevisions.industries = this._layerRevisions.industries;
+  this._acknowledgedLayerRevisions.lines = this._layerRevisions.lines;
+  this._acknowledgedLayerRevisions.engines.rail = this._layerRevisions.engines.rail;
+  this._acknowledgedLayerRevisions.engines.road = this._layerRevisions.engines.road;
+  this._acknowledgedLayerRevisions.engines.air = this._layerRevisions.engines.air;
+  this._acknowledgedLayerRevisions.engines.water = this._layerRevisions.engines.water;
 
   local modes = ["air", "rail_pax", "rail_freight", "road_pax", "road_freight", "water", "fleet", "rail", "road"];
   foreach (mode in modes) {
     if (CANDIDATE_SLICES_MODE > 0 && OpexIsSlicedCandidateMode(mode)) continue;
     local deps = this._getModeLayerDeps(mode);
-    if (!(mode in this._c76ModeConsumed)) this._c76ModeConsumed.rawset(mode, {});
+    if (!(mode in this._revisionsUsedByMode)) this._revisionsUsedByMode.rawset(mode, {});
     local sumRev = 0;
     foreach (layer in deps) {
       local rev = this._getLayerRevision(layer);
-      this._c76ModeConsumed[mode].rawset(layer, rev);
+      this._revisionsUsedByMode[mode].rawset(layer, rev);
       sumRev += rev;
     }
-    this._c76ModeConsumedRevision.rawset(mode, sumRev);
+    this._revisionSumByMode.rawset(mode, sumRev);
   }
   OpexAsyncAckEnabledUnslicedModes();
 }
 
-/* AC06 v2 adopte : la photographie C78 ne conserve que les sept compteurs
+/* La photographie des revisions aeriennes ne conserve que les sept compteurs
  * de revision, sans serialiser les structures Save/Load des neuf modes. */
 function OpexCaptureLayerRevisions(owner)
 {
-  local current = owner._c76Revisions;
+  local current = owner._layerRevisions;
   return {
     towns = current.towns,
     industries = current.industries,
@@ -1402,8 +1402,8 @@ function OpexGetSnapshotLayerRev(snapshot, layer)
 
 function OpexAckLayerSnapshot(owner, snapshot)
 {
-  if (owner == null || snapshot == null || owner._c76Revisions == null) return;
-  local ack = owner._c76AckRevisions;
+  if (owner == null || snapshot == null || owner._layerRevisions == null) return;
+  local ack = owner._acknowledgedLayerRevisions;
   if (ack == null) return;
   if (snapshot.towns > ack.towns) ack.towns = snapshot.towns;
   if (snapshot.industries > ack.industries) ack.industries = snapshot.industries;
@@ -1418,9 +1418,9 @@ function OpexAckLayerSnapshot(owner, snapshot)
   foreach (mode in modes) {
     if (CANDIDATE_SLICES_MODE > 0 && OpexIsSlicedCandidateMode(mode)) continue;
     local deps = owner._getModeLayerDeps(mode);
-    if (!(mode in owner._c76ModeConsumed))
-      owner._c76ModeConsumed.rawset(mode, {});
-    local consumed = owner._c76ModeConsumed[mode];
+    if (!(mode in owner._revisionsUsedByMode))
+      owner._revisionsUsedByMode.rawset(mode, {});
+    local consumed = owner._revisionsUsedByMode[mode];
     local sumRev = 0;
     foreach (layer in deps) {
       local covered = OpexGetSnapshotLayerRev(snapshot, layer);
@@ -1429,15 +1429,15 @@ function OpexAckLayerSnapshot(owner, snapshot)
       consumed.rawset(layer, rev);
       sumRev += rev;
     }
-    owner._c76ModeConsumedRevision.rawset(mode, sumRev);
+    owner._revisionSumByMode.rawset(mode, sumRev);
   }
   OpexAsyncAckEnabledUnslicedModes();
 }
 
 function OpexAI::_doFullLayerRegen(reason, year)
 {
-  local po01cMark = DECISION_LOG ? OpexOpsMeasureBegin() : null;
-  local po01cDate = DECISION_LOG ? AIDate.GetCurrentDate() : 0;
+  local asyncRegenOpsMark = DECISION_LOG ? OpexOpsMeasureBegin() : null;
+  local asyncRegenStartDate = DECISION_LOG ? AIDate.GetCurrentDate() : 0;
   local date = AIDate.GetCurrentDate();
   local ym = year * 12 + AIDate.GetMonth(date);
   /* Meme unite que _dispatchCatalog : filet annuel, la variable porte l'annee. */
@@ -1467,20 +1467,20 @@ function OpexAI::_doFullLayerRegen(reason, year)
     this._recomputeEpochBounds = false;
   }
 
-  local c76Mark = PROBE_POOL_INVALIDATION ? OpexOpsMeasureBegin() : null;
+  local invalidationCostMark = PROBE_POOL_INVALIDATION ? OpexOpsMeasureBegin() : null;
   this._rebuildProjects(fleetPlan);
   if (PROBE_POOL_INVALIDATION) {
-    local c76Ops = OpexOpsMeasureEnd(c76Mark);
+    local measuredRegenOps = OpexOpsMeasureEnd(invalidationCostMark);
     /* Conversion historique de sonde : 186000 opcodes par jour et arrondi a la moitie
      * (93000), non recales sur le budget moteur ou les ticks IA par jour courants.
-     * Meme approximation dans _c80DoModeRegen (revue 07/12, rapport 03, P3-5). */
-    local c76Days = (c76Ops + 93000) / 186000;
-    this._recordLayerRegenMetric("full", c76Ops, c76Days, year, reason);
+     * Meme approximation dans _c80DoModeRegen. */
+    local estimatedRegenDays = (measuredRegenOps + 93000) / 186000;
+    this._recordLayerRegenMetric("full", measuredRegenOps, estimatedRegenDays, year, reason);
   }
 
   this._acknowledgeAllLayers();
-  this._c76LastRegenQuarter = curQuarter;
-  this._c76ForceReloadRegen = false;
+  this._lastFullRegenYear = curQuarter;
+  this._regenerateAfterLoad = false;
   if (DECISION_LOG) OpexDecide("PORTFOLIO_FLAG", "op=lower site=do_full_layer_regen was=" + (this._portfolioInvalidated ? 1 : 0));
   this._portfolioInvalidated = false;
 
@@ -1512,20 +1512,20 @@ function OpexAI::_doFullLayerRegen(reason, year)
   OpexSign(anchor, "IB|" + yy + "|" + this._projects.capitalBudget + "|"
            + this._projects.stats.selectedCapital + "|B0");
   if (DECISION_LOG) OpexDecide("PO01C_SYNC", "reason=" + reason
-      + " ops=" + OpexOpsMeasureEnd(po01cMark)
-      + " ticks=" + (AIController.GetTick() - po01cMark.tick)
-      + " days=" + (AIDate.GetCurrentDate() - po01cDate));
+      + " ops=" + OpexOpsMeasureEnd(asyncRegenOpsMark)
+      + " ticks=" + (AIController.GetTick() - asyncRegenOpsMark.tick)
+      + " days=" + (AIDate.GetCurrentDate() - asyncRegenStartDate));
 }
 
-/* C80 tranche 4 : modes a regenerer quand seules des couches locales ont change.
+/* modes a regenerer quand seules des couches locales ont change.
  * null = regeneration complete requise (villes, lignes ou moteurs aeriens ont change : l'avion,
  * la moitie du cout d'une passe, et tous les modes en dependent) ; tableau vide = rien a faire.
  * Les industries ne nourrissent que le fret rail et route (l'eau ne planifie que des passagers). */
 function OpexAI::_modeRegenTargets()
 {
-  if (this._c76Revisions == null || this._c76AckRevisions == null) return null;
-  local r = this._c76Revisions;
-  local a = this._c76AckRevisions;
+  if (this._layerRevisions == null || this._acknowledgedLayerRevisions == null) return null;
+  local r = this._layerRevisions;
+  local a = this._acknowledgedLayerRevisions;
   local linesChanged = r.lines > a.lines && !OpexAsyncOnlyDeferredModesDirty(this);
   if (r.towns > a.towns || linesChanged || r.engines.air > a.engines.air) return null;
   local rail = r.industries > a.industries || r.engines.rail > a.engines.rail
@@ -1558,13 +1558,13 @@ function OpexAI::_doTargetedModeRegen(modes, reason, year)
     foreach (mode in modes) label += "_" + mode;
     this._recordLayerRegenMetric("mode", ops, (ops + 93000) / 186000, year, label);
   }
-  local r = this._c76Revisions;
-  local a = this._c76AckRevisions;
+  local r = this._layerRevisions;
+  local a = this._acknowledgedLayerRevisions;
   a.industries = r.industries;
   a.engines.rail = r.engines.rail;
   a.engines.road = r.engines.road;
   a.engines.water = r.engines.water;
-  foreach (mode, layers in this._c76ModeConsumed) {
+  foreach (mode, layers in this._revisionsUsedByMode) {
     if (CANDIDATE_SLICES_MODE > 0 && OpexIsSlicedCandidateMode(mode)) continue;
     // Memes quatre revisions que ci-dessus. Ne pas recreer la liste ni
     // resoudre le nom de couche pour chaque consommateur et chaque alias.
@@ -1576,7 +1576,7 @@ function OpexAI::_doTargetedModeRegen(modes, reason, year)
   local completed = [];
   local now = AIDate.GetCurrentDate();
   foreach (mode in modes) {
-    // V276 scheduled a producer; it has not published its output yet.
+    // The sliced queue scheduled a producer; it has not published its output yet.
     if (CANDIDATE_SLICES_MODE > 0 && OpexIsSlicedCandidateMode(mode)) continue;
     if (mode in ASYNC_LAST_PUBLISH_DATE) ASYNC_LAST_PUBLISH_DATE[mode] = now;
     completed.append(mode);
@@ -1587,8 +1587,8 @@ function OpexAI::_doTargetedModeRegen(modes, reason, year)
 function OpexAI::_saveLayerRevisions()
 {
   local consumedCopy = {};
-  if (this._c76ModeConsumed != null) {
-    foreach (mode, layers in this._c76ModeConsumed) {
+  if (this._revisionsUsedByMode != null) {
+    foreach (mode, layers in this._revisionsUsedByMode) {
       local mTable = {};
       if (typeof layers == "table") {
         foreach (layer, rev in layers) {
@@ -1600,71 +1600,71 @@ function OpexAI::_saveLayerRevisions()
   }
 
   local consumedRevCopy = {};
-  if (this._c76ModeConsumedRevision != null) {
-    foreach (mode, rev in this._c76ModeConsumedRevision) {
+  if (this._revisionSumByMode != null) {
+    foreach (mode, rev in this._revisionSumByMode) {
       consumedRevCopy.rawset(mode, rev);
     }
   }
 
   return {
-    towns = this._c76Revisions.towns,
-    industries = this._c76Revisions.industries,
-    lines = this._c76Revisions.lines,
-    engines_rail = this._c76Revisions.engines.rail,
-    engines_road = this._c76Revisions.engines.road,
-    engines_air = this._c76Revisions.engines.air,
-    engines_water = this._c76Revisions.engines.water,
+    towns = this._layerRevisions.towns,
+    industries = this._layerRevisions.industries,
+    lines = this._layerRevisions.lines,
+    engines_rail = this._layerRevisions.engines.rail,
+    engines_road = this._layerRevisions.engines.road,
+    engines_air = this._layerRevisions.engines.air,
+    engines_water = this._layerRevisions.engines.water,
 
-    ack_towns = this._c76AckRevisions.towns,
-    ack_industries = this._c76AckRevisions.industries,
-    ack_lines = this._c76AckRevisions.lines,
-    ack_engines_rail = this._c76AckRevisions.engines.rail,
-    ack_engines_road = this._c76AckRevisions.engines.road,
-    ack_engines_air = this._c76AckRevisions.engines.air,
-    ack_engines_water = this._c76AckRevisions.engines.water,
+    ack_towns = this._acknowledgedLayerRevisions.towns,
+    ack_industries = this._acknowledgedLayerRevisions.industries,
+    ack_lines = this._acknowledgedLayerRevisions.lines,
+    ack_engines_rail = this._acknowledgedLayerRevisions.engines.rail,
+    ack_engines_road = this._acknowledgedLayerRevisions.engines.road,
+    ack_engines_air = this._acknowledgedLayerRevisions.engines.air,
+    ack_engines_water = this._acknowledgedLayerRevisions.engines.water,
 
     modeConsumed = consumedCopy,
     modeConsumedRev = consumedRevCopy,
-    lastRegenQuarter = this._c76LastRegenQuarter
+    lastRegenQuarter = this._lastFullRegenYear
   };
 }
 
 function OpexAI::_loadLayerRevisions(data)
 {
   if (data == null || typeof data != "table") return;
-  if ("towns" in data) this._c76Revisions.towns = data.towns;
-  if ("industries" in data) this._c76Revisions.industries = data.industries;
-  if ("lines" in data) this._c76Revisions.lines = data.lines;
-  if ("engines_rail" in data) this._c76Revisions.engines.rail = data.engines_rail;
-  if ("engines_road" in data) this._c76Revisions.engines.road = data.engines_road;
-  if ("engines_air" in data) this._c76Revisions.engines.air = data.engines_air;
-  if ("engines_water" in data) this._c76Revisions.engines.water = data.engines_water;
+  if ("towns" in data) this._layerRevisions.towns = data.towns;
+  if ("industries" in data) this._layerRevisions.industries = data.industries;
+  if ("lines" in data) this._layerRevisions.lines = data.lines;
+  if ("engines_rail" in data) this._layerRevisions.engines.rail = data.engines_rail;
+  if ("engines_road" in data) this._layerRevisions.engines.road = data.engines_road;
+  if ("engines_air" in data) this._layerRevisions.engines.air = data.engines_air;
+  if ("engines_water" in data) this._layerRevisions.engines.water = data.engines_water;
 
-  if ("ack_towns" in data) this._c76AckRevisions.towns = data.ack_towns;
-  if ("ack_industries" in data) this._c76AckRevisions.industries = data.ack_industries;
-  if ("ack_lines" in data) this._c76AckRevisions.lines = data.ack_lines;
-  if ("ack_engines_rail" in data) this._c76AckRevisions.engines.rail = data.ack_engines_rail;
-  if ("ack_engines_road" in data) this._c76AckRevisions.engines.road = data.ack_engines_road;
-  if ("ack_engines_air" in data) this._c76AckRevisions.engines.air = data.ack_engines_air;
-  if ("ack_engines_water" in data) this._c76AckRevisions.engines.water = data.ack_engines_water;
+  if ("ack_towns" in data) this._acknowledgedLayerRevisions.towns = data.ack_towns;
+  if ("ack_industries" in data) this._acknowledgedLayerRevisions.industries = data.ack_industries;
+  if ("ack_lines" in data) this._acknowledgedLayerRevisions.lines = data.ack_lines;
+  if ("ack_engines_rail" in data) this._acknowledgedLayerRevisions.engines.rail = data.ack_engines_rail;
+  if ("ack_engines_road" in data) this._acknowledgedLayerRevisions.engines.road = data.ack_engines_road;
+  if ("ack_engines_air" in data) this._acknowledgedLayerRevisions.engines.air = data.ack_engines_air;
+  if ("ack_engines_water" in data) this._acknowledgedLayerRevisions.engines.water = data.ack_engines_water;
 
   if ("modeConsumed" in data && typeof data.modeConsumed == "table") {
     foreach (mode, layers in data.modeConsumed) {
-      if (!(mode in this._c76ModeConsumed)) this._c76ModeConsumed.rawset(mode, {});
+      if (!(mode in this._revisionsUsedByMode)) this._revisionsUsedByMode.rawset(mode, {});
       if (typeof layers == "table") {
         foreach (layer, rev in layers) {
-          this._c76ModeConsumed[mode].rawset(layer, rev);
+          this._revisionsUsedByMode[mode].rawset(layer, rev);
         }
       }
     }
   }
   if ("modeConsumedRev" in data && typeof data.modeConsumedRev == "table") {
     foreach (mode, rev in data.modeConsumedRev) {
-      this._c76ModeConsumedRevision.rawset(mode, rev);
+      this._revisionSumByMode.rawset(mode, rev);
     }
   }
-  if ("lastRegenQuarter" in data) this._c76LastRegenQuarter = data.lastRegenQuarter;
+  if ("lastRegenQuarter" in data) this._lastFullRegenYear = data.lastRegenQuarter;
 
   // Point 4 : forcer la regeneration au chargement
-  this._c76ForceReloadRegen = true;
+  this._regenerateAfterLoad = true;
 }

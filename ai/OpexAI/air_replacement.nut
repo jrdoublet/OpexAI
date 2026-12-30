@@ -1,28 +1,104 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 jrdoublet
 
+// Seul le ticket de ligne est persistant. Le drapeau evite une seconde
+// visite des lignes a chaque tache air_fleet quand rien n'est en attente.
+OPEX_AIR_DELIVERY_PENDING <- false;
+
 /* Aucun inventaire du hangar. Le droit partage avec les projections de Save
  * est consomme avant la seule commande d'achat, meme si elle ne rend pas d'ID. */
 function OpexAirBuyReplacement(line, hangar, engine, template = null, legacy = false)
 {
+  if ("airDelivery" in line) return { added = 0, reason = "PENDING" };
   if (legacy) line.needsRefleet = false;
   else line.airCrash.missing--;
   local v = template != null ? AIVehicle.CloneVehicle(hangar, template, true)
       : AIVehicle.BuildVehicleWithRefit(hangar, engine, line.cargo);
   if (v == null || !AIVehicle.IsValidVehicle(v)) return { added = 0, reason = "BUILD" };
-  if (template == null && !OpexAirPickupOrdinaryOrders(v, line)) return { added = 0, reason = "ORDER" };
-  if (!AIVehicle.StartStopVehicle(v)) return { added = 0, reason = "START" };
-  if (legacy) line.vehicles <- ("vehicles" in line) && line.vehicles != null ? OpexAirMailLivePax(line) : [];
+  line.airDelivery <- { vehicle = v, unit = AIVehicle.GetUnitNumber(v), engine = engine,
+      hangar = hangar, shared = template != null, legacy = legacy };
+  if (template == null && !OpexAirPickupOrdinaryOrders(v, line)) {
+    OPEX_AIR_DELIVERY_PENDING = true;
+    return { added = 0, reason = "ORDER" };
+  }
+  if (!AIVehicle.StartStopVehicle(v)) {
+    OPEX_AIR_DELIVERY_PENDING = true;
+    return { added = 0, reason = "START" };
+  }
+  OpexAirAttachReplacement(line, line.airDelivery);
+  delete line.airDelivery;
+  return { added = 1, reason = "OK" };
+}
+
+function OpexAirAttachReplacement(line, ticket)
+{
+  local v = ticket.vehicle;
+  if (ticket.legacy) line.vehicles <- ("vehicles" in line) && line.vehicles != null ? OpexAirMailLivePax(line) : [];
+  line.refleetEngine <- ticket.engine;
+  foreach (id in line.vehicles) if (id == v) return;
   if (line.vehicles.len() == 0) line.vehicle <- v;
   line.vehicles.append(v);
-  line.refleetEngine <- engine;
-  return { added = 1, reason = "OK" };
+}
+
+/* Seul l'ID rendu par l'achat est admissible. IsValidVehicle verifie le
+ * proprietaire. Comparer les gares, car un ordre peut viser un autre quai
+ * de la meme gare. Ne jamais modifier les ordres partages d'un clone. */
+function OpexAirResumeDelivery(line, lines)
+{
+  local ticket = line.airDelivery;
+  local v = ticket.vehicle;
+  if (!AIVehicle.IsValidVehicle(v) || AIVehicle.GetVehicleType(v) != AIVehicle.VT_AIR
+      || AIVehicle.GetUnitNumber(v) != ticket.unit || AIVehicle.GetEngineType(v) != ticket.engine
+      || AIVehicle.GetState(v) == AIVehicle.VS_CRASHED || (("scrapping" in line) && line.scrapping)) {
+    delete line.airDelivery;
+    return;
+  }
+  local stopped = AIVehicle.IsStoppedInDepot(v);
+  local count = AIOrder.GetOrderCount(v);
+  if (count < 0 || count > 2 || (count < 2 && (!stopped || ticket.shared))
+      || (stopped && AIVehicle.GetLocation(v) != ticket.hangar)) {
+    delete line.airDelivery;
+    return;
+  }
+  local stops = [line.stationA, line.stationB];
+  foreach (i, tile in stops) {
+    if (!AIAirport.IsAirportTile(tile) || !AICompany.IsMine(AITile.GetOwner(tile))) return;
+    if (i < count && (!AIOrder.IsGotoStationOrder(v, i)
+        || AIStation.GetStationID(AIOrder.GetOrderDestination(v, i)) != AIStation.GetStationID(tile))) {
+      delete line.airDelivery;
+      return;
+    }
+  }
+  for (local i = count; i < stops.len(); i++) {
+    if (!AIOrder.AppendOrder(v, stops[i], AIOrder.OF_NONE)) return;
+  }
+  // Une coupure apres le depart ne doit surtout pas arreter l'avion.
+  if (stopped && !AIVehicle.StartStopVehicle(v)) return;
+  OpexAirAttachReplacement(line, ticket);
+  line.vehCount <- line.vehicles.len();
+  line.trains <- line.vehCount;
+  delete line.airDelivery;
+  if (lines != null) OpexAirCadenceSumNote(line, ticket.engine, lines);
+}
+
+function OpexAirRetryDeliveries(owner)
+{
+  OPEX_AIR_DELIVERY_PENDING = false;
+  foreach (line in owner._lines) {
+    if (!("airDelivery" in line)) continue;
+    OpexAirPickupDropProjection(owner, line);
+    OpexAirResumeDelivery(line, owner._lines);
+    if ("airDelivery" in line) OPEX_AIR_DELIVERY_PENDING = true;
+  }
 }
 
 function OpexAirBuyFleetUnit(owner, line, entry, locked)
 {
-  if (!("crashEngine" in entry))
+  if ("airDelivery" in line) return { added = 0, reason = "PENDING" };
+  if (!("crashEngine" in entry)) {
+    if (("airCrash" in line) && line.airCrash.missing > 0) OpexAirPickupDropProjection(owner, line);
     return OpexAirAddPlane(line, owner._catalog, owner._lines, locked);
+  }
   OpexAirPickupDropProjection(owner, line);
   local result = OpexAirBuyReplacement(line, AIAirport.GetHangarOfAirport(line.stationA), entry.crashEngine);
   if (result.added > 0) {
@@ -50,7 +126,7 @@ function OpexAirLegacyReplacement(line, catalog)
     engine = old;
   }
   local price = AIEngine.GetPrice(engine);
-  if (price <= 0 || AICompany.GetBankBalance(AICompany.COMPANY_SELF) < price) return { added = 0 };
+  if (price <= 0 || OpexAvailableCapital() < price) return { added = 0 };
   OpexAirPickupDropProjection(this, line);
   local result = OpexAirBuyReplacement(line, hangar, engine, null, true);
   if (result.added > 0) {
@@ -85,15 +161,15 @@ function OpexAirRecoverMailUnload(line)
  * restaurer de nouveau les dates avant toute commande de dechargement. */
 function OpexAirRestoreDates(owner)
 {
-  if (typeof owner._reloadC69BuildDates == "array") DISCOUNT_BUILD_DATES = owner._reloadC69BuildDates;
-  if (typeof owner._reloadC75PassDates == "array") CHAIN_BUILD_PASS_DATES = owner._reloadC75PassDates;
+  if (typeof owner._loadedBuildDates == "array") DISCOUNT_BUILD_DATES = owner._loadedBuildDates;
+  if (typeof owner._loadedBuildPassDates == "array") CHAIN_BUILD_PASS_DATES = owner._loadedBuildPassDates;
 }
 
 function OpexAirRecoverReplacements(owner)
 {
   OpexAirRestoreDates(owner);
   // Avant de traiter les ordres des avions en vente, retablir leurs gares.
-  if ("_airUpgradeBaseLoad" in OpexAI) OpexAirUpgradeResume(owner);
+  if ("_loadBeforeAirUpgrade" in OpexAI) OpexAirUpgradeResume(owner);
   if (("_airportPendingSwap" in owner) && owner._airportPendingSwap != null) {
     ::OpexLoadAirportUpgrade();
     OpexAirUpgradeRead(owner._airportPendingSwap);
@@ -107,6 +183,10 @@ function OpexAirRecoverReplacements(owner)
   if (typeof owner._pendingLines != "array") return;
   foreach (line in owner._pendingLines) {
     if (typeof line != "table" || !("mode" in line) || line.mode != "air") continue;
+    if ("airDelivery" in line) {
+      OpexAirResumeDelivery(line, null);
+      if ("airDelivery" in line) OPEX_AIR_DELIVERY_PENDING = true;
+    }
     OpexAirRecoverMailUnload(line);
     if (("airScrapUnload" in line) && ("scrapVehicles" in line)) {
       if (AIAirport.IsAirportTile(line.stationA)
@@ -138,15 +218,15 @@ function OpexAirReplacementSave()
   foreach (line in lines) {
     if (typeof line != "table" || !("mode" in line) || line.mode != "air") continue;
     if ((("airCrash" in line) && (line.airCrash.missing > 0 || ("loss" in line.airCrash)))
-        || (("needsRefleet" in line) && line.needsRefleet)
+        || ("airDelivery" in line) || (("needsRefleet" in line) && line.needsRefleet)
         || ("airScrapUnload" in line) || OpexAirPendingUnload(line))
       pending.append(OpexSaveProjectLine(line));
   }
   if (pending.len() > 0) {
     // Avant publication, le Save de base conserve toutes les lignes chargees.
     if (this._pendingLines == null) data.lines <- pending;
-    data.c69BuildDates <- DISCOUNT_BUILD_DATES;
-    data.c75PassDates <- CHAIN_BUILD_PASS_DATES;
+    data.discountBuildDates <- DISCOUNT_BUILD_DATES;
+    data.chainBuildPassDates <- CHAIN_BUILD_PASS_DATES;
   }
   return data;
 }
@@ -163,7 +243,9 @@ function OpexAirCrashStillFundable(owner, line, entry, mailPlanes, liveCount)
 
 function OpexAirSelectReplacement(owner)
 {
-  // Les anciens tickets refleet ne doivent jamais passer au vendeur R19.
+  // Les achats postaux ne recoivent que la ligne. Une compagnie par VM.
+  ::OPEX_SAVE_OWNER <- owner.weakref();
+  // Les anciens tickets refleet ne doivent jamais passer au vendeur de vehicules.
   local prefix = "refleet|";
   for (local i = OPEX_AIR_ROLLBACKS.len() - 1; i >= 0; i--) {
     local key = OPEX_AIR_ROLLBACKS[i].pairKey;

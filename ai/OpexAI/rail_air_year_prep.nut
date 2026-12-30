@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 jrdoublet
-/* C121 annee " aerien seul " : preparer le rail sans le construire.
+/* Annee " aerien seul " : preparer le rail sans le construire.
  *
  * La preparation est active quand AIR et rail sont autorises. Chaque entree
  * dans le stock demande une recherche segmentee, le meilleur candidat
@@ -28,7 +28,7 @@ function OpexAI::_cheapestLivingAirCap()
       }
     }
   }
-  this._c121RailPrepMinAirCap = minCap;
+  this._cheapestLiveAirCapitalGBP = minCap;
   return minCap;
 }
 
@@ -42,7 +42,7 @@ function OpexAI::_airYearPrepAirFundable()
 /* Pas de parcours du portefeuille : le minimum a ete fige en fin de passe. */
 function OpexAI::_airYearPrepCheapFundable()
 {
-  local cap = this._c121RailPrepMinAirCap;
+  local cap = this._cheapestLiveAirCapitalGBP;
   if (cap < 0) return false;
   /* Emprunt desactive : disponible <= caisse. Une caisse sous le minimum
    * suffit a conclure immediatement. */
@@ -57,7 +57,7 @@ function OpexAI::_airYearPrepCheapFundable()
  * -1 (aucun plan) est aussi inabordable. Ne lit pas la liste de vehicules. */
 function OpexAI::_airYearPrepCashBelowAir()
 {
-  local cap = this._c121RailPrepMinAirCap;
+  local cap = this._cheapestLiveAirCapitalGBP;
   if (cap < 0) return true;
   if (cap <= 0) return false;
   return AICompany.GetBankBalance(AICompany.COMPANY_SELF) < cap;
@@ -67,7 +67,7 @@ function OpexAI::_railSearchIsAirYearPrep()
 {
   if (!(MODE_AIR && MODE_RAIL)) return false;
   if (this._railSearch == null) return false;
-  return ("isC121RailPrep" in this._railSearch) && this._railSearch.isC121RailPrep;
+  return ("isAirYearRailPrep" in this._railSearch) && this._railSearch.isAirYearRailPrep;
 }
 
 /* Condition 1 : premiere annee, aucun AIR vivant financable, aucune recherche. */
@@ -78,7 +78,7 @@ function OpexAI::_airYearPrepTrigger()
   if (this._railSearch != null) return false;
   /* Vivier AIR vide (-1) : la regeneration AIR passe d'abord, ce n'est pas un
    * manque d'argent. */
-  if (this._c121RailPrepMinAirCap < 0) return false;
+  if (this._cheapestLiveAirCapitalGBP < 0) return false;
   if (this._airYearPrepCheapFundable()) return false;
   return true;
 }
@@ -102,7 +102,7 @@ function OpexAI::_airYearPrepDropStock(candidate, reason, ops, ticks)
     if (pairKey in this._railReadyStock) delete this._railReadyStock[pairKey];
   }
   if ("railPlan" in candidate) candidate.railPlan = null;
-  if ("c121PrepStock" in candidate) candidate.c121PrepStock = false;
+  if ("preparedDuringAirYear" in candidate) candidate.preparedDuringAirYear = false;
   this._airYearPrepRememberStock();
 }
 
@@ -113,26 +113,26 @@ function OpexAI::_airYearPrepOnPassStart()
 {
   if (!(MODE_AIR && MODE_RAIL)) return;
   if (!this._railSearchIsAirYearPrep()) {
-    if (this._c121RailPrepHold) this._c121RailPrepHold = false;
+    if (this._railPrepOnHold) this._railPrepOnHold = false;
     return;
   }
   if (this._railSearch.phase == "build") {
     this._handleRailStockSearchCompleted();
-    this._c121RailPrepHold = false;
-    this._c121RailPrepYieldLogged = false;
+    this._railPrepOnHold = false;
+    this._railPrepYieldLogged = false;
     return;
   }
   if (this._railSearch.phase == "search" && OPEX_AIR_CAT_FIRST_YEAR_ACTIVE
       && this._airYearPrepCheapFundable()) {
-    this._c121RailPrepHold = true;
-    if (!this._c121RailPrepYieldLogged) {
-      this._c121RailPrepYieldLogged = true;
+    this._railPrepOnHold = true;
+    if (!this._railPrepYieldLogged) {
+      this._railPrepYieldLogged = true;
     }
     return;
   }
-  if (this._c121RailPrepHold) {
-    this._c121RailPrepHold = false;
-    this._c121RailPrepYieldLogged = false;
+  if (this._railPrepOnHold) {
+    this._railPrepOnHold = false;
+    this._railPrepYieldLogged = false;
   }
 }
 
@@ -145,7 +145,7 @@ function OpexAI::_airYearPrepAfterPass()
     this._handleRailStockSearchCompleted();
   }
   if (!OPEX_AIR_CAT_FIRST_YEAR_ACTIVE) {
-    if (this._c121RailPrepHold) this._c121RailPrepHold = false;
+    if (this._railPrepOnHold) this._railPrepOnHold = false;
     return;
   }
   /* Stock plein et aucun A* de preparation en vol : ni scan, ni catalogue. */
@@ -153,15 +153,15 @@ function OpexAI::_airYearPrepAfterPass()
       && this._railReadyStock.len() >= OPEX_AIR_YEAR_RAIL_PREP_MAX) return;
   if (this._airYearPrepAirFundable()) {
     if (this._railSearchIsAirYearPrep() && this._railSearch.phase == "search") {
-      this._c121RailPrepHold = true;
-      if (!this._c121RailPrepYieldLogged) {
-        this._c121RailPrepYieldLogged = true;
+      this._railPrepOnHold = true;
+      if (!this._railPrepYieldLogged) {
+        this._railPrepYieldLogged = true;
       }
     }
     return;
   }
   if (this._railSearch != null) return;
-  if (this._c121RailPrepMinAirCap < 0) return;
+  if (this._cheapestLiveAirCapitalGBP < 0) return;
   this._airYearPrepMaybeCatalog();
   this._tryStartAirYearRailPrep();
 }
@@ -172,10 +172,10 @@ function OpexAI::_airYearPrepMaybeCatalog()
   if (this._catalog == null) return;
   local date = AIDate.GetCurrentDate();
   local stamp = AIDate.GetYear(date) * 12 + AIDate.GetMonth(date);
-  if (this._c121RailPrepMonth == stamp && this._c121RailPrepCandidates != null) return;
+  if (this._railPrepRankingMonth == stamp && this._rankedRailPrepCandidates != null) return;
   if (CANDIDATE_SLICES_MODE > 0) {
     local published = OpexRequestAndGetRailCandidates(this._catalog);
-    this._c121RailPrepCandidates = published.best;
+    this._rankedRailPrepCandidates = published.best;
     /* Ne pas estampiller le mois : une unite peut publier dans le meme mois. */
     return;
   }
@@ -190,8 +190,8 @@ function OpexAI::_airYearPrepMaybeCatalog()
   } else {
     ranked = [];
   }
-  this._c121RailPrepCandidates = ranked;
-  this._c121RailPrepMonth = stamp;
+  this._rankedRailPrepCandidates = ranked;
+  this._railPrepRankingMonth = stamp;
 }
 
 /* Vrai si ce candidat ne doit pas recevoir d'A* de preparation. */
@@ -229,7 +229,7 @@ function OpexAI::_tryStartAirYearRailPrep()
   }
   if (this._airYearPrepCheapFundable()) return false;
   if (this._railReadyStock != null && this._railReadyStock.len() >= OPEX_AIR_YEAR_RAIL_PREP_MAX) return false;
-  local ranked = this._c121RailPrepCandidates;
+  local ranked = this._rankedRailPrepCandidates;
   if (ranked == null || ranked.len() == 0) {
     return false;
   }
@@ -240,9 +240,9 @@ function OpexAI::_tryStartAirYearRailPrep()
     local candidate = ranked[i];
     if (OpexAirYearRailPrepBlocked(this, candidate, curDate)) continue;
     if (!this._startRailStockSearch(candidate)) continue;
-    if (this._railSearch != null) this._railSearch.isC121RailPrep <- true;
-    this._c121RailPrepHold = false;
-    this._c121RailPrepYieldLogged = false;
+    if (this._railSearch != null) this._railSearch.isAirYearRailPrep <- true;
+    this._railPrepOnHold = false;
+    this._railPrepYieldLogged = false;
     return true;
   }
   return false;

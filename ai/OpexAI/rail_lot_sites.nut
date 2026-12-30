@@ -89,7 +89,7 @@ function OpexLotSiteGroups(owner, s, view)
   if (!dropped.len() && !stockChanged) return;
   foreach (key in dropped) {
     if (!groups[key].len()) delete groups[key];
-    if (s != null && "eb14Published" in s && key in s.eb14Published) delete s.eb14Published[key];
+    if (s != null && "publishedRailPairs" in s && key in s.publishedRailPairs) delete s.publishedRailPairs[key];
   }
   OpexProjectsRecountGroups(portfolio);
   owner._projects = OpexReselectProjects(portfolio, OpexAvailableCapital(), owner._abandonedPairs, owner._lines);
@@ -123,7 +123,7 @@ function OpexLotSitePublish(owner, s, generated, unit, candidates, stats)
   if (previous != view) OpexLotSiteGroups(owner, s, view);
   if (!("lotOwner" in generated)) generated.lotOwner <- owner.weakref();
   if (!("lotView" in generated) || generated.lotView != view) {
-    OpexLotSiteBatch(view, generated, s.eb14Published, false);
+    OpexLotSiteBatch(view, generated, s.publishedRailPairs, false);
     generated.lotView <- view;
   }
   if (candidates.len()) {
@@ -156,7 +156,7 @@ function OpexLotSiteMerge(generated, lines, abandoned)
     local owner = generated.lotOwner;
     local view = OpexLotSites(owner);
     local s = owner._po01cJob;
-    local published = s != null && "eb14Published" in s ? s.eb14Published : {};
+    local published = s != null && "publishedRailPairs" in s ? s.publishedRailPairs : {};
     OpexLotSiteStock(owner, view);
     OpexLotSiteBatch(view, generated, published, true);
   }
@@ -229,9 +229,9 @@ function OpexLotSiteOpen(event)
   OpexLotSiteForget(this, id);
 }
 
-function OpexLotSiteInstall()
+function OpexLoadRailListFirstSites()
 {
-  OpexLotSiteLoadList();
+  OpexLoadRailListFirstBeforeSites();
   OpexAI._lotSites <- null;
   OpexAI._lotClosed <- null;
   OpexAI._lotSiteCloseBase <- OpexAI._onIndustryClose;
@@ -249,5 +249,5 @@ function OpexLotSiteInstall()
   }
 }
 
-::OpexLotSiteLoadList <- OpexLoadRailListFirst;
-::OpexLoadRailListFirst = OpexLotSiteInstall;
+::OpexLoadRailListFirstBeforeSites <- OpexLoadRailListFirst;
+::OpexLoadRailListFirst = OpexLoadRailListFirstSites;

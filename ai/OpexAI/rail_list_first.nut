@@ -39,7 +39,7 @@ function OpexRailListPass(year)
     local available = OpexAvailableCapital();
     local gate = OpexAsyncRepublishActive(this) && OpexAsyncRailJobAlive(this);
     local job = this._po01cJob;
-    local keys = gate && job != null && ("eb14Published" in job) ? job.eb14Published : null;
+    local keys = gate && job != null && ("publishedRailPairs" in job) ? job.publishedRailPairs : null;
     foreach (p in this._projects.best) {
       if (p == null || p.mode != "rail" || p.payload == null
           || OpexProjectFinanceCapital(p) > available) continue;
@@ -65,7 +65,7 @@ function OpexRailListFull(owner)
       && !owner._portfolioInvalidated && !("projects" in owner._failedTasks);
 }
 
-// Inside the slack ledger, hence below OpexModelNext. Its caller clears
+// Inside the slack ledger, hence below OpexRunNextTaskWithSlackLedgerModel. Its caller clears
 // _railWorkerSteppedThisTick. Never step the worker in a priority visit.
 function OpexRailListNext()
 {
@@ -80,7 +80,7 @@ function OpexRailListNext()
       if (!task.enabled) break;
       s.recalled = true;
       task.dueCycle = this._taskCycle + 1;
-      this._c41LastTaskName = task.name;
+      this._lastDispatchedTaskName = task.name;
       if (DECISION_LOG) {
         _currentTaskName = task.name;
         _currentTaskLogged = false;
@@ -115,14 +115,14 @@ function OpexRailListInstall(mask)
 
 function OpexRailListRest(owner, snapshot)
 {
-  if (!OpexRailListFull(owner) || owner._c76ForceReloadRegen) return false;
+  if (!OpexRailListFull(owner) || owner._regenerateAfterLoad) return false;
   // A new batch may have taken ownership since the last pass. Before
-  // its first eligible publication EB14 can hold the entire build queue.
+  // its first eligible publication the rail scan can hold the entire build queue.
   local job = owner._po01cJob;
   if (OpexAsyncRepublishActive(owner) && OpexAsyncRailJobAlive(owner)
-      && (job == null || !("eb14Published" in job) || job.eb14Published == null
-          || job.eb14Published.len() == 0)) return false;
-  local r = owner._c76Revisions;
+      && (job == null || !("publishedRailPairs" in job) || job.publishedRailPairs == null
+          || job.publishedRailPairs.len() == 0)) return false;
+  local r = owner._layerRevisions;
   // Lines change on every build. Only changes to the supply, acceptance
   // or rail engines invalidate the reason to wait for this snapshot.
   local rest = r != null && r.engines.rail == snapshot.engines_rail
@@ -140,7 +140,7 @@ function OpexRailListStep(owner)
   if (job != null && ("listWaiting" in job)) {
     if (OpexRailListRest(owner, job.snapshot)) return false;
     delete job.listWaiting;
-    job.eb14HandTick = false;
+    job.yieldTickToBuild = false;
   }
   return OpexRailListStepBase(owner);
 }

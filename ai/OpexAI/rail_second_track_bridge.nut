@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 jrdoublet
 /* v233l_track2_bridge : la voie 2 d'une ligne GOOD longue peut franchir la voie 1 par un
- * pont court (docs/journaux/fable_deuxieme_voie_20261125.md).
+ * pont court pour franchir les rails existants sans les couper.
  *
  * Cause visee : la tete de quai secondaire est souvent du mauvais cote de la voie 1 (poche
  * fermee). La voie 1 est interdite en bloc a la voie 2 (OpexV190PlanDoubleTrack), et

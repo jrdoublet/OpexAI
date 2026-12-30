@@ -6,8 +6,8 @@
  * The outstanding loan says whether the company was ever richer than its
  * repayment floor, once and for all. What matters is whether the openings need
  * the cash now, and the known projects do not tell it: they are published a few
- * at a time and the list is empty most of the time (journals #359, #360, #372
- * and #373). It is measured instead: at the end of every project pass, the
+ * at a time, so an empty list may simply mean the next pass is unfinished.
+ * To measure the available cash at the end of every project pass, the
  * balance is what the openings did not take. The lowest of the month is the
  * purse of the next one:
  * - one purse for all: what one investment spends, the other no longer has;
@@ -102,10 +102,10 @@ function OpexIdleSee()
 }
 
 /* End of a completed project pass. */
-function OpexIdlePassOutcome(year, builtCount, c75KPassData, c75StopReason, c80DiscardsThisPass)
+function OpexFinalizeChainBuildPassIdleCash(year, builtCount, c75KPassData, chainStopReason, discardedInPass)
 {
   OpexIdleSee();
-  return this._idleBaseOutcome(year, builtCount, c75KPassData, c75StopReason, c80DiscardsThisPass);
+  return this._idleBaseOutcome(year, builtCount, c75KPassData, chainStopReason, discardedInPass);
 }
 
 /* Roll before both observations and requests, whichever comes first. */
@@ -138,7 +138,9 @@ function OpexIdlePurse(owner)
       if (AIVehicle.IsValidVehicle(v) && OpexRenewPending(v)) cash -= price;
     }
   }
-  return (OPEX_IDLE.purse < cash ? OPEX_IDLE.purse : cash) - OpexCityFeederEngagedCapital(owner);
+  // Both balances are gross. Engaged capital excludes the train held by OpexAvailableCapital.
+  return (OPEX_IDLE.purse < cash ? OPEX_IDLE.purse : cash)
+      - RAIL_SERVICE_RATING_HOLD.amount - OpexCityFeederEngagedCapital(owner);
 }
 
 /* The balance left is seen as well: a purse opened before the next pass must
@@ -168,22 +170,22 @@ function OpexIdleAwaited(owner, purse, score)
 }
 
 OpexAI._idleBaseOutcome <- OpexAI._finalizeChainBuildPass;
-OpexAI._finalizeChainBuildPass <- OpexIdlePassOutcome;
+OpexAI._finalizeChainBuildPass <- OpexFinalizeChainBuildPassIdleCash;
 
 // Do not reopen a purse: Save can interrupt a purchase before its debit.
 // Only the two guards cannot be reconstructed from the engine's balance.
-function OpexIdleSave()
+function OpexSaveIdleCash()
 {
-  local data = this._idleBaseSave();
+  local data = this._saveBeforeIdleCash();
   local state = { stopped = OPEX_AIR_RENEW_CASH_STOP };
   if ("served" in OPEX_IDLE && OPEX_IDLE.served != null) state.line <- OPEX_IDLE.served.lineId;
   data.idleGuards <- state;
   return data;
 }
 
-function OpexIdleLoad(version, data)
+function OpexLoadIdleCash(version, data)
 {
-  this._idleBaseLoad(version, data);
+  this._loadBeforeIdleCash(version, data);
   if (typeof data != "table" || !("idleGuards" in data) || typeof data.idleGuards != "table") return;
   local state = data.idleGuards;
   if ("stopped" in state && typeof state.stopped == "bool") ::OPEX_AIR_RENEW_CASH_STOP = state.stopped;
@@ -192,10 +194,10 @@ function OpexIdleLoad(version, data)
 }
 
 if ("Save" in OpexAI) {
-  OpexAI._idleBaseSave <- OpexAI.Save;
-  OpexAI.Save <- OpexIdleSave;
-  OpexAI._idleBaseLoad <- OpexAI.Load;
-  OpexAI.Load <- OpexIdleLoad;
+  OpexAI._saveBeforeIdleCash <- OpexAI.Save;
+  OpexAI.Save <- OpexSaveIdleCash;
+  OpexAI._loadBeforeIdleCash <- OpexAI.Load;
+  OpexAI.Load <- OpexLoadIdleCash;
 }
 
 // A failed purchase is never returned to service, even after the usual timeout.

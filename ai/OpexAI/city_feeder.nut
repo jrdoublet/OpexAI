@@ -3,9 +3,9 @@
 /* FEEDERS-VILLES: observations are deliberately cold after load. No
  * nominal capacity, partial trip or stale observation admits a feeder. */
 /* The repeated 4000-opcode floor is a historical scheduling heuristic,
- * not a measured bound on an indivisible step (review 2026-12-07, step 20 P3-1).
+ * not a measured bound on an indivisible step.
  * Monthly capacity conversions below approximate a month as 30 days;
- * GetLastMonthProduction actually covers a calendar month (step 20 P3-2). */
+ * GetLastMonthProduction actually covers a calendar month. */
 OPEX_CITY_FEEDER_OBS_DAY <- -1;
 OPEX_CITY_FEEDER_MONTH <- -1;
 OPEX_CITY_FEEDER_SEEN_MONTH <- -1;
@@ -128,9 +128,9 @@ function OpexRailServiceRatingEngagedDirect(owner)
     local lv2 = owner._railLongV2Pending;
     if (("quotedCost" in lv2) && lv2.quotedCost > 0) engaged += lv2.quotedCost;
   }
-  if (("_v284State" in owner) && owner._v284State != null
-      && ("pending" in owner._v284State) && owner._v284State.pending != null) {
-    local p = owner._v284State.pending;
+  if (("_trainGrowthState" in owner) && owner._trainGrowthState != null
+      && ("pending" in owner._trainGrowthState) && owner._trainGrowthState.pending != null) {
+    local p = owner._trainGrowthState.pending;
     if (("phase" in p) && (p.phase == "approach" || p.phase == "depot")
         && ("engine" in p) && p.engine >= 0
         && ("wagon" in p) && p.wagon >= 0 && ("wagons" in p)) {
@@ -2099,8 +2099,9 @@ function OpexCityFeederSourceStock(line)
 }
 
 /* One more bus when a whole busload is still waiting after every bus at
- * the stop is full: the measured stock exceeds what the fleet lifts. */
-function OpexCityFeederNeedsExpansion(stock, capacity)
+ * the stop is full: the measured stock exceeds what the fleet lifts. Centre lines also
+ * supply the line and owner for a capacity quote at their depot. */
+function OpexCityFeederNeedsExpansion(stock, capacity, ...)
 {
   return capacity > 0 && stock.waiting - stock.room >= capacity;
 }
@@ -2118,6 +2119,11 @@ function OpexCityFeederSellPending(owner, line)
   if (!("citySellPending" in line) || line.citySellPending < 0) return;
   local v = line.citySellPending;
   if (AIVehicle.IsValidVehicle(v)) {
+    if (!OpexPendingSaleMatches(line, line.vehicles, v, AIVehicle.VT_ROAD)) {
+      line.citySellPending = -1;
+      OpexSaveProjectionDrop(owner, line);
+      return;
+    }
     if (!AIVehicle.IsStoppedInDepot(v)) {
       /* SendVehicleToDepot toggles an existing depot order: resend only if lost. */
       if (!AIOrder.IsGotoDepotOrder(v, AIOrder.ORDER_CURRENT)) AIVehicle.SendVehicleToDepot(v);
@@ -2128,7 +2134,13 @@ function OpexCityFeederSellPending(owner, line)
   for (local i = line.vehicles.len() - 1; i >= 0; i--)
     if (line.vehicles[i] == v) line.vehicles.remove(i);
   local live = 0;
-  foreach (x in line.vehicles) if (AIVehicle.IsValidVehicle(x)) live++;
+  local first = -1;
+  foreach (x in line.vehicles) if (AIVehicle.IsValidVehicle(x)) {
+    if (live == 0) first = x;
+    live++;
+  }
+  // Event lookup also reads the original bus number outside the fleet.
+  if ("vehicle" in line && line.vehicle == v) line.vehicle = first;
   line.trains = live; line.vehCount = live; line.predTrains = live;
   line.citySellPending = -1;
   OpexSaveProjectionDrop(owner, line);
@@ -2140,6 +2152,7 @@ function OpexCityFeederSellPending(owner, line)
 function OpexCityFeederReduce(owner, line, stock, live)
 {
   if (!OpexCityFeederNeedsReduction(stock, live)) return false;
+  if (!OpexPendingSaleMatches(line, line.vehicles, stock.idle, AIVehicle.VT_ROAD)) return false;
   if (!AIVehicle.SendVehicleToDepot(stock.idle)) return false;
   if ("citySellPending" in line) line.citySellPending = stock.idle;
   else line.citySellPending <- stock.idle;

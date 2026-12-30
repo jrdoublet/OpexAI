@@ -22,14 +22,14 @@ if (!("OpexLoggedOpen" in this)) {
       local town = ctx.towns[i];
       if (town.pop < OPEX_AIRPORT_MIN_TOWN_POP) t.small++;
       else if (("t" + town.id) in scan.refused) t.refused++;
-      else if ((town.id in ours) && !(town.id in ctx.c83TopTownIds)) t.owned++;
+      else if ((town.id in ours) && !(town.id in ctx.topSlotTownIds)) t.owned++;
       else t.eligible++;
     }
     local h = scan.loss.hubs;
     local room = scan.work.townsLeft;
     foreach (hub in ctx.hubs) {
       h.seen++;
-      if (hub.ac04Blocked && hub.routes == 0) { h.blocked++; continue; }
+      if (hub.hubRouteLimitReached && hub.routes == 0) { h.blocked++; continue; }
       local left = OpexAirAirportMaxRoutes(AIAirport.GetAirportType(hub.anchor)) - hub.routes;
       if (left <= 0) h.full++;
       else { h.free += left; room += left; }
@@ -102,18 +102,18 @@ if (!("OpexLoggedOpen" in this)) {
   };
   ::OpexScanJudge = function(ctx, scan, combo, airport, plane, a, b) {
     if (!("loss" in scan)) return OpexLoggedJudge(ctx, scan, combo, airport, plane, a, b);
-    local trace = { forward = ctx.c78Gen, reason = "unknown" };
+    local trace = { forward = ctx.logAirSiteScan, reason = "unknown" };
     OPEX_SCAN_TRACE = trace;
-    ctx.c78Gen = true;
+    ctx.logAirSiteScan = true;
     local ok;
     try {
       ok = OpexLoggedJudge(ctx, scan, combo, airport, plane, a, b);
     } catch (error) {
-      ctx.c78Gen = trace.forward;
+      ctx.logAirSiteScan = trace.forward;
       OPEX_SCAN_TRACE = null;
       throw error;
     }
-    ctx.c78Gen = trace.forward;
+    ctx.logAirSiteScan = trace.forward;
     OPEX_SCAN_TRACE = null;
     local reason = ok ? "plan" : trace.reason;
     if (!ok && reason == "economics_unavailable" && (AIR_SCAN_FIX & 16)

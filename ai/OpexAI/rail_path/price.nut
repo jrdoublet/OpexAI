@@ -47,7 +47,7 @@ class OpexRailPricePath extends OpexRailPath
 
   /* Alias des methodes de la classe mere. L'appel par la fonction native
    * "call" est interdit ici : sous un cadre natif, OpenTTD refuse toute
-   * commande, meme en AITestMode (BuildTunnel de _FindTunnel, banc #203). */
+   * commande, meme BuildTunnel en AITestMode dans _FindTunnel. */
   _UnpricedPrepare = OpexRailUnpricedPath._Prepare;
   _UnpricedFindTunnel = OpexRailUnpricedPath._FindTunnel;
   _UnpricedPushStruct = OpexRailUnpricedPath._PushStruct;

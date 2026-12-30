@@ -9,7 +9,7 @@
 function OpexNextSkipFreight(s, unit)
 {
   if (unit.kind != "freight" || "leanPlan" in unit) return false;
-  local cat = s.eb14Catalog;
+  local cat = s.railScanCatalog;
   local cargo = unit.cargo;
   if (!(cargo in cat.producers) || !(cargo in cat.wagonByCargo)
       || cat.locoByCargoWagons == null || !(cargo in cat.locoByCargoWagons)) return false;

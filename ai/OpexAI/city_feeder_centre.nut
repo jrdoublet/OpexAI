@@ -35,7 +35,7 @@ const CENTRE_FEEDER_PAIR = 2;
 /* route.nut:2990-2998: BuildVehicleFirst builds one vehicle and clones it once. */
 const CENTRE_FEEDER_OPENING = 2;
 /* road.nut:1487: a tile whose catchment acceptance is 8 or less is skipped. */
-const CENTRE_FEEDER_MIN_ACCEPTANCE = 8;
+const CENTRE_FEEDER_REJECT_UP_TO = 8;
 /* road.nut:1250-1251: CheckRetry waits 365 days. */
 const CENTRE_FEEDER_RETRY_DAYS = 365;
 /* road.nut:1166-1168: without distant-join spreading, above 1300 inhabitants. */
@@ -116,13 +116,13 @@ function OpexCityFeederCentreSecondRing(ring, first)
  * the cargo's own stop type and from a connected road neighbour (+x, -x,
  * +y, -y), which the path proof and the builder need; AAAHogEx tests a bus
  * stop towards +x then +y. No test of our own coverage. */
-function OpexCityFeederCentreSite(ring, cargo, vehType, radius, roadType, used)
+function OpexCityFeederCentreSite(ring, cargo, vehType, radius, roadType, used, rejectUpTo)
 {
   foreach (unowned in [true, false]) {
     for (local tile = ring.Begin(); !ring.IsEnd(); tile = ring.Next()) {
       if ((AITile.GetOwner(tile) == AICompany.COMPANY_INVALID) != unowned) continue;
       if (AITile.GetCargoAcceptance(tile, cargo, 1, 1, radius)
-          <= CENTRE_FEEDER_MIN_ACCEPTANCE || (tile in used)) continue;
+          <= rejectUpTo || (tile in used)) continue;
       foreach (front in OpexAirportFeederRoadFronts(tile, roadType))
         if (OpexCityFeederSourceSite(tile, front, vehType, AIStation.STATION_NEW,
             radius, true)) return { tile = tile, front = front };
@@ -143,13 +143,14 @@ function OpexCityFeederCentrePair(center, w, cargo, roadType, first, used)
   local ring = OpexCityFeederCentreRing(center, w);
   local sites = [];
   if (first < 0) {
-    local s0 = OpexCityFeederCentreSite(ring, cargo, vehType, radius, roadType, used);
+    local s0 = OpexCityFeederCentreSite(ring, cargo, vehType, radius, roadType, used,
+        CENTRE_FEEDER_REJECT_UP_TO);
     if (s0 == null) return null;
     sites.append(s0);
     first = s0.tile;
   }
   local s1 = OpexCityFeederCentreSite(OpexCityFeederCentreSecondRing(ring, first), cargo,
-      vehType, radius, roadType, used);
+      vehType, radius, roadType, used, CENTRE_FEEDER_REJECT_UP_TO);
   if (s1 == null || s1.tile == first) return [];
   sites.append(s1);
   return sites;
@@ -652,13 +653,14 @@ function OpexCityFeederCentreFleet(owner, line, year)
 {
   if (DECISION_LOG) OpexCityFeederWaitTrace(line);
   OpexCityFeederSellPending(owner, line);
-  if ((("citySellPending" in line) && line.citySellPending >= 0)
-      || line.capacity <= 0 || !AIRoad.IsRoadDepotTile(line.depot)) return false;
+  if (("citySellPending" in line) && line.citySellPending >= 0) return false;
+  local capacity = line.capacity;
+  if (capacity <= 0 || !AIRoad.IsRoadDepotTile(line.depot)) return false;
   local live = 0;
   foreach (v in line.vehicles) if (AIVehicle.IsValidVehicle(v)) live++;
   local stock = OpexCityFeederSourceStock(line);
   if (OpexCityFeederReduce(owner, line, stock, live)) return true;
-  if (!OpexCityFeederNeedsExpansion(stock, line.capacity)) return false;
+  if (!OpexCityFeederNeedsExpansion(stock, capacity, line, owner)) return false;
   local mark = DECISION_LOG ? OpexOpsMeasureBegin() : null;
   local refusal = !line.cityTransferObserved ? "no_transfer"
       : OpexCityFeederCentreStationary(line) ? "stationary"

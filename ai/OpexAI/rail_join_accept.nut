@@ -2,8 +2,8 @@
 // Copyright (C) 2026 jrdoublet
 
 // rail_arrival_accept bit 2. Same source exclusions and strict minimum as
-// OpexRailAttachByDistance. A serving line says nothing about acceptance.
-function OpexJoinAttach(c)
+// OpexTryAttachSharedDestByDistance. A serving line says nothing about acceptance.
+function OpexTryAttachSharedDestChecked(c)
 {
   if (c == null || !("kind" in c) || c.kind != "freight"
       || !("cargo" in c) || !AICargo.IsValidCargo(c.cargo)
@@ -33,11 +33,12 @@ function OpexJoinAttach(c)
     if (("mode" in line) && line.mode != "rail") continue;
     if (!("lineId" in line)) continue;
     foreach (side in ends) {
-      local id = OpexLineStationId(line, side);
-      if (id < 0 || !AIStation.IsValidStation(id)) continue;
       local t = side == "A" ? line.stationA : line.stationB;
       local distance = map.DistanceManhattan(dst, t);
       if (distance >= best) continue;
+      // OpexLineStationId already checks station validity.
+      local id = OpexLineStationId(line, side);
+      if (id < 0) continue;
       local key = side == "A" ? "platformA" : "platformB";
       if (!(key in line) || line[key] == null) continue;
       if (!AICargoList_StationAccepting(id).HasItem(c.cargo)) continue;
@@ -79,25 +80,25 @@ function OpexJoinRefresh(c)
   return true;
 }
 
-function OpexJoinAttempt(year, project, rank, built, discards, anchor, yy)
+function OpexTryBuildRailProjectChecked(year, project, rank, built, discards, anchor, yy)
 {
   if (project != null) {
     local c = project.payload;
     // Do not detach the target of an in-flight search under its pathfinder.
     if ((this._railSearch == null || !("candidate" in this._railSearch)
         || this._railSearch.candidate != c) && OpexJoinRefresh(c)
-        && ("c121PrepStock" in c) && c.c121PrepStock)
+        && ("preparedDuringAirYear" in c) && c.preparedDuringAirYear)
       this._airYearPrepDropStock(c, "stale", 0, 0);
   }
-  return this._beforeJoinAttempt(year, project, rank, built, discards, anchor, yy);
+  return this._tryBuildRailProjectBeforeChecked(year, project, rank, built, discards, anchor, yy);
 }
 
 // The simulated quote can span ticks and the planner may refresh both
 // platforms. Check the actual B of each successful quote before spending.
 // STALE leaves the pair eligible for a fresh search on the next pass.
-function OpexJoinQuote(catalog, c, plan, failure = null)
+function OpexQuoteRailCapitalChecked(catalog, c, plan, failure = null)
 {
-  local cost = OpexBeforeJoinQuote(catalog, c, plan, failure);
+  local cost = OpexQuoteRailCapitalBeforeChecked(catalog, c, plan, failure);
   if (cost == null || c.kind != "freight") return cost;
   local b = plan.planB;
   if (!("stationId" in b) || b.stationId == AIStation.STATION_NEW) return cost;
@@ -106,8 +107,8 @@ function OpexJoinQuote(catalog, c, plan, failure = null)
   return OpexRailQuoteFailure(failure, "STALE", b.anchor, 0);
 }
 
-OpexAI._tryAttachSharedDest <- OpexJoinAttach;
-OpexAI._beforeJoinAttempt <- OpexAI._tryBuildRailProject;
-OpexAI._tryBuildRailProject <- OpexJoinAttempt;
-::OpexBeforeJoinQuote <- OpexQuoteRailCapital;
-::OpexQuoteRailCapital = OpexJoinQuote;
+OpexAI._tryAttachSharedDest <- OpexTryAttachSharedDestChecked;
+OpexAI._tryBuildRailProjectBeforeChecked <- OpexAI._tryBuildRailProject;
+OpexAI._tryBuildRailProject <- OpexTryBuildRailProjectChecked;
+::OpexQuoteRailCapitalBeforeChecked <- OpexQuoteRailCapital;
+::OpexQuoteRailCapital = OpexQuoteRailCapitalChecked;

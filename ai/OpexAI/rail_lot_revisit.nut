@@ -5,14 +5,14 @@ require("rail_lot_publish.nut");
 
 // Never use a second copy of a distance window as the template for a
 // newly opened cargo. The base routine mutates the original queue.
-function OpexLotAddOriginal(s, units, index)
+function OpexRailLotAddCargoRevisit(s, units, index)
 {
   local copies = [];
   foreach (u in units) if ("lotReplay" in u && u.kind == "freight") {
     copies.append(u);
     u.kind = "replay";
   }
-  local added = OpexLotAddBase(s, units, index);
+  local added = OpexRailLotAddCargoBeforeRevisit(s, units, index);
   foreach (u in copies) u.kind = "freight";
   return added;
 }
@@ -52,7 +52,7 @@ function OpexLotRemember(scope, unit)
     scope.history.append(row);
   }
   row.ops <- scope.log != null ? scope.log.ops : scope.cost;
-  row.previous <- OpexLotEquipment(scope.job.eb14Catalog);
+  row.previous <- OpexLotEquipment(scope.job.railScanCatalog);
 }
 
 // A replacement while comparing supersedes the pending queue. Recompute
@@ -64,7 +64,7 @@ function OpexLotReorder(scope)
   local owner = scope.owner;
   while (OpexRailLotChanged(s, owner._catalog, "railLocos")) {
     local fresh = clone owner._catalog;
-    local equivalent = OpexLotEquivalent(s.eb14Catalog, fresh);
+    local equivalent = OpexLotEquivalent(s.railScanCatalog, fresh);
     local same = false;
     while (equivalent.getstatus() != "dead") {
       same = resume equivalent;
@@ -75,11 +75,11 @@ function OpexLotReorder(scope)
       return;
     }
     if (!(RAIL_LOT_FRESH & 2)) {
-      fresh.industries = s.eb14Catalog.industries;
-      fresh.producers = s.eb14Catalog.producers;
+      fresh.industries = s.railScanCatalog.industries;
+      fresh.producers = s.railScanCatalog.producers;
     }
     local rows = clone scope.history;
-    local compare = OpexLotCompare(s.eb14Catalog, fresh, rows);
+    local compare = OpexLotCompare(s.railScanCatalog, fresh, rows);
     while (compare.getstatus() != "dead") {
       resume compare;
       if (compare.getstatus() != "dead") yield null;
@@ -102,18 +102,18 @@ function OpexLotReorder(scope)
     // Replays get independent scans. Unread bands have no measured cost.
     foreach (i, row in rows) {
       local band = [];
-      OpexAsyncAddRailBand(band, "freight", row.cargo, row.low, row.high, 0, s.eb14Catalog.bounds.railMax);
+      OpexAsyncAddRailBand(band, "freight", row.cargo, row.low, row.high, 0, s.railScanCatalog.bounds.railMax);
       local unit = "template" in row ? clone row.template : band[0];
       unit.lotReplay <- true;
       unit.lotSlot <- row.slot;
       units.insert(scope.index + i, unit);
     }
-    s.eb14BandsTotal = units.len();
+    s.railBandCount = units.len();
     break;
   }
 }
 
-function OpexLotRevisitGenerate(owner, s)
+function OpexRailLotGenerateRevisit(owner, s)
 {
   local lines = s.lines;
   local abandoned = s.abandoned;
@@ -143,7 +143,7 @@ function OpexLotRevisitGenerate(owner, s)
           && !("tier" in scope.units[scope.index])) {
         while (OpexRailListRest(owner, s.snapshot)) {
           s.listWaiting <- true;
-          s.eb14HandTick <- true;
+          s.yieldTickToBuild <- true;
           yield null;
         }
       }
@@ -160,6 +160,6 @@ function OpexLotRevisitGenerate(owner, s)
   s.abandoned = abandoned;
 }
 
-::OpexLotAddBase <- OpexRailLotAddCargo;
-::OpexRailLotAddCargo = OpexLotAddOriginal;
-::OpexRailLotGenerate = OpexLotRevisitGenerate;
+::OpexRailLotAddCargoBeforeRevisit <- OpexRailLotAddCargo;
+::OpexRailLotAddCargo = OpexRailLotAddCargoRevisit;
+::OpexRailLotGenerate = OpexRailLotGenerateRevisit;

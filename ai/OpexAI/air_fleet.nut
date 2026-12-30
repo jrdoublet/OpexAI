@@ -82,6 +82,16 @@ function OpexAirReinforcementCost(line, hangar, engine, price)
   return cost > 0 ? cost : null;
 }
 
+// A failed command or resale can span ticks. Requote the actual fallback
+// against the current balance, including any outstanding train commitment.
+function OpexAirRetryFunded(line, hangar, engine, price)
+{
+  if (price <= 0) return false;
+  local need = (MAGIC_FIX & 2) != 0 ? OpexAirReinforcementCost(line, hangar, engine, price)
+      : OpexEstimFinanceCapital("fleet", price, 0);
+  return need != null && OpexAvailableCapital() >= need;
+}
+
 function OpexAirAddPlane(line, catalog = null, lines = null, forcedEngine = null)
 {
   local result = { added = 0, reason = "" };
@@ -109,14 +119,16 @@ function OpexAirAddPlane(line, catalog = null, lines = null, forcedEngine = null
   if (template == null) { result.reason = "NOLIVE"; return result; }
   local oldEngine = AIVehicle.GetEngineType(template);
   local targetEngine = oldEngine;
-  /* The marginal model prices a SAME-engine acquisition. Never mix a
-   * V252 suggested replacement into a verified V161 marginal purchase. */
-  if (forcedEngine != null && (forcedEngine != oldEngine
+  // Un devis compare par modele engage le hangar, meme si le clone coute moins.
+  local exact = forcedEngine != null && (GAME_DATA_RULES & 512);
+  if (forcedEngine != null && ((!exact && forcedEngine != oldEngine)
       || !AIEngine.IsValidEngine(forcedEngine) || !AIEngine.IsBuildable(forcedEngine))) {
     result.reason = "MARGINAL_ENGINE_STALE"; return result;
   }
 
-  if (catalog != null && forcedEngine == null) {
+  if (exact) {
+    targetEngine = forcedEngine;
+  } else if (catalog != null && forcedEngine == null) {
     local candidate = OpexAirBestEngineForLine(line, catalog);
     if (candidate != null && candidate != oldEngine && AIEngine.IsBuildable(candidate)) {
       targetEngine = candidate;
@@ -150,9 +162,10 @@ function OpexAirAddPlane(line, catalog = null, lines = null, forcedEngine = null
   } else {
     need = OpexEstimFinanceCapital("fleet", price, 0);
   }
-  local money = AICompany.GetBankBalance(AICompany.COMPANY_SELF);
+  /* Le moteur retenu au hangar peut couter plus que le devis du portefeuille. */
+  local money = OpexAvailableCapital();
   if (need == null || money < need) {
-    if (targetEngine != oldEngine) {
+    if (!exact && targetEngine != oldEngine) {
       local fallbackPrice = AIEngine.GetPrice(oldEngine);
       if (fallbackPrice > 0) {
         local fallbackNeed;
@@ -191,16 +204,18 @@ function OpexAirAddPlane(line, catalog = null, lines = null, forcedEngine = null
   if ((AIR_PICKUP_ARMED.len() > 0 && (line in AIR_PICKUP_ARMED)) || AIR_PICKUP_RELEASE.len() > 0) {
     // Even an unshared clone would copy the founder's full-load flag.
     extra = OpexAirPickupBuildOrdinary(line, hangar, targetEngine);
-    if (extra < 0 && targetEngine != oldEngine) {
+    if (extra < 0 && !exact && targetEngine != oldEngine) {
       targetEngine = oldEngine;
       price = AIEngine.GetPrice(oldEngine);
+      if (!OpexAirRetryFunded(line, hangar, oldEngine, price)) { result.reason = "CASH"; return result; }
       extra = OpexAirPickupBuildOrdinary(line, hangar, oldEngine);
     }
   } else if (targetEngine == oldEngine) {
     extra = AIVehicle.CloneVehicle(hangar, template, true);
     if (extra == null || !AIVehicle.IsValidVehicle(extra)) {
-      local engine = AIVehicle.GetEngineType(template);
+      local engine = exact ? targetEngine : AIVehicle.GetEngineType(template);
       local cargo = ("cargo" in line) ? line.cargo : 0;
+      if (!OpexAirRetryFunded(line, hangar, engine, AIEngine.GetPrice(engine))) { result.reason = "CASH"; return result; }
       extra = AIVehicle.BuildVehicleWithRefit(hangar, engine, cargo);
       if (extra != null && AIVehicle.IsValidVehicle(extra)) {
         if (!AIOrder.ShareOrders(extra, template)) {
@@ -222,8 +237,10 @@ function OpexAirAddPlane(line, catalog = null, lines = null, forcedEngine = null
       }
     }
     if (extra == null || !AIVehicle.IsValidVehicle(extra)) {
+      if (exact) { result.reason = "BUILD"; return result; }
       targetEngine = oldEngine;
       price = AIEngine.GetPrice(oldEngine);
+      if (!OpexAirRetryFunded(line, hangar, oldEngine, price)) { result.reason = "CASH"; return result; }
       extra = AIVehicle.CloneVehicle(hangar, template, true);
     }
   }
@@ -264,6 +281,12 @@ function OpexAirAddPlane(line, catalog = null, lines = null, forcedEngine = null
   return result;
 }
 
+function OpexAirLastGrowthLost(line)
+{
+  return ("airGrowthSampleCount" in line) && line.airGrowthSampleCount > 0
+      && ("lastExtraPlaneProfit" in line) && line.lastExtraPlaneProfit <= 0;
+}
+
 /* V161 : valeur NETTE du prochain avion, en GBP/an, pour UN achat.
  * C121 chiffre la cannibalisation du reseau pour un palier n -> n+1 exact.
  * Une marge observee sur un palier precedent n'est pas celle du prochain.
@@ -287,17 +310,16 @@ function OpexAirMarginalNextPlane(line, catalog, have, neighbours)
   local price = AIEngine.GetPrice(engineId);
   if (price <= 0) return null;
   /* Une observation du dernier renfort deficitaire constitue un veto. */
-  if (("c121MarginalSamples" in line) && line.c121MarginalSamples > 0
-      && ("c121LastMarginalProfit" in line) && line.c121LastMarginalProfit <= 0)
+  if (OpexAirLastGrowthLost(line))
     return null;
 
-  if (("c121MarginalBaseVehicles" in line) && line.c121MarginalBaseVehicles == have
-      && ("c121MarginalSamples" in line) && line.c121MarginalSamples == 0
-      && ("c121MarginalProfit" in line) && ("c121MarginalRevenue" in line)
-      && ("c121MarginalRunning" in line) && ("c121MarginalAmort" in line)) {
-    local dR = line.c121MarginalRevenue;
-    local dE = line.c121MarginalRunning;
-    local dA = line.c121MarginalAmort;
+  if (("extraPlaneQuoteFleetSize" in line) && line.extraPlaneQuoteFleetSize == have
+      && ("airGrowthSampleCount" in line) && line.airGrowthSampleCount == 0
+      && ("extraPlaneProfit" in line) && ("extraPlaneRevenue" in line)
+      && ("extraPlaneRunningCost" in line) && ("extraPlaneDepreciation" in line)) {
+    local dR = line.extraPlaneRevenue;
+    local dE = line.extraPlaneRunningCost;
+    local dA = line.extraPlaneDepreciation;
     if (("estimMarginalBaseVehicles" in line)
         && line.estimMarginalBaseVehicles == have
         && ("estimMarginalRawRevenue" in line)
@@ -308,7 +330,7 @@ function OpexAirMarginalNextPlane(line, catalog, have, neighbours)
     }
     /* Save/Load arrondit les floats top-level separement : reconstruire le
      * profit depuis les trois composantes sauvegardees reste exact pour le
-     * classement, meme si l'ancien champ c121MarginalProfit differait d'1 GBP. */
+     * classement, meme si l'ancien champ extraPlaneProfit differait d'1 GBP. */
     local dP = dR - dE - dA;
     if (dP <= 0 || dR <= 0 || dE < 0 || dA < 0) return null;
     return { revenue = dR, running = dE, amort = dA, profit = dP,
@@ -362,7 +384,7 @@ function OpexAirHubNeighbourCount(line, routesIndex)
   return count > 0 ? count : 0;
 }
 
-// UpdateStationRating (OpenTTD 15.3, docs/mecanique_jeu.md sections 3 and 8.4).
+// UpdateStationRating (OpenTTD 15.3, station_cmd.cpp).
 // The attainable rating assumes the top pickup tier (130 points). All other
 // terms belong to this aircraft and station. C121 bounds rated stock by waiting/2.
 function OpexAirPickupTargetPct(station, cargo, plane, now)

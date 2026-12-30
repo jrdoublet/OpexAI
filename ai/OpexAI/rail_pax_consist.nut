@@ -332,8 +332,8 @@ function OpexConsistPick(cat, cargo, distance, monthly, trains, secondary, lengt
  * servir tel quel si le site accepte le quai voulu et la flotte ne change
  * pas. Aucune recherche reprenable ne conserve cette reference. */
 RAIL_CONSIST_WANTED <- null;
-OpexConsistBeforePrepare <- OpexPrepareRailRoute;
-function OpexConsistPrepare(catalog, budget, candidate, alternativeRatio, hardCap = null)
+OpexPrepareRailRouteBeforeConsist <- OpexPrepareRailRoute;
+function OpexPrepareRailRouteConsist(catalog, budget, candidate, alternativeRatio, hardCap = null)
 {
   local wanted = null;
   local original = null;
@@ -349,8 +349,8 @@ function OpexConsistPrepare(catalog, budget, candidate, alternativeRatio, hardCa
   ::RAIL_CONSIST_WANTED = wanted;
   local plan = null;
   try {
-    plan = hardCap == null ? OpexConsistBeforePrepare(catalog, budget, candidate, alternativeRatio)
-        : OpexConsistBeforePrepare(catalog, budget, candidate, alternativeRatio, hardCap);
+    plan = hardCap == null ? OpexPrepareRailRouteBeforeConsist(catalog, budget, candidate, alternativeRatio)
+        : OpexPrepareRailRouteBeforeConsist(catalog, budget, candidate, alternativeRatio, hardCap);
   } catch (err) {
     ::RAIL_CONSIST_WANTED = null;
     if (wanted != null) candidate.platformLength = original;
@@ -363,12 +363,12 @@ function OpexConsistPrepare(catalog, budget, candidate, alternativeRatio, hardCa
   return plan;
 }
 
-OpexConsistBeforeEconomics <- OpexLineEconomics;
-function OpexConsistEconomics(catalog, cargo, distance, monthlyUnits, kind, fixedPlatformLength = 0,
+OpexLineEconomicsBeforeConsist <- OpexLineEconomics;
+function OpexLineEconomicsConsist(catalog, cargo, distance, monthlyUnits, kind, fixedPlatformLength = 0,
     routeDistance = null, profile = null, cruiseCache = null, wagonOverride = null,
     locoChoicesOverride = null, secondary = null, longGood = false)
 {
-  local prior = OpexConsistBeforeEconomics(catalog, cargo, distance, monthlyUnits, kind, fixedPlatformLength,
+  local prior = OpexLineEconomicsBeforeConsist(catalog, cargo, distance, monthlyUnits, kind, fixedPlatformLength,
       routeDistance, profile, cruiseCache, wagonOverride, locoChoicesOverride, secondary, longGood);
   if (fixedPlatformLength <= 0 || kind != "pax" || CANDIDATE_SLICES_MODE <= 0 || !MODE_RAIL
       || prior == null || wagonOverride != null || locoChoicesOverride != null) return prior;
@@ -384,5 +384,5 @@ function OpexConsistEconomics(catalog, cargo, distance, monthlyUnits, kind, fixe
   // Aucun devis accessible : la garde de financement ordinaire reste seule decisionnaire.
   return pick == null ? prior : pick;
 }
-OpexPrepareRailRoute = OpexConsistPrepare;
-OpexLineEconomics = OpexConsistEconomics;
+OpexPrepareRailRoute = OpexPrepareRailRouteConsist;
+OpexLineEconomics = OpexLineEconomicsConsist;

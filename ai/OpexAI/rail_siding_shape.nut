@@ -65,15 +65,15 @@ function OpexSidingShapeLast(route, first, need, maxLast)
 /* Voie principale a une aiguille en pointe (OpexV284Trace, mainAtSwitch) :
  * la suite absente des embranchements connus si exactement une y figure,
  * sinon la suite droite du traceur. */
-function OpexSidingShapeMainOf(branches, c1, c2, straight)
+function OpexSidingShapeMainOf(branches, firstRouteTile, secondRouteTile, straight)
 {
   local in1 = false, in2 = false;
   foreach (tile in branches) {
-    if (tile == c1) in1 = true;
-    if (tile == c2) in2 = true;
+    if (tile == firstRouteTile) in1 = true;
+    if (tile == secondRouteTile) in2 = true;
   }
-  if (in1 && !in2) return c2;
-  if (in2 && !in1) return c1;
+  if (in1 && !in2) return secondRouteTile;
+  if (in2 && !in1) return firstRouteTile;
   return straight;
 }
 
@@ -385,10 +385,7 @@ function OpexSidingShapeWindow(line, route, length, minFirst, maxFirst, rejects,
   local kept = [];
   local visits = min(count, 192);
   for (local i = 0; i < visits && OpexOpsMeasureEnd(budget.mark) < SIDING_TOTAL_OPS && budget.tests < 256; i++) {
-    local quarter = [2, 1, 3, 0][i % 4];
-    local rank = quarter * ((visits + 3) / 4) + i / 4;
-    if (rank >= visits) continue;
-    local first = minFirst + rank * count / visits;
+    local first = OpexSidingShapeFirst(minFirst, count, visits, i);
     if (first < 2) continue;
     stats.seen++;
     local last = OpexSidingShapeLast(route, first, need, maxLast);
@@ -451,8 +448,8 @@ function OpexSidingShapeWindow(line, route, length, minFirst, maxFirst, rejects,
   foreach (win in kept) {
     foreach (n in win.starts) {
       if (OpexOpsMeasureEnd(budget.mark) >= SIDING_TOTAL_OPS || budget.tests >= 256) { spent = true; break; }
-      if ("r52LoopTestsStart" in budget) budget.r52LoopTestsStart = budget.tests;
-      else budget.r52LoopTestsStart <- budget.tests;
+      if ("testsBeforeLoop" in budget) budget.testsBeforeLoop = budget.tests;
+      else budget.testsBeforeLoop <- budget.tests;
       local before = OpexOpsMeasureEnd(budget.mark);
       tries++;
       local found = OpexSidingLoopPath(route, win.first, win.last, length, n - route[win.first], 1, rejects, budget);
@@ -750,8 +747,8 @@ function OpexSidingShapeAStarPass(line, route, length, first, ctx, rejects, budg
   if (sw == null) return null;
   foreach (n in sw.starts) {
     if (OpexSidingShapeSpent(budget)) return null;
-    if ("r52LoopTestsStart" in budget) budget.r52LoopTestsStart = budget.tests;
-    else budget.r52LoopTestsStart <- budget.tests;
+    if ("testsBeforeLoop" in budget) budget.testsBeforeLoop = budget.tests;
+    else budget.testsBeforeLoop <- budget.tests;
     local before = OpexOpsMeasureEnd(budget.mark);
     acc.tries++;
     local found = OpexSidingLoopPath(route, first, last, length, n - route[first], 1, rejects, budget);

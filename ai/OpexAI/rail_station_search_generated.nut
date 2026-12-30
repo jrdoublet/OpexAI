@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 jrdoublet
-// Genere par sweeps/opmagic_tasks_generate.py depuis builder_rail.nut.
+// Reutiliser les informations de gare pendant la recherche ferroviaire.
 function OpexRailPassengerSitePlansDirectRing(center, otherCenter, radius, length, maxPlans, cargo, coverage,
                           wantProduction, stats = null, requireDouble = false, exactCargo = false, workMark = null)
 {

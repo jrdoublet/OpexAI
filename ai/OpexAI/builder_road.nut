@@ -2,20 +2,20 @@
 // Copyright (C) 2026 jrdoublet
 /* Lignes routieres : bus ville<->ville, et camions industrie->industrie / industrie->ville.
  *
- * Le trace n'utilise PAS Pathfinder.Road. Sur la graine gelee, l'A* de la bibliotheque a coute
- * 696 794 opcodes pour 500 iterations sur la paire la plus proche (20 tuiles), alors qu'un essai
- * de trace Manhattan coute 121 opcodes. Ici, on echantillonne des sites d'arret dans le rayon de
- * l'extremite, puis on accepte seulement l'un des deux L que BuildRoad valide sous AITestMode.
- * C'est borne, assez court pour le creneau que le rail refuse, et chaque arete reelle est
- * revalidee.
+ * Une recherche complete du chemin peut absorber le budget du tour avant
+ * meme la verification des arrets. Pour les liaisons simples, echantillonner
+ * des sites d'arret dans le rayon de chaque extremite. Relier leurs facades
+ * par un trace en L. Chaque choix du premier axe donne un coude different.
+ * Essayer les deux orientations permet de contourner certains obstacles
+ * en gardant un cout de recherche borne. Verifier chaque troncon avec
+ * BuildRoad sous AITestMode avant de passer a la construction.
  *
- * [!] PISTES DEJA ECARTEES PAR LA MESURE, ne pas les reproposer (docs/opexai_mode_route) :
- *   - Pathfinder.Road : 696 794 opcodes contre 171 356 pour le trace Manhattan borne ;
- *   - arrets traversants (BuildDriveThroughRoadStation) : 912 232 opcodes, aucun gain, et un arret
- *     en echec deux annees de suite. C'est cette disposition en cul-de-sac qui impose d'ecarter les
- *     vehicules articules au catalogue ;
- *   - distance du depot aux arrets, testee de 1 a 4 tuiles : la variable pertinente etait la
- *     CONNEXITE, pas la distance.
+ * La position de l'entree compte autant que celle de l'arret. Un vehicule
+ * doit pouvoir quitter le depot, rejoindre les deux arrets et en ressortir.
+ * Un depot proche mais sur une voie separee ne peut pas assurer le service.
+ * Les arrets en cul-de-sac exigent aussi un materiel adapte. Le catalogue
+ * ecarte les vehicules articules car ils ne peuvent pas y faire demi-tour.
+ * La verification du trace porte donc sur la continuite entre les facades.
  *
  * Historique (2026-08-29) : la v1 ne savait construire qu'UNE liaison passagers, choisie en
  * balayant toutes les paires de villes de la carte. Elle est devenue un constructeur par candidat
@@ -44,8 +44,8 @@ function OpexRoadInMap(x, y)
   return x >= 0 && y >= 0 && x < AIMap.GetMapSizeX() && y < AIMap.GetMapSizeY();
 }
 
-/* [!] MESURE DU 2026-08-29, campagne 6 ans graine 42 : 21 tentatives routieres, 21 echecs, dont une
- * moitie en ERR_LAND_SLOPED_WRONG (264) sur la pose du trace lui-meme.
+/* Un troncon peut etre constructible seul alors que le virage complet
+ * echouerait avec ERR_LAND_SLOPED_WRONG (264).
  *
  * Cause : AITestMode valide chaque arete ISOLEMENT, sur la carte telle qu'elle est AVANT que nous
  * n'ayons rien pose. Or une tuile qui recoit des bits de route sur DEUX axes -- le coin du L, la
@@ -63,11 +63,11 @@ function OpexRoadIsFlat(tile)
   return AITile.GetSlope(tile) == AITile.SLOPE_FLAT;
 }
 
-/* Le type d'arret est impose par le CARGO, jamais choisi : docs/mecanique_jeu.md S11, "les bus ont
- * besoin d'arrets de bus, pas d'aires de chargement", et l'inverse pour les camions. Un bus ne
- * chargera JAMAIS sur une aire de chargement -- l'erreur serait silencieuse (arret bati, note a
- * -1, aucun ramassage), soit exactement le mode d'echec qui a coute trois passes de diagnostic a
- * la v1. */
+/* Le type d'arret depend de la cargaison. Les bus utilisent les arrets de bus
+ * et les camions les aires de chargement. Le jeu peut accepter la construction
+ * d'un arret du mauvais type, puis laisser les vehicules sans chargement.
+ * Choisir le type des la recherche des sites pour tester les memes contraintes
+ * que celles de la construction. */
 function OpexRoadStopKind(cargo)
 {
   if (AICargo.HasCargoClass(cargo, AICargo.CC_PASSENGERS)) {
@@ -147,8 +147,8 @@ function OpexRoadTraceBuildable(trace)
  * lui-meme. C'est le cas du bout HUB d'une ligne de rabattage : la gare ou l'aeroport vise n'est
  * ni une source ni un puits au sens de la carte d'acceptation -- le cargo est celui que le bus
  * apporte. Exiger une production (le defaut pax) ou une acceptation (le defaut fret) y rend
- * SITEB a coup sur, et main.nut bannit alors la paire pour toujours (docs/taches.md S0 sexvicies,
- * verrou 2). */
+ * un refus SITEB meme si le transfert est possible. Desactiver cette exigence
+ * pour l'extremite qui dessert le point de correspondance. */
 function OpexRoadSites(center, townId, cargo, vehType, coverage, wantProduction, radius,
                        otherCenter, requireCargo = true, excludeTiles = null,
                        existingOnly = false)
@@ -186,15 +186,15 @@ function OpexRoadIsForbidden(tile, stopA, stopB)
   return tile == stopA.tile || tile == stopB.tile;
 }
 
-/* Bug mesure le 2026-08-28 (results/opex_bus_diag_*.json, signs RT/RL/RQ) : sur la paire 27<->33,
- * siteA.front == (54,27), siteA.tile == (55,27), et le trace horizontal siteA.front -> corner
- * (56,27) marche PRECISEMENT sur siteA.tile au passage. AITestMode/BuildRoad valident cette case
- * comme route plate ordinaire (rien n'y est encore construit), mais BuildRoadStation la remplace
- * ensuite par un arret NON traversant (cul-de-sac, entree/sortie par la seule facade) -- la
- * continuite du trace vers l'autre arret est donc coupee exactement au point le plus critique.
- * Mesure : le bus ne depasse jamais l'ordre 0 (rating -1 4 ans durant, RW=0, jamais AT_STATION).
- * Le filet : aucune tuile du trace (hors les deux facades, qui sont TOUJOURS des tuiles OK) ne
- * doit coincider avec le corps d'un des deux arrets. */
+/* Une route qui traverse l'emplacement d'un futur arret en cul-de-sac
+ * semble continue tant que le terrain est libre. AITestMode peut donc
+ * valider le trace complet. Lors de la pose, BuildRoadStation remplace
+ * la route par un arret accessible uniquement depuis sa facade.
+ * Le bus qui rejoint cette entree ne peut alors plus poursuivre son
+ * trajet vers l'autre gare. Verifier la position de chaque corps d'arret
+ * avant de poser le premier troncon. Les deux facades font au contraire
+ * partie du chemin et doivent rester accessibles aux vehicules venant
+ * du depot ou de l'autre extremite. */
 function OpexRoadTraceHitsStop(trace, stopTile)
 {
   foreach (edge in trace) {
@@ -238,24 +238,24 @@ function OpexRoadFindDepot(trace, stopA, stopB, driveThrough = false,
     if (!(edge.from in onTrace)) onTrace.rawset(edge.from, true);
     if (!(edge.to in onTrace)) onTrace.rawset(edge.to, true);
   }
-  /* Experience du 2026-08-28 (cf. results/opex_bus_diag_*.json) : chercher a partir de la fin du trace
-   * (cote siteB) plutot que du debut echoue purement et simplement (DEPOT, aucun site
-   * constructible sur toute cette moitie) -- le terrain degage n'existe qu'aux abords immediats
-   * des arrets, pas au milieu du trace. Le depot doit donc rester cherche depuis le debut. */
+  /* Parcourir tout le trace depuis le depart. Pres d'une ville, le terrain
+   * peut etre entierement occupe d'un cote et libre de l'autre. Limiter la
+   * recherche a la moitie de la route proche de la destination pourrait
+   * ecarter tous les emplacements de depot constructibles. */
   foreach (edge in trace) {
     local fronts = [edge.from, edge.to];
     foreach (front in fronts) {
       if (front in seen) continue;
       seen.rawset(front, true);
       if (excludedFronts != null && front in excludedFronts) continue;
-      /* Mesure du 2026-08-28 : meme apres avoir evite que le trace ne traverse le CORPS d'un
-       * arret (OpexRoadTraceHitsStop), la premiere facade du trace est TOUJOURS siteA.front (le
-       * trace commence toujours la), donc sans ce filet le depot s'y accroche systematiquement --
-       * meme facade que l'arret, puis a 1 seule tuile d'elle une fois ce cas exclu. Le bus ne
-       * chargeait toujours rien apres 4 ans dans les deux configurations (rating -1, RW=0
-       * constant, ordre bloque sur stopA, campagne graine 42 -- results/opex_bus_diag_*.json). Le
-       * trace a 24 tuiles de facades candidates ; ROAD_DEPOT_MIN_STOP_DISTANCE ecarte tout le
-       * voisinage immediat des deux arrets, pas seulement leur facade exacte. */
+      /* Le trace commence sur la facade de l'arret de depart. Le premier
+       * emplacement de depot trouve risque donc de partager cette entree.
+       * Decaler simplement le depot d'une case peut encore bloquer les bus
+       * qui doivent tourner pour charger. Ecarter tout le voisinage des
+       * deux arrets avec ROAD_DEPOT_MIN_STOP_DISTANCE. La distance s'applique
+       * aux deux extremites pour laisser de la place aux manoeuvres, y compris
+       * lorsque le chemin revient pres de la gare apres avoir tourne.
+       * La reference choisie depend du type d'arret. */
       /* DT : l'arret EST sur le trace, stop.front aussi. Mesurer au corps (tile) sinon
        * le filet de 3 avale tout un bus intra-ville. Cul-de-sac : garder la facade. */
       local keepA = driveThrough ? stopA.tile : stopA.front;
@@ -301,73 +301,73 @@ function OpexRoadTraceMulti(from, to, variant)
   if (variant == 1) return OpexRoadTrace(from, to, false);
   if (variant == 2) {
     local xmid = (x1 + x2) / 2;
-    local c1 = AIMap.GetTileIndex(xmid, y1);
-    local c2 = AIMap.GetTileIndex(xmid, y2);
-    if (!OpexRoadIsFlat(c1) || !OpexRoadIsFlat(c2)) return [];
+    local firstRouteTile = AIMap.GetTileIndex(xmid, y1);
+    local secondRouteTile = AIMap.GetTileIndex(xmid, y2);
+    if (!OpexRoadIsFlat(firstRouteTile) || !OpexRoadIsFlat(secondRouteTile)) return [];
     local out = [];
-    OpexRoadAppendSegment(out, from, c1);
-    OpexRoadAppendSegment(out, c1, c2);
-    OpexRoadAppendSegment(out, c2, to);
+    OpexRoadAppendSegment(out, from, firstRouteTile);
+    OpexRoadAppendSegment(out, firstRouteTile, secondRouteTile);
+    OpexRoadAppendSegment(out, secondRouteTile, to);
     return out;
   }
   if (variant == 3) {
     local ymid = (y1 + y2) / 2;
-    local c1 = AIMap.GetTileIndex(x1, ymid);
-    local c2 = AIMap.GetTileIndex(x2, ymid);
-    if (!OpexRoadIsFlat(c1) || !OpexRoadIsFlat(c2)) return [];
+    local firstRouteTile = AIMap.GetTileIndex(x1, ymid);
+    local secondRouteTile = AIMap.GetTileIndex(x2, ymid);
+    if (!OpexRoadIsFlat(firstRouteTile) || !OpexRoadIsFlat(secondRouteTile)) return [];
     local out = [];
-    OpexRoadAppendSegment(out, from, c1);
-    OpexRoadAppendSegment(out, c1, c2);
-    OpexRoadAppendSegment(out, c2, to);
+    OpexRoadAppendSegment(out, from, firstRouteTile);
+    OpexRoadAppendSegment(out, firstRouteTile, secondRouteTile);
+    OpexRoadAppendSegment(out, secondRouteTile, to);
     return out;
   }
   if (variant == 4) {
     local xmid = (x1 + x2) / 2 + 1;
     if (!OpexRoadInMap(xmid, y1) || !OpexRoadInMap(xmid, y2)) return [];
-    local c1 = AIMap.GetTileIndex(xmid, y1);
-    local c2 = AIMap.GetTileIndex(xmid, y2);
-    if (!OpexRoadIsFlat(c1) || !OpexRoadIsFlat(c2)) return [];
+    local firstRouteTile = AIMap.GetTileIndex(xmid, y1);
+    local secondRouteTile = AIMap.GetTileIndex(xmid, y2);
+    if (!OpexRoadIsFlat(firstRouteTile) || !OpexRoadIsFlat(secondRouteTile)) return [];
     local out = [];
-    OpexRoadAppendSegment(out, from, c1);
-    OpexRoadAppendSegment(out, c1, c2);
-    OpexRoadAppendSegment(out, c2, to);
+    OpexRoadAppendSegment(out, from, firstRouteTile);
+    OpexRoadAppendSegment(out, firstRouteTile, secondRouteTile);
+    OpexRoadAppendSegment(out, secondRouteTile, to);
     return out;
   }
   if (variant == 5) {
     local ymid = (y1 + y2) / 2 + 1;
     if (!OpexRoadInMap(x1, ymid) || !OpexRoadInMap(x2, ymid)) return [];
-    local c1 = AIMap.GetTileIndex(x1, ymid);
-    local c2 = AIMap.GetTileIndex(x2, ymid);
-    if (!OpexRoadIsFlat(c1) || !OpexRoadIsFlat(c2)) return [];
+    local firstRouteTile = AIMap.GetTileIndex(x1, ymid);
+    local secondRouteTile = AIMap.GetTileIndex(x2, ymid);
+    if (!OpexRoadIsFlat(firstRouteTile) || !OpexRoadIsFlat(secondRouteTile)) return [];
     local out = [];
-    OpexRoadAppendSegment(out, from, c1);
-    OpexRoadAppendSegment(out, c1, c2);
-    OpexRoadAppendSegment(out, c2, to);
+    OpexRoadAppendSegment(out, from, firstRouteTile);
+    OpexRoadAppendSegment(out, firstRouteTile, secondRouteTile);
+    OpexRoadAppendSegment(out, secondRouteTile, to);
     return out;
   }
   /* MULTI-1: four signed midpoint offsets, constrained to the rectangle.
    * Variants 0..5 remain untouched and take precedence in the planner. */
   if (variant >= 6 && variant <= 9) {
-    local c1 = null;
-    local c2 = null;
+    local firstRouteTile = null;
+    local secondRouteTile = null;
     if (variant == 6 || variant == 7) {
       local xmid = (x1 + x2) / 2 - (variant == 6 ? 1 : 2);
       if (xmid < (x1 < x2 ? x1 : x2) || xmid > (x1 > x2 ? x1 : x2)
         || !OpexRoadInMap(xmid, y1) || !OpexRoadInMap(xmid, y2)) return [];
-      c1 = AIMap.GetTileIndex(xmid, y1);
-      c2 = AIMap.GetTileIndex(xmid, y2);
+      firstRouteTile = AIMap.GetTileIndex(xmid, y1);
+      secondRouteTile = AIMap.GetTileIndex(xmid, y2);
     } else {
       local ymid = (y1 + y2) / 2 - (variant == 8 ? 1 : 2);
       if (ymid < (y1 < y2 ? y1 : y2) || ymid > (y1 > y2 ? y1 : y2)
         || !OpexRoadInMap(x1, ymid) || !OpexRoadInMap(x2, ymid)) return [];
-      c1 = AIMap.GetTileIndex(x1, ymid);
-      c2 = AIMap.GetTileIndex(x2, ymid);
+      firstRouteTile = AIMap.GetTileIndex(x1, ymid);
+      secondRouteTile = AIMap.GetTileIndex(x2, ymid);
     }
-    if (!OpexRoadIsFlat(c1) || !OpexRoadIsFlat(c2)) return [];
+    if (!OpexRoadIsFlat(firstRouteTile) || !OpexRoadIsFlat(secondRouteTile)) return [];
     local out = [];
-    OpexRoadAppendSegment(out, from, c1);
-    OpexRoadAppendSegment(out, c1, c2);
-    OpexRoadAppendSegment(out, c2, to);
+    OpexRoadAppendSegment(out, from, firstRouteTile);
+    OpexRoadAppendSegment(out, firstRouteTile, secondRouteTile);
+    OpexRoadAppendSegment(out, secondRouteTile, to);
     return out;
   }
   return [];
@@ -700,7 +700,7 @@ function OpexRoadBfsPathByArea(src, dst, limit, srcFront = null, dstFront = null
     return OpexRoadBfsPathBeforeByArea(src, dst, limit, srcFront, dstFront);
   local d = AIMap.DistanceManhattan(src, dst);
   if (d < 0 || d > limit) return null;
-  // VM 15.3, test_opmagic_bfs.py : pentes entre 10 et 200, arrondies
+  // Cout par arete et par noeud sur 10 a 200 elements, arrondi
   // vers le haut. Ancien couloir parcouru, nouveau quadrillage epuise.
   local opsPerEdge = 145; // (29051 - 1501) / 190
   local opsPerNode = 85;  // ceil((17352 - 1306) / 190)
@@ -1228,11 +1228,11 @@ function OpexBuildRoadRoute(catalog, budget, plan, candidate)
   }
 
   /* Les vehicules suivants sont CLONES du premier avec partage d'ordres : le clone reprend le
-   * refit, et le partage evite de reposer deux ordres par vehicule (docs/mecanique_jeu.md S9,
-   * AIOrder.ShareOrders). Un clone qui echoue n'est pas fatal -- la ligne roule avec ce qu'elle a,
+   * refit et le partage evite de reposer deux ordres par vehicule avec
+   * AIOrder.ShareOrders. Un clone qui echoue n'est pas fatal. La ligne roule avec ce qu'elle a,
    * ce qui vaut mieux qu'un rollback complet pour un vehicule d'appoint.
    * [!] Le plafond vient du jeu, pas de nous : un arret n'accueille que DEUX vehicules a la fois,
-   * au-dela ils font la queue sur la route et se bloquent (docs/mecanique_jeu.md S11). C'est
+   * au-dela ils font la queue sur la route et se bloquent. C'est
    * OpexRoadPhysicalVehicleCap dans economy.nut qui borne candidate.trains. */
   local want = candidate.trains;
   /* ROAD1Y freight : l'estimation peut viser jusqu'a 12 camions en route seule,

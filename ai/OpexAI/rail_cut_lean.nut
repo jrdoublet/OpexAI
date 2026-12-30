@@ -13,7 +13,7 @@ function OpexProfitTakeWindow(window, selected, taken, limit)
 }
 
 // Sort numeric keys natively and preserve input order inside exact ties.
-function OpexProfitDistinct(candidates, taken, limit)
+function OpexRailPaxTierDistinctSorted(candidates, taken, limit)
 {
   local selected = [];
   if (limit <= 0) return selected;
@@ -64,7 +64,7 @@ function OpexProfitDistinct(candidates, taken, limit)
       // A yield can move the next portfolio window to a new discount day.
       // Reopen it from the original input, including previously unscored pairs.
       if (portfolio && AIDate.GetCurrentDate() != DISCOUNT_CACHED_DATE) {
-        selected.extend(OpexProfitDistinctBase(candidates, taken, limit - selected.len()));
+        selected.extend(OpexRailPaxTierDistinctBeforeSorted(candidates, taken, limit - selected.len()));
         return selected;
       }
       window.clear();
@@ -75,6 +75,6 @@ function OpexProfitDistinct(candidates, taken, limit)
 }
 
 if (RAIL_PAX_BIG_MAP & (4 | 8)) {
-  OpexProfitDistinctBase <- OpexRailPaxTierDistinct;
-  OpexRailPaxTierDistinct = OpexProfitDistinct;
+  OpexRailPaxTierDistinctBeforeSorted <- OpexRailPaxTierDistinct;
+  OpexRailPaxTierDistinct = OpexRailPaxTierDistinctSorted;
 }

@@ -6,7 +6,7 @@
  * decision. Le defaut vrai est celui de info.nut ; 0 reconstitue la baseline sans route, dont le
  * chemin d'opcodes reste alors EXACTEMENT celui des campagnes anterieures. */
 ROAD_BUILD_ENABLED <- true;
-/* V166 : interrupteurs de mode (bancs mono-mode, rail contre rail, air contre air). Un mode a faux
+/* Les interrupteurs de mode permettent de limiter les moyens de transport. Un mode a faux
  * ne genere ni candidat ni balayage de catalogue et ne construit rien ; les quatre a vrai = defaut. */
 MODE_AIR <- true;
 MODE_RAIL <- true;
@@ -14,13 +14,14 @@ MODE_ROAD <- true;
 MODE_WATER <- true;
 /* C77 : laisser catalog construire le premier portefeuille, option lue au constructeur. */
 CATALOG_BUILDS_INITIAL_POOL <- true;
+RAIL_REVIEW_CASES <- 0; // Experimental rail review mask, installed before class instantiation.
 OPMAGIC_FIX <- 0; // Initialise par OpexLoadReviewOpcode avant la creation de l'instance.
 OPEX_ORIGIN_PASS <- null; // Vue temporaire des lignes durant OpexBuildCandidates.
 /* MULTI-1 : promotion experimentale d'une ROUTE deja qualifiee ; 0 preserve strictement l'election. */
 /* MULTI-1 second pilot: bounded AIR-over-unprepared-RAIL selection, off by default. */
 /* MULTI-1 third pilot: bounded ROAD detours after all historical traces fail. */
 /* MULTI-1: passive secondary ROAD freight study. Never enters a real portfolio. */
-/* V168 : borne de distance des candidats rail. 160 = defaut (portes A et B du 13/10) ; 0 = derivee
+/* Distance maximale des candidats rail. Par defaut 160 tuiles. A zero, la limite est derivee
  * du plafond d'A* par la table de noeuds (94 tuiles a 10k) ; N = N tuiles, sans le filtre
  * d'iterations predites. */
 RAIL_CANDIDATE_MAX_DIST <- 160;
@@ -29,13 +30,13 @@ RAIL_SITE_BIND <- null; // Temoin de chargement de rail_repair_site.nut (OpexEB6
  * (rail_track2_bridge.nut, ancien v233l_track2_bridge fige a 1). Temoin d'installation,
  * pose par OpexLoadSettings : ce n'est pas un reglage. */
 RAIL_BRIDGE_CROSS_INSTALLED <- false;
-/* V269 : relachement tardif du vivier rail (orchestrator.nut, _v217RailRefill). 0 = inerte,
- * N = annees apres le depart (defaut 5 depuis le 20/10, decision utilisateur apres le 40x10
- * GitHub +83,1 k, 24/16, IC95 [-8 k ; +174 k]). Quand le vivier est vide et la caisse oisive,
- * la regeneration V217 accepte le fret jusqu'a V269_RAIL_MAX_DIST tuiles. */
+/* Attendre que le reseau de depart soit installe avant d'elargir
+ * la recherche ferroviaire. Le delai est en annees, zero desactive
+ * cet elargissement. Lorsque la liste est vide et la caisse disponible,
+ * le catalogue admet aussi les destinations de fret plus eloignees. */
 RAIL_LATE_RELAX_YEARS <- 5;
 /* Bornes historiques du relachement V269 : distance en tuiles et caisse en GBP.
- * Elles ne sont derivees ni du revenu/cout de la ligne ni de l'inflation (revue 07/12, 01 Q6). */
+ * Elles ne sont derivees ni du revenu/cout de la ligne ni de l'inflation. */
 RAIL_LATE_RELAX_MAX_DIST <- 250;
 RAIL_LATE_RELAX_MIN_CASH <- 1000000;
 /* V286 : instantanes de flux RAIL, reglage independent OFF au defaut. */
@@ -53,6 +54,7 @@ AIR_PICKUP_RELEASE <- []; // Orders to release after loading a minimal save with
 AIR_CADENCE_SUM_INDEX <- null;
 AIR_CADENCE_SUM_KEY <- "";
 AIR_CADENCE_SUM_LOGGED <- {};
+RAIL_GOODS_BYPASS <- false;
 LONG_GOODS_STATE <- null; // Fenetres mensuelles entieres, sauvegardees seulement sous l'option.
 LONG_GOODS_FUNNEL_CENTER_TEST <- 1; // 0 = off ; 1 = pre-test d'acceptation au centre de la ville.
 /* V294 : ponts/tunnels longs (fige a 20 le 18/11, defaut V294all du 21/10). Les 20 tuiles
@@ -79,7 +81,7 @@ ROAD_BUS_SITE_CACHE <- {}; // ROAD1Y-B : cache des sites de bus par ville (town.
 ROAD_MAIL_ON_PAX_ENABLED <- false; // ROAD1Y : ligne MAIL fille sur paire de villes bus PAX rentable
 ROAD_FREIGHT_DIVERSITY <- false; // ROAD100-21 : examiner deux cargos fret supplementaires dans une passe ROUTE, opt-in
 RAIL_BUILD_OPTIONS_MASK <- 0;
-RAIL_BAND_GATE_MASK <- 8; // defaut 8 depuis le 30/11 : jauge de rythme (portes B rail seul 1930 et 1970 passees).
+RAIL_BAND_GATE_MASK <- 8; // Reguler le rythme de publication des bandes ferroviaires.
 RAIL_SEARCH_POOL_HOLD <- 3; // rail_search_pool_hold (13/12), masque 1/2, defaut 3 depuis le 13/12 (portes B 1930 et 1970) : l'entretien du vivier attend l'A* d'une ligne neuve, lu par settings.nut.
 RAIL_LINE_HEALTH_MONTH <- -1; // transitoire : mois (annee * 12 + mois) de la derniere revue d'acceptation, non sauvegarde.
 ASYNC_INITIAL_RAIL_JOB <- false; // transitoire : le prochain Load repart d'une demande neuve.
@@ -98,6 +100,9 @@ RAIL_TRACE_PRICE <- 23;        // Reglage retire le 20/12, comportement fige a 2
 RAIL_NET_PROBE <- 0;          // rail_net_probe : sonde lecture seule de l'invariant I1 (refonte rail lot 0), defaut 0
 
 RAIL_PAX_HUB <- 0;            // 1 : noeuds voyageurs ; 2 : separation rail derivee du rayon de captage.
+RAIL_SIBLING_ONCE <- false;  // succes de la ligne mere compte une fois
+GAME_DATA_RULES <- 0;        // Devis fondes sur les donnees de la partie
+RAIL_GROW_YIELD <- false;     // rendement des deux finalistes du renfort fret
 RAIL_PAX_CROWD <- 0;          // rail_pax_crowd : 1 voitures de plus pour les voyageurs restes a quai (rail_pax_crowd.nut)
 RAIL_ESTIM_VIVIER <- 0;       // 1 recette voyageurs, 2 vivier, 4 recours mairie, 8 capital de classement par classe et distance, 16 couverture V275 differee avec 2, 32 recette fret.
 ESTIM_AGE <- 0;               // estim_age : 1 C121 et apprentissage air, 2 apprentissage rail voyageurs.
@@ -108,7 +113,12 @@ FEEDER_CENTRE_LEAN <- false; // Installed at load only.
 PORTFOLIO_REFRESH_LEAN <- false;        // Portfolio merges and line snapshots.
 PROJECT_SELECTION_LEAN <- 0; // project_selection_lean : financement du portefeuille
 SELECTION_REUSE_LEAN <- 0;
+FEEDER_ORIGINS <- false;
+AIR_CADENCE_TRIP <- false;
+SELECTION_RANK_ONCE <- false;
+ROAD_RECOVERY_SCAN <- false;
 LAY_COMMANDS_LEAN <- 0; // lay_commands_lean : quais, chaines et clonage a la pose
+RAIL_BAND_SPLIT <- false;    // partage des bandes de distance en une passe
 PROJECT_UPDATE_LEAN <- 0; // project_update_lean : sommes du capital ferroviaire
 POST_BUILD_LEAN <- 0; // post_build_lean : revalidation apres chantier
 CATALOG_LEAN <- 0;            // catalog_lean : 1 borne des voyageurs par bande, 2 index du fret, 4 borne du fret
@@ -142,9 +152,9 @@ RAIL_PAX_JOINED_STOPS_MAX <- 0;
 /* Etat effectif V275 : 15 sans AIR, 0 avec AIR, 7 si v275_auto active le paquet. */
 RAIL_PAX_ARBITRAGE_MASK <- 15;
 /* V214 : couts de virage du A* rail a la AAAHogEx (pathfinder.nut, InitializeParameters/__Cost).
- * Defaut 300/1500 adopte sur decision utilisateur le 16/10 apres B 20x10 positif,
- * avec portes A 40x3 et 40x5 non qualifiees. 0 = historique (50 a chaque changement de direction,
- * aucun surcout de coude serre).
+ * Les couts de virage guident la recherche vers des trajets plus droits.
+ * Un cout nul retablit la penalite historique de 50 pour chaque
+ * changement de direction, sans supplement pour un coude serre.
  * V214_RAIL_TURN_COST > 0 : entrer dans une diagonale est gratuit, en sortir coute ce montant.
  * V214_RAIL_TIGHT_TURN_COST > 0 : coude de 90 degres pris sur une seule tuile (droite, coin,
  * droite perpendiculaire), 88 km/h en acceleration realiste ; ramene a 100 sous 40 tuiles. */
@@ -160,8 +170,8 @@ function OpexRailPaxMailEnabled()
 }
 RAIL_ENGINE_VALUE <- 0;          // rail_engine_value, defaut 53 depuis le 22/12, lu par settings.nut (catalog.nut OpexRailLocoBetter ; bits 16 et 32 : RAIL-1999)
 /* P1 : fenetre de fret long, exclusivement sur C121/C80 ; 0 OFF historique. */
-/* V294c : depart glouton a 400 %, repli par segment (porte B 20x10 passee, +58,4 k ;
- * defaut du 21/10, fige le 18/11). */
+/* Donner plus de poids a la distance restante pour trouver vite un premier trajet.
+ * En cas d'echec, reprendre la recherche segment par segment. */
 const RAIL_PATH_ADAPT_WEIGHT_PCT = 400;
 ESTIMATOR_SCORES_PROBE <- false;
 RIVALS_OBSERVER_PROBE <- false;
@@ -194,29 +204,29 @@ RAIL_PATH_REVERSE_PROBE_OPS <- 300;
 /* V294i : distance railMax des candidats decouplee du plafond d'iterations (fige a 200 le 18/11). */
 const RAIL_CANDIDATE_DIST_CAP = 200;
 /* D4 : duree historique de chargement/dechargement des bus passagers, en jours.
- * Les 6 jours ne viennent pas d'une lecture API ni d'une mesure citee (revue 07/12, 01 Q6). */
+ * Les 6 jours ne viennent pas d'une lecture API ni d'une mesure citee. */
 const ROAD_PAX_STOP_DWELL_DAYS = 6;
-/* D4, extension aerienne : le diagnostic 10 ans x 5 graines
- * (results/diag_road_purpose.json) donne revenu reel/predit median = 1,0427 pour
- * air|pax. Le modele etait donc legerement conservateur. Ce facteur ne touche
- * que le revenu passager aerien, avant le calcul du profit et des scores. */
+/* Le modele applique un facteur historique de 104 % au revenu des
+ * voyageurs aeriens. Il intervient avant le calcul du profit et des
+ * scores pour conserver la meme base de comparaison. Il ne modifie
+ * ni le revenu du courrier ni les frais d'exploitation. */
 AIR_PAX_REVENUE_CALIBRATION_PCT <- 104;
 /* C27 : Sortir les bonus du numerateur de densite du portefeuille (adopte) */
 /* Panneaux de diagnostic : cette initialisation precede OpexLoadSettings. La valeur de jeu
  * vient du bit 2 de probes (defaut probes=0, donc panneaux desactives) ; debug_signs n'est
  * plus un reglage. AILog.Info est aussi capturable avec -d script=4 : les panneaux ne sont
- * pas l'unique canal de mesure (docs/ailog_capturable_debug_script.md). */
+ * pas l'unique canal de mesure. */
 DEBUG_SIGNS <- true;
 /* V167 : masque du reglage `probes` apres expansion du bit 1 (voir settings.nut). */
 OPEX_PROBE_MASK <- 2;
 FAIR_PLAY_COURTESY <- false; // Mode courtoisie pour parties normales/humaines (defaut OFF).
-IDLE_SLACK_OPCODE_RESERVE <- 2500; // Marge historique d'opcodes du travail au repos ; cout minimal actuel non mesure (revue 07/12, 01 Q6).
+IDLE_SLACK_OPCODE_RESERVE <- 2500; // Marge historique d'opcodes du travail au repos ; cout minimal actuel non mesure.
 IDLE_TOWN_SCAN_CURSOR <- 0;
 ASYNC_LAST_PUBLISH_DATE <- { air = 0, rail = 0, road = 0, water = 0, fleet = 0 };
 ASYNC_DEFER_SINCE_DATE <- { road = 0, water = 0, fleet = 0 };
 /* Fraicheur/report historiques PO02 : 30 jours pour route/flotte, 90 pour eau et report.
  * Ce sont des approximations de mois/trimestre choisies pour le candidat qualifie ; elles
- * ne lisent ni le calendrier du mois ni AITown.GetGrowthRate (revue 07/12, 11 P3-6). */
+ * ne lisent ni le calendrier du mois ni AITown.GetGrowthRate. */
 ASYNC_MODE_MIN_FRESH_DAYS <- { road = 30, water = 90, fleet = 30 };
 const ASYNC_MODE_MAX_DEFER_DAYS = 90;
 ASYNC_DEFER_RETRY_STATE <- null; // Transient all-deferred snapshot; never saved.
@@ -227,8 +237,8 @@ RAIL_COST_PROBE <- false;
 /* Symetrique aerien de RAIL_COST_PROBE : un panneau AC| par tentative, reussie ou non. C'est le
  * seul moyen de chiffrer le nivellement et les aeroports batis puis rases (S0 unvicies). */
 AIR_COST_PROBE <- false;
-/* Symetrique route de RAIL_COST_PROBE/AIR_COST_PROBE, jamais construit avant (docs/taches.md,
- * retrouve le 2026-09-08). Panneau RP| par tentative, reussie ou non (RC| deja pris). */
+/* Relever le cout des tentatives routieres, y compris les chantiers annules.
+ * Un panneau RP par tentative permet de les distinguer des autres modes. */
 ROAD_COST_PROBE <- false;
 /* C33.2 : Arrets de rabattement joints dans le chantier aeroport */
 /* B9/G4 : sonde passive post-chantier du catchment AIR. Defaut 0 : aucune tuile
@@ -238,12 +248,12 @@ AIR_CATCHMENT_PROBE <- false;
  * regles de selection ; elle autorise uniquement les comparatifs et logs de diagnostic. */
 EQUIPMENT_ROI_PROBE <- false;
 /* Plafond historique de deux arrets bus annexes partageant le StationID de l'aeroport.
- * Il ne derive pas de station.station_spread ni du rayon de captage (revue 07/12, 01 Q6). */
+ * Il ne derive pas de station.station_spread ni du rayon de captage. */
 AIR_JOINED_STOP_LIMIT <- 2;
 /* Early-slot: prioritise profitable air projects that claim a first airport in large towns.
  * The 6 towns / 1000 inhabitants / 50 percent are historical policy values, retained by
  * the 29/10 decision; no derivation from airport throughput or measured rival loss is
- * recorded for those values (review 07/12, 10.9). */
+ * recorded for those values. */
 AIR_EARLY_SLOT_TARGET_TOWNS <- 6;
 AIR_EARLY_SLOT_MIN_POP <- 1000;
 AIR_EARLY_SLOT_BONUS_PCT <- 50;
@@ -349,11 +359,11 @@ LEDGER_RAIL_SLICE_ENABLED <- false;
  * _consumeRailSearch() libere _railSearch des le premier blocage cash au lieu de le garder
  * indefiniment, ce qui debloque _expandRailLines et les AUTRES candidats rail du portefeuille.
  * candidate.railPlan est conserve. Correctif de blocage, pas un arbitrage.
- * ADOPTE au banc officiel 20x10 (2026-09-09) : voir info.nut pour les chiffres. */
+ * Le chantier peut ainsi reprendre le plan quand la tresorerie le permet. */
 /* C41.48 : sonde passive a chaque frontiere de tranche segmentee (CONT/done=false). Rien n'est
  * coupe ; mesure si un test de domination (C41.49) aurait meme l'occasion de se declencher. */
 PROBE_RAIL_DOMINATION <- false;
-/* C41.49 (reformule 2026-09-10, docs/04_arbitrage_rail_search.md) : sonde passive dans
+/* Observer la selection des projets dans
  * _tryBuildProjects, active seulement pendant une recherche rail (kind=="primary",
  * phase=="search", meme garde que C41.48). Ne coupe rien : mesure si le fallthrough du
  * portefeuille (un candidat rail rejete search_in_progress n'interrompt pas la boucle) essaie et
@@ -361,9 +371,9 @@ PROBE_RAIL_DOMINATION <- false;
  * d'ecrire une regle de decision, savoir si elle a deja lieu par defaut. */
 PROBE_PROJECTS_FALLTHROUGH <- false;
 /* C39.5 : sonde passive de cadence de la tache projects. Le repli 0 ne doit ajouter ni appel
- * d'API ni calcul au chemin livre ; voir docs/05_cadence_projects_rail_search.md. */
+ * d'API ni calcul dans la boucle ordinaire. */
 PROBE_PROJECTS_CADENCE <- false;
-/* C39.6 (docs/05_cadence_projects_rail_search.md S4.3) : mesure le delta date/tick/opcodes d'une
+/* Mesurer les jours, ticks et opcodes consommes lors d'une
  * passe de _runNextTask, decompose entre la seule tranche A* et la tache de file jouee dans la
  * MEME passe, ventile par nom de tache et par presence de tranche. Reglage NOUVEAU et
  * INDEPENDANT de C41_RAIL_SLICE_LEDGER : ne pas etendre ce dernier, sa mesure est deja publiee.
@@ -394,12 +404,12 @@ PROBE_INVEST_LEDGER_ENABLED <- false;
 INVEST_OPPORTUNITY_LEDGER <- null;
 /* C70 : facteur realise/predit par mode, recalcule au rapport annuel et au rechargement. */
 MODE_REALIZATION_FACTOR <- { rail = 1.0, road = 1.0, air = 1.0, water = 1.0 };
-/* ESTIM-1 : facteur de realisation de la recette avant frais et amortissement.
- * A priori AIR et RAIL de la grille 1970 (docs/estim31_default_validation_20261030.md).
- * Le corpus DUEL 40x10 du 21/10 est l'origine de l'etude des ratios realise/brut, pas une
- * justification de toutes ces valeurs ulterieures (docs/estim1_modele_unifie_20261027.md).
- * Le poids commun actuel 15.0 est en annees-lignes ; les poids empiriques distincts
- * AIR 9, RAIL 36, ROUTE 1 du corpus ne sont pas les poids appliques. WATER reste sans mesure. */
+/* Au depart, la compagnie doit estimer ses recettes sans historique.
+ * Appliquer un rapport initial entre recettes realisees et prevues
+ * pour chaque mode, avant les frais et l'amortissement.
+ * Le poids commun de ces estimations vaut 15 annees-lignes.
+ * Les resultats des lignes en service permettent ensuite de corriger
+ * le rapport initial a mesure que la flotte prend de l'age. */
 ESTIM_K_R_PRIOR <- { rail = 0.75, road = 0.57, air = 2.00, water = 1.0 };
 ESTIM_K_R_PRIOR_WEIGHT <- 15.0;
 ESTIM_K_R <- { rail = 0.75, road = 0.57, air = 2.00, water = 1.0 };
@@ -408,7 +418,7 @@ ESTIM_K_R <- { rail = 0.75, road = 0.57, air = 2.00, water = 1.0 };
  * conserve un seul facteur de niveau. */
 ESTIM_RAIL_KR_PROFILE_A <- 0.5722990662;
 ESTIM_RAIL_KR_PROFILE_B <- 0.00258519378;
-/* Recette RAIL realisee / predite du corpus DUEL 40 x 10 du 21/10 (docs/estim1_modele_unifie_20261027.md:144) :
+/* Le profil ferroviaire est centre sur un rapport historique de 0,92,
  * centre du profil ci-dessus, diviseur de OpexEstimRailRevenueFactor. */
 ESTIM_RAIL_KR_PROFILE_CENTER <- 0.92;
 ESTIM_RAIL_KC_A <- 1.0778667894;
@@ -436,13 +446,13 @@ OPEX_AIR_DISCOUNT_DIFFER_COUNT <- 0;
 POOL_PIPELINE_LEDGER <- null;
 /* V93 fige : pas de plancher a 600 habitants pour poser un aeroport. Les 100 habitants
  * sont un seuil historique de hameau, sans derivation de la production/capacite d'un avion
- * dans le code (revue 07/12, 01 Q6) ; ce n'est pas un reglage. */
+ * dans le code ; ce n'est pas un reglage. */
 OPEX_AIRPORT_MIN_TOWN_POP <- 100;
 OPEX_AIR_LAZY_SITES_ENABLED <- false;
 OPEX_AIR_LAZY_VALIDITY_MEMO <- null;
 OPEX_AIR_LAZY_SITE_EPOCH <- 0;
 /* C96 : plafonds historiques de recherche de sites (4 valides, 1 anneau de plus).
- * Pas de calibration actuelle du cout par site citee dans la revue 07/12, 01 Q6. */
+ * Il s'agit de limites fixes, independantes du cout de chaque site. */
 OPEX_AIR_SITE_MAX_VALID <- 4;
 OPEX_AIR_SITE_EXTRA_RINGS <- 1;
 /* Cout cumule des recherches de site, meme interrompues, hors Save. */
@@ -457,7 +467,7 @@ OPEX_AIR_THROUGHPUT_VEH_STATE <- {};
 /* Serie des appareils gagnants par type d'aeroport, pour le journal C121_GE. */
 OPEX_AIR_WINNER_ENGINE_STATE <- {};
 /* Seuils historiques du classifieur C121 : proportions pour mille, nombre de lignes et
- * annees d'observation. Aucun dimensionnement statistique cite (revue 07/12, 01 Q6). */
+ * annees d'observation. Aucun dimensionnement statistique cite. */
 OPEX_AIR_REAL_MIN_CONTESTABLE_PERMILLE <- 650;
 OPEX_AIR_REAL_MAX_OPEN_PERMILLE <- 200;
 OPEX_AIR_REAL_MIN_PRESSURED <- 3;
@@ -481,7 +491,7 @@ OPEX_AIR_ENGINE_CAP_OBSERVED <- {};
  * cold-start reste 1.0. Le rapport annuel remplace ensuite cette valeur par une
  * moyenne recente realise/brut, lisible en O(1) pendant le scoring. */
 OPEX_AIR_REALIZATION_FACTOR <- { newpair = 1.0, hubsite = 1.0, hubhub = 1.0 };
-OPEX_AIR_REALIZATION_MIN_LINES <- 2; // Minimum historique d'echantillon, sans seuil de precision mesure (revue 07/12, 01 Q6).
+OPEX_AIR_REALIZATION_MIN_LINES <- 2; // Minimum historique d'echantillon, sans seuil de precision mesure.
 /* Cache transitoire reconstruit au rapport annuel et apres Load. */
 OPEX_AIR_DIRECT_REAL_ACTIVE <- false;
 OPEX_AIR_DIRECT_REAL_FACTOR <- { hubsite = 1.0, hubhub = 1.0 };
@@ -587,13 +597,13 @@ OPEX_AIR_FLEET_SHADOW_RAIL <- null;
 TENSION_PROBE <- false;
 /* Garde unique du logger de portefeuille : evite un OR supplementaire dans le chemin chaud. */
 PORTFOLIO_LOG <- false;
-/* C45 : persistance complete de l'etat de decision. Defaut aligne sur info.nut (custom_value = 1),
- * adopte au banc officiel 20x10 apparie -- les vingt graines identiques au bit pres. */
+/* Conserver l'etat des decisions pour poursuivre les chantiers
+ * et les calculs apres le chargement d'une partie. */
 SAVE_FULL_STATE <- true;
 /* C34.1 : construction aerienne arbitree par le portefeuille seul (1) au lieu de la tache dediee. */
 /* C34.2 : croissance de flotte aerienne arbitree par le portefeuille (1) au lieu de la tache dediee. */
 /* C32 : bonus forfaitaires de classement du fret. 0 = supprimes. */
-/* Devis reel par AITestMode + AIAccounting avant engagement (docs/taches.md C7). */
+/* Simuler les commandes avec AITestMode et AIAccounting avant de payer les travaux. */
 /* F-RAIL-ECON-01 : prise en compte du cout du depot dans le capital d'infrastructure rail. */
 /* RAIL-DEPOT masque 0..15 (defaut effectif 3 lu par settings.nut): 1 = gorge depart,
  * 2 = arrivee B, 4 = evitements, 8 = intermediaires, 15 = tout. */
@@ -603,7 +613,7 @@ SAVE_FULL_STATE <- true;
  * (OpexAirAddPlane) ; bit 4 (PETIT-AEROPORT-1960) : un aeroport dont le type n'est plus constructible garde ses
  * appareils au catalogue (OpexAirTypeKnown, OpexAirRetiredTypeOwned). */
 AIR_REVIEW_FIX <- 13;  // Avant lecture. Le defaut ajoute le bit 128 aux bits 1, 4 et 8.
-/* Revue 07/12, lot D (revue_p2_fix, masque 0..3, defaut 3 depuis le 18/12, portes #144 et #145, lu par settings.nut) :
+/* Le masque revue_p2_fix est lu par settings.nut. Ses deux bits commandent les controles suivants.
  * bit 1 (08 P2-1) = revenu par unite non tronque (OpexCargoIncomeUnit) dans l'economie rail et route ;
  * bit 2 (08 P2-3) = voirie neuve comptee deux pieces de route par tuile, comme les feeders. */
 ECON_DISTANCE_AND_ROAD_MASK <- 3;
@@ -615,7 +625,7 @@ SAVE_REVIEW_FIX <- 7;
 /* Vitesse API directe : 1 = avion parent des feeders, 2 = bornes d'epoque, 4 = navires.
  * Bit 8 : borne d'offre de l'avion (OpexAirSupplyDominanceDistance, air_supply_bound.nut), qui
  * remplace la separation modale que l'erreur d'unite produisait par accident. */
-SPEED_UNITS_FIX <- 15;  // defaut 15 depuis le 10/12 (portes B 1930 et 1970)
+SPEED_UNITS_FIX <- 15;  // Conserver les unites de vitesse fournies par le jeu.
 AIR_SUPPLY_BOUND_CACHE <- { year = -1, towns = -1, routes = -1, value = 0 };
 MAGIC_FIX <- 47;
 LOAN_GATE_OFF <- false;       // Ignore the loan and its repayment floor for spending decisions only.
@@ -648,18 +658,18 @@ _currentTaskLogged <- false;
  * des les premieres annees (15 000 GBP au lieu de 50 000 GBP) et eviter les soldes oisifs. */
 /* P1 : financement des devis non reels : rail 1.0, route 1.21 depuis la decision du 26/09 ;
  * implementation commune dans projects_finance.nut. Aucun multiplicateur sur un devis reel. */
-/* P4 : n'exclut de la memoire d'abandon que les refus transitoires de caisse
- * (CASH / ERR_NOT_ENOUGH_CASH) survenus apres le garde du portefeuille. Reglage
- * ajoute le 2026-09-08 uniquement pour isoler P4 au banc factoriel P1xP3xP4 sans
- * dupliquer d'arbre Git ; 0 reproduit le comportement historique pre-P4. */
-/* docs/taches.md S3 undecies (2026-09-03) : les lignes aeriennes rangent des TUILES d'aeroport
- * dans stationA/stationB, mais le code de hub de builder_air.nut les lisait comme des StationID.
- * Consequence mesuree graine 42 : la garde `alreadyConnected` toujours fausse -> NEUF liaisons sur
- * la meme paire de villes en 3 ans, plafond maxRoutes inoperant, et decote de saturation
- * `/(routes+1)` toujours divisee par 1. 1 = resolution correcte tuile -> StationID ;
- * 0 = comportement casse d'avant le 2026-09-03, pour que le banc puisse chiffrer l'ecart. */
+/* Un refus faute de liquidites peut disparaitre des le prochain versement.
+ * Le memoriser comme un obstacle durable risquerait de bloquer une paire
+ * dont le trace est pourtant realisable. Distinguer les echecs de paiement
+ * apres la selection des autres refus de construction. */
+/* stationA et stationB contiennent des tuiles d'aeroport. Pour retrouver
+ * les liaisons existantes, convertir chaque tuile en identifiant de gare.
+ * Comparer directement une tuile et un StationID ferait manquer les vols
+ * deja proposes entre deux villes. Le nombre de routes sert a la fois
+ * au plafond maxRoutes et a la decote de saturation. Une gare non reconnue
+ * serait traitee comme vide et recevrait des vols en double. */
 /* C15 : cadence minimale historique d'agrandissement : 7 jours, soit une semaine.
- * Elle n'est pas derivee du cycle de vol mesure (revue 07/12, 01 Q6). */
+ * Elle n'est pas derivee du cycle de vol mesure. */
 AIR_FLEET_CADENCE_DAYS <- 7;
 /* C14 : tampon de cargo au sol pour achat proportionnel. -1 est l'initialisation inactive ;
  * settings.nut le fixe ensuite a 0. Aucun reglage air_fleet_buffer n'est encore expose. */
@@ -667,7 +677,7 @@ AIR_FLEET_BUFFER <- -1;
 /* Bras experimental : reutiliser un aeroport rentable pour une nouvelle destination. */
 /* V217 : recharge du vivier rail (fret seul) sur tresorerie oisive, figee le 18/11.
  * Les 100000 GBP et deux projets sont les seuils historiques ; ils ne sont pas derives
- * du devis du vivier ou d'un taux de transport mesure (revue 07/12, 01 Q6). */
+ * du devis du vivier ou d'un taux de transport mesure. */
 REUSE_HUB_IDLE_CASH_MIN <- 100000;
 REUSE_HUB_POOL_MIN <- 2;
 REUSE_HUB_LAST_MONTH <- -1;
@@ -678,7 +688,7 @@ REUSE_HUB_REGEN_NO_PAX <- false;
 RAIL_SIBLING_MAX_REV_PCT <- 200;
 RAIL_SIBLING_TRANSPORTED_PCT <- 60;
 /* RAIL-OPEN (inconditionnel depuis le 18/11). Seuils de caisse historiques en GBP,
- * sans indexation sur l'inflation ni sur les devis du vivier (revue 07/12, 01 Q6). */
+ * sans indexation sur l'inflation ni sur les devis du vivier. */
 RAIL_OPEN_MIN_CASH <- 250000;
 RAIL_OPEN_CASH_HEADROOM <- 50000;
 /* RAIL-CONSIST : rame fret dimensionnee pour ce % de l'offre calibree (100 = historique). */
@@ -702,7 +712,7 @@ PROBE_STATION_FIRST_VEH_LOG <- false;
  * Le rafraichissement reactif est rare et evite d'attendre le prochain mois. */
 /* Plafond interne historique du pathfinder, en iterations. pathfinder_hard_cap_k n'est
  * plus un reglage et Start() ne remplace pas ces 5000. Ce plafond n'est pas calcule a
- * partir du budget ni du cout mesure d'une iteration (revue 07/12, 01 Q6). */
+ * partir du budget ni du cout mesure d'une iteration. */
 HARD_ITERATION_CAP <- 5000;
 /* Garde geometrique rail (adoptee le 20/11/2026, sans reglage) : identite [lead, station_exit],
  * refus avant depense des raccords terminaux infermables, memoire des TRKFAIL geometriques
@@ -791,7 +801,7 @@ CATALOG_EARLY_LAYERS <- null; // Etat de travail prive, reconstruit apres Load.
 /* REVUE P0-2 (09/12) : rival_fix_po01c, defaut 0. A 1, les copies PO01C (po01c_generators.nut) et
  * EB-14 (po01c_regen.nut) retirent la part deja transportee par un rival, comme les producteurs
  * synchrones (OpexEstimRivalAvailableMonthly, economy.nut). */
-ASYNC_SUBTRACT_RIVAL_CARGO <- true;  // rival_fix_po01c, defaut 1 depuis le 10/12 (portes B 1930 et 1970)
+ASYNC_SUBTRACT_RIVAL_CARGO <- true;  // Deduire le fret deja capte par les concurrents.
 /* Borne historique de report d'une intention C77 : une annee conventionnelle de 365 jours,
  * pas la duree mesuree d'une reconstruction. L'expiration d'une subvention est verifiee
  * separement par AISubsidy.GetExpireDate dans _dispatchReactiveIntention. */
@@ -804,4 +814,4 @@ AIR_RENEW_FORECAST <- false; // Bit 8 requires a forecast before quoting stock.
 AIR_RENEW_BURST <- false; // Bit 4 removes the line quota.
 AIR_AIRPORT_UPGRADE <- false; // air_airport_upgrade : aeroports en place agrandis (air_airport_upgrade.nut), defaut 13
 FEEDER_SLICE <- false;       // feeder_slice : une ouverture de rabattement par passe (feeder_slice.nut), defaut 0
-ASYNC_ABANDON_SKIP_BUMP <- true; // PFIX P2-1 : defaut 1 depuis le 04/12 (PUB-25, porte B multimodale neutre), eviter bump lines sur abandon et synchroniser _c76ModeConsumed
+ASYNC_ABANDON_SKIP_BUMP <- true; // Synchroniser les revisions sans invalider les lignes quand une paire est abandonnee.

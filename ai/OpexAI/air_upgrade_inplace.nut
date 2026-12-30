@@ -103,7 +103,7 @@ function OpexAirUpgradeLeave(owner, line, olds, reason)
 /* Only orders made by this work, after the last exchange. A missing vehicle can already
  * have been replaced: leave that to the ordinary fleet check. Never cancel a shared rule,
  * refund a reservation or re-arm a plane just because the depot order has ended. */
-function OpexAirUpgradeInPlaceWork(owner)
+function OpexAirUpgradeWorkInPlace(owner)
 {
   local work = AIR_UPGRADE.work;
   if ("inPlace" in work && AIEngine.IsBuildable(work.plane.id)) {
@@ -135,7 +135,7 @@ function OpexAirUpgradeInPlaceWork(owner)
 }
 
 /* A free slot, or a model no longer sold: the purchase of the exchange, unchanged. */
-function OpexAirUpgradeInPlaceBuy(owner, line)
+function OpexAirUpgradeBuyInPlace(owner, line)
 {
   local engine = AIR_UPGRADE.work.plane.id;
   if (OpexVehicleSlotAvailable(AIVehicle.VT_AIR, 1) || !AIEngine.IsBuildable(engine)) {
@@ -157,7 +157,7 @@ function OpexAirUpgradeInPlaceBuy(owner, line)
 if (!("OpexAirUpgradeBuyBeforeInPlace" in this)) {
   ::OpexAirUpgradeBuyBeforeInPlace <- OpexAirUpgradeBuy;
   ::OpexAirUpgradeWorkBeforeInPlace <- OpexAirUpgradeWork;
-  ::OpexAirUpgradeWork = OpexAirUpgradeInPlaceWork;
+  ::OpexAirUpgradeWork = OpexAirUpgradeWorkInPlace;
   ::OpexAirUpgradeChoose = OpexAirUpgradeChooseInPlace;
-  ::OpexAirUpgradeBuy = OpexAirUpgradeInPlaceBuy;
+  ::OpexAirUpgradeBuy = OpexAirUpgradeBuyInPlace;
 }

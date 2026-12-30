@@ -18,9 +18,9 @@ function OpexPassTime(post, start, finish)
   rows[post] += finish - start;
 }
 
-function OpexPassProfile(post, ops, ticks, mark = null)
+function OpexLoopProfAddRawPassLog(post, ops, ticks, mark = null)
 {
-  OpexPassRaw(post, ops, ticks, mark);
+  OpexLoopProfAddRawBeforePassLog(post, ops, ticks, mark);
   if (ticks <= 0 || mark == null) return;
   if (post.len() > "task.".len() && post.slice(0, "task.".len()) == "task.") {
     OpexPassTime(post.slice("task.".len()), mark.tick, mark.tick + ticks);
@@ -32,26 +32,26 @@ function OpexPassProfile(post, ops, ticks, mark = null)
 }
 
 // Journal sans LOOP_OPS : memes bornes de mesure sans activer le profileur.
-function OpexPassTask(task, year, dispatch)
+function OpexDispatchTaskGuardedPassLog(task, year, dispatch)
 {
   local start = AIController.GetTick();
-  local result = this._passTask(task, year, dispatch);
-  OpexPassTime(task.name, start, AIController.GetTick());
+  local result = this._dispatchTaskGuardedBeforePassLog(task, year, dispatch);
+  OpexPassTime(OpexTaskExternalName(task), start, AIController.GetTick());
   return result;
 }
 
-function OpexPassSearch()
+function OpexContinueRailSearchPassLog()
 {
   local start = AIController.GetTick();
-  local result = this._passSearch();
+  local result = this._continueRailSearchBeforePassLog();
   OpexPassTime("rail_search", start, AIController.GetTick());
   return result;
 }
 
-function OpexPassRegen(owner)
+function OpexAsyncRegenStepPassLog(owner)
 {
   local start = AIController.GetTick();
-  local result = OpexPassRegenBase(owner);
+  local result = OpexAsyncRegenStepBeforePassLog(owner);
   OpexPassTime("po01c", start, AIController.GetTick());
   return result;
 }
@@ -70,7 +70,7 @@ function OpexPassRail(job)
 
 function OpexPassDeferred(job)
 {
-  return job != null && ("c77DefensiveDeferred" in job) && job.c77DefensiveDeferred;
+  return job != null && ("deferredForDefensiveBuild" in job) && job.deferredForDefensiveBuild;
 }
 
 function OpexPassBegin(owner, site)
@@ -98,10 +98,10 @@ function OpexPassReady(owner, p)
   // Comme OpexAsyncDeferUnpublishedRail, sans son OpexDecide.
   if (OpexAsyncRepublishActive(owner) && OpexAsyncRailJobAlive(owner)) {
     local job = owner._po01cJob;
-    if (job == null || !("eb14Published" in job) || job.eb14Published == null
-        || !(OpexProjectKeyFor(p) in job.eb14Published)) return false;
+    if (job == null || !("publishedRailPairs" in job) || job.publishedRailPairs == null
+        || !(OpexProjectKeyFor(p) in job.publishedRailPairs)) return false;
   }
-  if (MODE_AIR && MODE_RAIL && ("c121PrepStock" in c) && c.c121PrepStock
+  if (MODE_AIR && MODE_RAIL && ("preparedDuringAirYear" in c) && c.preparedDuringAirYear
       && ("railPlan" in c) && c.railPlan != null) {
     local first = OPEX_AIR_CAT_FIRST_YEAR_ACTIVE || (owner._generationStageMonth >= 0
         && AIDate.GetYear(AIDate.GetCurrentDate()) == (owner._generationStageMonth - 1) / 12);
@@ -110,9 +110,9 @@ function OpexPassReady(owner, p)
   return owner._railSearch == null;
 }
 
-function OpexPassSelection()
+function OpexEnsureSelectionPassLog()
 {
-  local result = this._passSelection();
+  local result = this._ensureSelectionBeforePassLog();
   local row = OpexPassClock.active;
   if (row == null || row.selected >= 0) return result;
   // Le selecteur differe vient de tourner, meme pour une passe invalidee.
@@ -135,16 +135,16 @@ function OpexPassSelection()
   return result;
 }
 
-function OpexPassWatch()
+function OpexWatchAirSlotTransitionsPassLog()
 {
-  local result = this._passWatch();
+  local result = this._watchAirSlotTransitionsBeforePassLog();
   if (OpexPassClock.active != null && result > 0) OpexPassClock.active.preempt = true;
   return result;
 }
 
-function OpexPassBuilt(year, projects, built)
+function OpexRecordDiscountBuildPassLogged(year, projects, built)
 {
-  local result = this._passBuilt(year, projects, built);
+  local result = this._recordDiscountBuildPassBeforeLogged(year, projects, built);
   local row = OpexPassClock.active;
   // _consumeResumableRailAtPassStart ajoute le candidat rail brut.
   if (row != null) foreach (p in built) {
@@ -154,17 +154,17 @@ function OpexPassBuilt(year, projects, built)
   return result;
 }
 
-function OpexPassConsume(year)
+function OpexConsumeRailSearchPassLog(year)
 {
-  local result = this._passConsume(year);
+  local result = this._consumeRailSearchBeforePassLog(year);
   if (OpexPassClock.active != null) OpexPassClock.active.resumeRail = result.outcome;
   return result;
 }
 
-function OpexPassAttempt(year, project, rank, built, discards, anchor, yy)
+function OpexTryBuildRailProjectPassLog(year, project, rank, built, discards, anchor, yy)
 {
   local n = discards.len();
-  local result = this._passAttempt(year, project, rank, built, discards, anchor, yy);
+  local result = this._tryBuildRailProjectBeforePassLog(year, project, rank, built, discards, anchor, yy);
   local row = OpexPassClock.active;
   if (row != null) {
     row.tries++;
@@ -211,12 +211,12 @@ function OpexPassEnd(owner, failed)
       + " out=" + outcome + r.times);
 }
 
-function OpexPassDispatch(task, year)
+function OpexDispatchProjectsPassLog(task, year)
 {
   OpexPassBegin(this, "queue");
   local result;
   try {
-    result = this._passDispatch(task, year);
+    result = this._dispatchProjectsBeforePassLog(task, year);
   } catch (error) {
     OpexPassEnd(this, true);
     throw error;
@@ -225,13 +225,13 @@ function OpexPassDispatch(task, year)
   return result;
 }
 
-function OpexPassDirect(year)
+function OpexTryBuildProjectsPassLog(year)
 {
   local direct = OpexPassClock.active == null;
   if (direct) OpexPassBegin(this, "event");
   local result;
   try {
-    result = this._passDirect(year);
+    result = this._tryBuildProjectsBeforePassLog(year);
   } catch (error) {
     if (direct) OpexPassEnd(this, true);
     throw error;
@@ -241,28 +241,28 @@ function OpexPassDirect(year)
 }
 
 if ("_loopGuard" in OpexAI) {
-  OpexPassRaw <- OpexLoopProfAddRaw;
-  OpexLoopProfAddRaw = OpexPassProfile;
+  OpexLoopProfAddRawBeforePassLog <- OpexLoopProfAddRaw;
+  OpexLoopProfAddRaw = OpexLoopProfAddRawPassLog;
 } else {
-  OpexAI._passTask <- OpexAI._dispatchTaskGuarded;
-  OpexAI._dispatchTaskGuarded <- OpexPassTask;
-  OpexAI._passSearch <- OpexAI._continueRailSearch;
-  OpexAI._continueRailSearch <- OpexPassSearch;
-  OpexPassRegenBase <- OpexAsyncRegenStep;
-  OpexAsyncRegenStep = OpexPassRegen;
+  OpexAI._dispatchTaskGuardedBeforePassLog <- OpexAI._dispatchTaskGuarded;
+  OpexAI._dispatchTaskGuarded <- OpexDispatchTaskGuardedPassLog;
+  OpexAI._continueRailSearchBeforePassLog <- OpexAI._continueRailSearch;
+  OpexAI._continueRailSearch <- OpexContinueRailSearchPassLog;
+  OpexAsyncRegenStepBeforePassLog <- OpexAsyncRegenStep;
+  OpexAsyncRegenStep = OpexAsyncRegenStepPassLog;
 }
 OpexAI._passSeen <- false;
-OpexAI._passDispatch <- OpexAI._dispatchProjects;
-OpexAI._dispatchProjects <- OpexPassDispatch;
-OpexAI._passDirect <- OpexAI._tryBuildProjects;
-OpexAI._tryBuildProjects <- OpexPassDirect;
-OpexAI._passSelection <- OpexAI._ensureSelection;
-OpexAI._ensureSelection <- OpexPassSelection;
-OpexAI._passWatch <- OpexAI._watchAirSlotTransitions;
-OpexAI._watchAirSlotTransitions <- OpexPassWatch;
-OpexAI._passBuilt <- OpexAI._recordDiscountBuildPass;
-OpexAI._recordDiscountBuildPass <- OpexPassBuilt;
-OpexAI._passConsume <- OpexAI._consumeRailSearch;
-OpexAI._consumeRailSearch <- OpexPassConsume;
-OpexAI._passAttempt <- OpexAI._tryBuildRailProject;
-OpexAI._tryBuildRailProject <- OpexPassAttempt;
+OpexAI._dispatchProjectsBeforePassLog <- OpexAI._dispatchProjects;
+OpexAI._dispatchProjects <- OpexDispatchProjectsPassLog;
+OpexAI._tryBuildProjectsBeforePassLog <- OpexAI._tryBuildProjects;
+OpexAI._tryBuildProjects <- OpexTryBuildProjectsPassLog;
+OpexAI._ensureSelectionBeforePassLog <- OpexAI._ensureSelection;
+OpexAI._ensureSelection <- OpexEnsureSelectionPassLog;
+OpexAI._watchAirSlotTransitionsBeforePassLog <- OpexAI._watchAirSlotTransitions;
+OpexAI._watchAirSlotTransitions <- OpexWatchAirSlotTransitionsPassLog;
+OpexAI._recordDiscountBuildPassBeforeLogged <- OpexAI._recordDiscountBuildPass;
+OpexAI._recordDiscountBuildPass <- OpexRecordDiscountBuildPassLogged;
+OpexAI._consumeRailSearchBeforePassLog <- OpexAI._consumeRailSearch;
+OpexAI._consumeRailSearch <- OpexConsumeRailSearchPassLog;
+OpexAI._tryBuildRailProjectBeforePassLog <- OpexAI._tryBuildRailProject;
+OpexAI._tryBuildRailProject <- OpexTryBuildRailProjectPassLog;

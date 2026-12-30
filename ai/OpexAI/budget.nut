@@ -17,7 +17,7 @@
 
 OPS_PER_TICK <- 10000;
 
-/* Plafonds historiques divises par les 10000 opcodes du banc. Conversion
+/* Les plafonds historiques prennent pour unite un tour de 10000 opcodes. Conversion
  * unique au demarrage, avant toute reprise. Les reserves de fin de tick
  * paient des operations fixes et les cadences sont deja en ticks. */
 const ASYNC_REGEN_SLICE_TICKS = 4;

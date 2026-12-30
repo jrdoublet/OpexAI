@@ -9,7 +9,7 @@ TOP_K <- 20;
 /* Plancher de caisse du remboursement mensuel (capital.nut, _dispatchRepay).
  * Les 300000 GBP sont la valeur historique figee par V236 (a46f3d20) ; ce n'est plus un
  * reglage relu dans Start(). Le seuil ne derive ni du devis de tete ni du capital engage et
- * ne suit pas l'inflation (revue 07/12, 02 P3-1/P3-5). */
+ * ne suit pas l'inflation. */
 LOAN_REPAY_FLOOR <- 300000;
 /* Le chemin rail courant est segmente et reprenable (builder_rail.nut, rail_path/) ;
  * les anciens interrupteurs resumable/segmented ne sont plus exposes. */
@@ -47,8 +47,8 @@ PORTFOLIO_REFRESH_PROBE_REFRESH_OPS <- 0;
 PORTFOLIO_REFRESH_PROBE_REFRESH_COUNT <- 0;
 /* Heritage du plancher relatif : valeur interne fixee a 0 ici et par settings.nut ; le
  * reglage portfolio_floor_pct a disparu. Le rejet du profit calibre non positif est
- * distinct et permanent dans OpexProjectSelectAffordable (revue 07/12 P0-1, ancien
- * profit_floor_fix fige a 3). */
+ * distinct et permanent dans OpexProjectSelectAffordable. Il s'applique egalement
+ * quand le plancher relatif est nul. */
 PORTFOLIO_FLOOR_PCT <- 0;
 /* Les anciennes ablations de marge AIR, de memoire d'abandon, economy_fix et pricing_fix
  * ne sont plus exposees. Les marges et facteurs effectivement utilises se lisent dans

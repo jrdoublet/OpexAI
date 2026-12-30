@@ -4,10 +4,10 @@
 // Exclude the slack observation and head regen outside the orchestrator.
 OpexOrchActive <- false;
 
-function OpexOrchTick()
+function OpexRunOrchestratorTickTimed()
 {
   ::OpexOrchActive = true;
-  local result = this._beforeOrchTick();
+  local result = this._runOrchestratorTickBeforeTimed();
   ::OpexOrchActive = false;
   return result;
 }
@@ -26,51 +26,51 @@ function OpexOrchEnd(post, mark)
   ::OpexOrchActive = true;
 }
 
-function OpexOrchObserve(lines, catalog, owner = null)
+function OpexCityFeederObserveTimed(lines, catalog, owner = null)
 {
   local mark = OpexOrchBegin();
-  local result = OpexOrchBeforeObserve(lines, catalog, owner);
+  local result = OpexCityFeederObserveBeforeTimed(lines, catalog, owner);
   OpexOrchEnd("orch.observe", mark);
   return result;
 }
 
-function OpexOrchReactive(owner, intention)
+function OpexTraceDispatchReactiveTimed(owner, intention)
 {
   local mark = OpexOrchBegin();
-  local result = OpexOrchBeforeReactive(owner, intention);
+  local result = OpexTraceDispatchReactiveBeforeTimed(owner, intention);
   OpexOrchEnd("orch.reactive", mark);
   return result;
 }
 
-function OpexOrchWorker(worker, opsBudget, deadlineTick)
+function OpexTraceWorkerStepTimed(worker, opsBudget, deadlineTick)
 {
   local mark = OpexOrchBegin();
-  local result = OpexOrchBeforeWorker(worker, opsBudget, deadlineTick);
+  local result = OpexTraceWorkerStepBeforeTimed(worker, opsBudget, deadlineTick);
   OpexOrchEnd("orch.worker", mark);
   return result;
 }
 
 // Inclusive parent. Subtract the dispatched tasks and any queue-side rail work.
-function OpexOrchQueue()
+function OpexRunBackgroundQueueTimed()
 {
   local mark = OpexLoopBegin();
-  local result = this._beforeOrchQueue();
+  local result = this._runBackgroundQueueBeforeTimed();
   OpexLoopProfAdd("orch.queue", mark);
   return result;
 }
 
-function OpexOrchLoco()
+function OpexLocoReplaceReactiveStepTimed()
 {
   local mark = OpexOrchBegin();
-  local result = this._beforeOrchLoco();
+  local result = this._locoReplaceReactiveStepBeforeTimed();
   OpexOrchEnd("orch.loco", mark);
   return result;
 }
 
-function OpexOrchExpansion()
+function OpexContinueRailExpansionTimed()
 {
   local mark = OpexOrchBegin();
-  local result = this._beforeOrchExpansion();
+  local result = this._continueRailExpansionBeforeTimed();
   OpexOrchEnd("orch.expansion", mark);
   return result;
 }
@@ -83,95 +83,95 @@ function OpexOrchMeasure(post, step, owner)
   return result;
 }
 
-function OpexOrchGoods(owner)
+function OpexLongGoodsTickTimed(owner)
 {
-  local result = OpexOrchMeasure("orch.goods", OpexOrchBeforeGoods, owner);
+  local result = OpexOrchMeasure("orch.goods", OpexLongGoodsTickBeforeTimed, owner);
   return result;
 }
 
-OpexOrchBeforeGoods <- OpexLongGoodsTick;
-OpexLongGoodsTick = OpexOrchGoods;
+OpexLongGoodsTickBeforeTimed <- OpexLongGoodsTick;
+OpexLongGoodsTick = OpexLongGoodsTickTimed;
 
-function OpexOrchGrow(owner)
+function OpexRailGrowTickTimed(owner)
 {
-  local result = OpexOrchMeasure("orch.grow", OpexOrchBeforeGrow, owner);
+  local result = OpexOrchMeasure("orch.grow", OpexRailGrowTickBeforeTimed, owner);
   return result;
 }
 
-OpexOrchBeforeGrow <- OpexRailGrowTick;
-OpexRailGrowTick = OpexOrchGrow;
+OpexRailGrowTickBeforeTimed <- OpexRailGrowTick;
+OpexRailGrowTick = OpexRailGrowTickTimed;
 
-function OpexOrchLong(owner)
+function OpexRailLongStepTimed(owner)
 {
-  local result = OpexOrchMeasure("orch.long", OpexOrchBeforeLong, owner);
+  local result = OpexOrchMeasure("orch.long", OpexRailLongStepBeforeTimed, owner);
   return result;
 }
 
-OpexOrchBeforeLong <- OpexRailLongStep;
-OpexRailLongStep = OpexOrchLong;
+OpexRailLongStepBeforeTimed <- OpexRailLongStep;
+OpexRailLongStep = OpexRailLongStepTimed;
 
-function OpexOrchLoop(owner)
+function OpexRailLoopStepTimed(owner)
 {
-  local result = OpexOrchMeasure("orch.loop", OpexOrchBeforeLoop, owner);
+  local result = OpexOrchMeasure("orch.loop", OpexRailLoopStepBeforeTimed, owner);
   return result;
 }
 
-OpexOrchBeforeLoop <- OpexRailLoopStep;
-OpexRailLoopStep = OpexOrchLoop;
+OpexRailLoopStepBeforeTimed <- OpexRailLoopStep;
+OpexRailLoopStep = OpexRailLoopStepTimed;
 
-function OpexOrchRegen(owner)
+function OpexAsyncRegenStepTimed(owner)
 {
-  local result = OpexOrchMeasure("orch.regen", OpexOrchBeforeRegen, owner);
+  local result = OpexOrchMeasure("orch.regen", OpexAsyncRegenStepBeforeTimed, owner);
   return result;
 }
 
-OpexOrchBeforeRegen <- OpexAsyncRegenStep;
-OpexAsyncRegenStep = OpexOrchRegen;
+OpexAsyncRegenStepBeforeTimed <- OpexAsyncRegenStep;
+OpexAsyncRegenStep = OpexAsyncRegenStepTimed;
 
-function OpexOrchScan(owner)
+function OpexScaleScanStepTimed(owner)
 {
-  local result = OpexOrchMeasure("orch.scale_scan", OpexOrchBeforeScan, owner);
+  local result = OpexOrchMeasure("orch.scale_scan", OpexScaleScanStepBeforeTimed, owner);
   return result;
 }
 
 if ("OpexScaleScanStep" in this) {
-  OpexOrchBeforeScan <- OpexScaleScanStep;
-  OpexScaleScanStep = OpexOrchScan;
+  OpexScaleScanStepBeforeTimed <- OpexScaleScanStep;
+  OpexScaleScanStep = OpexScaleScanStepTimed;
 }
 
-function OpexOrchRail(owner)
+function OpexScaleRailStepTimed(owner)
 {
-  local result = OpexOrchMeasure("orch.scale_rail", OpexOrchBeforeRail, owner);
+  local result = OpexOrchMeasure("orch.scale_rail", OpexScaleRailStepBeforeTimed, owner);
   return result;
 }
 
 if ("OpexScaleRailStep" in this) {
-  OpexOrchBeforeRail <- OpexScaleRailStep;
-  OpexScaleRailStep = OpexOrchRail;
+  OpexScaleRailStepBeforeTimed <- OpexScaleRailStep;
+  OpexScaleRailStep = OpexScaleRailStepTimed;
 }
 
-function OpexOrchShuttle(owner)
+function OpexAirTownShuttleStepTimed(owner)
 {
-  local result = OpexOrchMeasure("orch.shuttle", OpexOrchBeforeShuttle, owner);
+  local result = OpexOrchMeasure("orch.shuttle", OpexAirTownShuttleStepBeforeTimed, owner);
   return result;
 }
 
 if ("OpexAirTownShuttleStep" in this) {
-  OpexOrchBeforeShuttle <- OpexAirTownShuttleStep;
-  OpexAirTownShuttleStep = OpexOrchShuttle;
+  OpexAirTownShuttleStepBeforeTimed <- OpexAirTownShuttleStep;
+  OpexAirTownShuttleStep = OpexAirTownShuttleStepTimed;
 }
 
-OpexOrchBeforeObserve <- OpexCityFeederObserve;
-OpexCityFeederObserve = OpexOrchObserve;
-OpexOrchBeforeWorker <- OpexTraceWorkerStep;
-OpexTraceWorkerStep = OpexOrchWorker;
-OpexOrchBeforeReactive <- OpexTraceDispatchReactive;
-OpexTraceDispatchReactive = OpexOrchReactive;
-OpexAI._beforeOrchLoco <- OpexAI._locoReplaceReactiveStep;
-OpexAI._locoReplaceReactiveStep <- OpexOrchLoco;
-OpexAI._beforeOrchExpansion <- OpexAI._continueRailExpansion;
-OpexAI._continueRailExpansion <- OpexOrchExpansion;
-OpexAI._beforeOrchQueue <- OpexAI._runBackgroundQueue;
-OpexAI._runBackgroundQueue <- OpexOrchQueue;
-OpexAI._beforeOrchTick <- OpexAI._runOrchestratorTick;
-OpexAI._runOrchestratorTick <- OpexOrchTick;
+OpexCityFeederObserveBeforeTimed <- OpexCityFeederObserve;
+OpexCityFeederObserve = OpexCityFeederObserveTimed;
+OpexTraceWorkerStepBeforeTimed <- OpexTraceWorkerStep;
+OpexTraceWorkerStep = OpexTraceWorkerStepTimed;
+OpexTraceDispatchReactiveBeforeTimed <- OpexTraceDispatchReactive;
+OpexTraceDispatchReactive = OpexTraceDispatchReactiveTimed;
+OpexAI._locoReplaceReactiveStepBeforeTimed <- OpexAI._locoReplaceReactiveStep;
+OpexAI._locoReplaceReactiveStep <- OpexLocoReplaceReactiveStepTimed;
+OpexAI._continueRailExpansionBeforeTimed <- OpexAI._continueRailExpansion;
+OpexAI._continueRailExpansion <- OpexContinueRailExpansionTimed;
+OpexAI._runBackgroundQueueBeforeTimed <- OpexAI._runBackgroundQueue;
+OpexAI._runBackgroundQueue <- OpexRunBackgroundQueueTimed;
+OpexAI._runOrchestratorTickBeforeTimed <- OpexAI._runOrchestratorTick;
+OpexAI._runOrchestratorTick <- OpexRunOrchestratorTickTimed;

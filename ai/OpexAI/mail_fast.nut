@@ -1,17 +1,17 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 jrdoublet
 // mail_fast: limit the conversion to tiles the current postal share tests.
-OpexMailFastOriginalBuckets <- OpexMailBandBuckets;
-OpexMailFastOriginalCoverage <- OpexAirStationCoverageTiles;
+OpexMailBandBucketsBeforeFiltered <- OpexMailBandBuckets;
+OpexAirStationCoverageTilesPreFiltered <- OpexAirStationCoverageTiles;
 OPEX_MAIL_FAST_TILES <- null;
 
-function OpexMailFastBuckets(town, cargo, cargoTiles, candidateStationId = -1)
+function OpexMailBandBucketsFiltered(town, cargo, cargoTiles, candidateStationId = -1)
 {
   local previous = OPEX_MAIL_FAST_TILES;
   OPEX_MAIL_FAST_TILES = cargoTiles;
   local result = null;
   try {
-    result = OpexMailFastOriginalBuckets(town, cargo, cargoTiles, candidateStationId);
+    result = OpexMailBandBucketsBeforeFiltered(town, cargo, cargoTiles, candidateStationId);
   } catch (error) {
     OPEX_MAIL_FAST_TILES = previous;
     throw error;
@@ -20,12 +20,12 @@ function OpexMailFastBuckets(town, cargo, cargoTiles, candidateStationId = -1)
   return result;
 }
 
-function OpexMailFastCoverage(stationId)
+function OpexAirStationCoverageTilesFiltered(stationId)
 {
   local cache = OPEX_AIR_STATION_COVER_CACHE;
   local share = OPEX_MAIL_FAST_TILES;
   if (!(stationId in cache)) {
-    if (share == null) return OpexMailFastOriginalCoverage(stationId);
+    if (share == null) return OpexAirStationCoverageTilesPreFiltered(stationId);
     if (!AIStation.IsValidStation(stationId)) return [];
     cache.rawset(stationId, AITileList_StationCoverage(stationId));
   } else if (!AIStation.IsValidStation(stationId)) return [];
@@ -48,5 +48,5 @@ function OpexMailFastCoverage(stationId)
   return out;
 }
 
-::OpexAirStationCoverageTiles = OpexMailFastCoverage;
-::OpexMailBandBuckets = OpexMailFastBuckets;
+::OpexAirStationCoverageTiles = OpexAirStationCoverageTilesFiltered;
+::OpexMailBandBuckets = OpexMailBandBucketsFiltered;

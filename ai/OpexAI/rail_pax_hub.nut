@@ -252,8 +252,8 @@ function OpexAsyncScanRailBandHub(s, unit, out, stats)
 {
   if (unit.kind != "pax") return OpexAsyncScanRailBandBeforeHub(s, unit, out, stats);
   local batch = OpexRailBatch(s);
-  return OpexHubScan(s.eb14Catalog, s.lines, out, stats, s.abandoned, null, null,
-      OpexRailBatchSpeeds(batch, s.eb14Catalog.paxCargo),
+  return OpexHubScan(s.railScanCatalog, s.lines, out, stats, s.abandoned, null, null,
+      OpexRailBatchSpeeds(batch, s.railScanCatalog.paxCargo),
       PAX_BAND_ALL, null, -1, s.paxDiagnostics, unit, batch);
 }
 

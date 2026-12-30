@@ -300,8 +300,8 @@ function OpexAirOwnSlotTownCounts()
 function OpexAirNoteNoSiteReason(probes, reason)
 {
   if (!PROBE_BOTTLENECK_ENABLED || probes == null) return;
-  if ("c78NoSite" in probes) probes.c78NoSite = reason;
-  else probes.c78NoSite <- reason;
+  if ("airSiteRejection" in probes) probes.airSiteRejection = reason;
+  else probes.airSiteRejection <- reason;
 }
 
 /* C83.1 : petit ensemble surveille par la course reactive. Contrairement a
@@ -335,7 +335,7 @@ function OpexAirWatchTownSlots(towns)
  * :1046, :1319, :2034) -- la convention "tuile" est donc la bonne. Seul le code de hub ci-dessous
  * les prenait pour des StationID deja resolus, avec trois consequences mesurees le 2026-09-03 :
  *   1. la garde `alreadyConnected` comparait un StationID a une tuile : TOUJOURS fausse, d'ou
- *      NEUF liaisons sur la meme paire de villes (graine 42, 1970-1972) ;
+ * plusieurs liaisons inutiles entre les memes villes,
  *   2. la decouverte de hub testait `IsAirportTile()` sur un CENTRE-VILLE : toujours fausse, donc
  *      tous les aeroports tombaient dans le repli "orphelins" avec `routes = 0` code en dur ;
  *   3. `routes = 0` rendait le plafond `maxRoutes` inoperant ET annulait la decote de saturation

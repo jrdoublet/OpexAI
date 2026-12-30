@@ -487,17 +487,21 @@ function OpexLocoReplaceLoopSend(line, vehicle, daysLeft, from = "v257")
 
 /* Relance d'une ancienne rame arretee au depot (resume, depot_recheck, echec de la
  * reconstruction, Load). Bit 1 : depuis un depot de boucle, elle repart vers la gare
- * en aval de ce depot, jamais sur un ordre qu'elle n'atteindrait qu'a contresens. */
-function OpexLocoReplaceRestartTrain(line, vehicle)
+ * en aval de ce depot, jamais sur un ordre qu'elle n'atteindrait qu'a contresens. Changement
+ * d'ordre refuse : faux, elle reste au depot et la transaction la relance au passage suivant.
+ * last : plus rien ne la relancerait (echeance passee, etat non sauvegarde), elle repart sur
+ * l'ordre qu'elle a. */
+function OpexLocoReplaceRestartTrain(line, vehicle, last = false)
 {
   if (OpexLongGoodsIsLoopLine(line)) {
     local depot = AIVehicle.GetLocation(vehicle);
     local order = OpexRailLoopDownstreamOrder(line, vehicle, depot);
     local here = AIOrder.ResolveOrderPosition(vehicle, AIOrder.ORDER_CURRENT);
-    if (order >= 0 && here != order) AIOrder.SkipToOrder(vehicle, order);
+    local ready = order < 0 || here == order || AIOrder.SkipToOrder(vehicle, order);
     if (DECISION_LOG)
       OpexLongGoodsLog("LOOP_SERVICE", "line=" + line.lineId + " phase=restart vehicle=" + vehicle
-          + " depot=" + depot + " old_order=" + here + " order=" + order);
+          + " depot=" + depot + " old_order=" + here + " order=" + order + (ready ? "" : " skip=refused"));
+    if (!ready && !last) return false;
   }
   return AIVehicle.StartStopVehicle(vehicle);
 }
@@ -547,7 +551,9 @@ function OpexAI::_locoReplaceStep()
     return;
   }
   if (pending.phase == "resume") {
-    if (OpexLocoReplaceRestartTrain(line, oldVehicle)) { this._v257Pending = null; this._v257PendingLine = null; }
+    if (OpexLocoReplaceRestartTrain(line, oldVehicle, AIDate.GetCurrentDate() >= pending.deadline)) {
+      this._v257Pending = null; this._v257PendingLine = null;
+    }
     return;
   }
   local depot = AIVehicle.GetLocation(oldVehicle);
@@ -808,7 +814,7 @@ function OpexLocoReplaceReconcile(owner)
     if (!adopted && line != null && (!("scrapping" in line) || !line.scrapping)
         && AIVehicle.IsValidVehicle(pending.vehicle)) {
       if (AIVehicle.IsStoppedInDepot(pending.vehicle)) {
-        if (!OpexLocoReplaceRestartTrain(line, pending.vehicle) && SAVE_FULL_STATE) {
+        if (!OpexLocoReplaceRestartTrain(line, pending.vehicle, !SAVE_FULL_STATE) && SAVE_FULL_STATE) {
           pending.phase = "resume";
           keepResume = true;
         }

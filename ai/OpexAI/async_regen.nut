@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 jrdoublet
-/* PO-01C: ephemeral reactive batch, private producers, selective publication. */
+/* ephemeral reactive batch, private producers, selective publication. */
 /* Opcodes per call, across ticks if needed (about 4 ticks, < 1 day). The hook runs once
  * per main-loop pass (~44 ticks measured), so 4000 left a batch at ~26 k ops/day. */
 ASYNC_REGEN_SLICE_OPS <- 40000;
@@ -52,8 +52,8 @@ function OpexAsyncEmptyGeneratedPools(projects)
       airPlans = [], waterPlans = [], freightCargo = projects.freightCargo };
 }
 
-/* EB-14 only: physically bounded Manhattan bands, independent for each cargo.
- * No edits to the mechanically generated historical PO01C producers are needed.
+/* Physically bounded Manhattan bands, independent for each cargo.
+ * No edits to the mechanically generated historical asynchronous producers are needed.
  * The maximum is the actual map span, never the old railMax=200. */
 function OpexAsyncAddRailBand(units, kind, cargo, low, high, minDistance, span)
 {
@@ -65,10 +65,10 @@ function OpexAsyncAddRailBand(units, kind, cargo, low, high, minDistance, span)
 
 function OpexAsyncBuildRailUnits(catalog)
 {
-  /* EB14 : sondes a 80/140/220 cases, +4 jours et rapport 0.70, puis bandes
+  /* sondes a 80/140/220 cases, +4 jours et rapport 0.70, puis bandes
    * historiques ci-dessous. Le span borne physiquement les distances ; les seuils
-   * internes ne sont pas derives des delais du cargo. Aucune calibration citee
-   * par la revue 07/12 etape 11 P3-6 ; conserver distincts choix et limites API. */
+   * internes ne sont pas derives des delais du cargo. Aucune calibration
+   * disponible ; conserver distincts choix et limites API. */
   local units = [], durable = [], fast = [];
   local span = OpexMapManhattanSpan();
   local minPax = OpexCatalogBounds(catalog).railMin;
@@ -129,7 +129,7 @@ function OpexAsyncBuildRailUnits(catalog)
     lo = hi + 1;
     hi = hi * 2;
   }
-  /* V233L remains the authority for fed-factory GOOD exports, with its
+  /* The long-distance planner remains the authority for fed-factory GOOD exports, with its
    * frozen 150..300 window, site preflight and source cursor. */
   local good = OpexLongGoodsFindCargoId();
   if (good >= 0 && good in catalog.producers)
@@ -176,7 +176,7 @@ function OpexRailBatchServed(batch, lines, tile)
  * search radius; never build a grid whose cell size is the whole map span. */
 function OpexAsyncScanRailBand(s, unit, out, stats)
 {
-  local catalog = s.eb14Catalog, lines = s.lines;
+  local catalog = s.railScanCatalog, lines = s.lines;
   local batch = OpexRailBatch(s);
   local cruise = OpexRailBatchSpeeds(batch, unit.kind == "pax" ? catalog.paxCargo : unit.cargo);
   if (unit.kind == "pax") {
@@ -277,14 +277,14 @@ function OpexAsyncScanRailBand(s, unit, out, stats)
     local monthly = AIIndustry.GetLastMonthProduction(source.id, cargo);
     if (monthly <= 0) continue;
     local originCargoShort = false;
-    /* A V233L factory is treated by the historical producer, separately.
-     * The row test is identical to OpexV233LSource's first admission guard
-     * and avoids replaying its costly source scan on every EB14 band. */
+    /* A supplier-backed factory is treated by the historical producer, separately.
+     * The row test is identical to OpexLongGoodsEvalSource's first admission guard
+     * and avoids replaying its costly source scan on every rail band. */
     if (SAVE_FULL_STATE && LONG_GOODS_STATE != null
         && AICargo.GetCargoLabel(cargo) == "GOOD"
         && (source.id in LONG_GOODS_STATE.rows)) {
       /* Biens courts : seulement les villes plus proches que
-       * V233L_DISTANCE_MIN, en paires ordinaires, si la source est liberee pour ce cargo. */
+       * LONG_GOODS_DISTANCE_MIN, en paires ordinaires, si la source est liberee pour ce cargo. */
       originCargoShort = true;
     }
     local ss = OpexRailBatchServed(batch, lines, source.tile) ? true : null;
@@ -317,8 +317,8 @@ function OpexAsyncScanRailBand(s, unit, out, stats)
       if (key in s.abandoned) continue;
       stats.pairsTotal++;
       local sd = OpexRailBatchServed(batch, lines, sink.tile);
-      local v179Keep = ss == null && sd;
-      if (!v179Keep && (ss != null || sd)) {
+      local keepServedDestination = ss == null && sd;
+      if (!keepServedDestination && (ss != null || sd)) {
         stats.pairsOriginServed++;
         continue;
       }
@@ -327,7 +327,7 @@ function OpexAsyncScanRailBand(s, unit, out, stats)
       local candidate = OpexMakeCandidate(catalog, "freight", cargo, source.tile,
           sink.tile, monthly, false, stats, transformer, null, cruise);
       if (candidate != null) {
-        if (v179Keep) candidate.v179DestServed <- 1;
+        if (keepServedDestination) candidate.alreadyServedDestination <- 1;
         if (originCargoWhy != null) candidate.originCargoKeep <- originCargoWhy;
         out.append(candidate);
         unit.produced++;
@@ -390,10 +390,10 @@ function OpexAsyncLogBandProject(project, phase, rank, lineId = -1)
   if (!DECISION_LOG || project == null
       || !("payload" in project) || project.payload == null) return;
   local p = project.payload;
-  if (!("eb14Low" in p) || !("eb14High" in p)) return;
+  if (!("railBandMinTiles" in p) || !("railBandMaxTiles" in p)) return;
   OpexDecide("EB14_PROJECT", "phase=" + phase + " rank=" + rank
       + " line=" + lineId + " kind=" + p.kind + " cargo=" + p.cargo
-      + " low=" + p.eb14Low + " high=" + p.eb14High
+      + " low=" + p.railBandMinTiles + " high=" + p.railBandMaxTiles
       + " src=" + p.src + " dst=" + p.dst + " dist=" + p.distance
       + " capital=" + p.capital + " profit=" + p.profitAnnual);
   if (!DEBUG_SIGNS) return;
@@ -401,11 +401,11 @@ function OpexAsyncLogBandProject(project, phase, rank, lineId = -1)
   if (phase == "selected") {
     if (key in RAIL_BAND_TRACE_SELECTED) return;
     RAIL_BAND_TRACE_SELECTED.rawset(key, true);
-    OpexAsyncLogBandTraceSign("E6|" + p.cargo + "|" + p.eb14Low + "|" + p.eb14High
+    OpexAsyncLogBandTraceSign("E6|" + p.cargo + "|" + p.railBandMinTiles + "|" + p.railBandMaxTiles
         + "|" + p.src + "|" + p.dst);
   } else if (phase == "built") {
-    OpexAsyncLogBandTraceSign("E5|" + lineId + "|" + p.cargo + "|" + p.eb14Low
-        + "|" + p.eb14High + "|" + p.src + "|" + p.dst);
+    OpexAsyncLogBandTraceSign("E5|" + lineId + "|" + p.cargo + "|" + p.railBandMinTiles
+        + "|" + p.railBandMaxTiles + "|" + p.src + "|" + p.dst);
   }
 }
 
@@ -415,7 +415,7 @@ function OpexAsyncLogBandSelection(funded)
   foreach (rank, project in funded) {
     if (project != null && project.mode == "rail"
         && ("payload" in project) && project.payload != null
-        && ("eb14Low" in project.payload)
+        && ("railBandMinTiles" in project.payload)
         && !(OpexProjectAttemptKey(project) in RAIL_BAND_TRACE_SELECTED))
       OpexAsyncLogBandProject(project, "selected", rank);
   }
@@ -436,28 +436,28 @@ function OpexProjectsHasMode(projects, mode)
 }
 
 /* Bit 8 : le regime vient de la jauge de rythme de la passe en cours
- * (OpexEB14OpenGateBand). Hors passe, aucun retard n'est mesurable. */
+ * (OpexAsyncOpenRailGateBand). Hors passe, aucun retard n'est mesurable. */
 function OpexAsyncRepublishActive(owner)
 {
   if ((RAIL_BAND_GATE_MASK & 8) == 0) return (RAIL_BAND_GATE_MASK & 4) != 0;
   local job = owner._po01cJob;
-  return job != null && ("eb14Slow" in job) && job.eb14Slow;
+  return job != null && ("throttleRailBands" in job) && job.throttleRailBands;
 }
 
-/* Bit 4 : le lot EB14 rail est vivant tant qu'il doit encore produire le
+/* Bit 4 : le lot de bandes rail est vivant tant qu'il doit encore produire le
  * mode rail, ou tant que la table des cles republiees est sur le job. */
 function OpexAsyncRailJobAlive(owner)
 {
   if (owner == null) return false;
   local job = owner._po01cJob;
-  if (job == null) return owner._eb14RepublishWait;
+  if (job == null) return owner._waitingForRailPublication;
   if (!("modes" in job) || !("modeCursor" in job) || job.modes == null) return false;
   local cursor = job.modeCursor;
   if (cursor < 0) cursor = 0;
   for (local i = cursor; i < job.modes.len(); i++) {
     if (job.modes[i] == "rail") return true;
   }
-  return ("eb14Published" in job);
+  return ("publishedRailPairs" in job);
 }
 
 /* Vrai si ce demarrage rail doit attendre une republication. Journalise
@@ -468,11 +468,11 @@ function OpexAsyncDeferUnpublishedRail(owner, project)
   if (!("mode" in project) || project.mode != "rail") return false;
   local job = owner._po01cJob;
   if (!OpexAsyncRailJobAlive(owner) || !OpexAsyncRepublishActive(owner)) return false;
-  local published = (job != null && ("eb14Published" in job)) ? job.eb14Published : null;
+  local published = (job != null && ("publishedRailPairs" in job)) ? job.publishedRailPairs : null;
   local key = OpexProjectKeyFor(project);
   if (published != null && (key in published)) return false;
   if (DECISION_LOG) {
-    local since = owner._eb14RepublishSince;
+    local since = owner._railRepublishStartDate;
     if (job != null && ("startDate" in job)) since = job.startDate;
     OpexDecide("EB14_RAIL", "phase=defer_start key=" + key
         + " days=" + (AIDate.GetCurrentDate() - since));
@@ -481,17 +481,17 @@ function OpexAsyncDeferUnpublishedRail(owner, project)
 }
 
 /* Tant que rien n'est republie, le constructeur ne recoit pas le tick si la
- * tete financee est rail. Apres une bande, eb14HandTick reserve le tick
- * suivant : _po01cLastTick empeche un second pas de generateur. */
+ * tete financee est rail. Apres une bande, yieldTickToBuild reserve le tick
+ * suivant : _lastAsyncGenerationTick empeche un second pas de generateur. */
 function OpexAsyncRepublishHoldsBuild(owner)
 {
   if ((RAIL_BAND_GATE_MASK & (4 | 8)) == 0 || owner == null || owner._railSearch != null) return false;
   local job = owner._po01cJob;
   if (!OpexAsyncRailJobAlive(owner) || !OpexAsyncRepublishActive(owner)) return false;
-  if (job != null && ("eb14HandTick" in job) && job.eb14HandTick
-      && owner._po01cLastTick == AIController.GetTick()) return true;
-  if (job != null && ("eb14Published" in job) && job.eb14Published != null
-      && job.eb14Published.len() > 0) return false;
+  if (job != null && ("yieldTickToBuild" in job) && job.yieldTickToBuild
+      && owner._lastAsyncGenerationTick == AIController.GetTick()) return true;
+  if (job != null && ("publishedRailPairs" in job) && job.publishedRailPairs != null
+      && job.publishedRailPairs.len() > 0) return false;
   local headRail = true;
   if (owner._projects != null && ("best" in owner._projects) && owner._projects.best != null
       && owner._projects.best.len() > 0) {
@@ -524,7 +524,7 @@ function OpexRailPublishContext(lines, empty)
 }
 
 /* Only new, still live RAIL projects are appended to the current portfolio.
- * The later ordinary PO01C final merge receives the accumulated rail set. */
+ * The later ordinary asynchronous final merge receives the accumulated rail set. */
 function OpexAsyncPublishRailBand(owner, s, generated, unit, candidates, stats)
 {
   if (owner._projects == null || !("candidateGroups" in owner._projects)) return;
@@ -535,14 +535,14 @@ function OpexAsyncPublishRailBand(owner, s, generated, unit, candidates, stats)
     local project = OpexProjectFromCandidate(candidate);
     if (project == null || !OpexCandidateStillValidIndexed(project, live, abandoned, ctx)) continue;
     local key = OpexProjectKeyFor(project);
-    if (key in s.eb14Published) continue;
-    /* Marquage uniquement pour l'essai causal, jamais pour le banc economique
-     * normal EB14 ON (probes=2) : pas de deux allocations par candidat. */
+    if (key in s.publishedRailPairs) continue;
+    /* Identifier la bande seulement pour le suivi des projets. En mode
+     * normal par bandes (probes=2) : pas de deux allocations par candidat. */
     if (unit.kind != "v233" && DECISION_LOG && DEBUG_SIGNS) {
-      candidate.eb14Low <- unit.low;
-      candidate.eb14High <- unit.high;
+      candidate.railBandMinTiles <- unit.low;
+      candidate.railBandMaxTiles <- unit.high;
     }
-    s.eb14Published.rawset(key, true);
+    s.publishedRailPairs.rawset(key, true);
     generated.projects.append(project);
     newProjects.append(project);
     generated.rail.candidates.append(candidate);
@@ -601,7 +601,7 @@ function OpexAsyncPublishRailBand(owner, s, generated, unit, candidates, stats)
   owner._ranked = owner._projects.rail;
   /* Bit 4 : la bande a republie. Le yield null qui suit rend la main ;
    * le tick suivant, recherche libre, va au constructeur. */
-  if (OpexAsyncRepublishActive(owner)) s.eb14HandTick <- true;
+  if (OpexAsyncRepublishActive(owner)) s.yieldTickToBuild <- true;
   /* Le journal est diagnostique : aucune bande n'est sautee apres Load
    * tant que ses offres n'ont pas ete reconstituees et reestimees. */
   OpexRailBandJournalRecord(owner, unit, s.snapshot,
@@ -619,7 +619,7 @@ function OpexAsyncPublishRailBand(owner, s, generated, unit, candidates, stats)
 function OpexAsyncOpenRailGateBand(owner, s)
 {
   if ((RAIL_BAND_GATE_MASK & 8) == 0) return;
-  s.eb14BandsDone++;
+  s.railBandsCompleted++;
   local opened = 0, waiting = 0;
   foreach (line in owner._lines)
     if (("mode" in line) && line.mode == "rail" && ("buildDate" in line)
@@ -634,10 +634,10 @@ function OpexAsyncOpenRailGateBand(owner, s)
       if (project.mode == "rail") waiting++;
     }
   }
-  s.eb14Slow = (opened + waiting) * s.eb14BandsDone >= (opened + 1) * s.eb14BandsTotal;
+  s.throttleRailBands = (opened + waiting) * s.railBandsCompleted >= (opened + 1) * s.railBandCount;
   if (DECISION_LOG) OpexDecide("EB14_OPEN_GATE", "opened=" + opened + " waiting=" + waiting
-      + " bands_done=" + s.eb14BandsDone + " bands_total=" + s.eb14BandsTotal
-      + " decision=" + (s.eb14Slow ? "republish_only" : "normal"));
+      + " bands_done=" + s.railBandsCompleted + " bands_total=" + s.railBandCount
+      + " decision=" + (s.throttleRailBands ? "republish_only" : "normal"));
 }
 
 function OpexAsyncGenerateRail(owner, s)
@@ -650,12 +650,12 @@ function OpexAsyncGenerateRail(owner, s)
   local catalog = clone s.catalog;
   catalog.bounds = clone OpexCatalogBounds(s.catalog);
   catalog.bounds.railMax = OpexMapManhattanSpan();
-  s.eb14Catalog <- catalog;
-  s.eb14Published <- {};
+  s.railScanCatalog <- catalog;
+  s.publishedRailPairs <- {};
   local units = OpexAsyncBuildRailUnits(s.catalog);
-  s.eb14BandsTotal <- units.len();
-  s.eb14BandsDone <- 0;
-  s.eb14Slow <- false;
+  s.railBandCount <- units.len();
+  s.railBandsCompleted <- 0;
+  s.throttleRailBands <- false;
   foreach (index, unit in units) {
     if (DECISION_LOG) OpexAsyncRegenLogWhere("OpexEB14GenerateRail",
         "rail:" + unit.kind + ":" + unit.low + "-" + unit.high, index);
@@ -749,7 +749,7 @@ function OpexAsyncGenerateMode(owner, s, mode)
             null, generated.freightCargo);
         while (iterator.getstatus() != "dead") { resume iterator; yield null; }
       }
-      /* ROAD100-27 : le MEME iterateur cote sync et PO01C. Le cout
+      /* Le MEME iterateur cote synchrone et asynchrone. Le cout
        * unitaire du preflight reste atomique ; yield entre couples. */
       /* ROAD100-29: meme generateur passif que la voie synchrone.
        * Ne publie aucun candidat et rend la main entre paires/sources. */
@@ -784,7 +784,7 @@ function OpexAsyncGenerateMode(owner, s, mode)
 function OpexAsyncGenerateAir(s)
 {
   /* Echeance historique +5 ticks IA, distincte du budget d'opcodes passe au
-   * meme appel ; aucune derivation citee (revue 07/12 etape 11 P3-6). */
+   * meme appel ; aucune derivation citee. */
   local best = null;
   while (!("done" in s.airCursor) || !s.airCursor.done) {
     local result = { value = null };
@@ -793,9 +793,9 @@ function OpexAsyncGenerateAir(s)
         AIController.GetTick() + 5);
     while (iterator.getstatus() != "dead") {
       /* Other AIR planners can run between checkpoints. Restore the same
-       * cursor-owned C121 state that Prepare binds on synchronous entry. */
-      if ("c121PlanPerf" in s.airCursor) OPEX_AIR_PLAN_PERF_STATS = s.airCursor.c121PlanPerf;
-      if ("c121EndpointCache" in s.airCursor) OPEX_AIR_ENDPOINT_CACHE = s.airCursor.c121EndpointCache;
+       * cursor-owned aircraft state that Prepare binds on synchronous entry. */
+      if ("airPlanCounters" in s.airCursor) OPEX_AIR_PLAN_PERF_STATS = s.airCursor.airPlanCounters;
+      if ("airEndpointCache" in s.airCursor) OPEX_AIR_ENDPOINT_CACHE = s.airCursor.airEndpointCache;
       resume iterator;
       yield null; // PO01C_CHECKPOINT
     }
@@ -853,7 +853,7 @@ function OpexAsyncCaptureLineState(lines)
 
 function OpexAsyncLinesAffectMode(owner, state, mode)
 {
-  local old = owner._po01cLineState;
+  local old = owner._asyncLineSnapshot;
   if (old == null || mode == "fleet") return true;
   if (mode == "road") return old.rail != state.rail || old.road != state.road;
   if (mode == "rail") return old.rail != state.rail
@@ -898,8 +898,8 @@ function OpexAsyncRunLayerCatalog(catalog, layer)
 
 function OpexAsyncModeLayerConsumed(owner, mode, layer)
 {
-  if (!(mode in owner._c76ModeConsumed)) return 0;
-  local consumed = owner._c76ModeConsumed[mode];
+  if (!(mode in owner._revisionsUsedByMode)) return 0;
+  local consumed = owner._revisionsUsedByMode[mode];
   return layer in consumed ? consumed[layer] : 0;
 }
 
@@ -956,7 +956,7 @@ function OpexAsyncHasDeferredModeDue()
 
 /* True when the unacknowledged lines revision belongs solely to
  * actively deferred modes (not yet due), preventing spurious _dispatchCatalog
- * C78/full rebuilds and _po01cPending stalls during the deferral window. */
+ * air or full rebuilds and _po01cPending stalls during the deferral window. */
 function OpexAsyncOnlyDeferredModesDirty(owner)
 {
   local now = AIDate.GetCurrentDate();
@@ -979,7 +979,7 @@ function OpexAsyncOnlyDeferredModesDirty(owner)
       if (ASYNC_DEFER_RETRY_STATE.snapshot[key] != revision) same = false;
     if (same) return true;
   }
-  local linesRev = owner._c76Revisions.lines;
+  local linesRev = owner._layerRevisions.lines;
   foreach (mode in ["air", "rail", "road", "water", "fleet"]) {
     if (!OpexAsyncRegenModeEnabled(mode)) continue;
     if (OpexAsyncModeLayerConsumed(owner, mode, "lines") >= linesRev) continue;
@@ -991,8 +991,8 @@ function OpexAsyncOnlyDeferredModesDirty(owner)
 function OpexAsyncLogDeferDecisions(owner, s, phase)
 {
   if (!DECISION_LOG) return;
-  foreach (mode, d in s.po02Decisions) {
-    // C78 may have taken AIR ownership after Start; it is not our publication.
+  foreach (mode, d in s.modeDeferralDecisions) {
+    // The airport scan may have taken AIR ownership after Start; it is not our publication.
     if (mode == "air" && OpexAsyncAirCatalogPending(owner)) continue;
     local after = OpexAsyncModeProjects(owner._projects, mode);
     local retained = 0;
@@ -1009,7 +1009,7 @@ function OpexAsyncLogDeferDecisions(owner, s, phase)
   }
 }
 
-/* Capture before any producer. C78 owns AIR while in flight. Fresh ROAD,
+/* Capture before any producer. The airport scan owns AIR while in flight. Fresh ROAD,
  * WATER and FLEET pools can wait if only their lines revision changed. */
 function OpexAsyncRegenStart(owner, installed = null)
 {
@@ -1081,7 +1081,7 @@ function OpexAsyncRegenStart(owner, installed = null)
     ASYNC_DEFER_RETRY_STATE = { snapshot = snapshot, until = retryDate, projects = owner._projects,
         groups = owner._projects.candidateGroups,
         airPending = airPending };
-    if (DECISION_LOG) OpexAsyncLogDeferDecisions(owner, { po02Decisions = decisions,
+    if (DECISION_LOG) OpexAsyncLogDeferDecisions(owner, { modeDeferralDecisions = decisions,
         modeOps = {}, startTick = AIController.GetTick() }, "deferred_only");
     return null;
   }
@@ -1093,7 +1093,7 @@ function OpexAsyncRegenStart(owner, installed = null)
   local initial = {};
   foreach (layer in layers) foreach (field in OpexAsyncLayerCatalogFields(layer))
     initial.rawset(field, owner._catalog[field]);
-  return { po02Decisions = decisions, snapshot = snapshot, modes = modes, coveredModes = coveredModes, layers = layers,
+  return { modeDeferralDecisions = decisions, snapshot = snapshot, modes = modes, coveredModes = coveredModes, layers = layers,
       lineState = state, initial = initial, layerCursor = 0, modeCursor = 0,
       iterator = null, outputs = {}, catalog = catalog,
       seed = { freightCargo = owner._projects.freightCargo },
@@ -1111,8 +1111,8 @@ function OpexAsyncRegenAcknowledge(owner, s)
       aliases.append(mode + "_pax"); aliases.append(mode + "_freight");
     }
     foreach (alias in aliases) {
-      if (!(alias in owner._c76ModeConsumed)) owner._c76ModeConsumed.rawset(alias, {});
-      local consumed = owner._c76ModeConsumed[alias];
+      if (!(alias in owner._revisionsUsedByMode)) owner._revisionsUsedByMode.rawset(alias, {});
+      local consumed = owner._revisionsUsedByMode[alias];
       local sumRev = 0;
       foreach (layer in owner._getModeLayerDeps(alias)) {
         local covered = OpexGetSnapshotLayerRev(s.snapshot, layer);
@@ -1120,7 +1120,7 @@ function OpexAsyncRegenAcknowledge(owner, s)
         consumed.rawset(layer, covered > old ? covered : old);
         sumRev += consumed[layer];
       }
-      owner._c76ModeConsumedRevision.rawset(alias, sumRev);
+      owner._revisionSumByMode.rawset(alias, sumRev);
     }
   }
   OpexAsyncClearModeDefer(s.modes);
@@ -1128,8 +1128,8 @@ function OpexAsyncRegenAcknowledge(owner, s)
   foreach (mode in s.modes) {
     if (mode in ASYNC_LAST_PUBLISH_DATE) ASYNC_LAST_PUBLISH_DATE[mode] = now;
   }
-  /* A shared revision is acknowledged only after EVERY consumer covers it.
-   * Never read current revisions here (AC06 v2). */
+  /* Attendre que chaque consommateur ait couvert la revision de depart.
+   * Les changements survenus pendant le calcul doivent rester en attente. */
   foreach (layer in ["towns", "industries", "lines", "engines.rail", "engines.road", "engines.air", "engines.water"]) {
     local covered = OpexGetSnapshotLayerRev(s.snapshot, layer);
     foreach (mode in ["air", "rail", "road", "water", "fleet"]) {
@@ -1139,7 +1139,7 @@ function OpexAsyncRegenAcknowledge(owner, s)
         if (consumed < covered) covered = consumed;
       }
     }
-    local ack = owner._c76AckRevisions;
+    local ack = owner._acknowledgedLayerRevisions;
     if (layer == "towns" || layer == "industries" || layer == "lines") {
       if (covered > ack[layer]) ack[layer] = covered;
     } else {
@@ -1148,16 +1148,16 @@ function OpexAsyncRegenAcknowledge(owner, s)
     }
   }
   /* Do not erase AIR's baseline when that mode was deferred. */
-  if (owner._po01cLineState == null) owner._po01cLineState = { rail = "?", road = "?", air = "?", water = "?", airRail = "?" };
+  if (owner._asyncLineSnapshot == null) owner._asyncLineSnapshot = { rail = "?", road = "?", air = "?", water = "?", airRail = "?" };
   foreach (mode in s.coveredModes) if (mode != "fleet") {
-    owner._po01cLineState[mode] = s.lineState[mode];
-    if (mode == "rail") owner._po01cLineState.airRail = s.lineState.airRail;
+    owner._asyncLineSnapshot[mode] = s.lineState[mode];
+    if (mode == "rail") owner._asyncLineSnapshot.airRail = s.lineState.airRail;
   }
 }
 
 function OpexAsyncRegenPublish(owner, s)
 {
-  /* C78 can start even after our final AIR slice. It keeps write ownership. */
+  /* The airport scan can start even after our final AIR slice. It keeps write ownership. */
   if (OpexAsyncAirCatalogPending(owner)) {
     for (local i = s.modes.len() - 1; i >= 0; i--)
       if (s.modes[i] == "air") s.modes.remove(i);
@@ -1170,7 +1170,7 @@ function OpexAsyncRegenPublish(owner, s)
   projects.stats = clone owner._projects.stats;
   foreach (mode in s.modes) {
     if (mode == "fleet") {
-      local po02FleetMark = OpexOpsMeasureBegin();
+      local fleetRefreshOpsMark = OpexOpsMeasureBegin();
       local fleet = [];
       local fleetMark = DECISION_LOG ? OpexOpsMeasureBegin() : null;
       owner._resizeAirFleets(AIDate.GetYear(AIDate.GetCurrentDate()), fleet);
@@ -1182,7 +1182,7 @@ function OpexAsyncRegenPublish(owner, s)
       }
       OpexAsyncRegenMergeMode(projects, generated, "fleet");
       s.modeOps.rawset("fleet",
-          ("fleet" in s.modeOps ? s.modeOps.fleet : 0) + OpexOpsMeasureEnd(po02FleetMark));
+          ("fleet" in s.modeOps ? s.modeOps.fleet : 0) + OpexOpsMeasureEnd(fleetRefreshOpsMark));
     } else if (mode in s.outputs) {
       if (mode == "rail")
         OpexAsyncFilterLiveRail(s.outputs[mode], owner._lines, owner._abandonedPairs);
@@ -1233,7 +1233,7 @@ function OpexAsyncRegenLogBatch(owner, s, phase, cause = null)
   local modes = "", layers = "";
   foreach (mode in s.modes) modes += (modes == "" ? "" : ",") + mode;
   foreach (layer in s.layers) layers += (layers == "" ? "" : ",") + layer;
-  local a = owner._c76AckRevisions;
+  local a = owner._acknowledgedLayerRevisions;
   OpexDecide("PO01C_BATCH", "phase=" + phase + " modes=" + modes + " layers=" + layers
       + " ops=" + s.totalOps + " slices=" + s.slices + " ticks=" + (AIController.GetTick() - s.startTick)
       + " days=" + (AIDate.GetCurrentDate() - s.startDate) + " max_slice_days=" + s.maxDays
@@ -1250,23 +1250,23 @@ function OpexAsyncRegenLogBatch(owner, s, phase, cause = null)
 }
 
 /* rail_search_pool_hold (13/12) : vrai si le bit demande est actif et qu'une
- * ligne neuve a son A* en vol ou attend sa pose. Partie tracee du 13/12 (1930,
- * graine 42) : une reselection de bande PO01C (88 a 98 ticks de script) ou une
+ * ligne neuve a son A* en vol ou attend sa pose. Entre deux tranches,
+ * une reselection de bande asynchrone (88 a 98 ticks de script) ou une
  * mise a jour incrementale d'abandon (113 a 121 ticks) gelait l'IA entre deux
  * tranches de 50 iterations ; l'A* n'obtenait que 13 a 19 % des ticks de sa
- * recherche. Bit 1 : seules les publications PO01C attendent (bande EB-14 et
+ * recherche. Bit 1 : seules les publications asynchrones attendent (bande ferroviaire et
  * publication finale), la generation continue : une recherche ratee de
- * 95 jours a l'essai du 13/12 aurait sinon arrete toute la passe. Chaque
+ * 95 jours aurait sinon arrete toute la passe. Chaque
  * publication n'attend que la recherche en cours a son arrivee : en 1931 les
  * recherches s'enchainent et l'attente sans borne a repousse la publication
- * finale de plus d'un an (meme essai). Les preparations C121, qui cedent deja
+ * finale de plus d'un an (meme essai). Les preparations rail de premiere annee, qui cedent deja
  * la main a l'AIR, et les doublements (kind upgrade) ne sont pas concernes. */
 function OpexRailSearchHoldsPool(owner, bit)
 {
   if ((RAIL_SEARCH_POOL_HOLD & bit) == 0 || owner == null) return false;
   local search = owner._railSearch;
   if (search == null || search.kind != "primary") return false;
-  if (("isC121RailPrep" in search) && search.isC121RailPrep) return false;
+  if (("isAirYearRailPrep" in search) && search.isAirYearRailPrep) return false;
   return search.phase == "search" || search.phase == "build";
 }
 
@@ -1292,14 +1292,14 @@ function OpexAsyncPoolHoldWaiting(owner, s)
 function OpexCatalogReadComplete(owner)
 {
   local fresh = CATALOG_EARLY_LAYERS;
-  local r = owner._c76Revisions;
+  local r = owner._layerRevisions;
   fresh.layer = null;
   fresh.ack.rawset("engines.rail", r.engines.rail);
   fresh.ack.rawset("industries", r.industries);
   if (ROAD_BUILD_ENABLED) fresh.ack.rawset("engines.road", r.engines.road);
 }
 
-/* Acquittement prive du catalogue : C76 reste la dette des consommateurs.
+/* Acquittement prive du catalogue : la revision reste la dette des consommateurs.
  * Une seule couche en vol. La revision est figee avant le premier resume. */
 function OpexCatalogEarlyLayer(owner, fresh)
 {
@@ -1348,56 +1348,56 @@ function OpexCatalogEarlyLayer(owner, fresh)
 function OpexAsyncRegenStep(owner)
 {
   local tick = AIController.GetTick();
-  if (tick == owner._po01cLastTick) return false;
+  if (tick == owner._lastAsyncGenerationTick) return false;
   /* Bit 4 : yield null apres la bande a rendu la main. Ce tick ne reprend
-   * pas l'iterateur. _po01cLastTick reste celui du pas precedent. Tant qu'une
+   * pas l'iterateur. _lastAsyncGenerationTick reste celui du pas precedent. Tant qu'une
    * recherche rail tourne, la main reste rendue : la passe attend le trace. */
-  if (owner._po01cJob != null && ("eb14HandTick" in owner._po01cJob)
-      && owner._po01cJob.eb14HandTick && owner._railSearch == null) {
-    owner._po01cJob.eb14HandTick = false;
+  if (owner._po01cJob != null && ("yieldTickToBuild" in owner._po01cJob)
+      && owner._po01cJob.yieldTickToBuild && owner._railSearch == null) {
+    owner._po01cJob.yieldTickToBuild = false;
     return false;
   }
   /* Plancher historique de reprise, sans preuve qu'une unite indivisible tient
-   * dans 4000 opcodes (revue 07/12 etape 11 P3-6). Ce n'est pas un budget garanti. */
+   * dans 4000 opcodes. Ce n'est pas un budget garanti. */
   if (AIController.GetOpsTillSuspend() < 4000) return false;
   // Seule la mise a jour du catalogue precede le partage des ticks avec AIR.
   local early = CATALOG_EARLY_LAYERS;
-  if (early != null && !owner._c76ForceReloadRegen && !owner._portfolioInvalidated
-      && owner._catalog != null && owner._c76Revisions != null && OpexCatalogEarlyLayer(owner, early)) {
-    owner._po01cLastTick = tick;
+  if (early != null && !owner._regenerateAfterLoad && !owner._portfolioInvalidated
+      && owner._catalog != null && owner._layerRevisions != null && OpexCatalogEarlyLayer(owner, early)) {
+    owner._lastAsyncGenerationTick = tick;
     return true;
   }
-  /* EB-14 : ne pas attendre la fin du scan C78 (jusqu'a un an observe en 3x3),
-   * qui retardait tout premier train de 1971 a 1972. La premiere construction
-   * AIR doit deja exister avant qu'une tranche RAIL puisse concourir.
-   * Tant que l'annee de demarrage n'est pas achevee, C78 garde toutes les
-   * tranches pour ne pas devier la flotte AIR (canary juillet 1970 : perte).
+  /* Permettre au premier train de partir pendant le balayage aerien.
+   * Une fois la premiere ligne aerienne construite, le rail peut concourir
+   * sans attendre que toutes les paires de villes aient ete examinees.
+   * Pendant la premiere annee, le catalogue aerien garde la priorite sur les
+   * tranches. Le rail peut preparer un trace une fois tous les 64 ticks.
    * A partir de l'annee suivante, un seul tick sur 16 peut donner 40k
-   * opcodes a PO01C. Les autres
+   * opcodes au travail asynchrone. Les autres
    * 15 ticks privilegient strictement AIR : aucun rail ne peut prendre en
-   * boucle toutes les tranches C78, a la difference de V149. Cette borne
-   * est experimentale ; compter et comparer les ticks/opcodes en smoke. */
+   * boucle toutes les tranches aeriennes, contrairement au remplissage mensuel. Cette borne
+   * limite les interruptions du catalogue par les publications rail. */
   if (OpexAsyncAirCatalogPending(owner)
       && !OpexModePrioHoldsAir()) {
     if (!owner._airBuilt) return false;
     if (AIDate.GetYear(AIDate.GetCurrentDate()) == owner._startYear) {
       /* Un pas tous les 64 ticks pour preserver le scan AIR 1970. Le RAIL
-       * decouvert est mis en cache ; C121 interdit encore son financement. */
+       * decouvert est mis en cache ; la priorite aux avions interdit encore son financement. */
       if ((tick % 64) != 0) return false;
     } else if (AIDate.GetYear(AIDate.GetCurrentDate()) <= owner._startYear
         || (tick % 16) != 0) return false;
   }
-  owner._po01cLastTick = tick;
-  if (owner._c76ForceReloadRegen || owner._portfolioInvalidated) {
+  owner._lastAsyncGenerationTick = tick;
+  if (owner._regenerateAfterLoad || owner._portfolioInvalidated) {
     if (owner._po01cJob != null) owner._po01cPending = true;
     owner._po01cJob = null;
     return false;
   }
-  if (owner._projects == null || owner._catalog == null || owner._c76Revisions == null
-      || owner._c76AckRevisions == null) return false;
+  if (owner._projects == null || owner._catalog == null || owner._layerRevisions == null
+      || owner._acknowledgedLayerRevisions == null) return false;
   if (owner._po01cJob == null) {
-    local po02Expired = OpexAsyncHasDeferredModeDue();
-    if (!owner._po01cPending && !po02Expired) return false;
+    local deferredModeDue = OpexAsyncHasDeferredModeDue();
+    if (!owner._po01cPending && !deferredModeDue) return false;
     owner._po01cJob = OpexAsyncRegenStart(owner, early == null ? null : early.ack);
     if (owner._po01cJob == null) {
       owner._po01cPending = owner._anyLayerChanged();
@@ -1424,7 +1424,7 @@ function OpexAsyncRegenStep(owner)
     if (mode == "fleet") { s.modeCursor++; }
     else if (mode == "air") {
       if (OpexAsyncAirCatalogPending(owner)) {
-        /* C78 may have started after our snapshot. Release the non-AIR lot;
+        /* The airport scan may have started after our snapshot. Release the non-AIR lot;
          * do not let its last unit hold all completed modes indefinitely. */
         s.iterator = null;
         s.modes.remove(s.modeCursor);
@@ -1447,12 +1447,12 @@ function OpexAsyncRegenStep(owner)
     }
     OpexAsyncRegenPublish(owner, s);
     if (DECISION_LOG) OpexAsyncRegenLogUnitEnd(mark, phase, "all", "OpexPO01CPublish", "whole_publish");
-    if (owner._eb14RepublishWait && ("modes" in s)) {
-      local passHadRail = ("eb14Published" in s);
+    if (owner._waitingForRailPublication && ("modes" in s)) {
+      local passHadRail = ("publishedRailPairs" in s);
       if (!passHadRail) {
         foreach (mode in s.modes) if (mode == "rail") passHadRail = true;
       }
-      if (passHadRail) owner._eb14RepublishWait = false;
+      if (passHadRail) owner._waitingForRailPublication = false;
     }
     owner._po01cJob = null;
     if (owner._anyLayerChanged()) owner._po01cPending = true;
@@ -1461,7 +1461,7 @@ function OpexAsyncRegenStep(owner)
     if (DECISION_LOG) {
       local largest = null;
       while (s.iterator.getstatus() != "dead" && OpexOpsMeasureEnd(mark) < ASYNC_REGEN_SLICE_OPS) {
-        if (("eb14HandTick" in s) && s.eb14HandTick) break;
+        if (("yieldTickToBuild" in s) && s.yieldTickToBuild) break;
         if ((RAIL_SEARCH_POOL_HOLD & 1) != 0 && OpexAsyncPoolHoldWaiting(owner, s)) break;
         /* Seed each unit: no stale rail site when another mode starts. Nested
          * generators overwrite this only after entering their own work. */
@@ -1480,7 +1480,7 @@ function OpexAsyncRegenStep(owner)
           + " ops=" + largest.ops);
     } else {
       while (s.iterator.getstatus() != "dead" && OpexOpsMeasureEnd(mark) < ASYNC_REGEN_SLICE_OPS) {
-        if (("eb14HandTick" in s) && s.eb14HandTick) break;
+        if (("yieldTickToBuild" in s) && s.yieldTickToBuild) break;
         if ((RAIL_SEARCH_POOL_HOLD & 1) != 0 && OpexAsyncPoolHoldWaiting(owner, s)) break;
         ASYNC_REGEN_WORK_MARK = OpexOpsMeasureBegin();
         resume s.iterator;
@@ -1535,7 +1535,7 @@ function OpexEstimPublishRevenueFactorsAnnual(sums, year, phase)
   }
   if (ASYNC_KEEP_NON_AIR_ON_INVAL) {
     foreach (mode in job.modes) if (mode == "air") {
-      // Ne pas attendre Step : C78 pourrait acquitter le changement avant lui.
+      // Ne pas attendre Step : le catalogue aerien pourrait acquitter le changement avant lui.
       if (DECISION_LOG) OpexAsyncRegenLogBatch(this, job, "cancel", "annual_air_output");
       this._po01cJob = null;
       this._po01cPending = true;
@@ -1552,7 +1552,7 @@ function OpexEstimPublishRevenueFactorsAnnual(sums, year, phase)
 function OpexAsyncRegenStepAnnual(owner)
 {
   local job = owner._po01cJob;
-  local reload = owner._c76ForceReloadRegen;
+  local reload = owner._regenerateAfterLoad;
   local invalid = owner._portfolioInvalidated;
   if (DECISION_LOG && job != null && ("annualTick" in job) && !invalid) {
     OpexDecide("PO01C_ANNUAL", "phase=resume batch=" + job.startTick

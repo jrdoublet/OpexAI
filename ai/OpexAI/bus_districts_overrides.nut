@@ -1160,8 +1160,8 @@ function OpexRefleetRoadLinesMailBays(year)
 
     local ym = year * 12 + AIDate.GetMonth(AIDate.GetCurrentDate());
     local dedupRoad = false;
-    if (!("c50_road_ym" in line) || line.c50_road_ym != ym) {
-      line.c50_road_ym <- ym;
+    if (!("roadReviewCountedMonth" in line) || line.roadReviewCountedMonth != ym) {
+      line.roadReviewCountedMonth <- ym;
       dedupRoad = true;
     }
 

@@ -57,7 +57,7 @@ function OpexRivalsObserveQuarter()
 }
 
 /* Note de performance d'OpenTTD recalculee pour nous seuls, composante par composante
- * (economy.cpp, UpdateCompanyRatingAndValue ; cibles de docs/mecanique_jeu.md section 6). L'API
+ * selon UpdateCompanyRatingAndValue dans economy.cpp. L'API
  * ne rend que le total : on journalise les parties brutes, les points et le total recalcule,
  * a comparer a `perf` (note officielle du trimestre clos). Le jeu calcule la note en fin de
  * trimestre ; on la refait au premier passage du trimestre suivant, d'ou de petits ecarts.

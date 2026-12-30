@@ -135,12 +135,12 @@ function OpexRailStopsSelect(station, town, cargo, review)
 // The two deferred calls run inside _recordRailAttempt. Never persist
 // the candidate or use the frequency of a future multi-train fleet.
 RAIL_STOPS_OPENING <- null;
-function OpexRailStopsRecord(c, result, posPacked, year, railPlan = null)
+function OpexRecordRailAttemptStops(c, result, posPacked, year, railPlan = null)
 {
   ::RAIL_STOPS_OPENING = c;
   local built = null;
   try {
-    built = this._recordBeforeStops(c, result, posPacked, year, railPlan);
+    built = this._recordRailAttemptBeforeStops(c, result, posPacked, year, railPlan);
   } catch (err) {
     ::RAIL_STOPS_OPENING = null;
     throw err;
@@ -148,13 +148,13 @@ function OpexRailStopsRecord(c, result, posPacked, year, railPlan = null)
   ::RAIL_STOPS_OPENING = null;
   return built;
 }
-OpexAI._recordBeforeStops <- OpexAI._recordRailAttempt;
-OpexAI._recordRailAttempt <- OpexRailStopsRecord;
+OpexAI._recordRailAttemptBeforeStops <- OpexAI._recordRailAttempt;
+OpexAI._recordRailAttempt <- OpexRecordRailAttemptStops;
 
-OpexRailStopsBeforePlace <- OpexPlaceJoinedStops;
-function OpexRailStopsPlace(platform, station, town, cargo, limit)
+OpexPlaceJoinedStopsBeforeWithinSpread <- OpexPlaceJoinedStops;
+function OpexPlaceJoinedStopsWithinSpread(platform, station, town, cargo, limit)
 {
-  local built = OpexRailStopsBeforePlace(platform, station, town, cargo, limit);
+  local built = OpexPlaceJoinedStopsBeforeWithinSpread(platform, station, town, cargo, limit);
   local c = RAIL_STOPS_OPENING;
   if (!MODE_RAIL || CANDIDATE_SLICES_MODE <= 0 || c == null || c.kind != "pax"
       || limit <= 0 || platform == null || !AITown.IsValidTown(town)
@@ -177,7 +177,7 @@ function OpexRailStopsPlace(platform, station, town, cargo, limit)
   return built + OpexRailStopsSelect(station, town, cargo,
       { opening = true, perHouse = perHouse, seats = seats, fare = fare });
 }
-::OpexPlaceJoinedStops = OpexRailStopsPlace;
+::OpexPlaceJoinedStops = OpexPlaceJoinedStopsWithinSpread;
 
 // Last month's town production per house, weighted by this end's measured
 // rating, capped by the observed empty seats at the predicted headway.
@@ -251,8 +251,8 @@ function OpexRailStopsSample(owner, month, shared)
 }
 
 RAIL_STOPS_MONTH <- -1;
-OpexRailStopsBeforeTry <- OpexCityFeederTry;
-function OpexRailStopsTry(owner, year)
+OpexCityFeederTryBeforeStops <- OpexCityFeederTry;
+function OpexCityFeederTryStops(owner, year)
 {
   if (MODE_RAIL && CANDIDATE_SLICES_MODE > 0 && owner != null && owner._catalog != null && owner._lines != null
       && OpexLevelAllows("drive_through_road_stops")) {
@@ -264,7 +264,7 @@ function OpexRailStopsTry(owner, year)
       year = AIDate.GetYear(AIDate.GetCurrentDate());
     }
   }
-  local result = OpexRailStopsBeforeTry(owner, year);
+  local result = OpexCityFeederTryBeforeStops(owner, year);
   return result;
 }
-::OpexCityFeederTry = OpexRailStopsTry;
+::OpexCityFeederTry = OpexCityFeederTryStops;

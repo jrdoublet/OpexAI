@@ -144,18 +144,18 @@ function OpexLotCompareTiers(old, fresh, rows)
 
 // A pair is owned by the slice of its larger endpoint rank. Do not touch
 // distant pairs, other slices, subsidies or a non-rail alternative.
-function OpexLotTierMatch(p, unit)
+function OpexLotRevisitMatchByTier(p, unit)
 {
   if ("held" in unit) return p != null && p.mode == "rail" && p.kind == "pax"
       && !OpexProjectIsPersistentSpecial(p) && OpexProjectKeyFor(p) in unit.held;
-  if (!("tier" in unit)) return OpexLotFreightMatch(p, unit);
+  if (!("tier" in unit)) return OpexLotRevisitMatchBeforeByTier(p, unit);
   if (p == null || p.mode != "rail" || p.kind != "pax" || p.cargo != unit.cargo
       || OpexProjectIsPersistentSpecial(p) || p.distance < unit.low || p.distance > unit.high) return false;
   local old = unit.previousRanks;
   return p.src in old && p.dst in old && !(old[p.src] && old[p.dst]);
 }
 
-function OpexLotTierPublish(owner, s, generated, unit, candidates, stats)
+function OpexLotRevisitPublishByTier(owner, s, generated, unit, candidates, stats)
 {
   if ("tier" in unit && !("held" in unit)) {
     local old = {};
@@ -170,7 +170,7 @@ function OpexLotTierPublish(owner, s, generated, unit, candidates, stats)
     }
     candidates = free;
   }
-  OpexLotPublishBase(owner, s, generated, unit, candidates, stats);
+  OpexLotRevisitPublishBeforeByTier(owner, s, generated, unit, candidates, stats);
   if ("previousRanks" in unit) delete unit.previousRanks;
 }
 
@@ -180,7 +180,7 @@ function OpexLotTierPublish(owner, s, generated, unit, candidates, stats)
 // publication, admission, queue advance or new order for a running search.
 function OpexLotHeldPrices(owner, s)
 {
-  local cat = s.eb14Catalog;
+  local cat = s.railScanCatalog;
   local groups = owner._projects.candidateGroups;
   local held = {};
   local pairs = [];
@@ -218,12 +218,12 @@ function OpexLotHeldPrices(owner, s)
   taken = OpexRailPaxTierLineTowns(owner._lines);
   local free = [];
   foreach (c in found) if (!(c.src in taken) && !(c.dst in taken) && !("joinEnd" in c)) free.append(c);
-  OpexLotPublishBase(owner, s, s.lotTierBatch, unit, free, stats);
+  OpexLotRevisitPublishBeforeByTier(owner, s, s.lotTierBatch, unit, free, stats);
 }
 
 ::OpexLotCompareFreight <- OpexLotCompare;
 ::OpexLotCompare = OpexLotCompareTiers;
-::OpexLotFreightMatch <- OpexLotRevisitMatch;
-::OpexLotRevisitMatch = OpexLotTierMatch;
-::OpexLotPublishBase <- OpexLotRevisitPublish;
-::OpexLotRevisitPublish = OpexLotTierPublish;
+::OpexLotRevisitMatchBeforeByTier <- OpexLotRevisitMatch;
+::OpexLotRevisitMatch = OpexLotRevisitMatchByTier;
+::OpexLotRevisitPublishBeforeByTier <- OpexLotRevisitPublish;
+::OpexLotRevisitPublish = OpexLotRevisitPublishByTier;

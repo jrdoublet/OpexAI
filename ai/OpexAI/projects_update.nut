@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 jrdoublet
-/* Extrait de projects.nut (R14) : Mise a jour incrementale du cache de candidats et injection flotte. Requis depuis projects.nut. */
+/* Extrait de projects.nut : Mise a jour incrementale du cache de candidats et injection flotte. Requis depuis projects.nut. */
 
-/* C80 fleet inject : injecte les opportunites mures de flotte directement dans
+/* Injecte les opportunites mures de flotte directement dans
  * candidateGroups, sans recalculer les plans aeriens. */
 function OpexInjectFleetProjects(projects, fleetPlan, abandonedPairs = null, capitalBudget = null, lines = null)
 {
@@ -56,14 +56,14 @@ function OpexAirPlanTouchesTowns(project, towns)
   return false;
 }
 
-/* C36.1 : mise a jour du vivier post-chantier. Construit les index utiles, revalide
+/* Mise a jour du vivier apres construction. Construit les index utiles, revalide
  * les candidats existants, renouvelle les opportunites concernees et rejoue la selection
  * avec le capital restant. Son cout depend du vivier ; aucune borne de 500 opcodes n'est garantie. */
 function OpexIncrementalUpdateProjects(projects, catalog, budget, lines, capitalBudget, fleetPlan = null, abandonedPairs = null, airTouchedTowns = null, railReadyStock = null)
 {
   local spIncr = PROBE_SPAN_TRACE ? OpexSpanBegin("select.incremental") : null;
   local airBuilt = airTouchedTowns != null && airTouchedTowns.len() > 0;
-  local b6BudgetDate = AIDate.GetCurrentDate();
+  local portfolioBudgetDate = AIDate.GetCurrentDate();
   local stats = {
     odProjects = 0,
     modeCandidates = 0,
@@ -105,7 +105,7 @@ function OpexIncrementalUpdateProjects(projects, catalog, budget, lines, capital
          * (le bonus early slot est recalcule a la selection, OpexProjectRefreshEarlySlot) ; apres un
          * chantier aerien, comportement historique : tout jeter puis tout replanifier. */
         if (airBuilt && p.mode == "air") {
-          /* C121 catalogue incremental : ne jeter que les plans qui touchent une ville du
+          /* Catalogue incremental : ne jeter que les plans qui touchent une ville du
            * chantier ; les autres restent (bonus early slot recalcule a la selection) et le
            * catalogue decoupe ajoutera les nouvelles paires par tranches. */
           if (OpexAirPlanTouchesTowns(p, airTouchedTowns)) continue;
@@ -122,9 +122,9 @@ function OpexIncrementalUpdateProjects(projects, catalog, budget, lines, capital
         if (!isValid) continue;
         local recycledKey = OpexProjectAttemptKey(p);
         if (!(recycledKey in recycledKeys)) recycledKeys[recycledKey] <- true;
-        /* B6/06.11 mesure seulement : marquer les objets qui traversent REELLEMENT
+        /* Mesure seulement : marquer les objets qui traversent REELLEMENT
          * le replay incremental. Le champ n'est jamais lu hors du diagnostic. */
-        if (DECISION_LOG) p.b6RecycledSinceFresh <- true;
+        if (DECISION_LOG) p.recycledSinceGeneration <- true;
         OpexProjectRememberAll(newWinners, p, stats);
         cacheRetained++;
       }
@@ -149,7 +149,7 @@ function OpexIncrementalUpdateProjects(projects, catalog, budget, lines, capital
    * injection AIR synchrone ne passe par cette branche. */
   if (((catalog.airCombos != null && catalog.airCombos.len() > 0) || catalog.airport != null)) {
     if (airBuilt) {
-      /* Replanification AIR differee au catalogue decoupe (couche C76 lines non acquittee
+      /* Replanification AIR differee au catalogue decoupe (couche lines non acquittee
        * par l'appelant) : plus de OpexAirPlans synchrone de 4 a 18 M opcodes ici. */
       if (PROBE_BOTTLENECK_ENABLED) OpexRecordAirRebuildCount("deferred");
     } else {
@@ -188,7 +188,7 @@ function OpexIncrementalUpdateProjects(projects, catalog, budget, lines, capital
   stats.knapsackNodes = 0;
   stats.knapsackExact = false;
   stats.selectionOpcodes <- OpexOpsMeasureEnd(opsMark);
-  OpexLogPoolSelectionCausality("incremental", alternatives, funded, capitalBudget, b6BudgetDate,
+  OpexLogPoolSelectionCausality("incremental", alternatives, funded, capitalBudget, portfolioBudgetDate,
                              recycledKeys);
   if (ESTIMATOR_SCORES_PROBE) OpexEstProbeLogSelection("incremental", alternatives, funded, capitalBudget);
   OpexLogRepricedFreightTop(catalog, lines, funded, recycledKeys, capitalBudget);
@@ -231,8 +231,8 @@ function OpexIncrementalUpdateProjects(projects, catalog, budget, lines, capital
   projects.best = funded;
   if ("selectionStale" in projects) projects.selectionStale = false;
   if (PROBE_BOTTLENECK_ENABLED) {
-    projects.c69Best <- ::BOTTLENECK_LAST_AFFORDABLE;
-    projects.c69KDecData <- ::DISCOUNT_LAST_COMPUTED_DATA;
+    projects.bestAffordableProjects <- ::BOTTLENECK_LAST_AFFORDABLE;
+    projects.capitalDiscountInputs <- ::DISCOUNT_LAST_COMPUTED_DATA;
   }
   projects.stats = stats;
   projects.capitalBudget = capitalBudget;
@@ -300,8 +300,8 @@ function OpexAirPublishedPlanValid(payload)
   return true;
 }
 
-/* EB-14 : un projet deja publie ne doit jamais obtenir une date economique
- * neuve sans un nouveau calcul C121. Reevaluer seulement au debut d'une
+/* un projet deja publie ne doit jamais obtenir une date economique
+ * neuve sans un nouveau calcul aerien. Reevaluer seulement au debut d'une
  * nouvelle serie AIR ; les appels suivants republient le meme prefixe.
  * Copie de plan, car une erreur de calcul ne doit pas muter l'ancien projet. */
 function OpexAirRepricePublishedPlan(catalog, project, lines, planningOps)
@@ -363,7 +363,7 @@ function OpexAirDedupPublishedBlock(airBlock)
  * evoluent. Un retour null impose une reconstruction par l'appelant. */
 function OpexAirPublishIncremental(owner, scanPlans, publishedCount, airOps, bestPlan)
 {
-  /* EB-14 : le tout premier lot d'une nouvelle revision est egalement
+  /* le tout premier lot d'une nouvelle revision est egalement
    * additif des qu'un portefeuille existe ; evite un rebuild multimodal
    * synchrone pour chaque nouvelle serie de paires AIR. */
   if (owner == null || scanPlans == null) return null;
@@ -446,7 +446,7 @@ function OpexAirPublishIncremental(owner, scanPlans, publishedCount, airOps, bes
           }
           project = repriced;
         } else {
-          /* Meme scan, aucune modification d'economicsDate sans C121. */
+          /* Meme scan, aucune modification d'economicsDate sans evaluation aerienne. */
           project.planningOpcodes = airOpsPerPlan;
         }
         refreshedCount++;
@@ -545,7 +545,7 @@ function OpexAirPublishIncremental(owner, scanPlans, publishedCount, airOps, bes
   local spPubRecount = PROBE_SPAN_TRACE ? OpexSpanBegin("pub.recount") : null;
   OpexProjectsRecountGroups(projects);
   if (spPubRecount != null) OpexSpanEnd(spPubRecount);
-  /* V158 : selection paresseuse. Si active, on pose selectionStale et differe la reelection. */
+  /* selection paresseuse. Si active, on pose selectionStale et differe la reelection. */
   if ("_lazyPubsYear" in owner) owner._lazyPubsYear++;
   {
     if ("selectionStale" in projects) projects.selectionStale = true;

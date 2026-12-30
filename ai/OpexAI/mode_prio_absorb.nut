@@ -3,13 +3,13 @@
 
 /* MODE-PRIORITAIRE, absorption mesuree (reglage mode_prio_absorb, defaut 0).
  *
- * Constat (multimodal 1930, graines 42, 12345 et 723002, parties de reference du 14 et du
- * 15/12, docs/journaux/estim1930_conception_20261215.md) : le rail gagne l'arbitrage de
- * l'annee de depart et l'air est retenu jusqu'au 31 decembre. La regle suppose que le rail
+ * Au depart, la compagnie peut donner la priorite au rail alors que les avions
+ * sont deja abordables. Quand le rail gagne l'arbitrage de la premiere annee,
+ * l'air peut attendre jusqu'au 31 decembre. La regle suppose que le rail
  * absorbe le capital de depart a rythme constant dans l'annee (attente moyenne d'une demi-annee,
- * mode_prio.nut). Mesure : 74 a 145 k sur 300 k ne sont pas consommes par le rail avant la fin de
- * l'annee, 223 a 227 k restent immobiles six mois sur la graine 723002, pendant qu'une ligne
- * air payable attend.
+ * mode_prio.nut). Si les travaux prennent du retard, une partie de cette
+ * somme peut rester inutilisee plusieurs mois alors que la compagnie
+ * pourrait deja ouvrir une ligne aerienne.
  *
  * Correction : le rythme d'absorption est mesure au lieu d'etre suppose. Pendant la retenue,
  *   S   = capital investi depuis la creation de la compagnie ;

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 jrdoublet
-/* Module AIR extrait de builder_air.nut (R11) : catalogue incremental C121, rejeu et mesures construites. */
+/* Module AIR extrait de builder_air.nut : catalogue incremental aerien, rejeu et mesures construites. */
 /* Le cache est indexe sur la geometrie physique, jamais sur l'ordre du tableau de sites.
  * Les objets economics restent immuables jusqu'a leur copie dans le plan candidat. */
 function OpexAirCatalogSiteKey(site)
@@ -9,7 +9,7 @@ function OpexAirCatalogSiteKey(site)
       + (("stationId" in site) ? site.stationId : -1);
 }
 
-/* C76 ne donne que le nom de couche. Comparer les empreintes des stations AIR
+/* Le suivi des revisions ne donne que le nom de couche. Comparer les empreintes des stations AIR
  * une fois au bump permet de garder les plans sans lien avec la ligne modifiee. */
 function OpexAirCatalogRefreshStations(lines)
 {
@@ -98,12 +98,12 @@ function OpexAirCatalogRankDirtyTowns()
  * avec les services/invariants de l'election precedente sur le meme objet. */
 function OpexAirCatalogClearPlanState(plan)
 {
-  foreach (field in ["c121Demand", "c121ServiceA", "c121ServiceB",
-      "c121EngineStatic", "b9ShadowMonthly", "c121ChosenEngine", "c121ChosenMailKnown",
-      "c121DemandTicks", "c121DemandOps", "c121EngineStaticTicks", "c121EngineStaticOps",
-      "c121EngineScanTicks", "c121EngineScanOps", "c121EngineEvalCount",
-      "c121EngineKnownCount", "c121EngineEvalOpsTotal", "c121EngineEvalOpsSameTick",
-      "c121EngineEvalSameTickCount", "c121WinnerFullTicks", "c121WinnerFullOps"]) {
+  foreach (field in ["airRouteDemand", "airStationServiceA", "airStationServiceB",
+      "sharedAircraftInputs", "shadowMonthlyDemand", "chosenAircraftEngineId", "chosenMailCapacityKnown",
+      "airDemandEstimateTicks", "airDemandEstimateOps", "sharedAircraftInputTicks", "sharedAircraftInputOps",
+      "aircraftScanTicks", "aircraftScanOps", "aircraftEvaluations",
+      "knownAircraftCount", "totalAircraftEvalOps", "sameTickAircraftEvalOps",
+      "sameTickAircraftEvaluations", "winningAircraftEvalTicks", "winningAircraftEvalOps"]) {
     if (field in plan) delete plan[field];
   }
 }
@@ -115,7 +115,7 @@ function OpexAirCatalogChoice(catalog, plan, lines)
       + OpexAirCatalogSiteKey(plan.siteA) + "|"
       + OpexAirCatalogSiteKey(plan.siteB) + "|"
       + (plan.reuseA ? 1 : 0) + "|" + (plan.reuseB ? 1 : 0);
-  plan.c121CatalogKey <- key;
+  plan.airRouteCatalogKey <- key;
   local date = AIDate.GetCurrentDate();
   local revA = plan.siteA.town.id in OPEX_AIR_CAT_TOWN_REV
       ? OPEX_AIR_CAT_TOWN_REV[plan.siteA.town.id] : 0;
@@ -152,14 +152,14 @@ function OpexAirCatalogChoice(catalog, plan, lines)
         || entry.airportMaintenance != plan.airport.maintenance) reason = "input";
     else {
       OpexAirCatalogClearPlanState(plan);
-      if (entry.demand != null) plan.c121Demand <- entry.demand;
-      if (entry.serviceA != null) plan.c121ServiceA <- entry.serviceA;
-      if (entry.serviceB != null) plan.c121ServiceB <- entry.serviceB;
-      if (entry.engineStatic != null) plan.c121EngineStatic <- entry.engineStatic;
-      if (entry.shadowMonthly != null) plan.b9ShadowMonthly <- entry.shadowMonthly;
+      if (entry.demand != null) plan.airRouteDemand <- entry.demand;
+      if (entry.serviceA != null) plan.airStationServiceA <- entry.serviceA;
+      if (entry.serviceB != null) plan.airStationServiceB <- entry.serviceB;
+      if (entry.engineStatic != null) plan.sharedAircraftInputs <- entry.engineStatic;
+      if (entry.shadowMonthly != null) plan.shadowMonthlyDemand <- entry.shadowMonthly;
       if (entry.choice != null) {
-        plan.c121ChosenEngine <- entry.choice.plane.id;
-        plan.c121ChosenMailKnown <- entry.mailKnown;
+        plan.chosenAircraftEngineId <- entry.choice.plane.id;
+        plan.chosenMailCapacityKnown <- entry.mailKnown;
       }
       if (cacheMark != null) OpexSpanAgg("air.c121.cache", cacheMark);
       return entry.choice;
@@ -170,16 +170,16 @@ function OpexAirCatalogChoice(catalog, plan, lines)
   /* Les revisions locales suffisent pour ville/station. Pour un changement
    * d'entrees ou l'expiration, ne pas laisser le cache enfant annuler le miss.
    * Le flag reste local au calcul, jamais dans le snapshot publie. */
-  plan.c121CatalogRefreshEndpoints <- reason == "input" || reason == "age";
-  if (plan.c121CatalogRefreshEndpoints) OpexAirInvalidateEndpointGeo();
+  plan.refreshAirportEndpoints <- reason == "input" || reason == "age";
+  if (plan.refreshAirportEndpoints) OpexAirInvalidateEndpointGeo();
   local choice = null;
   try {
     choice = OpexAirChooseRoutePlane(catalog, plan, lines);
   } catch (error) {
-    delete plan.c121CatalogRefreshEndpoints;
+    delete plan.refreshAirportEndpoints;
     throw error;
   }
-  delete plan.c121CatalogRefreshEndpoints;
+  delete plan.refreshAirportEndpoints;
   OPEX_AIR_CATALOG_CACHE.rawset(key, {
     choice = choice, date = date, airportRev = airportRev,
     townA = revA, townB = revB, stationRevA = stationRevA,
@@ -196,12 +196,12 @@ function OpexAirCatalogChoice(catalog, plan, lines)
     distance = plan.distance, monthlyPax = plan.monthlyPax,
     airportPrice = plan.airport.price,
     airportMaintenance = plan.airport.maintenance,
-    demand = ("c121Demand" in plan) ? plan.c121Demand : null,
-    serviceA = ("c121ServiceA" in plan) ? plan.c121ServiceA : null,
-    serviceB = ("c121ServiceB" in plan) ? plan.c121ServiceB : null,
-    engineStatic = ("c121EngineStatic" in plan) ? plan.c121EngineStatic : null,
-    shadowMonthly = ("b9ShadowMonthly" in plan) ? plan.b9ShadowMonthly : null,
-    mailKnown = ("c121ChosenMailKnown" in plan) ? plan.c121ChosenMailKnown : false,
+    demand = ("airRouteDemand" in plan) ? plan.airRouteDemand : null,
+    serviceA = ("airStationServiceA" in plan) ? plan.airStationServiceA : null,
+    serviceB = ("airStationServiceB" in plan) ? plan.airStationServiceB : null,
+    engineStatic = ("sharedAircraftInputs" in plan) ? plan.sharedAircraftInputs : null,
+    shadowMonthly = ("shadowMonthlyDemand" in plan) ? plan.shadowMonthlyDemand : null,
+    mailKnown = ("chosenMailCapacityKnown" in plan) ? plan.chosenMailCapacityKnown : false,
   });
   return choice;
 }
@@ -210,7 +210,7 @@ function OpexAirCatalogChoice(catalog, plan, lines)
 function OpexAirMeasureBuiltEconomics(catalog, plan, result)
 {
   if (plan == null || result == null
-      || !("c121Demand" in plan) || !("vehicle" in result) || !AIVehicle.IsValidVehicle(result.vehicle)) return;
+      || !("airRouteDemand" in plan) || !("vehicle" in result) || !AIVehicle.IsValidVehicle(result.vehicle)) return;
   local paxCapacity = AIVehicle.GetCapacity(result.vehicle, catalog.paxCargo);
   local mailCapacity = (("mailCargo" in catalog) && catalog.mailCargo >= 0)
       ? AIVehicle.GetCapacity(result.vehicle, catalog.mailCargo) : -1;
@@ -235,7 +235,7 @@ function OpexAirMeasureBuiltEconomics(catalog, plan, result)
   local actualN = ("vehicles" in result) && result.vehicles != null ? result.vehicles.len() : 1;
   /* Le shadow est descriptif : scanner toute la flotte optimale ne change aucune
    * decision et peut suspendre le script. Garder ce cout uniquement pour le futur
-   * chemin causal C121 ; le shadow mesure la flotte effectivement construite. */
+   * chemin causal du modele aerien ; le shadow mesure la flotte effectivement construite. */
   local target = OpexAirEngineEconomics(catalog, plan, plan.plane, 0);
   local actual = OpexAirPhysicalEconomics(catalog, plan, plan.plane, paxCapacity, mailCapacity, actualN);
   local next = null;
@@ -245,22 +245,22 @@ function OpexAirMeasureBuiltEconomics(catalog, plan, result)
   }
   local tick1 = AIController.GetTick();
   local ops1 = AIController.GetOpsTillSuspend();
-  result.c121PaxCapacity <- paxCapacity;
-  result.c121MailCapacity <- mailCapacity;
-  result.c121TargetEconomics <- target;
-  result.c121ActualEconomics <- actual;
-  result.c121MarginalProfit <- (next != null && actual != null)
+  result.aircraftPassengerCapacity <- paxCapacity;
+  result.aircraftMailCapacity <- mailCapacity;
+  result.targetFleetEconomics <- target;
+  result.builtAirEconomics <- actual;
+  result.extraPlaneProfit <- (next != null && actual != null)
       ? next.profitAnnual - actual.profitAnnual : 0;
-  result.c121MarginalRevenue <- (next != null && actual != null)
+  result.extraPlaneRevenue <- (next != null && actual != null)
       ? next.revenueAnnual - actual.revenueAnnual : 0;
-  result.c121MarginalRunning <- (next != null && actual != null)
+  result.extraPlaneRunningCost <- (next != null && actual != null)
       ? next.runningAnnual - actual.runningAnnual : 0;
-  result.c121MarginalAmort <- (next != null && actual != null)
+  result.extraPlaneDepreciation <- (next != null && actual != null)
       ? next.amortAnnual - actual.amortAnnual : 0;
-  result.c121MarginalBaseVehicles <- (next != null && actual != null) ? actualN : -1;
+  result.extraPlaneQuoteFleetSize <- (next != null && actual != null) ? actualN : -1;
   if (next != null && actual != null) {
-    /* Le modele physique C121 fournit des deltas bruts persistables, au palier
-     * n -> n+1 reellement construit. Aucun historique V161/C70 dans ces champs. */
+    /* Le modele physique aerien fournit des deltas bruts persistables, au palier
+     * n -> n+1 reellement construit. Aucun historique de marge ou de realisation dans ces champs. */
     /* Inclure la perte brute des autres lignes du hub, avant k_R. */
     result.estimMarginalRawRevenue <- (next.rawRevenueAnnual - next.rawCannibalLossAnnual)
         - (actual.rawRevenueAnnual - actual.rawCannibalLossAnnual);
@@ -268,34 +268,34 @@ function OpexAirMeasureBuiltEconomics(catalog, plan, result)
     result.estimMarginalAmort <- next.vehicleAmortAnnual - actual.vehicleAmortAnnual;
     result.estimMarginalBaseVehicles <- actualN;
   }
-  result.c121EvalTicks <- tick1 - tick0;
-  result.c121EvalOps <- OpexAirCalcDeltaOps(tick0, ops0);
+  result.airBuildEstimateTicks <- tick1 - tick0;
+  result.airBuildEstimateOps <- OpexAirCalcDeltaOps(tick0, ops0);
 }
 
 function OpexAirAttachLineEconShadow(line, lineId, plan, result)
 {
   if (line == null || plan == null
-      || result == null || !("c121Demand" in plan)) return;
-  local paxCapacity = ("c121PaxCapacity" in result) ? result.c121PaxCapacity : -1;
-  local mailCapacity = ("c121MailCapacity" in result) ? result.c121MailCapacity : -1;
-  local demandOps = ("c121DemandOps" in plan) ? plan.c121DemandOps : -1;
-  local demandTicks = ("c121DemandTicks" in plan) ? plan.c121DemandTicks : -1;
-  local evalOps = ("c121EvalOps" in result) ? result.c121EvalOps : -1;
-  local evalTicks = ("c121EvalTicks" in result) ? result.c121EvalTicks : -1;
-  local target = ("c121TargetEconomics" in result) ? result.c121TargetEconomics : null;
-  local actual = ("c121ActualEconomics" in result) ? result.c121ActualEconomics : null;
-  /* C121 ne garde jamais ses tables riches dans line. SAVE_FULL_STATE projette
-   * seulement les floats top-level : une table c121Demand/economics contenant
+      || result == null || !("airRouteDemand" in plan)) return;
+  local paxCapacity = ("aircraftPassengerCapacity" in result) ? result.aircraftPassengerCapacity : -1;
+  local mailCapacity = ("aircraftMailCapacity" in result) ? result.aircraftMailCapacity : -1;
+  local demandOps = ("airDemandEstimateOps" in plan) ? plan.airDemandEstimateOps : -1;
+  local demandTicks = ("airDemandEstimateTicks" in plan) ? plan.airDemandEstimateTicks : -1;
+  local evalOps = ("airBuildEstimateOps" in result) ? result.airBuildEstimateOps : -1;
+  local evalTicks = ("airBuildEstimateTicks" in result) ? result.airBuildEstimateTicks : -1;
+  local target = ("targetFleetEconomics" in result) ? result.targetFleetEconomics : null;
+  local actual = ("builtAirEconomics" in result) ? result.builtAirEconomics : null;
+  /* Le modele aerien ne garde jamais ses tables riches dans line. SAVE_FULL_STATE projette
+   * seulement les floats top-level : une table airRouteDemand/economics contenant
    * des floats imbriques fait refuser le savegame par OpenTTD. Les decisions ne
    * relisent pas ces tables apres le build ; conserver uniquement les scalaires
    * necessaires au probe maintient la telemetry et un graphe de sauvegarde plat. */
-  line.c121Arm <- ("arm" in plan) ? plan.arm : "unknown";
-  line.c121MarginalProfit <- ("c121MarginalProfit" in result) ? result.c121MarginalProfit : 0;
-  line.c121MarginalRevenue <- ("c121MarginalRevenue" in result) ? result.c121MarginalRevenue : 0;
-  line.c121MarginalRunning <- ("c121MarginalRunning" in result) ? result.c121MarginalRunning : 0;
-  line.c121MarginalAmort <- ("c121MarginalAmort" in result) ? result.c121MarginalAmort : 0;
-  line.c121MarginalBaseVehicles <- ("c121MarginalBaseVehicles" in result)
-      ? result.c121MarginalBaseVehicles : -1;
+  line.airRouteKind <- ("arm" in plan) ? plan.arm : "unknown";
+  line.extraPlaneProfit <- ("extraPlaneProfit" in result) ? result.extraPlaneProfit : 0;
+  line.extraPlaneRevenue <- ("extraPlaneRevenue" in result) ? result.extraPlaneRevenue : 0;
+  line.extraPlaneRunningCost <- ("extraPlaneRunningCost" in result) ? result.extraPlaneRunningCost : 0;
+  line.extraPlaneDepreciation <- ("extraPlaneDepreciation" in result) ? result.extraPlaneDepreciation : 0;
+  line.extraPlaneQuoteFleetSize <- ("extraPlaneQuoteFleetSize" in result)
+      ? result.extraPlaneQuoteFleetSize : -1;
   if (("estimMarginalRawRevenue" in result)) {
     line.estimMarginalRawRevenue <- result.estimMarginalRawRevenue;
     line.estimMarginalRunning <- result.estimMarginalRunning;
@@ -305,67 +305,67 @@ function OpexAirAttachLineEconShadow(line, lineId, plan, result)
   /* 0 = aucune marge reelle encore observee. Le cold-start physique reste
    * disponible dans c121Marginal*, mais la premiere observation complete le
    * remplace ; seules les observations reelles suivantes sont moyennees. */
-  line.c121MarginalSamples <- 0;
+  line.airGrowthSampleCount <- 0;
   if (actual != null) {
-    line.c121RawRevenueAnnual <- ("rawRevenueAnnual" in actual) ? actual.rawRevenueAnnual : actual.revenueAnnual;
+    line.rawAirRevenueAnnual <- ("rawRevenueAnnual" in actual) ? actual.rawRevenueAnnual : actual.revenueAnnual;
     local realization = ("realizationFactor" in actual) ? actual.realizationFactor : 1.0;
-    line.c121RealizationPmAtBuild <- (realization * 1000.0).tointeger();
-    line.c121VehicleAmortPerPlane <- actual.planes > 0
+    line.openingAirRevenueRatioPermille <- (realization * 1000.0).tointeger();
+    line.depreciationPerPlane <- actual.planes > 0
         ? actual.vehicleAmortAnnual / actual.planes : 0;
   }
   if (target != null) {
     line.c121TargetPlanes <- target.planes;
   }
-  /* Les scalaires de ligne sont deja ecrits. Le journal et les deux
-   * GetStationID ne servent qu'a C121_BUILD. */
+  /* Les scalaires de ligne sont deja ecrits. Les deux appels a
+   * GetStationID ne servent qu'au journal de construction. */
   if (OpexProbeText()) {
   OpexDiagLog("C121_BUILD line=" + lineId
       + " arm=" + (("arm" in plan) ? plan.arm : "unknown") + " engine=" + plan.plane.id
       + " station_id_a=" + AIStation.GetStationID(result.stationA)
       + " station_id_b=" + AIStation.GetStationID(result.stationB)
       + " town_a=" + plan.siteA.town.id + " town_b=" + plan.siteB.town.id
-      + " pax_produced_a=" + plan.c121Demand.paxProducedA
-      + " pax_produced_b=" + plan.c121Demand.paxProducedB
-      + " pax_town_tiles_a=" + plan.c121Demand.paxTownTilesA
-      + " pax_town_tiles_b=" + plan.c121Demand.paxTownTilesB
-      + " pax_union_tiles_a=" + plan.c121Demand.paxUnionTilesA
-      + " pax_union_tiles_b=" + plan.c121Demand.paxUnionTilesB
-      + " pax_a=" + plan.c121Demand.paxA + " pax_b=" + plan.c121Demand.paxB
-      + " mail_a=" + plan.c121Demand.mailA + " mail_b=" + plan.c121Demand.mailB
-      + " pax_raw_a=" + plan.c121Demand.paxRawA + " pax_raw_b=" + plan.c121Demand.paxRawB
-      + " mail_raw_a=" + plan.c121Demand.mailRawA + " mail_raw_b=" + plan.c121Demand.mailRawB
-      + " route_div_a=" + plan.c121Demand.routeDivA + " route_div_b=" + plan.c121Demand.routeDivB
-      + " current_pax_rating_a=" + plan.c121Demand.currentPaxRatingA
-      + " current_pax_rating_b=" + plan.c121Demand.currentPaxRatingB
-      + " current_mail_rating_a=" + plan.c121Demand.currentMailRatingA
-      + " current_mail_rating_b=" + plan.c121Demand.currentMailRatingB
-      + " pax_ticks_a=" + plan.c121Demand.paxTicksA + " pax_ticks_b=" + plan.c121Demand.paxTicksB
-      + " mail_ticks_a=" + plan.c121Demand.mailTicksA + " mail_ticks_b=" + plan.c121Demand.mailTicksB
-      + " pax_ops_a=" + plan.c121Demand.paxOpsA + " pax_ops_b=" + plan.c121Demand.paxOpsB
-      + " mail_ops_a=" + plan.c121Demand.mailOpsA + " mail_ops_b=" + plan.c121Demand.mailOpsB
-      + " pax_predict_ticks_a=" + plan.c121Demand.paxPredictTicksA
-      + " pax_predict_ticks_b=" + plan.c121Demand.paxPredictTicksB
-      + " pax_coverage_ticks_a=" + plan.c121Demand.paxCoverageTicksA
-      + " pax_coverage_ticks_b=" + plan.c121Demand.paxCoverageTicksB
-      + " pax_union_ticks_a=" + plan.c121Demand.paxUnionTicksA
-      + " pax_union_ticks_b=" + plan.c121Demand.paxUnionTicksB
-      + " mail_union_ticks_a=" + plan.c121Demand.mailUnionTicksA
-      + " mail_union_ticks_b=" + plan.c121Demand.mailUnionTicksB
+      + " pax_produced_a=" + plan.airRouteDemand.paxProducedA
+      + " pax_produced_b=" + plan.airRouteDemand.paxProducedB
+      + " pax_town_tiles_a=" + plan.airRouteDemand.paxTownTilesA
+      + " pax_town_tiles_b=" + plan.airRouteDemand.paxTownTilesB
+      + " pax_union_tiles_a=" + plan.airRouteDemand.paxUnionTilesA
+      + " pax_union_tiles_b=" + plan.airRouteDemand.paxUnionTilesB
+      + " pax_a=" + plan.airRouteDemand.paxA + " pax_b=" + plan.airRouteDemand.paxB
+      + " mail_a=" + plan.airRouteDemand.mailA + " mail_b=" + plan.airRouteDemand.mailB
+      + " pax_raw_a=" + plan.airRouteDemand.paxRawA + " pax_raw_b=" + plan.airRouteDemand.paxRawB
+      + " mail_raw_a=" + plan.airRouteDemand.mailRawA + " mail_raw_b=" + plan.airRouteDemand.mailRawB
+      + " route_div_a=" + plan.airRouteDemand.routeDivA + " route_div_b=" + plan.airRouteDemand.routeDivB
+      + " current_pax_rating_a=" + plan.airRouteDemand.currentPaxRatingA
+      + " current_pax_rating_b=" + plan.airRouteDemand.currentPaxRatingB
+      + " current_mail_rating_a=" + plan.airRouteDemand.currentMailRatingA
+      + " current_mail_rating_b=" + plan.airRouteDemand.currentMailRatingB
+      + " pax_ticks_a=" + plan.airRouteDemand.paxTicksA + " pax_ticks_b=" + plan.airRouteDemand.paxTicksB
+      + " mail_ticks_a=" + plan.airRouteDemand.mailTicksA + " mail_ticks_b=" + plan.airRouteDemand.mailTicksB
+      + " pax_ops_a=" + plan.airRouteDemand.paxOpsA + " pax_ops_b=" + plan.airRouteDemand.paxOpsB
+      + " mail_ops_a=" + plan.airRouteDemand.mailOpsA + " mail_ops_b=" + plan.airRouteDemand.mailOpsB
+      + " pax_predict_ticks_a=" + plan.airRouteDemand.paxPredictTicksA
+      + " pax_predict_ticks_b=" + plan.airRouteDemand.paxPredictTicksB
+      + " pax_coverage_ticks_a=" + plan.airRouteDemand.paxCoverageTicksA
+      + " pax_coverage_ticks_b=" + plan.airRouteDemand.paxCoverageTicksB
+      + " pax_union_ticks_a=" + plan.airRouteDemand.paxUnionTicksA
+      + " pax_union_ticks_b=" + plan.airRouteDemand.paxUnionTicksB
+      + " mail_union_ticks_a=" + plan.airRouteDemand.mailUnionTicksA
+      + " mail_union_ticks_b=" + plan.airRouteDemand.mailUnionTicksB
       + " pax_cap=" + paxCapacity + " mail_cap=" + mailCapacity
       + " demand_ops=" + demandOps + " demand_ticks=" + demandTicks
       + " eval_ops=" + evalOps + " eval_ticks=" + evalTicks
-      + " causal_scan_ops=" + (("c121EngineScanOps" in plan) ? plan.c121EngineScanOps : -1)
-      + " causal_scan_ticks=" + (("c121EngineScanTicks" in plan) ? plan.c121EngineScanTicks : -1)
-      + " causal_static_ops=" + (("c121EngineStaticOps" in plan) ? plan.c121EngineStaticOps : -1)
-      + " causal_static_ticks=" + (("c121EngineStaticTicks" in plan) ? plan.c121EngineStaticTicks : -1)
-      + " causal_engine_evals=" + (("c121EngineEvalCount" in plan) ? plan.c121EngineEvalCount : -1)
-      + " causal_engine_known=" + (("c121EngineKnownCount" in plan) ? plan.c121EngineKnownCount : -1)
-      + " causal_eval_ops_total=" + (("c121EngineEvalOpsTotal" in plan) ? plan.c121EngineEvalOpsTotal : -1)
-      + " causal_eval_ops_same_tick=" + (("c121EngineEvalOpsSameTick" in plan) ? plan.c121EngineEvalOpsSameTick : -1)
-      + " causal_eval_same_tick_count=" + (("c121EngineEvalSameTickCount" in plan) ? plan.c121EngineEvalSameTickCount : -1)
-      + " causal_winner_full_ops=" + (("c121WinnerFullOps" in plan) ? plan.c121WinnerFullOps : -1)
-      + " causal_winner_full_ticks=" + (("c121WinnerFullTicks" in plan) ? plan.c121WinnerFullTicks : -1)
-      + " causal_choice_mail_known=" + (("c121ChosenMailKnown" in plan) && plan.c121ChosenMailKnown ? 1 : 0)
+      + " causal_scan_ops=" + (("aircraftScanOps" in plan) ? plan.aircraftScanOps : -1)
+      + " causal_scan_ticks=" + (("aircraftScanTicks" in plan) ? plan.aircraftScanTicks : -1)
+      + " causal_static_ops=" + (("sharedAircraftInputOps" in plan) ? plan.sharedAircraftInputOps : -1)
+      + " causal_static_ticks=" + (("sharedAircraftInputTicks" in plan) ? plan.sharedAircraftInputTicks : -1)
+      + " causal_engine_evals=" + (("aircraftEvaluations" in plan) ? plan.aircraftEvaluations : -1)
+      + " causal_engine_known=" + (("knownAircraftCount" in plan) ? plan.knownAircraftCount : -1)
+      + " causal_eval_ops_total=" + (("totalAircraftEvalOps" in plan) ? plan.totalAircraftEvalOps : -1)
+      + " causal_eval_ops_same_tick=" + (("sameTickAircraftEvalOps" in plan) ? plan.sameTickAircraftEvalOps : -1)
+      + " causal_eval_same_tick_count=" + (("sameTickAircraftEvaluations" in plan) ? plan.sameTickAircraftEvaluations : -1)
+      + " causal_winner_full_ops=" + (("winningAircraftEvalOps" in plan) ? plan.winningAircraftEvalOps : -1)
+      + " causal_winner_full_ticks=" + (("winningAircraftEvalTicks" in plan) ? plan.winningAircraftEvalTicks : -1)
+      + " causal_choice_mail_known=" + (("chosenMailCapacityKnown" in plan) && plan.chosenMailCapacityKnown ? 1 : 0)
       + " postbuild_mail_known=" + (target != null && ("engineMailKnown" in target) && target.engineMailKnown ? 1 : 0)
       + " legacy_n=" + (("planes" in plan) ? plan.planes : -1)
       + " target_n=" + (target != null ? target.planes : -1)

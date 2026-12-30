@@ -69,9 +69,7 @@ function OpexMailQueuePaxBuyableNow(line, have, now)
         && (OPEX_AIR_FIRST_LIVE_GROWTH_YRS <= 0
             || year - OPEX_START_YEAR < OPEX_AIR_FIRST_LIVE_GROWTH_YRS)
         && OpexAirFirstLiveBalanced(line)) return true;
-    local age = ("year" in line) ? year - line.year : -1;
-    if (age < 2 || !("lastProfit" in line) || line.lastProfit <= 0) return false;
-    if (("lastAirFleetYear" in line) && (year - line.lastAirFleetYear) < 2) return false;
+    return OpexAirFleetObservation(line, year) == null;
   }
   return true;
 }
@@ -141,15 +139,15 @@ function OpexMailReserveByScan(queue, ret)
 
 function OpexMailCashCheckWithLoan(cand, cash, queue, loan, observed)
 {
-  cand.d3Return <- OpexMailQueueCorrectedReturn(OpexMailQueueReturnPerPound(cand.deltaP, cand.finance), observed);
-  cand.d3Need <- 0;
-  cand.d3Conflict <- null;
+  cand.mailReturnPerPound <- OpexMailQueueCorrectedReturn(OpexMailQueueReturnPerPound(cand.deltaP, cand.finance), observed);
+  cand.aircraftReservePounds <- 0;
+  cand.competingAircraftKey <- null;
   if (cash < cand.finance) return "cash";
-  local reserve = OpexMailReserveByScan(queue, cand.d3Return);
-  cand.d3Need = reserve.aircraft;
-  if (loan > 0 && cash - cand.d3Need - loan - LOAN_REPAY_FLOOR < cand.finance) return "loan_first";
-  if (reserve.full || cash - cand.d3Need < cand.finance) {
-    cand.d3Conflict = reserve.key;
+  local reserve = OpexMailReserveByScan(queue, cand.mailReturnPerPound);
+  cand.aircraftReservePounds = reserve.aircraft;
+  if (loan > 0 && cash - cand.aircraftReservePounds - loan - LOAN_REPAY_FLOOR < cand.finance) return "loan_first";
+  if (reserve.full || cash - cand.aircraftReservePounds < cand.finance) {
+    cand.competingAircraftKey = reserve.key;
     return reserve.full ? "fleet_limit" : "pax_cash";
   }
   return "";
@@ -172,21 +170,21 @@ function OpexMailQueueChooseNext(ai, now, adds, pax)
   local deferred = null;
   foreach (cand in adds) {
     local reason = OpexMailCashCheckWithLoan(cand, cash, queue, loan, observed);
-    if (DECISION_LOG) cand.d3Reason <- reason;
+    if (DECISION_LOG) cand.mailFundingReason <- reason;
     if (reason != "") {
-      if (cand.d3Conflict != null && OpexAirMailBetter(deferred, cand.rank, cand.score)) deferred = cand;
+      if (cand.competingAircraftKey != null && OpexAirMailBetter(deferred, cand.rank, cand.score)) deferred = cand;
       continue;
     }
     if (OpexAirMailBetter(best, cand.rank, cand.score)) best = cand;
   }
   if (best == null && deferred != null &&
-      !OpexMailQueueYieldOnce(now, OpexMailQueueEntryKey(deferred) + deferred.d3Conflict)) best = deferred;
+      !OpexMailQueueYieldOnce(now, OpexMailQueueEntryKey(deferred) + deferred.competingAircraftKey)) best = deferred;
   if (DECISION_LOG) {
     foreach (cand in adds) {
-      if (cand == best || cand.d3Reason == "") continue;
+      if (cand == best || cand.mailFundingReason == "") continue;
       OpexAirMailLog("skip", cand.line, cand.engine, cand.waitingA, cand.waitingB,
-          cand.cap, cand.deltaP, cand.d3Reason, " cash=" + cash + " pax_need=" + cand.d3Need + " loan=" + loan
-          + " need=" + cand.finance + " d3_ret=" + cand.d3Return + " d3_obs_n=" + observed.n + " d3_line=0");
+          cand.cap, cand.deltaP, cand.mailFundingReason, " cash=" + cash + " pax_need=" + cand.aircraftReservePounds + " loan=" + loan
+          + " need=" + cand.finance + " d3_ret=" + cand.mailReturnPerPound + " d3_obs_n=" + observed.n + " d3_line=0");
     }
   }
   return best;

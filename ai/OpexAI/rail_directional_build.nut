@@ -16,7 +16,7 @@ function OpexRailDirRollback(placedRails, placedSignals)
 }
 
 /* Le moteur filtre les virages a 90 deg entre DEUX cases adjacentes avec
- * pf.forbid_90_deg=1 (defaut de nos duels). AreTilesConnected ne le fait PAS.
+ * pf.forbid_90_deg=1. AreTilesConnected ne verifie pas cet angle.
  * Masques OpenTTD 15.3 track_type.h / track_data.h :
  * X=1, Y=2, UPPER=4, LOWER=8, LEFT=16, RIGHT=32 ;
  * X croise Y ; UPPER/LOWER croisent LEFT/RIGHT.

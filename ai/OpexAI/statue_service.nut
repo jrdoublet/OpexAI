@@ -2,18 +2,18 @@
 // Copyright (C) 2026 jrdoublet
 // Both passes over the loading lines are adjacent, before the quote.
 // The waiting stock is sampled once for this station/cargo pair.
-function OpexStatueServiceOnce(line, station, cargo)
+function OpexStatueServiceOnce(line, station, cargo, queue = null)
 {
   if (this.station != station || this.cargo != cargo) {
     this.station = station;
     this.cargo = cargo;
     this.services.clear();
   }
-  if (!(line in this.services)) this.services[line] <- this.compute(line, station, cargo);
+  if (!(line in this.services)) this.services[line] <- this.compute(line, station, cargo, queue);
   return this.services[line];
 }
 
-function OpexStatueCacheService(env)
+function OpexStatueFleetServiceCached(env)
 {
   env.station <- null;
   env.cargo <- null;
@@ -22,18 +22,18 @@ function OpexStatueCacheService(env)
   env.OpexStatueLineServiceInfo = OpexStatueServiceOnce;
 }
 
-function OpexStatueServiceVisit(ai, ym, year)
+function OpexStatueDispatchMarginalService(ai, ym, year)
 {
   local env = { OpexLineStationId=OPEX_ENDB_INDEX.OpexLineStationId,
       OpexStatueLineServiceInfo=OpexStatueLineServiceInfo };
-  OpexStatueCacheService(env);
-  return OpexStatueBeforeService.bindenv(env)(ai, ym, year);
+  OpexStatueFleetServiceCached(env);
+  return OpexStatueDispatchMarginalBeforeService.bindenv(env)(ai, ym, year);
 }
 
-if (!("OpexStatueFleetVisit" in this)) {
-  ::OpexStatueBeforeService <- OpexStatueDispatchMarginal;
-  ::OpexStatueDispatchMarginal = OpexStatueServiceVisit;
+if (!("OpexStatueDispatchMarginalFleet" in this)) {
+  ::OpexStatueDispatchMarginalBeforeService <- OpexStatueDispatchMarginal;
+  ::OpexStatueDispatchMarginal = OpexStatueDispatchMarginalService;
 }
 else {
-  ::OpexStatueFleetService = OpexStatueCacheService;
+  ::OpexStatueFleetService = OpexStatueFleetServiceCached;
 }

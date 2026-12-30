@@ -1,12 +1,12 @@
 # OpexAI user guide
 
-This guide covers the development version of OpexAI (AI version 12).
+This guide covers the development version of OpexAI (AI version 13).
 
 ## Requirements
 
 - **OpenTTD 15 or later.** OpexAI uses AI API version 15, so OpenTTD 14 and
   older cannot list or load it. It was developed and tested with OpenTTD 15.3
-  and also runs unchanged on OpenTTD 16.0.
+  and earlier versions also ran on OpenTTD 16.0.
 - No AI libraries need to be installed: OpexAI does not import any library
   from Online Content.
 

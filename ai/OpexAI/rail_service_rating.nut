@@ -9,7 +9,7 @@
  * partagee comme MoveGoodsToStation, lignes 4599-4682). Le bit 1 projette
  * une variation depuis la note lue et le captage initial de la ligne.
  *
- * Constat du 16/12 (docs/journaux/rail_service_rating_20261216.md) : nos rames
+ * Pour calculer la note de service, tenir compte du fait que les rames
  * voyageurs chargent a plein aux DEUX bouts. Le terme de ramassage vaut 130
  * tant qu'une rame charge a quai (economy.cpp:1771-1773 remet
  * time_since_pickup a zero a chaque pas de chargement) et retombe par paliers
@@ -619,7 +619,7 @@ RAIL_SERVICE_RATING_PLACE_BLIND <- -1; // railRsrCount : seule l'empreinte de la
 RAIL_SERVICE_RATING_PACK <- 1024;      // base de rangement des empreintes, pas un seuil
 
 /* Somme engagee par la transaction voyageurs ouverte. Rien n'est sauvegarde :
- * elle se relit sur owner._v284State.pending, que Load restaure et que le
+ * elle se relit sur owner._trainGrowthState.pending, que Load restaure et que le
  * succes, l'annulation et l'abandon de la ligne remettent a null.
  * quote : devis et reserve de la transaction `pending` ; amount : ce qui est
  * retenu aux autres chantiers en ce moment. */
@@ -633,9 +633,9 @@ RAIL_SERVICE_RATING_TRACE <- { issue = "", tile = -1 };
 function OpexRailServiceRatingOthers(owner)
 {
   local all = OpexRailServiceRatingEngagedDirect(owner);
-  local state = owner._v284State;
+  local state = owner._trainGrowthState;
   if (all <= 0 || state == null || state.pending == null) return all;
-  return all - OpexRailServiceRatingEngagedDirect({ _v284State = state });
+  return all - OpexRailServiceRatingEngagedDirect({ _trainGrowthState = state });
 }
 
 /* Capital libre pour une rame voyageurs : la caisse entiere moins ce que les
@@ -656,7 +656,7 @@ function OpexRailServiceRatingHoldAmount(owner, p)
   local line = owner._findLineById(p.lineId);
   if (line == null || !("kind" in line) || line.kind != "pax") return 0;
   local quote = ("railRsrQuote" in line) ? line.railRsrQuote
-      : OpexRailServiceRatingEngagedDirect({ _v284State = owner._v284State });
+      : OpexRailServiceRatingEngagedDirect({ _trainGrowthState = owner._trainGrowthState });
   return quote + OpexRailServiceRatingReserve(line);
 }
 
@@ -681,7 +681,7 @@ function OpexRailServiceRatingCrashAwaited(owner)
 function OpexRailServiceRatingHeldNow(owner)
 {
   local hold = RAIL_SERVICE_RATING_HOLD;
-  local state = owner._v284State;
+  local state = owner._trainGrowthState;
   local p = state != null ? state.pending : null;
   if (p != hold.pending) {
     hold.pending = p;
@@ -712,7 +712,7 @@ function OpexCityFeederEngagedCapital(owner)
 {
   local all = OpexRailServiceRatingEngagedDirect(owner);
   if (all <= 0 || RAIL_SERVICE_RATING_HOLD.amount <= 0) return all;
-  return all - OpexRailServiceRatingEngagedDirect({ _v284State = owner._v284State });
+  return all - OpexRailServiceRatingEngagedDirect({ _trainGrowthState = owner._trainGrowthState });
 }
 
 /* OpexV284Tick. Pendant son propre pas, la transaction lit toute la
@@ -738,7 +738,7 @@ function OpexRailDensifyFunds(owner, line, cost)
     return ::OpexRailDensifyCanSpend(owner, cost);
   local reserve = OpexRailServiceRatingReserve(line);
   local cash = OpexRailServiceRatingCapitalDirect();
-  local state = owner._v284State;
+  local state = owner._trainGrowthState;
   local mine = state != null && state.pending != null && state.pending.lineId == line.lineId;
   local others = mine ? 0 : OpexRailServiceRatingOthers(owner);
   local ok = cost >= 0 && cash - others >= cost + reserve;
@@ -788,7 +788,7 @@ function OpexRailServiceRatingTileSig(tile)
 function OpexRailServiceRatingLineSig(owner, line)
 {
   local live = OpexRailLoopLiveVehicles(line);
-  local state = owner._v284State;
+  local state = owner._trainGrowthState;
   local plan = (state != null && (line.lineId in state.loops)) ? state.loops[line.lineId] : null;
   local spans = (plan != null && ("spans" in plan)) ? plan.spans.len() : 0;
   local length = live.len() > 0 ? AIVehicle.GetLength(live[0]) : 0;
@@ -803,7 +803,7 @@ function OpexRailServiceRatingRoute(owner, line)
   if (a == null || b == null || !("station_exit" in a) || !("lead" in a) || !("station_exit" in b)) return null;
   local trace = { stationA = a.station_exit, stationB = b.station_exit,
       platformA = { station_exit = a.station_exit, lead = a.lead }, issue = "", tile = -1 };
-  local state = owner._v284State;
+  local state = owner._trainGrowthState;
   /* Les branches du plan ne sont lues par le traceur que sous sa propre garde. */
   if (state != null && (line.lineId in state.loops)
       && ("branches" in state.loops[line.lineId])) trace.branches <- state.loops[line.lineId].branches;

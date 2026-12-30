@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 jrdoublet
-/* Module AIR extrait de builder_air.nut (R11) : caches, couverture, catchment et shadow de demande B9/C118/C121. */
+/* Module AIR extrait de builder_air.nut : caches, couverture, catchment et shadow de demande des aeroports. */
 /* Generation transitoire : les curseurs gardent leur table entre tranches,
  * mais pas le droit de reutiliser une geometrie/concurrence invalidee. */
 OPEX_AIR_ENDPOINT_EPOCH <- 0;
@@ -31,7 +31,7 @@ function OpexAirResetStationCoverageTownCache()
   OpexAirInvalidateEndpointGeo();
 }
 
-/* V122 : validite OpexAirSiteStillBuildable par cle keyA/keyB.
+/* validite OpexAirSiteStillBuildable par cle keyA/keyB.
  * month = annee * 12 + mois. entries[cle] = bool. limited = villes deja
  * au plafond ERR_STATION_TOO_MANY_STATIONS_IN_TOWN. Ce plafond est une
  * propriete de ville, mutee pendant le filtre : on le rejoue seulement
@@ -98,7 +98,7 @@ function OpexAirInvalidateCachedSite(site, airport)
   }
 }
 
-/* V278 : uniquement le tick de DEBUT d'une preuve complete. Une suspension
+/* uniquement le tick de DEBUT d'une preuve complete. Une suspension
  * automatique au milieu du predicat interdit de memoriser sa reponse.
  * Les chantiers de tous les modes appellent deja InvalidateSiteValidity ;
  * ResetSiteCache(false) et l'echec d'une ancre invalident aussi ce memo. */
@@ -138,7 +138,7 @@ function OpexAirLazyCheckSiteOk(site, airport, plane, limited)
 }
 
 /* FindSite a deja prouve nearest-town, footprint et BuildAirport/terrassement.
- * Completer les deux gardes propres a StillBuildable, apres ajout du slot C83.
+ * Completer les deux gardes propres a StillBuildable, apres ajout du second creneau.
  * Ne rien memoriser si la recherche a traverse un tick. */
 function OpexAirLazyRememberSite(site, airport, started)
 {
@@ -174,7 +174,7 @@ function OpexAirDistanceToRect(tile, anchor, width, height)
   return dx + dy;
 }
 
-/* B9/G4 mesure uniquement : appartenance au catchment reel d'une emprise.
+/* Mesure de couverture uniquement : appartenance au catchment reel d'une emprise.
  * OpenTTD etend TileArea(width,height) de radius sur X et Y independamment ;
  * ce n'est pas le losange Manhattan utilise ailleurs pour le classement. */
 function OpexAirTileInExpandedRect(tile, anchor, width, height, radius)
@@ -188,7 +188,7 @@ function OpexAirTileInExpandedRect(tile, anchor, width, height, radius)
       && y >= ay - radius && y <= ay + height - 1 + radius;
 }
 
-/* B9/G4 : toutes les demandes AIR sont exprimees en production mensuelle de
+/* toutes les demandes AIR sont exprimees en production mensuelle de
  * cargo couverte. Pour un site neuf, l'emprise et le type d'aeroport sont deja
  * connus avant construction, donc cette grandeur est mesurable sans proxy de
  * population. */
@@ -263,7 +263,7 @@ function OpexAirCoverageLast(x, y, east, south)
  * station.station_spread (game_settings.ini, defaut 12, min 4, max 64) : le
  * rectangle englobant aeroport + pieces retenues reste <= spread sur chaque axe,
  * calcule ici (STATION_NEW ne le verifie pas). Un spread < 4 (lecture invalide)
- * est refuse, comme OpexV264SpreadJoinPlans, sans repli. station.distant_join_stations
+ * est refuse, comme OpexRailFindSpreadJoinPlans, sans repli. station.distant_join_stations
  * a 0 interdit de joindre une piece non contigue : aucune piece dans ce cas. */
 function OpexAirJoinedAllSelect(airportTile, airport, town, paxCargo, stationId, build)
 {
@@ -430,7 +430,7 @@ function OpexAirJoinedAllSelect(airportTile, airport, town, paxCargo, stationId,
   return result;
 }
 
-/* B9/G4 : prediction passive des arrets joints d'un site neuf.
+/* prediction passive des arrets joints d'un site neuf.
  * Meme geometrie, meme tri et meme anti-chevauchement que le chantier reel,
  * mais aucun ordre n'est execute. Le AITestMode ne sert qu'a eliminer les
  * orientations impossibles ; AIAccounting imbrique jette leur cout simule. */
@@ -493,7 +493,7 @@ function OpexAirRatingPctToByteMid(pct)
 }
 
 /* Topologie exacte d'une gare existante. Le filtrage ville/cargo est deja fait
- * sur `weights` par B9 ; refaire GetCargoProduction + GetClosestTown ici serait
+ * sur `weights` pendant le calcul du bassin ; refaire GetCargoProduction + GetClosestTown ici serait
  * redondant et multipliait le cout par endpoint et cargo. */
 function OpexAirStationCoverageTiles(stationId)
 {
@@ -508,15 +508,15 @@ function OpexAirStationCoverageTiles(stationId)
   return out;
 }
 
-/* OpenTTD 15.3 MoveGoodsToStation, cas mono-compagnie du banc C121 :
+/* OpenTTD 15.3 MoveGoodsToStation, cas avec une seule compagnie :
  * - le meilleur rating de la compagnie determine la fraction de production
  *   qui entre dans son reseau ;
  * - a l'interieur de la compagnie, les gares couvrant la tuile se partagent
  *   cette production proportionnellement a leur rating.
  *
- * B9 groupe ici les tuiles productrices par (somme,max) des ratings des gares
+ * Le calcul groupe ici les tuiles productrices par (somme,max) des ratings des gares
  * EXISTANTES concurrentes. La gare candidate est exclue si elle est reutilisee
- * car son rating projete la remplacera dans OpexC121StationAllocatedMonthly(). */
+ * car son rating projete la remplacera dans OpexAirStationAllocMonthly(). */
 function OpexAirStationCompeteBuckets(town, cargo, cargoTiles, candidateStationId = -1)
 {
   local result = { buckets = [], totalWeight = 0, competingWeight = 0, competingStations = 0 };
@@ -598,7 +598,7 @@ function OpexAirStationCompeteBuckets(town, cargo, cargoTiles, candidateStationI
 }
 
 /* Fraction mensuelle allouee a la gare candidate par MoveGoodsToStation.
- * rawMonthly est la production B9 situee dans son catchment avant rating.
+ * rawMonthly est la production situee dans son catchment avant rating.
  * Pour une tuile sans autre gare : (r+1)/256.
  * Avec d'autres gares de la meme compagnie :
  *   (max(r,m)+1)/256 * r/(r+S).
@@ -714,7 +714,7 @@ function OpexAirDemandEndpointCargo(catalog, plan, site, reused, cargo,
     cacheKey = cargo + "|" + airportType + "|" + anchorKey + "|" + townKey
         + "|" + (reused ? 1 : 0) + "|" + routesKey + "|" + stationKey;
     cacheStamp = OpexAirEndpointCacheStamp(townKey, stationKey);
-    forceRefresh = ("c121CatalogRefreshEndpoints" in plan) && plan.c121CatalogRefreshEndpoints;
+    forceRefresh = ("refreshAirportEndpoints" in plan) && plan.refreshAirportEndpoints;
     if (cacheKey in OPEX_AIR_ENDPOINT_CACHE) cached = OPEX_AIR_ENDPOINT_CACHE[cacheKey];
     if (!forceRefresh && cached != null
       && (cacheStamp == null || OpexAirEndpointCacheFresh(cached, cacheStamp))) {
@@ -723,8 +723,8 @@ function OpexAirDemandEndpointCargo(catalog, plan, site, reused, cargo,
     }
     if (OPEX_AIR_PLAN_PERF_STATS != null) OPEX_AIR_PLAN_PERF_STATS.endpointMisses++;
   }
-  /* airportOnly ne sert qu'au log/probe B9. Le recalculer dans le shadow
-   * C121 pur doublait le scan geometrique pour chaque cargo et extremite. */
+  /* airportOnly ne sert qu'au journal de couverture. Le recalculer dans le shadow
+   * La version initiale doublait le scan geometrique pour chaque cargo et extremite. */
   local airportOnly = { monthly = 0 };
   if (AIR_CATCHMENT_PROBE) {
     airportOnly = OpexAirTownUnionMonthly(
@@ -775,7 +775,7 @@ function OpexAirDemandEndpoint(catalog, plan, site, reused)
       catalog, plan, site, reused, catalog.paxCargo, null);
 }
 
-/* C121 : observation O(1) du rating gare+cargo deja en place.
+/* aerien : observation O(1) du rating gare+cargo deja en place.
  * Elle ne sert qu'aux hubs reutilises ; une gare neuve n'a pas encore de rating. */
 function OpexAirExistingStationRating(site, reused, cargo)
 {
@@ -806,7 +806,7 @@ function OpexAirDemandShadow(catalog, plan)
   local tB1 = AIController.GetTick();
   local oB1 = AIController.GetOpsTillSuspend();
   local shadowMonthly = a.unionAllocated + b.unionAllocated;
-  plan.b9ShadowMonthly <- shadowMonthly;
+  plan.shadowMonthlyDemand <- shadowMonthly;
   local mailCargo = ("mailCargo" in catalog) ? catalog.mailCargo : -1;
   local tMa0 = tB1;
   local oMa0 = oB1;
@@ -824,7 +824,7 @@ function OpexAirDemandShadow(catalog, plan)
   local currentPaxRatingB = OpexAirExistingStationRating(plan.siteB, reuseB, catalog.paxCargo);
   local currentMailRatingA = OpexAirExistingStationRating(plan.siteA, reuseA, mailCargo);
   local currentMailRatingB = OpexAirExistingStationRating(plan.siteB, reuseB, mailCargo);
-  plan.c121Demand <- {
+  plan.airRouteDemand <- {
     paxA = a.unionAllocated, paxB = b.unionAllocated,
     mailA = ma.unionAllocated, mailB = mb.unionAllocated,
     paxRawA = a.unionMonthly, paxRawB = b.unionMonthly,
@@ -873,23 +873,23 @@ function OpexAirDemandShadow(catalog, plan)
 function OpexAirPrepareDemandShadow(catalog, plan, lines = null)
 {
   if (plan == null) return null;
-  /* En mode causal, la generation du projet a deja paye ce calcul avant le
+  /* En mode causal, la generation du projet a deja subi ce calcul avant le
    * choix moteur. Le build doit reutiliser exactement le meme etat, pas rescanner
    * les catchments/gares quelques ticks plus tard et casser le contrat
    * moteur -> flotte -> economie -> projet. */
-  if (("c121Demand" in plan)
-      && ("c121ServiceA" in plan) && ("c121ServiceB" in plan)) {
-    return ("b9ShadowMonthly" in plan) ? plan.b9ShadowMonthly : null;
+  if (("airRouteDemand" in plan)
+      && ("airStationServiceA" in plan) && ("airStationServiceB" in plan)) {
+    return ("shadowMonthlyDemand" in plan) ? plan.shadowMonthlyDemand : null;
   }
   local tick0 = AIController.GetTick();
   local ops0 = AIController.GetOpsTillSuspend();
   local value = OpexAirDemandShadow(catalog, plan);
-  plan.c121ServiceA <- OpexAirExistingStationService(catalog, plan.siteA, lines);
-  plan.c121ServiceB <- OpexAirExistingStationService(catalog, plan.siteB, lines);
+  plan.airStationServiceA <- OpexAirExistingStationService(catalog, plan.siteA, lines);
+  plan.airStationServiceB <- OpexAirExistingStationService(catalog, plan.siteB, lines);
   local tick1 = AIController.GetTick();
   local ops1 = AIController.GetOpsTillSuspend();
-  plan.c121DemandTicks <- tick1 - tick0;
-  plan.c121DemandOps <- OpexAirCalcDeltaOps(tick0, ops0);
+  plan.airDemandEstimateTicks <- tick1 - tick0;
+  plan.airDemandEstimateOps <- OpexAirCalcDeltaOps(tick0, ops0);
   return value;
 }
 

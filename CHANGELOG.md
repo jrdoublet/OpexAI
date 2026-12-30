@@ -4,6 +4,61 @@ All notable changes to OpexAI are documented in this file. Version numbers
 follow [Semantic Versioning](https://semver.org): the major version changes
 when savegames of the previous version can no longer be loaded.
 
+## [1.0.4] - 2026-12-30
+
+A reliability release. OpexAI now restarts vehicles that stayed stopped in a
+depot after the game replaced them, and saved games keep more of the work in
+progress. Internal AI version 13 (`GetVersion`). Savegames of 1.0.0 to 1.0.3
+can be loaded, and games saved with 1.0.3 keep their level. Keep a copy of
+your saved game before upgrading: an older version may lose track of work in
+progress if you load a game saved with 1.0.4.
+
+### Test results
+
+This version is not meant to earn more, and it does not. We compared its code
+with 1.0.3 in 20-year games on fifty 1024x1024 maps (20 starting in 1930 and
+10 each in 1950, 1970 and 1990), in the temperate climate, with all transport
+types on and one AAAHogEx competitor. The average profit of the last year was
+0.6% higher and the total profit 0.2% higher. Both differences are too small
+to tell apart from chance. There was no script error and no bankruptcy.
+
+The restart of replaced vehicles was added after these games. It made no
+measurable difference in 100 ten-year games on 256x256 maps starting in 1930.
+
+### Fixed
+
+- Trains, buses, trucks and planes could stay stopped after the game replaced
+  them in a depot or hangar while OpexAI had asked them to stop there. The new
+  vehicle has another number, and OpexAI kept waiting for the old one. It now
+  follows the new number, and restarts vehicles that no longer need to stay
+  there. It also checks for them when a saved game is loaded. In a saved
+  test game, two trains stopped in this way ran again after loading. For
+  buses, trucks and planes, this was only tested in simulation.
+- Air: if a game was saved just after OpexAI recorded a replacement passenger
+  plane, OpexAI can finish assigning its orders and start it after loading.
+- Air: if a game was saved while OpexAI was recording the crash of a mail
+  plane, it still remembers that one plane needs replacing.
+- Saved games: if a game was saved during the annual review, OpexAI keeps the
+  last complete report on its routes.
+- Before some delayed sales, OpexAI checks that the vehicle still serves both
+  stations of its route.
+
+### Changed
+
+- Emergency aircraft sales stop when cash and available credit cover one month
+  of estimated expenses.
+- Rail: when replacing a bridge, OpexAI looks for a cheaper model that can
+  still handle the speed of its trains.
+- Rail: on long freight routes with two tracks, OpexAI checks the second track
+  and its platforms before building the line.
+
+### Known limitations
+
+- In the ten 1024x1024 games starting in 1970, the profit of the last year was
+  1.2% lower than with 1.0.3 on average, and lower on nine maps out of ten.
+  The total profit over 20 years was 0.5% lower, which may be chance.
+- This version was tested with OpenTTD 15.3 only.
+
 ## [1.0.3] - 2026-12-29
 
 OpexAI earns much more on large maps. A new safety net sells aircraft when the

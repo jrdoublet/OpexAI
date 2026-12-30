@@ -5,7 +5,7 @@
  * par un echec SITEB, sans payer le balayage.
  *
  * Preuve. Les plans (OpexStationPlans dans ses quatre parcours : l'historique de builder_rail.nut
- * et les trois de opmagic_station_generated.nut ; puis le devis EB6) ne gardent un quai d'arrivee
+ * et les trois de rail_station_search_generated.nut ; puis le devis EB6) ne gardent un quai d'arrivee
  * de fret que si AITile.GetCargoAcceptance, au rayon de captage du catalogue, atteint
  * ROAD_ACCEPTANCE_FULL_UNIT : lue tuile par tuile du quai, maximum garde
  * (OpexRailPlatformCargoValue), ou sur le rectangle du quai (devis EB6). Le jeu somme cette valeur
@@ -24,9 +24,9 @@
  * refroidissement. Elle ne vaut que dans un sens : une zone au seuil ou au-dessus ne garantit aucun
  * quai ; les plans decident alors comme aujourd'hui.
  *
- * Charge seulement si le bit est allume (OpexLoadRailArrivalAccept, settings.nut). Rien n'est
- * sauvegarde : un refus laisse la memoire d'un SITEB (couple abandonne, memoire d'arrivee), aux
- * ecarts pres que le rapport du lot decrit (docs/journaux/arrivee_sans_acceptation_20261224.md). */
+ * OpexLoadRailArrivalAccept charge ce module si le bit est actif.
+ * Le controle utilise la memoire d'echec du site d'arrivee pour
+ * eviter de proposer aussitot le meme couple refuse. */
 
 /* Longueur de quai la plus grande que les plans essaieront pour ce candidat. */
 function OpexArrivalAcceptLength(catalog, candidate)

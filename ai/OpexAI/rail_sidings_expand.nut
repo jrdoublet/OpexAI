@@ -16,7 +16,7 @@ function OpexSidingOriginIndustry(line)
   local direct=AIIndustry.GetIndustryID(line.originA);
   if(AIIndustry.IsValidIndustry(direct)) return direct;
   /* 12 tiles: historical proximity bound, not derived from rail catchment
-   * or industry size (review 2026-12-07, step 27 P3-4). */
+   * or industry size. */
   if(AIMap.DistanceManhattan(line.originA,line.stationA)>12
       || !AIStation.IsValidStation(AIStation.GetStationID(line.stationA))
       || !AICompany.IsMine(AITile.GetOwner(line.stationA))) return -1;
@@ -24,7 +24,7 @@ function OpexSidingOriginIndustry(line)
   foreach(id,_ in AIIndustryList()) {
     examined++;
     /* Historical scan cap 1024, not the current industry count; no measured
-     * derivation cited in review 2026-12-07, step 27 P3-4. */
+     * derivation cited. */
     if(examined>1024) return -1;
     if(!AIIndustry.IsValidIndustry(id)
         || AIIndustry.GetLocation(id)!=line.originA

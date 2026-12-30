@@ -2,7 +2,7 @@
 // Copyright (C) 2026 jrdoublet
 // Private to a single V217 pass. The original handler deliberately skips
 // hubs, whose joined candidates inspect the entire network.
-function OpexRefillGrid(owner)
+function OpexReuseHubSpatialGridIndexed(owner)
 {
   return { ready = false, cells = {} };
 }
@@ -32,7 +32,7 @@ function OpexRefillBuild(owner, view)
   return true;
 }
 
-function OpexRefillClose(owner, view, c)
+function OpexReuseHubPairTooCloseIndexed(owner, view, c)
 {
   // Keep the full diagnostic path for originCargoKeep. A joined
   // candidate also checks air towns and the live service on the other end.
@@ -67,5 +67,5 @@ function OpexRefillClose(owner, view, c)
   local scope = { _lines = nearby, check = owner._tooCloseBeforeHub };
   return scope.check(c);
 }
-OpexReuseHubSpatialGrid = OpexRefillGrid;
-OpexReuseHubPairTooClose = OpexRefillClose;
+OpexReuseHubSpatialGrid = OpexReuseHubSpatialGridIndexed;
+OpexReuseHubPairTooClose = OpexReuseHubPairTooCloseIndexed;

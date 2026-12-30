@@ -2,7 +2,7 @@
 // Copyright (C) 2026 jrdoublet
 /* ROAD1Y-B2. Cache reconstructible : aucune reservation speculative ne
  * survit au chantier. La carte est l'autorite, y compris apres Load. */
-/* Heuristiques historiques, sans derivation citee en revue du 07/12, etape 19 P3-7 :
+/* Heuristiques historiques, sans derivation citee :
  * cache 90 jours, rayon sqrt(maisons) min 4, 12 sites/32 essais, budgets 120k/24k
  * opcodes et 4 essais ; BFS 32/48, rayons 6/4, reserves 50k/15k/25k livres,
  * 2 fourgons/mois, seuil 500 livres, plafond 8 bus, 2 conserves et 20 passagers.

@@ -8,9 +8,9 @@
  * Seules comptent donc les rames qui peuvent etre sur le chantier avant la fin des travaux : longueur de la
  * rame, plus sa course d'une journee a pleine vitesse (0.036 case par jour et par km/h). Les travaux prennent
  * une commande, donc un tick, par piece et par signal, et une journee compte 74 ticks. */
-function OpexRailExtendTraffic(line)
+function OpexRailGrowTrafficNearby(line)
 {
-  local plan = RAIL_SERVICE_RATING_HOLD.owner._v284State.pending.loopPlan;
+  local plan = RAIL_SERVICE_RATING_HOLD.owner._trainGrowthState.pending.loopPlan;
   local works = {}, near = [];
   foreach (piece in plan.pieces) works.rawset(piece.cur, true);
   foreach (train in OpexRailLoopLiveVehicles(line)) {
@@ -44,4 +44,4 @@ function OpexRailExtendDistance(tile, span)
   return out;
 }
 
-::OpexRailGrowTraffic = OpexRailExtendTraffic;
+::OpexRailGrowTraffic = OpexRailGrowTrafficNearby;

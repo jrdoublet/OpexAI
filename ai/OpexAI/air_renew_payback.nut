@@ -15,7 +15,7 @@
  * no such date: the quote is kept. Loaded once, only when the bit is set. */
 
 // OpenTTD lowers a vehicle value by value >> 8 every 8 days (vehicle value decay).
-// Checked to the pound on the 55 orders of #674 that log age=, from price - deltaC.
+// Apply each eight-day reduction to the remaining value to preserve integer rounding.
 const RENEW_VALUE_STEP_DAYS = 8;
 const RENEW_VALUE_STEP_SHARE = 256;
 // The project amortises over GetMaxAge / 365 years (task_air_fleet_renew.nut).
@@ -40,9 +40,9 @@ function OpexRenewValueKept(days)
   return kept;
 }
 
-function OpexRenewPaybackProject(line, vehicle, newEngine, catalog, hangar, kDec = -1)
+function OpexEstimAirRenewProjectPayback(line, vehicle, newEngine, catalog, hangar, kDec = -1)
 {
-  local project = OpexRenewPaybackBase(line, vehicle, newEngine, catalog, hangar, kDec);
+  local project = OpexEstimAirRenewProjectBeforePayback(line, vehicle, newEngine, catalog, hangar, kDec);
   if (project == null || project.deltaP <= 0 || project.score <= 0) return project;
   local cost = project.deltaC;
   if (cost <= 0) return project;
@@ -75,7 +75,7 @@ function OpexRenewPaybackFirst(vehicle)
   return first;
 }
 
-if (!("OpexRenewPaybackBase" in this)) {
-  ::OpexRenewPaybackBase <- OpexEstimAirRenewProject;
-  ::OpexEstimAirRenewProject = OpexRenewPaybackProject;
+if (!("OpexEstimAirRenewProjectBeforePayback" in this)) {
+  ::OpexEstimAirRenewProjectBeforePayback <- OpexEstimAirRenewProject;
+  ::OpexEstimAirRenewProject = OpexEstimAirRenewProjectPayback;
 }

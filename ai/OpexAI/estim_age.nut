@@ -27,13 +27,13 @@ function OpexAirVehicleRatingOffsetAged(plane)
 function OpexAirMeasureBuiltEconomicsAged(catalog, plan, result)
 {
   OpexAirMeasureBuiltEconomicsBeforeAged(catalog, plan, result);
-  if (result == null || !("c121ActualEconomics" in result) || result.c121ActualEconomics == null) return;
+  if (result == null || !("builtAirEconomics" in result) || result.builtAirEconomics == null) return;
   local plane = clone plan.plane;
   local forecasts = [];
   for (local years = 0; years <= 3; years++) {
     plane.observedAgePoints <- OpexRailServiceRatingAgePoints(years);
-    local econ = OpexAirPhysicalEconomics(catalog, plan, plane, result.c121PaxCapacity,
-        result.c121MailCapacity, result.c121ActualEconomics.planes);
+    local econ = OpexAirPhysicalEconomics(catalog, plan, plane, result.aircraftPassengerCapacity,
+        result.aircraftMailCapacity, result.builtAirEconomics.planes);
     if (econ == null) return;
     forecasts.append(econ.rawRevenueAnnual.tointeger());
   }
@@ -97,7 +97,7 @@ function OpexEstimAccumulateLineAged(line, year, vehCount, currentRevenue, sums)
       if (young != null) {
         sample = clone line;
         local age = young[0];
-        sample.c121RawRevenueAnnual = age == 0 ? line.ageAir0 : (age == 1 ? line.ageAir1
+        sample.rawAirRevenueAnnual = age == 0 ? line.ageAir0 : (age == 1 ? line.ageAir1
             : (age == 2 ? line.ageAir2 : line.ageAir3));
       }
     } else if (AGE_RAIL_ENABLED && line.mode == "rail" && ("kind" in line) && line.kind == "pax"

@@ -28,27 +28,27 @@ const RAIL_WEAK_SLOPE_TRACTION_FACTOR = 50;
 
 function OpexWeakSlopeInstall(mask)
 {
-  ::OpexWeakSlopeBaseApply <- ::OpexRailApplyPathfinderCosts;
-  ::OpexRailApplyPathfinderCosts = OpexWeakSlopeApply;
+  ::OpexRailApplyPathfinderCostsPreWeakSlope <- ::OpexRailApplyPathfinderCosts;
+  ::OpexRailApplyPathfinderCosts = OpexRailApplyPathfinderCostsWeakSlope;
   if ((mask & 2) != 0) {
-    ::OpexWeakSlopeBaseFactory <- ::OpexNewRailPathfinder;
-    ::OpexNewRailPathfinder = OpexWeakSlopeNewPathfinder;
+    ::OpexCreateRailPathfinderBeforeWeakSlope <- ::OpexNewRailPathfinder;
+    ::OpexNewRailPathfinder = OpexCreateRailPathfinderWeakSlope;
   }
   if ((mask & 6) == 0) return;
-  ::OpexWeakSlopeBaseAdvance <- ::OpexAdvanceSegmentedSearch;
-  ::OpexAdvanceSegmentedSearch = OpexWeakSlopeAdvance;
-  OpexAI._weakSlopeBaseUpgrade <- OpexAI._startRailUpgradeSearch;
-  OpexAI._startRailUpgradeSearch <- OpexWeakSlopeUpgradeStart;
+  ::OpexAdvanceSegmentedSearchPreWeakSlope <- ::OpexAdvanceSegmentedSearch;
+  ::OpexAdvanceSegmentedSearch = OpexAdvanceSegmentedSearchWeakSlope;
+  OpexAI._startRailUpgradeSearchBeforeWeakSlope <- OpexAI._startRailUpgradeSearch;
+  OpexAI._startRailUpgradeSearch <- OpexStartRailUpgradeSearchWeakSlope;
 }
 
 /* Fabrique d'OpexNewRailPathfinder (rail_path.nut), memes conditions dans le meme ordre : les deux
  * classes de la recherche ordinaire sont remplacees par leurs copies du bit 2, qui sont la classe mere
  * tant que _wsMax vaut 0. La voie secondaire des biens longs garde la sienne : la fabrique de la base
  * la rend (rail_second_track_bridge.nut). */
-function OpexWeakSlopeNewPathfinder()
+function OpexCreateRailPathfinderWeakSlope()
 {
   local pathfinder = null;
-  if (RAIL_BRIDGE_CROSS_TILES != null) pathfinder = OpexWeakSlopeBaseFactory();
+  if (RAIL_BRIDGE_CROSS_TILES != null) pathfinder = OpexCreateRailPathfinderBeforeWeakSlope();
   else if (OpexAvailableCapital() >= AICompany.GetLoanAmount()) pathfinder = OpexRailWeakSlopePath();
   else pathfinder = OpexRailWeakSlopeTerrainPath();
   return pathfinder;
@@ -69,11 +69,11 @@ function OpexWeakSlopeLevels(engine)
  * relevee pour les pas de la regle d'AAAHogEx, a l'aller seulement ; le virage de V294j reste (AAAHogEx
  * le pose aussi sans condition de sens, pathfinder.nut:179). Pour une locomotive forte ou absente, la
  * base ne touche a rien : ni remise ni regle. */
-function OpexWeakSlopeApply(pathfinder, engine)
+function OpexRailApplyPathfinderCostsWeakSlope(pathfinder, engine)
 {
   local slope = pathfinder.cost.slope;
   local turn = pathfinder.cost.turn;
-  OpexWeakSlopeBaseApply(pathfinder, engine);
+  OpexRailApplyPathfinderCostsPreWeakSlope(pathfinder, engine);
   local weak = pathfinder.cost.slope != slope || pathfinder.cost.turn != turn;
   local rule = "base";
   if ((RAIL_WEAK_SLOPE & 1) != 0) {
@@ -124,18 +124,18 @@ function OpexWeakSlopeTrace(pathfinder, engine, weak, rule)
 /* Enveloppe d'OpexAdvanceSegmentedSearch : rend l'etat visible aux segments qu'elle cree ; marque la
  * recherche de la seconde voie lancee par OpexAI::_startRailUpgradeSearch (champ de l'etat vivant,
  * jamais sauvegarde : une recherche ne survit pas a un chargement). */
-function OpexWeakSlopeAdvance(state, sliceIters, deadlineTick)
+function OpexAdvanceSegmentedSearchWeakSlope(state, sliceIters, deadlineTick)
 {
   if (::RAIL_WEAK_SLOPE_UPGRADE && !("weakSlopeReturn" in state)) state.weakSlopeReturn <- true;
   ::RAIL_WEAK_SLOPE_CONTEXT = state;
-  local result = OpexWeakSlopeBaseAdvance(state, sliceIters, deadlineTick);
+  local result = OpexAdvanceSegmentedSearchPreWeakSlope(state, sliceIters, deadlineTick);
   ::RAIL_WEAK_SLOPE_CONTEXT = null;
   return result;
 }
 
-function OpexWeakSlopeUpgradeStart(line, prep)
+function OpexStartRailUpgradeSearchWeakSlope(line, prep)
 {
   ::RAIL_WEAK_SLOPE_UPGRADE = true;
-  this._weakSlopeBaseUpgrade(line, prep);
+  this._startRailUpgradeSearchBeforeWeakSlope(line, prep);
   ::RAIL_WEAK_SLOPE_UPGRADE = false;
 }

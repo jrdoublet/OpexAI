@@ -5,17 +5,17 @@
  * explicitement le mode rail, sans inventer de revision du catalogue. */
 require("mode_prio_slices_generated.nut");
 
-function OpexPriorityEnabled()
+function OpexModePrioEnabledModeFirst()
 {
   return MODE_AIR && MODE_RAIL && ASYNC_REGEN_ENABLED;
 }
 
 function OpexPriorityWaiting()
 {
-  return MODE_PRIO_STATE == MODE_PRIO_PENDING && OpexPriorityEnabled() && OpexModePrioStartYear();
+  return MODE_PRIO_STATE == MODE_PRIO_PENDING && OpexModePrioEnabledModeFirst() && OpexModePrioStartYear();
 }
 
-function OpexPriorityNoSecondPass()
+function OpexModePrioAwaitsRailPoolModeFirst()
 {
   return false;
 }
@@ -26,7 +26,7 @@ function OpexPriorityRequest()
 {
   if (this._po01cJob != null) {
     this._po01cJob = null;
-    this._eb14RepublishWait = false;
+    this._waitingForRailPublication = false;
   }
   this._po01cPending = true;
 }
@@ -40,21 +40,21 @@ function OpexPriorityObserve(alternatives, capitalBudget, railPool)
 
 /* C78 peut publier des le premier lot dans un portefeuille existant.
  * Sa selection paresseuse ne repasse pas par OpexBuildProjects. */
-function OpexPrioritySelect(alternatives, capitalBudget, limit, realSelection = true, abandonedPairs = null)
+function OpexProjectSelectAffordableModeFirst(alternatives, capitalBudget, limit, realSelection = true, abandonedPairs = null)
 {
   if (realSelection && MODE_PRIO_STATE == MODE_PRIO_UNSEEN && OPEX_AIR_CAT_FIRST_YEAR_ACTIVE) {
     OpexModePrioObserve(alternatives, capitalBudget, false);
     if (OpexPriorityWaiting()) alternatives = OpexModePrioWithoutAir(alternatives);
   }
-  return OpexPriorityOriginalSelect(alternatives, capitalBudget, limit, realSelection, abandonedPairs);
+  return OpexProjectSelectAffordablePreModeFirst(alternatives, capitalBudget, limit, realSelection, abandonedPairs);
 }
 
-function OpexPrioritySettings()
+function OpexLoadSettingsModeFirst()
 {
-  OpexPriorityOriginalSettings();
+  OpexLoadSettingsBeforeModeFirst();
   ::OpexModePrioObserve = OpexPriorityObserve.bindenv(this);
   // Start ne publie OPEX_START_YEAR qu'apres la reconciliation.
-  if (MODE_PRIO_STATE == MODE_PRIO_PENDING && OpexPriorityEnabled()
+  if (MODE_PRIO_STATE == MODE_PRIO_PENDING && OpexModePrioEnabledModeFirst()
       && this._startYear == AIDate.GetYear(AIDate.GetCurrentDate())) this._priorityRequest();
 }
 
@@ -68,18 +68,18 @@ function OpexPriorityReselect(projects, capital, abandoned = null, lines = null,
   return ::OpexReselectProjects(projects, capital, abandoned, lines, stock);
 }
 
-function OpexPriorityPublish(owner, s, generated, unit, candidates, stats)
+function OpexAsyncPublishRailBandModeFirst(owner, s, generated, unit, candidates, stats)
 {
   if (!OpexPriorityWaiting() || owner._po01cJob != s || owner._projects == null
       || !("candidateGroups" in owner._projects)) {
-    OpexPriorityOriginalPublish(owner, s, generated, unit, candidates, stats);
+    OpexAsyncPublishRailBandBeforeModeFirst(owner, s, generated, unit, candidates, stats);
     return;
   }
   // Le bit 2 differe la publication si V276 a deja livre un rail.
   // La premiere bande doit concourir tout de suite, sans modifier le masque global.
   local scope = { RAIL_BAND_GATE_MASK = RAIL_BAND_GATE_MASK & ~2, owner = owner, admitted = generated.projects, selected = false,
                   OpexReselectProjects = OpexPriorityReselect };
-  local publish = OpexPriorityOriginalPublish.bindenv(scope);
+  local publish = OpexAsyncPublishRailBandBeforeModeFirst.bindenv(scope);
   publish(owner, s, generated, unit, candidates, stats);
   if (!scope.selected) {
     OpexPriorityDecide(owner, generated.projects);
@@ -90,10 +90,10 @@ function OpexPriorityPublish(owner, s, generated, unit, candidates, stats)
 
 /* Lot termine sans aucune bande : aucun rail ne viendra concourir. Meme repli
  * que la passe d'origine, avant la selection finale du lot. */
-function OpexPriorityPublishLot(owner, s)
+function OpexAsyncRegenPublishModeFirst(owner, s)
 {
   if (OpexPriorityWaiting()) OpexModePrioPoolPassEnd();
-  OpexPriorityOriginalPublishLot(owner, s);
+  OpexAsyncRegenPublishBeforeModeFirst(owner, s);
 }
 
 function OpexPriorityDecide(owner, admitted)
@@ -113,9 +113,9 @@ function OpexPriorityDecide(owner, admitted)
   ::MODE_PRIO_POOL_PASS = false;
 }
 
-function OpexPrioritySave()
+function OpexSaveModeFirst()
 {
-  local data = this._priorityBaseSave();
+  local data = this._saveBeforeModeFirst();
   if (!SAVE_FULL_STATE) {
     data.modePrioState <- MODE_PRIO_STATE;
     data.modePrioRa <- MODE_PRIO_RA;
@@ -124,7 +124,7 @@ function OpexPrioritySave()
 }
 
 // A zero budget yields after the first atom, even if it straddles two ticks.
-function OpexPriorityCandidates(owner)
+function OpexStepCandidateSlicesModeFirst(owner)
 {
   if (!OpexHasPendingCandidateSlices()) return false;
   return OpexContinueCandidateSlices(owner, CANDIDATE_SLICE_TASK, 0, AIController.GetTick() + 1);
@@ -132,10 +132,10 @@ function OpexPriorityCandidates(owner)
 
 // The annual barrier keeps a non-air batch alive but stops its iterator.
 // Only the background queue can acknowledge the new portfolio here.
-function OpexPriorityHoldsBuild(owner)
+function OpexAsyncRepublishHoldsBuildModeFirst(owner)
 {
   if (owner != null && owner._portfolioInvalidated == "annual_air") return false;
-  if (!OpexPriorityOriginalHold(owner)) return false;
+  if (!OpexAsyncRepublishHoldsBuildPreModeFirst(owner)) return false;
   // Before the first plane the rail iterator itself waits for C78.
   // A sleeping scan can only wake through the queue, even in January.
   return owner._airBuilt || MODE_PRIO_STATE == MODE_PRIO_RAIL
@@ -143,42 +143,42 @@ function OpexPriorityHoldsBuild(owner)
 }
 
 if (MODE_PRIO_SLICES) {
-  OpexPriorityOriginalHold <- OpexAsyncRepublishHoldsBuild;
-  ::OpexAsyncRepublishHoldsBuild = OpexPriorityHoldsBuild;
+  OpexAsyncRepublishHoldsBuildPreModeFirst <- OpexAsyncRepublishHoldsBuild;
+  ::OpexAsyncRepublishHoldsBuild = OpexAsyncRepublishHoldsBuildModeFirst;
 }
 // The control uses the same queue and handoff guards without choosing a mode.
 if (MODE_PRIO_SLICES == 1) {
   if (PRIORITY_SHORT_CANDIDATES) {
-    ::OpexStepCandidateSlices = OpexPriorityCandidates;
-    ::OpexEnumerateCandidatePairs = OpexPriorityPair;
+    ::OpexStepCandidateSlices = OpexStepCandidateSlicesModeFirst;
+    ::OpexEnumerateCandidatePairs = OpexEnumerateCandidatePairsModeFirst;
   }
-  OpexPriorityOriginalSelect <- OpexProjectSelectAffordable;
-  ::OpexProjectSelectAffordable = OpexPrioritySelect;
+  OpexProjectSelectAffordablePreModeFirst <- OpexProjectSelectAffordable;
+  ::OpexProjectSelectAffordable = OpexProjectSelectAffordableModeFirst;
   OpexPriorityOriginalObserve <- OpexModePrioObserve;
-  OpexPriorityOriginalSettings <- OpexLoadSettings;
-  OpexPriorityOriginalStart <- OpexAsyncRegenStart;
+  OpexLoadSettingsBeforeModeFirst <- OpexLoadSettings;
+  OpexAsyncRegenStartBeforeModeFirst <- OpexAsyncRegenStart;
   OpexAI._priorityRequest <- OpexPriorityRequest;
-  OpexAI._priorityBaseSave <- OpexAI.Save;
-  OpexAI.Save <- OpexPrioritySave;
-  ::OpexModePrioEnabled = OpexPriorityEnabled;
-  ::OpexModePrioAwaitsRailPool = OpexPriorityNoSecondPass;
-  ::OpexLoadSettings = OpexPrioritySettings;
-  ::OpexAsyncRegenStart = OpexPriorityStart;
-  OpexPriorityOriginalPublishLot <- OpexAsyncRegenPublish;
-  ::OpexAsyncRegenPublish = OpexPriorityPublishLot;
-  OpexPriorityOriginalPublish <- OpexAsyncPublishRailBand;
-  ::OpexAsyncPublishRailBand = OpexPriorityPublish;
+  OpexAI._saveBeforeModeFirst <- OpexAI.Save;
+  OpexAI.Save <- OpexSaveModeFirst;
+  ::OpexModePrioEnabled = OpexModePrioEnabledModeFirst;
+  ::OpexModePrioAwaitsRailPool = OpexModePrioAwaitsRailPoolModeFirst;
+  ::OpexLoadSettings = OpexLoadSettingsModeFirst;
+  ::OpexAsyncRegenStart = OpexAsyncRegenStartModeFirst;
+  OpexAsyncRegenPublishBeforeModeFirst <- OpexAsyncRegenPublish;
+  ::OpexAsyncRegenPublish = OpexAsyncRegenPublishModeFirst;
+  OpexAsyncPublishRailBandBeforeModeFirst <- OpexAsyncPublishRailBand;
+  ::OpexAsyncPublishRailBand = OpexAsyncPublishRailBandModeFirst;
 }
 
 // Conserver les enveloppes de journal et le partage des ticks du catalogue.
 if (MODE_PRIO_SLICES && "OpexCatalogSlice" in this) {
-  ::OpexCatalogSlice = OpexPrioritySlice;
+  ::OpexCatalogSlice = OpexCatalogSliceModeFirst;
 } else if (MODE_PRIO_SLICES || (PRIORITY_MIN_OPS == 0 && !("OpexCatalogSlice" in this))) {
   ::OpexAsyncRegenStepBeforeBanded = OpexPriorityStep;
   local step = OpexPriorityLogged;
   // Un compteur du journal (loop_counters, sinon project_pass_probe) enveloppe deja le pas : remplacer sous lui.
   if ("OpexAsyncRegenStepBeforeCounted" in this) ::OpexAsyncRegenStepBeforeCounted = step;
-  else if ("OpexPassRegenBase" in this) ::OpexPassRegenBase = step;
+  else if ("OpexAsyncRegenStepBeforePassLog" in this) ::OpexAsyncRegenStepBeforePassLog = step;
   else ::OpexAsyncRegenStep = step;
 }
 

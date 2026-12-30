@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 jrdoublet
-/* C65 : deplace depuis main.nut (passe 1, deplacement pur, aucun corps retouche). */
+/* Methodes de la tache, chargees apres la declaration de la classe OpexAI. */
 /* Compte avant toute branche de _processEvents : les continue existants ne doivent jamais
  * rendre un evenement invisible. Les conversions restent limitees au seul ID necessaire pour
  * dedoublonner ET_VEHICLE_UNPROFITABLE dans la fenetre annuelle. */
@@ -36,7 +36,7 @@ function OpexObserveEventExposure(event, eventType)
   else if (eventType == AIEvent.ET_EXCLUSIVE_TRANSPORT_RIGHTS) entry.exclusive_transport_rights++;
   else entry.other++;
 }
-/* C39.0 : note une invalidation sans la consommer. Les listes sont volontairement passees par
+/* note une invalidation sans la consommer. Les listes sont volontairement passees par
  * valeur, ce qui garde l'etat serialisable et le routeur sans dependance aux objets de plan.
  * Cette tranche ne change AUCUN dueCycle, ni `_portfolioInvalidated`, ni un candidat. */
 function OpexAI::_markDirty(reason, catalogLayers = null, candidateLayers = null,
@@ -58,7 +58,7 @@ function OpexAI::_markDirty(reason, catalogLayers = null, candidateLayers = null
           (affectedId in OPEX_AIR_CAT_TOWN_REV ? OPEX_AIR_CAT_TOWN_REV[affectedId] : 0) + 1);
     /* Le prochain refresh compare les listes de moteurs par type d'aeroport. */
   }
-  if (CATALOG_EARLY_LAYERS != null && this._c76Revisions != null) {
+  if (CATALOG_EARLY_LAYERS != null && this._layerRevisions != null) {
     local key = reason == "engine_available" && (affectedMode == "rail" || affectedMode == "road")
         ? "engines." + affectedMode
         : (reason == "industry_open" || reason == "industry_close" ? "industries" : null);
@@ -68,7 +68,7 @@ function OpexAI::_markDirty(reason, catalogLayers = null, candidateLayers = null
           + " revision=" + this._getLayerRevision(key) + " reason=" + reason + " id=" + affectedId);
     }
   }
-  /* C77 alimente en permanence la file reactive ; C76 suit ses propres revisions ci-dessus. */
+  /* Le routeur alimente en permanence la file reactive ; le catalogue suit ses propres revisions ci-dessus. */
   if (this._staleness == null) return;
   local revisionBumped = false;
   if (PROBE_DECISION_DELTA && !this._staleness.topBeforeCaptured) {
@@ -142,7 +142,7 @@ function OpexAI::_markDirty(reason, catalogLayers = null, candidateLayers = null
     local targeted = affectedId >= 0 && (affectedKind == "town" || affectedKind == "industry")
         && reason != "industry_close";
     /* Un moteur neuf releve d'une regeneration de mode ; sa couche
-     * engines a deja enfile la regeneration complete et C77 ne la double pas. */
+     * engines a deja enfile la regeneration complete et le routeur ne la double pas. */
     local shouldRoute = targeted;
     local modes = [];
     foreach (layer in candidateLayers) {
@@ -155,7 +155,7 @@ function OpexAI::_markDirty(reason, catalogLayers = null, candidateLayers = null
     }
   }
 }
-/* C39.0 : photographie coalescee juste avant de jeter l'etat, apres la regeneration mensuelle
+/* photographie coalescee juste avant de jeter l'etat, apres la regeneration mensuelle
  * historique. La signature du premier projet ne sert pas encore a DECIDER : elle donne au
  * diagnostic le resultat auquel les futures invalidations devront etre comparees. */
 function OpexAI::_logStalenessRefresh(reason)
@@ -216,11 +216,11 @@ function OpexAI::_logStalenessRefresh(reason)
       }
     }
   }
-  /* C41.0 : le rebuild historique vient effectivement de refaire tout le catalogue et le
+  /* le rebuild historique vient effectivement de refaire tout le catalogue et le
    * portefeuille ; il peut donc acquitter toutes les couches. Les micro-taches futures ne
    * copieront que leurs propres revisions. */
   if (PROBE_LAYER_REVISIONS) {
-    /* C41.12 : publier AVANT de remettre les dates a blanc. Seules les revisions reellement
+    /* publier AVANT de remettre les dates a blanc. Seules les revisions reellement
      * marquees ont un horodatage >= 0 ; une invalidation prefiltree n'est pas un faux age. */
     if (LEDGER_STALENESS_ENABLED) {
       foreach (layer in ["cargos", "towns", "industries", "rail", "road", "air", "water"]) {

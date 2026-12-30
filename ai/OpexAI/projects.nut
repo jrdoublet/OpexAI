@@ -6,7 +6,7 @@
  * Au defaut, fundScore = 1000 * profit calibre / max(K_dec, capital de classement) ; ce dernier
  * tient compte du devis de decision AIR et du profil de cout RAIL ESTIM. Le financement compare
  * a la caisse le devis de la flotte reellement commandee (projects_finance.nut).
- * La classe defensive C77 precede le score ; l'air peut recevoir la prime early-slot, puis la
+ * La classe defensive precede le score ; l'air peut recevoir la prime early-slot, puis la
  * recette annuelle departage les egalites. expectedOpcodes/opcodeScore restent diagnostiques.
  *
  * Les chantiers sont indivisibles ; un renfort AIR peut etre reduit avant classement. Apres un
@@ -18,7 +18,7 @@
 /* Les etapes historiques 0 a 3 d'une vieille sauvegarde restent des nombres sans nom.
  * COMPLETE decrit le portefeuille courant et ses traces, sans selection d'etape. */
 const OPEX_STAGE_COMPLETE = 4;
-/* C43/E3 : limite interne du portefeuille finance, actuellement 64. L'essai historique
+/* limite interne du portefeuille finance, actuellement 64. L'essai historique
  * 32 contre 64 exposait cette valeur (6ae5683f) ; aucun reglage project_top_k ne subsiste. Les mesures
  * VIVIER du 08/09 expliquent cet historique, pas la performance du code courant. */
 PROJECT_TOP_K <- 64;
@@ -34,7 +34,7 @@ const PROJECT_ROAD_TRANSACTION_OPS = 287000;
 const PROJECT_AIR_TRANSACTION_OPS = 100000;
 const PROJECT_WATER_TRANSACTION_OPS = 100000;
 
-/* R14 : etapes du portefeuille, chargees dans l'ordre historique de definition. */
+/* etapes du portefeuille, chargees dans l'ordre historique de definition. */
 require("projects_rank_log.nut");
 require("projects_models.nut");
 require("projects_finance.nut");
@@ -71,7 +71,7 @@ function OpexEmptyRailCandidates()
   };
 }
 
-/* V276 conserve les familles deja generees entre deux tranches. Leur validation
+/* Le generateur par tranches conserve les familles deja generees entre deux tranches. Leur validation
  * evite de reinjecter une paire desservie par une construction intermediaire. */
 function OpexStagedCandidateStillValid(candidate, lines, abandonedPairs = null)
 {
@@ -118,7 +118,7 @@ function OpexBuildProjects(catalog, budget, lines, fleetPlan = null, abandonedPa
     doWater = false;
     doAir = true;
   }
-  /* V166 : les sources sont deja coupees (catalogue, ROAD_BUILD_ENABLED, generateur rail) ;
+  /* les sources sont deja coupees (catalogue, ROAD_BUILD_ENABLED, generateur rail) ;
    * masquer aussi les drapeaux garde la trace BOOTSTRAP_STAGE fidele. */
   if (!MODE_RAIL) {
     doFreight = false;
@@ -138,7 +138,7 @@ function OpexBuildProjects(catalog, budget, lines, fleetPlan = null, abandonedPa
                + " freight_price=" + (freightCargo != null ? AICargo.GetCargoIncome(freightCargo, 20, 0) : 0));
   }
   if (PROBE_TASK_DISPATCH_TRACE) OpexLogTaskDispatchTrace("STAGE_ENTER", "c56_stage_rail", "-");
-  /* C41.22 : intervalles disjoints du chemin rail historique. */
+  /* intervalles disjoints du chemin rail historique. */
   local railProfile = PROFILE_RAIL_PORTFOLIO
       ? { generationOps = 0, generationCandidates = 0, topKCandidates = 0,
           insertOps = 0, insertedProjects = 0 } : null;
@@ -158,7 +158,7 @@ function OpexBuildProjects(catalog, budget, lines, fleetPlan = null, abandonedPa
           freightIndustryCandidateOps = 0, freightIndustryCandidateCalls = 0,
           freightTownCandidateOps = 0, freightTownCandidateCalls = 0,
           freightEconomicsOps = 0, freightEconomicsCalls = 0,
-          /* C41.34 : les trois phases de OpexLineEconomics, mais uniquement pour fret.
+          /* les trois phases de OpexLineEconomics, mais uniquement pour fret.
            * Ne pas reutiliser les compteurs pax : le meme helper sert aux deux familles. */
           freightEconomicsSetupOps = 0, freightEconomicsSetupCalls = 0,
           freightEconomicsLoopOps = 0, freightEconomicsLoopCalls = 0,
@@ -177,7 +177,7 @@ function OpexBuildProjects(catalog, budget, lines, fleetPlan = null, abandonedPa
   local railPaxProfile = PROFILE_RAIL_PAX ? railCandidateProfile : null;
   local railPaxCandidateProfile = (PROFILE_RAIL_PAX_CANDIDATE || PROFILE_RAIL_PAX_ECON || PROFILE_RAIL_PAX_SPEED || PROFILE_RAIL_PAX_SPEED_DETAIL || PROFILE_RAIL_PAX_CRUISE || PROFILE_RAIL_FREIGHT_ECON || PROFILE_RAIL_FREIGHT_ECON_DETAIL || PROFILE_RAIL_FREIGHT_ECON_SETUP || PROFILE_RAIL_FREIGHT_CONSIST)
       ? railCandidateProfile : null;
-  /* C41.30/C41.38 : caches epuises apres cette generation ; aucun moteur/cargo/terrain d'une
+  /* caches epuises apres cette generation ; aucun moteur/cargo/terrain d'une
    * passe suivante ne peut reutiliser une valeur ancienne. Les tables pax/fret sont separees :
    * l'AB fret ne change donc pas la cadence pax. */
   local railPaxCruiseCache = {};
@@ -243,7 +243,7 @@ function OpexBuildProjects(catalog, budget, lines, fleetPlan = null, abandonedPa
   }
   if (PROBE_TASK_DISPATCH_TRACE) OpexLogTaskDispatchTrace("STAGE_EXIT", "c56_stage_rail", "-");
   if (PROBE_TASK_DISPATCH_TRACE) OpexLogTaskDispatchTrace("STAGE_ENTER", "c56_stage_road", "-");
-  /* C41.16/C41.17 : mesure seulement les etapes de generation route pendant la passe historique. */
+  /* mesure seulement les etapes de generation route pendant la passe historique. */
   local roadProfile = (PROFILE_ROAD_CANDIDATES || PROFILE_ROAD_FREIGHT || PROFILE_ROAD_FREIGHT_TOWN)
       ? { paxOps = 0, freightOps = 0, topKOps = 0,
           freightPreparationOps = 0, freightIndustryOps = 0, freightTownOps = 0,
@@ -308,14 +308,14 @@ function OpexBuildProjects(catalog, budget, lines, fleetPlan = null, abandonedPa
     knapsackNodes = 0, knapsackExact = false, poolInfundable = 0,
   };
   if (railProfile != null) stats.railProfile <- railProfile;
-  /* Branchement explicite plutot qu'une fonction passee dans un local : ce depot a deja paye
+  /* Branchement explicite plutot qu'une fonction passee dans un local : ce depot a deja subi
    * plusieurs echecs Squirrel silencieux, et ici une IA morte ressemblerait exactement a une IA
-   * nulle au banc. */
+   * nulle dans le rapport. */
   /* Le cout de decouverte mesure couvre TOUT le balayage (OpexAirPlans / OpexWaterPlans), pas un
    * plan en particulier. Le passer tel quel a chaque plan faisait rapporter N fois le meme cout
    * dans planningOpcodes, donc dans les panneaux OA| et eau : surestimation d'un facteur N, et
-   * corruption de la mesure meme qui servirait a pricer la decouverte aerienne
-   * (docs/taches.md S0 septies). On repartit desormais la depense entre les plans qu'elle a
+   * erreur sur le cout estime de la recherche des lignes aeriennes.
+   * On repartit donc la depense entre les plans que le balayage a
    * produits. */
   local airOpsPerPlan = (airPlans.len() > 0) ? airOps / airPlans.len() : airOps;
   local waterOpsPerPlan = (waterPlans.len() > 0) ? waterOps / waterPlans.len() : waterOps;
@@ -362,9 +362,9 @@ function OpexBuildProjects(catalog, budget, lines, fleetPlan = null, abandonedPa
         }
       }
     }
-    /* C77 : une regeneration complete (celle de C76 comprise) recree les candidats des offres de
+    /* une regeneration complete (celle des couches invalidees comprise) recree les candidats des offres de
      * subvention suivies, sinon elle effacerait ceux que l'offre avait injectes. L'appelant ne
-     * transmet activeSubsidies que sous C77. */
+     * transmet activeSubsidies que pour le traitement reactif. */
     if (activeSubsidies != null && activeSubsidies.len() > 0
         && !(MODE_AIR && OPEX_AIR_CAT_FIRST_YEAR_ACTIVE)) {
       foreach (candidate in OpexGenerateSubsidyCandidates(catalog, lines, activeSubsidies, stats, abandonedPairs)) {
@@ -394,7 +394,7 @@ function OpexBuildProjects(catalog, budget, lines, fleetPlan = null, abandonedPa
    * mode. Si l'air l'emporte pendant la passe du vivier rail, le filtre air seul ci-dessous
    * ecarte le rail fusionne ci-dessus. */
   OpexModePrioObserve(alternatives, capitalBudget, doPaxRail || doFreight);
-  /* EB-3 publie le RAIL durant le bootstrap, mais la premiere annee AIR
+  /* Le demarrage publie le RAIL durant le bootstrap, mais la premiere annee AIR
    * conserve strictement la priorite de financement du mode AIR. */
   if (MODE_AIR && OPEX_AIR_CAT_FIRST_YEAR_ACTIVE) {
     local airOnly = [];
@@ -459,8 +459,8 @@ function OpexBuildProjects(catalog, budget, lines, fleetPlan = null, abandonedPa
   };
   if ((MODE_AIR && MODE_RAIL) && railReadyStock != null) ret.railReadyStock <- railReadyStock;
   if (PROBE_BOTTLENECK_ENABLED) {
-    ret.c69Best <- ::BOTTLENECK_LAST_AFFORDABLE;
-    ret.c69KDecData <- ::DISCOUNT_LAST_COMPUTED_DATA;
+    ret.bestAffordableProjects <- ::BOTTLENECK_LAST_AFFORDABLE;
+    ret.capitalDiscountInputs <- ::DISCOUNT_LAST_COMPUTED_DATA;
   }
   return ret;
 }

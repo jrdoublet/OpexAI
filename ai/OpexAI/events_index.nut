@@ -29,10 +29,10 @@ function OpexEventOwners(lines)
   return hits;
 }
 
-function OpexQueueRemap(event)
+function OpexIdentityEventQueued(event)
 {
   local q = OPEX_EVENT_QUEUE;
-  if (q == null) return this._queueRemapBase(event);
+  if (q == null) return this._identityEventBeforeQueued(event);
   local e = AIEventVehicleAutoReplaced.Convert(event);
   local old = e.GetOldVehicleID();
   local fresh = e.GetNewVehicleID();
@@ -43,43 +43,43 @@ function OpexQueueRemap(event)
   // Leave the old entry in place: a stale extra line is harmless.
   local affected = old in hits ? hits[old] : null;
   hits[fresh] <- null;
-  if (old in hits && affected == null) return this._queueRemapBase(event);
+  if (old in hits && affected == null) return this._identityEventBeforeQueued(event);
   // Never substitute the live _lines, even transiently: Save may interrupt.
-  local view = { _lines = affected == null ? [] : [affected],
+  local view = { _lines = affected == null ? [] : [affected], _queueOwner = this,
       _vehiclesToRetire = this._vehiclesToRetire,
       _unprofitableStreaks = this._unprofitableStreaks,
-      remap = this._queueRemapBase };
+      remap = this._identityEventBeforeQueued };
   return view.remap(event);
 }
 
-function OpexQueueReplaced(event)
+function OpexOnVehicleAutoreplacedQueued(event)
 {
   local q = OPEX_EVENT_QUEUE;
-  if (q == null) return this._queueReplacedBase(event);
+  if (q == null) return this._onVehicleAutoreplacedBeforeQueued(event);
   q.ordinary = false;
-  this._queueReplacedBase(event);
+  this._onVehicleAutoreplacedBeforeQueued(event);
   // Identity repair bypasses _identityBaseEvent on reused IDs.
   if (!q.ordinary) q.hits = null;
 }
 
-function OpexQueueCrashed(event)
+function OpexOnVehicleCrashedQueued(event)
 {
   if (OPEX_EVENT_QUEUE != null) OPEX_EVENT_QUEUE.hits = null;
-  return this._queueCrashedBase(event);
+  return this._onVehicleCrashedBeforeQueued(event);
 }
 
-function OpexQueueDrain()
+function OpexProcessEventsQueued()
 {
   ::OPEX_EVENT_QUEUE = { hits = null, ordinary = false };
-  this._queueDrainBase();
+  this._processEventsBeforeQueued();
   ::OPEX_EVENT_QUEUE = null;
 }
 
-OpexAI._queueDrainBase <- OpexAI._processEvents;
-OpexAI._processEvents <- OpexQueueDrain;
-OpexAI._queueReplacedBase <- OpexAI._onVehicleAutoreplaced;
-OpexAI._onVehicleAutoreplaced <- OpexQueueReplaced;
-OpexAI._queueCrashedBase <- OpexAI._onVehicleCrashed;
-OpexAI._onVehicleCrashed <- OpexQueueCrashed;
-OpexAI._queueRemapBase <- OpexAI._identityBaseEvent;
-OpexAI._identityBaseEvent <- OpexQueueRemap;
+OpexAI._processEventsBeforeQueued <- OpexAI._processEvents;
+OpexAI._processEvents <- OpexProcessEventsQueued;
+OpexAI._onVehicleAutoreplacedBeforeQueued <- OpexAI._onVehicleAutoreplaced;
+OpexAI._onVehicleAutoreplaced <- OpexOnVehicleAutoreplacedQueued;
+OpexAI._onVehicleCrashedBeforeQueued <- OpexAI._onVehicleCrashed;
+OpexAI._onVehicleCrashed <- OpexOnVehicleCrashedQueued;
+OpexAI._identityEventBeforeQueued <- OpexAI._identityBaseEvent;
+OpexAI._identityBaseEvent <- OpexIdentityEventQueued;

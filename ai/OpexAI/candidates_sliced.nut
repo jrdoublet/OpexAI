@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 jrdoublet
-/* V276 : transaction ephemere portee par catalog, jamais serialisee.
+/* Le catalogue porte la transaction temporaire entre tranches, jamais sauvegardee.
  * Le chemin historique reste accessible uniquement avec le reglage OFF.
  * Enumerateur bon marche -> AIList.Sort natif -> evaluation d'une paire.
  * Une evaluation economique reste atomique, comme un combo de sites AIR.
@@ -11,9 +11,9 @@ CARGO_ORDER_YEAR <- -1;
 CARGO_ORDER_MONTH <- -1;
 CARGO_ORDER_CACHE <- null;
 CARGO_ORDER_PRODUCERS <- null;
-/* Granularites historiques V276 : publications toutes les 50 evaluations, plafond
+/* Granularites historiques : publications toutes les 50 evaluations, plafond
  * 500, reserves 2000/1000 et tranche 6000 opcodes dans Tick. Aucune mesure de
- * calibration citee dans la revue du 07/12, etape 09 P3-4 ; pas des bornes API.
+ * calibration documentee ; pas des bornes API.
  * Le tri cargo sonde le tarif a 80 cases ; le score pax pop*pop*sqrt(distance)
  * est une heuristique de preselection, pas une formule de revenu du moteur. */
 const SLICE_PUBLISH_EVERY = 50;
@@ -45,7 +45,7 @@ function OpexRankCargoOrder(catalog)
     if (cargo == catalog.paxCargo || sources.len() == 0) continue;
     local score = AICargo.GetCargoIncome(cargo, 80, days);
     if (CANDIDATE_SLICES_MODE == 2) {
-      /* Somme mensuelle dans ce cache (cle V276_CARGO_MONTH), jamais dans le worker par tranche. */
+      /* Somme mensuelle dans ce cache (cle CARGO_ORDER_MONTH), jamais dans le worker par tranche. */
       local monthly = 0;
       foreach (source in sources)
         monthly += AIIndustry.GetLastMonthProduction(catalog.industries[source].id, cargo);
@@ -68,12 +68,12 @@ function OpexRequestCandidateSlices(catalog, kind = null, id = -1)
   local task = CANDIDATE_SLICE_TASK;
   if (task == null) return;
   /* Ne jamais remplacer un curseur en vol. */
-  if (("v276" in task) && task.v276 != null) return;
-  if (!("v276Request" in task) || task.v276Request == null)
-    task.v276Request <- { catalog = catalog, kind = kind, id = id };
-  else if (task.v276Request.kind != kind || task.v276Request.id != id) {
-    task.v276Request.kind = null;
-    task.v276Request.id = -1;
+  if (("candidateSliceState" in task) && task.candidateSliceState != null) return;
+  if (!("candidateSliceRequest" in task) || task.candidateSliceRequest == null)
+    task.candidateSliceRequest <- { catalog = catalog, kind = kind, id = id };
+  else if (task.candidateSliceRequest.kind != kind || task.candidateSliceRequest.id != id) {
+    task.candidateSliceRequest.kind = null;
+    task.candidateSliceRequest.id = -1;
   }
 }
 
@@ -81,7 +81,7 @@ function OpexRequestAndGetRailCandidates(catalog, kind = null, id = -1)
 {
   OpexRequestCandidateSlices(catalog, kind, id);
   local task = CANDIDATE_SLICE_TASK;
-  if (task != null && ("v276Rail" in task) && task.v276Rail != null) return OpexCloneCandidateBatch(task.v276Rail);
+  if (task != null && ("slicedRailCandidates" in task) && task.slicedRailCandidates != null) return OpexCloneCandidateBatch(task.slicedRailCandidates);
   return OpexEmptyRailCandidates();
 }
 
@@ -98,7 +98,7 @@ function OpexAppendCandidateUnits(units, catalog, pax)
 
 function OpexStartCandidateSlices(owner, task)
 {
-  local request = task.v276Request;
+  local request = task.candidateSliceRequest;
   local catalog = clone request.catalog;
   /* refresh remplace ces collections ; clone les conteneurs mutables aussi. */
   catalog.towns = clone catalog.towns;
@@ -120,16 +120,16 @@ function OpexStartCandidateSlices(owner, task)
   local batches = {};
   foreach (u in units) {
     local key = OpexCandidateUnitKey(u);
-    if (("v276Batches" in task) && (key in task.v276Batches))
-      batches.rawset(key, task.v276Batches[key]);
+    if (("slicedCandidateBatches" in task) && (key in task.slicedCandidateBatches))
+      batches.rawset(key, task.slicedCandidateBatches[key]);
   }
-  task.v276 <- { catalog = catalog, units = units, batches = batches, unit = 0, phase = "init",
+  task.candidateSliceState <- { catalog = catalog, units = units, batches = batches, unit = 0, phase = "init",
     a = 0, b = 0, target = -1, targetScan = 0, targetA = -1, targetB = -1,
     prep = 0, pairs = AIList(), unitBest = [], lastAtom = "start", context = null,
     enumerated = 0, evaluated = 0, publications = 0, unitEvaluated = 0, lastPublished = -1,
     kind = request.kind, id = request.id,
     revisions = OpexCaptureLayerRevisions(owner) };
-  task.v276Request = null;
+  task.candidateSliceRequest = null;
 }
 
 /* Invariants calcules une fois par unite. Les positions des puits sont celles
@@ -163,7 +163,7 @@ function OpexPrepareCandidateUnit(s, u)
 }
 
 /* Une seule paire du catalogue original, avec indices remappes. Les gardes
- * metier (V163/V179/V264, courrier, origine, abandon) restent dans les generateurs.
+ * metier (fret mixte et gares partagees, courrier, origine, abandon) restent dans les generateurs.
  * Aucun appel OpexBuildCandidates ici : pas de recursion ni de drapeau global bypass. */
 function OpexEvaluateCandidatePair(s, u, a, b, lines, abandonedPairs, budget)
 {
@@ -208,7 +208,7 @@ function OpexEvaluateCandidatePair(s, u, a, b, lines, abandonedPairs, budget)
 /* Lot O 09. Vue de revalidation RAIL, limitee a une publication.
  * Avec ORIGIN_SEPARATION == 1, distance < 1 signifie meme tuile.
  * Le test de doublon porte sur TOUS les modes, celui d'origine sur le rail.
- * Comme dans EB14, V275 ajoute ses villes AIR a la premiere paire voyageurs.
+ * Comme pour les bandes, l'arbitrage ajoute ses villes AIR a la premiere paire voyageurs.
  * Les deux validations restent de part et d'autre du tri. Les appels suivants
  * (y compris apres suspension) relisent les lignes a la publication suivante. */
 function OpexValidateSlicedRailCandidate(candidate, lines, abandonedPairs = null)
@@ -261,7 +261,7 @@ function OpexPublishCandidates(owner, task, s, u)
   }
   foreach (candidate in s.unitBest) batch.append(candidate);
   s.batches.rawset(key, batch);
-  task.v276Batches <- s.batches;
+  task.slicedCandidateBatches <- s.batches;
   local pool = [];
   foreach (unit in s.units) if (unit.mode == u.mode) {
     local unitKey = OpexCandidateUnitKey(unit);
@@ -281,8 +281,8 @@ function OpexPublishCandidates(owner, task, s, u)
     local project = OpexProjectFromCandidate(candidate);
     if (project != null) generated.projects.append(project);
   }
-  if (u.mode == "rail") { generated.rail = result; task.v276Rail <- result; }
-  else { generated.road = result; task.v276Road <- result; }
+  if (u.mode == "rail") { generated.rail = result; task.slicedRailCandidates <- result; }
+  else { generated.road = result; task.slicedRoadCandidates <- result; }
   owner._projects = OpexApplyGeneratedModeProjects(owner._projects, generated,
       owner._abandonedPairs, u.mode, s.kind, s.id, owner._lines);
   if (u.mode == "rail") owner._ranked = result;
@@ -340,7 +340,7 @@ function OpexEnumerateCandidatePairs(s, u, mark, opsBudget, startTick, deadlineT
     local score = u.pax ? (src.pop.tofloat() * dst.pop * sqrt(distance.tofloat())).tointeger() : distance;
     /* Prune par la meme priorite native avant que la liste depasse 1000 paires.
      * Les ex aequo au rang 500 peuvent dependre du moment du prune : verifier
-     * la neutralite des trajectoires sur le banc apparie. */
+     * la neutralite des trajectoires a graine identique. */
     if (s.pairs.Count() >= SLICE_EVAL_CAP * 2) {
       s.pairs.Sort(AIList.SORT_BY_VALUE, false);
       s.pairs.KeepTop(SLICE_EVAL_CAP);
@@ -357,17 +357,17 @@ function OpexContinueCandidateSlices(owner, task, opsBudget, deadlineTick)
   local mark = OpexOpsMeasureBegin();
   local startTick = AIController.GetTick();
   local progressed = false;
-  if (!("v276" in task) || task.v276 == null) {
-    if (!("v276Request" in task) || task.v276Request == null) return false;
+  if (!("candidateSliceState" in task) || task.candidateSliceState == null) {
+    if (!("candidateSliceRequest" in task) || task.candidateSliceRequest == null) return false;
     if (owner._projects == null) return false;
     /* AIR initial d'abord ; une publication suffit, ne pas attendre un scan
-     * perpetuellement renouvele (famine PO01). */
+     * perpetuellement renouvele (risque de famine). */
     if (MODE_AIR && ("c78AirRebuild" in task) && task.c78AirRebuild != null
         && !task.c78AirRebuild.published) return false;
     OpexStartCandidateSlices(owner, task);
     progressed = true;
   }
-  local s = task.v276;
+  local s = task.candidateSliceState;
   while (s.unit < s.units.len()) {
     if (progressed && (OpexOpsMeasureEnd(mark) >= opsBudget
         || AIController.GetTick() != startTick
@@ -432,7 +432,7 @@ function OpexContinueCandidateSlices(owner, task, opsBudget, deadlineTick)
     s.prep = 0; s.targetA = -1; s.targetB = -1;
   }
   if (s.kind == null) OpexAcknowledgeCandidateLayers(owner, s.revisions);
-  task.v276 = null;
+  task.candidateSliceState = null;
   return OpexYieldCandidateSlice(s, mark, opsBudget);
 }
 
@@ -441,7 +441,7 @@ function OpexAcknowledgeCandidateLayers(owner, snapshot)
   foreach (mode in ["rail", "rail_pax", "rail_freight", "road", "road_pax", "road_freight"]) {
     if ((mode == "rail" || mode == "rail_pax" || mode == "rail_freight") && !MODE_RAIL) continue;
     if ((mode == "road" || mode == "road_pax" || mode == "road_freight") && !MODE_ROAD) continue;
-    local consumed = mode in owner._c76ModeConsumed ? owner._c76ModeConsumed[mode] : {};
+    local consumed = mode in owner._revisionsUsedByMode ? owner._revisionsUsedByMode[mode] : {};
     local sumRev = 0;
     foreach (layer in owner._getModeLayerDeps(mode)) {
       local covered = OpexGetSnapshotLayerRev(snapshot, layer);
@@ -449,8 +449,8 @@ function OpexAcknowledgeCandidateLayers(owner, snapshot)
       consumed.rawset(layer, covered > previous ? covered : previous);
       sumRev += consumed[layer];
     }
-    owner._c76ModeConsumed.rawset(mode, consumed);
-    owner._c76ModeConsumedRevision.rawset(mode, sumRev);
+    owner._revisionsUsedByMode.rawset(mode, consumed);
+    owner._revisionSumByMode.rawset(mode, sumRev);
   }
   local now = AIDate.GetCurrentDate();
   if (MODE_RAIL) ASYNC_LAST_PUBLISH_DATE["rail"] = now;
@@ -479,8 +479,8 @@ function OpexCloneCandidateBatch(result)
 function OpexHasPendingCandidateSlices()
 {
   local task = CANDIDATE_SLICE_TASK;
-  return task != null && ((("v276" in task) && task.v276 != null)
-      || (("v276Request" in task) && task.v276Request != null));
+  return task != null && ((("candidateSliceState" in task) && task.candidateSliceState != null)
+      || (("candidateSliceRequest" in task) && task.candidateSliceRequest != null));
 }
 
 function OpexCandidateUnitKey(u)

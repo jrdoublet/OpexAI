@@ -4,7 +4,7 @@
 // list can grow, shrink, reorder or replace a recovery ticket between
 // slices. Reuse an ordered prefix only after checking every reference.
 // Never store a station id: the service predicate still queries both ends.
-function OpexSliceOriginIndex(s, u, a, b, lines)
+function OpexOriginPairPassIndexed(s, u, a, b, lines)
 {
   local c = s.context;
   local saved = ("originIndex" in c) ? c.originIndex : null;
@@ -36,4 +36,4 @@ function OpexSliceOriginIndex(s, u, a, b, lines)
   }
   return saved;
 }
-::OpexOriginPairPass = OpexSliceOriginIndex;
+::OpexOriginPairPass = OpexOriginPairPassIndexed;

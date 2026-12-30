@@ -5,7 +5,7 @@
 // IdentityRepair adopts an unclaimed aircraft only on an unambiguous route.
 // Pair each newly adopted postal in a completed renewal group with one dead
 // slot, before persist counts missing aircraft as crashes.
-function OpexRenewMailRepair(owner, lines)
+function OpexIdentityRepairMailRenew(owner, lines)
 {
   local missing = [];
   foreach (line in lines) {
@@ -16,7 +16,7 @@ function OpexRenewMailRepair(owner, lines)
       break;
     }
   }
-  OpexRenewMailRepairBase(owner, lines);
+  OpexIdentityRepairBeforeMailRenew(owner, lines);
   foreach (entry in missing) {
     local old = {};
     foreach (v in entry.saved) old.rawset(v, true);
@@ -51,9 +51,9 @@ function OpexRenewMailWaitingEvent(line)
   return false;
 }
 
-function OpexRenewMailPurge(line)
+function OpexAirMailPurgeMailRenew(line)
 {
-  if (!OpexRenewMailWaitingEvent(line)) OpexRenewMailPurgeBase(line);
+  if (!OpexRenewMailWaitingEvent(line)) OpexAirMailPurgeBeforeMailRenew(line);
 }
 
 // Never issue a sale against a service order. On the day of replacement the
@@ -78,39 +78,39 @@ function OpexRenewMailSeller(line, now, select)
   return select({ mailPlanes = eligible }, now);
 }
 
-function OpexRenewMailLoser(line, now)
+function OpexAirMailWorstLoserMailRenew(line, now)
 {
-  return OpexRenewMailSeller(line, now, OpexRenewMailLoserBase);
+  return OpexRenewMailSeller(line, now, OpexAirMailWorstLoserBeforeMailRenew);
 }
 
-function OpexRenewMailRelease(line, now)
+function OpexAirMailLeastProfitableMailRenew(line, now)
 {
-  return OpexRenewMailSeller(line, now, OpexRenewMailReleaseBase);
+  return OpexRenewMailSeller(line, now, OpexAirMailLeastProfitablePreMailRenew);
 }
 
 // An upgrade may also be chosen after the mail order, while the aircraft
 // is still flying to its hangar. Wait as for passenger orders.
-function OpexRenewMailAirportWork(owner)
+function OpexAirUpgradeWorkMailRenew(owner)
 {
   local line = owner._findLineById(AIR_UPGRADE.work.lineId);
   if (line != null && ("mailPlanes" in line) && line.mailPlanes != null) {
     foreach (v in line.mailPlanes)
       if (AIVehicle.IsValidVehicle(v) && OpexRenewPending(v)) return;
   }
-  OpexRenewMailAirportBase(owner);
+  OpexAirUpgradeWorkBeforeMailRenew(owner);
 }
 
-if (!("OpexRenewMailRepairBase" in this)) {
+if (!("OpexIdentityRepairBeforeMailRenew" in this)) {
   if ("OpexAirUpgradeWork" in this) {
-    ::OpexRenewMailAirportBase <- OpexAirUpgradeWork;
-    ::OpexAirUpgradeWork = OpexRenewMailAirportWork;
+    ::OpexAirUpgradeWorkBeforeMailRenew <- OpexAirUpgradeWork;
+    ::OpexAirUpgradeWork = OpexAirUpgradeWorkMailRenew;
   }
-  ::OpexRenewMailRepairBase <- OpexIdentityRepair;
-  ::OpexIdentityRepair = OpexRenewMailRepair;
-  ::OpexRenewMailPurgeBase <- OpexAirMailPurge;
-  ::OpexAirMailPurge = OpexRenewMailPurge;
-  ::OpexRenewMailLoserBase <- OpexAirMailWorstLoser;
-  ::OpexAirMailWorstLoser = OpexRenewMailLoser;
-  ::OpexRenewMailReleaseBase <- OpexAirMailLeastProfitable;
-  ::OpexAirMailLeastProfitable = OpexRenewMailRelease;
+  ::OpexIdentityRepairBeforeMailRenew <- OpexIdentityRepair;
+  ::OpexIdentityRepair = OpexIdentityRepairMailRenew;
+  ::OpexAirMailPurgeBeforeMailRenew <- OpexAirMailPurge;
+  ::OpexAirMailPurge = OpexAirMailPurgeMailRenew;
+  ::OpexAirMailWorstLoserBeforeMailRenew <- OpexAirMailWorstLoser;
+  ::OpexAirMailWorstLoser = OpexAirMailWorstLoserMailRenew;
+  ::OpexAirMailLeastProfitablePreMailRenew <- OpexAirMailLeastProfitable;
+  ::OpexAirMailLeastProfitable = OpexAirMailLeastProfitableMailRenew;
 }

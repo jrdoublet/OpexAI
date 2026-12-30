@@ -18,7 +18,7 @@ function OpexLotBlockedSources(lines)
 
 // The spatial shortcut calls _tooClose with a private subset of lines.
 // Keep that path intact, and also the exact distances outside V217.
-function OpexLotBlockedClose(c)
+function OpexTooCloseBlocked(c)
 {
   if (::LOT_BLOCKED_OWNER == this && !REUSE_HUB_REGEN_NO_PAX && "originCargoKeep" in c
       && "kind" in c && c.kind == "freight" && !("joinLineId" in c)
@@ -29,19 +29,19 @@ function OpexLotBlockedClose(c)
       return { hard = -1, blocking = 0 };
     }
   }
-  if ("_lotCloseBase" in this) return this._lotCloseBase(c);
+  if ("_tooCloseBeforeBlocked" in this) return this._tooCloseBeforeBlocked(c);
   // The grid has no controller methods and never runs with the hub.
-  local view = { _lines = this._lines, check = OpexAI._lotCloseBase };
+  local view = { _lines = this._lines, check = OpexAI._tooCloseBeforeBlocked };
   return view.check(c);
 }
 
 // One synchronous pool scan. No cache crosses a task, a reload or even
 // a second refill call in the same month. No index on an early return.
-function OpexLotBlockedRefill()
+function OpexRefillRailFromAirHubsBlocked()
 {
   ::LOT_BLOCKED_OWNER = this;
   try {
-    this._lotRefillBase();
+    this._refillRailFromAirHubsBeforeBlocked();
   } catch (error) {
     ::LOT_BLOCKED_OWNER = null;
     ::LOT_BLOCKED_SOURCES = null;
@@ -51,16 +51,16 @@ function OpexLotBlockedRefill()
   ::LOT_BLOCKED_SOURCES = null;
 }
 
-function OpexLotBlockedInstall()
+function OpexLoadRailListFirstBlocked()
 {
-  OpexLotBlockedLoadList();
-  OpexAI._lotCloseBase <- OpexAI._tooClose;
-  OpexAI._tooClose <- OpexLotBlockedClose;
-  OpexAI._lotRefillBase <- OpexAI._refillRailFromAirHubs;
-  OpexAI._refillRailFromAirHubs <- OpexLotBlockedRefill;
+  OpexLoadRailListFirstBeforeBlocked();
+  OpexAI._tooCloseBeforeBlocked <- OpexAI._tooClose;
+  OpexAI._tooClose <- OpexTooCloseBlocked;
+  OpexAI._refillRailFromAirHubsBeforeBlocked <- OpexAI._refillRailFromAirHubs;
+  OpexAI._refillRailFromAirHubs <- OpexRefillRailFromAirHubsBlocked;
 }
 
 ::LOT_BLOCKED_OWNER <- null;
 ::LOT_BLOCKED_SOURCES <- null;
-::OpexLotBlockedLoadList <- OpexLoadRailListFirst;
-::OpexLoadRailListFirst = OpexLotBlockedInstall;
+::OpexLoadRailListFirstBeforeBlocked <- OpexLoadRailListFirst;
+::OpexLoadRailListFirst = OpexLoadRailListFirstBlocked;

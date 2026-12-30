@@ -62,7 +62,7 @@ function OpexRailCloseByDistance(c)
 
 /* A shared destination must beat bestDist strictly, even when its
  * origin is nearby. Resolve ties in line order, then A before B. */
-function OpexRailAttachByDistance(c)
+function OpexTryAttachSharedDestByDistance(c)
 {
   if (c == null || !("kind" in c) || c.kind != "freight"
       || !("cargo" in c) || !AICargo.IsValidCargo(c.cargo)
@@ -120,4 +120,4 @@ function OpexRailAttachByDistance(c)
 
 OpexAI._closeBeforeDistance <- OpexAI._tooClose;
 OpexAI._tooClose <- OpexRailCloseByDistance;
-OpexAI._tryAttachSharedDest <- OpexRailAttachByDistance;
+OpexAI._tryAttachSharedDest <- OpexTryAttachSharedDestByDistance;

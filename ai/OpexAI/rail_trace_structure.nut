@@ -3,10 +3,10 @@
 /* TRACEUR-OUVRAGES (19/12) : le traceur de la voie existante (OpexV284Trace)
  * franchit deux ouvrages colles et un ouvrage dont les deux tetes sont voisines.
  *
- * Constat (rapport troisieme_rame_gare_20261218.md) : au 1er janvier 1938, 31 des
- * 101 lignes voyageurs a 2 rames des diagnostics #115, #116 et #146 ont ete
- * suspendues pour un arret du traceur sur un ouvrage (issue=structure). Elles ne
- * sont pas relancees si la case d'arret ne change pas.
+ * Quand le traceur s'arrete sur un pont ou un tunnel, la ligne reste
+ * suspendue tant que la case d'arret ne change pas. Suivre la voie
+ * jusqu'a l'autre tete de l'ouvrage permet de poursuivre le trace
+ * et de verifier si la ligne peut accueillir une rame supplementaire.
  *
  * Le traceur d'origine lit une tete d'ouvrage en deux temps : entree par la case
  * de rail derriere la tete (saut vers l'autre bout), puis sortie dans l'axe, qui

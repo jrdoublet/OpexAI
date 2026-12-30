@@ -2,7 +2,7 @@
 // Copyright (C) 2026 jrdoublet
 
 /* air_scan_fix (masque, defaut 31 depuis le 22/12, lu par OpexLoadAirScanFix) : balayage aerien COMPLET.
- * Constat (docs/journaux/villes_fermees_aaahogex_20261221.md) : apres la premiere annee il ne
+ * Constat : apres la premiere annee il ne
  * finit presque jamais, et la liste de projets aeriens se vide.
  * Bit 1 : chaque tranche recoit une part egale de la boucle, comptee apres ses frais fixes.
  * Bit 2 : les emplacements sont refaits a chaque releve des aeroports (parcours exhaustif garde).
@@ -11,8 +11,8 @@
  * Bit 8 : un creneau de ville deja a nous n'est plus propose (Medium et Easy, tous les ans).
  * Bit 16 : aucun balayage ne propose de ligne entre deux de nos aeroports dont les places depassent
  *   deja les voyageurs (tous les ans).
- * Les bits 1, 2 et 4 attendent la deuxieme annee et ne touchent que le balayage C78 : le curseur
- * marque (scanFix) distingue ses appels des balayages cibles, synchrones et PO01C. */
+ * Les bits 1, 2 et 4 attendent la deuxieme annee et ne touchent que le balayage aerien : le curseur
+ * marque (scanFix) distingue ses appels des balayages cibles, synchrones et asynchrones. */
 
 // Bit 4 : ouverture de la passe precedente, posee pendant un pas du balayage seulement.
 AIR_SCAN_CUTOFF <- null;
@@ -73,7 +73,7 @@ function OpexScanInstall(mask)
 function OpexScanBegin(owner, task, s, year)
 {
   // Une passe ouverte l'an passe est coupee sans dater la suivante.
-  local fresh = s.cursor.len() == 0 && s.c76Quarter == year;
+  local fresh = s.cursor.len() == 0 && s.generationStartYear == year;
   local today = AIDate.GetCurrentDate();
   s.cursor.scanFix <- {
     opened = today, previous = ("scanOpened" in task) ? task.scanOpened : 0,
@@ -128,7 +128,7 @@ function OpexAirContinueRebuildScanned(owner, task, year)
       scan.asleep = null;
     } else if ((AIR_SCAN_FIX & 4) && OpexScanStationsChanged(scan)) {
       scan.asleep = null;
-      if ("air0310HubSnap" in s.cursor) delete s.cursor.air0310HubSnap;
+      if ("savedHubSnapshot" in s.cursor) delete s.cursor.savedHubSnapshot;
     } else if (scan.asleep != null) {
       if (scan.asleep == OpexAirHubTopologySignature(owner._lines)) {
         scan.tick = tick;
@@ -165,7 +165,7 @@ function OpexAirContinueRebuildScanned(owner, task, year)
   }
   AIR_SCAN_CUTOFF = cutoff;
   AIR_SCAN_SPARE = spare;
-  // Le portefeuille initial attend la vraie fin de sa passe (C77, apres une relecture).
+  // Le portefeuille initial attend la vraie fin de sa passe (apres une relecture).
   if ((AIR_SCAN_FIX & 4) && scanning && s.phase == "apply" && scan.cut == 0 && !scan.initial)
     OpexScanSleep(owner, s, scan);
   if (done && DECISION_LOG) {
@@ -186,8 +186,8 @@ function OpexAirContinueRebuildScanned(owner, task, year)
  * la place des que l'annee ou la liste des avions a change. */
 function OpexScanOutdated(owner, s, year)
 {
-  return year > s.c76Quarter || (s.c76StartRevisions != null
-      && owner._c76Revisions.engines.air > s.c76StartRevisions.engines_air);
+  return year > s.generationStartYear || (s.generationStartRevisions != null
+      && owner._layerRevisions.engines.air > s.generationStartRevisions.engines_air);
 }
 
 /* Bit 4. Tout est juge. La passe reste ouverte sans rien faire, son curseur ramene au depart :
@@ -256,7 +256,7 @@ function OpexAirPlansDiscoverHubsScanned(ctx, combo, airport, plane)
   } else if (scan != null) {
     local kept = [];
     foreach (site in ctx.sites) {
-      if ((("c83OwnSecondSlot" in site) || !OpexAirTownServed(site.town, ctx.lines))
+      if ((("secondAirportSlot" in site) || !OpexAirTownServed(site.town, ctx.lines))
           && OpexAirSiteStillBuildable(site, airport, plane, false, ctx.stationLimitedTowns))
         kept.append(site);
     }
@@ -328,7 +328,7 @@ function OpexScanOpen(ctx, scan, airport)
   local ends = [];
   local index = {};
   foreach (hub in ctx.hubs) {
-    local room = hub.ac04Blocked ? 0
+    local room = hub.hubRouteLimitReached ? 0
         : OpexAirAirportMaxRoutes(AIAirport.GetAirportType(hub.anchor)) - hub.routes;
     ends.append(OpexScanEnd(hub.town, hub, room));
     index.rawset("h" + hub.stationId, ends.top());
@@ -339,7 +339,7 @@ function OpexScanOpen(ctx, scan, airport)
     local town = ctx.towns[i];
     // Population minimale selon la production qui rentabilise une rotation.
     if (town.pop < OPEX_AIRPORT_MIN_TOWN_POP || (("t" + town.id) in scan.refused)
-        || ((town.id in ours) && !(town.id in ctx.c83TopTownIds))) continue;
+        || ((town.id in ours) && !(town.id in ctx.topSlotTownIds))) continue;
     ends.append(OpexScanEnd(town, null, SCAN_FREE_TOWN_ROOM));
     index.rawset("t" + town.id, ends.top());
   }
@@ -374,13 +374,13 @@ function OpexScanFindTown(ctx, scan, town, airport)
   if (OPEX_LEVEL_LIMITS && !OpexTownAirportAllowedByLevel(town, null, -1, ctx.catalog)) return null;
   local second = false;
   if (OpexAirTownServed(town, ctx.lines, ctx.servedDiag)) {
-    second = (town.id in ctx.c83TopTownIds) && OpexAirSecondSlotOpen(town);
+    second = (town.id in ctx.topSlotTownIds) && OpexAirSecondSlotOpen(town);
     if (!second) return null;
   }
   scan.searched++;
   scan.work.probes.townsLeft = scan.work.townsLeft--;
   local site = OpexAirFindSite(town, airport, scan.work.probes);
-  if (site != null && second) site.c83OwnSecondSlot <- true;
+  if (site != null && second) site.secondAirportSlot <- true;
   return site;
 }
 
@@ -436,8 +436,8 @@ function OpexScanJudge(ctx, scan, combo, airport, plane, a, b)
   local before = ctx.projects.len();
   local work = clone ctx;
   work.sliced = false;
-  work.air0310HubRestored = false;
-  work.air0310HubSkip = null;
+  work.hubSnapshotRestored = false;
+  work.skippedHubPairs = null;
   if (a.hub && b.hub) {
     work.hubs = [a.site, b.site];
     OpexAirPlansHubToHub(work, combo, airport, plane);
@@ -476,7 +476,7 @@ function OpexAirPlansHubToSitePhaseScanned(ctx, combo, airport, plane)
 {
   local scan = OpexScanState(ctx);
   if (scan == null) return OpexAirPlansHubToSitePhaseBeforeScanned(ctx, combo, airport, plane);
-  if (scan.work == null || !ctx.air0310HubRestored) OpexScanOpen(ctx, scan, airport);
+  if (scan.work == null || !ctx.hubSnapshotRestored) OpexScanOpen(ctx, scan, airport);
   local open = scan.work.open;
   for (local started = false; open.len() > 1; started = true) {
     if (started && OpexAirLazyBudgetSpent(ctx)) {
@@ -545,14 +545,14 @@ function OpexAirSiteStillBuildableScanned(site, airport, plane, reuse, stationLi
 }
 
 /* Bit 16. Voyageurs que la zone de la gare produit par mois, moins les places qu'y offrent deja ses
- * lignes. Une piste saturee ne laisse passer qu'une part des avions, comme dans C121. */
+ * lignes. Une piste saturee ne laisse passer qu'une part des avions, comme dans le modele de trafic. */
 function OpexScanSpare(plan, end)
 {
-  local service = plan["c121Service" + end];
-  local runway = plan.c121EngineStatic["runwayRate" + end];
+  local service = plan["airStationService" + end];
+  local runway = plan.sharedAircraftInputs["runwayRate" + end];
   local places = service.paxRate * OpexEstimDaysPerMonth();
   if (runway > 0.0 && service.pickupRate > runway) places = places * runway / service.pickupRate;
-  local spare = plan.c121EngineStatic["paxRaw" + end] - places;
+  local spare = plan.sharedAircraftInputs["paxRaw" + end] - places;
   if (AIR_SCAN_CUTOFF != null) {
     local id = OpexAirHubStationId(plan["site" + end], true);
     AIR_SCAN_SPARE.rawset(id, { spare = spare, rev = id in OPEX_AIR_CAT_STATION_REV ? OPEX_AIR_CAT_STATION_REV[id] : 0 });

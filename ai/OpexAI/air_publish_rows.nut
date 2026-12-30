@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 jrdoublet
 // Keep the first publication (repricing) and detailed spans on the original path.
-::OpexAirPublishBeforeRows <- OpexAirPublishIncremental;
+::OpexAirPublishIncrementalBeforeByRow <- OpexAirPublishIncremental;
 
-function OpexAirPublishRows(owner, scanPlans, publishedCount, airOps, bestPlan)
+function OpexAirPublishIncrementalByRow(owner, scanPlans, publishedCount, airOps, bestPlan)
 {
   if (publishedCount <= 0 || PROBE_SPAN_TRACE || owner == null || scanPlans == null
       || owner._projects == null || owner._catalog == null)
-    return OpexAirPublishBeforeRows(owner, scanPlans, publishedCount, airOps, bestPlan);
+    return OpexAirPublishIncrementalBeforeByRow(owner, scanPlans, publishedCount, airOps, bestPlan);
   local projects = owner._projects;
   if (!("candidateGroups" in projects) || projects.candidateGroups == null
       || !("stats" in projects) || projects.stats == null) return null;
@@ -112,4 +112,4 @@ function OpexAirPublishRows(owner, scanPlans, publishedCount, airOps, bestPlan)
   if ("_lazyDeferredYear" in owner) owner._lazyDeferredYear++;
   return { added = added, reconverted = 0, invalidated = invalid, refreshed = refreshed };
 }
-::OpexAirPublishIncremental = OpexAirPublishRows;
+::OpexAirPublishIncremental = OpexAirPublishIncrementalByRow;

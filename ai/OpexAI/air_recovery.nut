@@ -155,10 +155,14 @@ function OpexLoadAirRollbacks(data)
     if (!valid) continue;
     local restored = { version = 1, vehicles = clone ticket.vehicles,
         airports = clone ticket.airports, pairKey = ticket.pairKey, nextDate = ticket.nextDate };
-    if (("v126TraceId" in ticket) && typeof ticket.v126TraceId == "string")
-      restored.v126TraceId <- ticket.v126TraceId;
-    if (("v126RecoveryNet" in ticket) && typeof ticket.v126RecoveryNet == "integer")
-      restored.v126RecoveryNet <- ticket.v126RecoveryNet;
+    local oldTrace = "v126TraceId";
+    local oldNet = "v126RecoveryNet";
+    if (!("rollbackTraceId" in ticket) && oldTrace in ticket) ticket.rollbackTraceId <- ticket[oldTrace];
+    if (!("rollbackNetCost" in ticket) && oldNet in ticket) ticket.rollbackNetCost <- ticket[oldNet];
+    if (("rollbackTraceId" in ticket) && typeof ticket.rollbackTraceId == "string")
+      restored.rollbackTraceId <- ticket.rollbackTraceId;
+    if (("rollbackNetCost" in ticket) && typeof ticket.rollbackNetCost == "integer")
+      restored.rollbackNetCost <- ticket.rollbackNetCost;
     out.append(restored);
   }
   return out;

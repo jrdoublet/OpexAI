@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 jrdoublet
-/* V308 : mesure passive ponctuelle des blocs 8x8, defaut 0.
- * Verite exhaustive (64 tuiles), V307 5 points, quinconce 6 points, court-circuit
+/* mesure passive ponctuelle des blocs 8x8, defaut 0.
+ * Verite exhaustive (64 tuiles), reference a 5 points, quinconce 6 points, court-circuit
  * decisif, decalage de parite et variante plat/sec. Le parcours des blocs
  * n'utilise pas le generateur aleatoire du script, partage avec le rail. */
 
@@ -98,7 +98,7 @@ function OpexTerrainProbeFullBlock(bx, by)
   return s;
 }
 
-/* Modes : 0 V307, 1 full6, 2 short6, 3 parity6, 4 flatdry6.
+/* Modes : 0 echantillon de reference, 1 full6, 2 short6, 3 parity6, 4 flatdry6.
  * Les quatre peripheriques sont toujours lus avant le test des deux centraux. */
 function OpexTerrainProbeSampleArm(bx, by, mode)
 {
@@ -139,7 +139,7 @@ function OpexTerrainProbeFormatArm(name, arm)
 
 function OpexTerrainProbeRunSurvey()
 {
-  /* Protocole V308 historique : 400 mesures de blocs 8x8, sans le pourtour
+  /* Protocole historique : 400 mesures de blocs 8x8, sans le pourtour
    * d'un bloc dont les tuiles en bord de carte peuvent etre invalides.
    * Locaux a la sonde : aucune initialisation ajoutee quand elle est eteinte. */
   local sampleCount = 400, blockSide = 8, borderBlocks = 1;
@@ -172,7 +172,7 @@ function OpexTerrainProbeRunSurvey()
     local bx = borderBlocks + ((2 * (sample % columns) + 1) * width) / (2 * rowColumns);
     local by = borderBlocks + ((2 * row + 1) * height) / (2 * rows);
     local truth = OpexTerrainProbeFullBlock(bx, by);
-    local v307 = OpexTerrainProbeSampleArm(bx, by, 0);
+    local referenceTerrainSample = OpexTerrainProbeSampleArm(bx, by, 0);
     local full6 = OpexTerrainProbeSampleArm(bx, by, 1);
     local short6 = OpexTerrainProbeSampleArm(bx, by, 2);
     local parity6 = OpexTerrainProbeSampleArm(bx, by, 3);
@@ -184,14 +184,14 @@ function OpexTerrainProbeRunSurvey()
         + " t_town=" + truth.town + " t_build=" + truth.build
         + " t_road=" + truth.road + " t_obst=" + truth.obst
         + " t_relief=" + truth.relief
-        + OpexTerrainProbeFormatArm("v307", v307) + OpexTerrainProbeFormatArm("full6", full6)
+        + OpexTerrainProbeFormatArm("v307", referenceTerrainSample) + OpexTerrainProbeFormatArm("full6", full6)
         + OpexTerrainProbeFormatArm("short6", short6) + OpexTerrainProbeFormatArm("parity6", parity6)
         + OpexTerrainProbeFormatArm("flatdry6", flatdry6));
   }
   OpexDecide("V308_END", "n=" + sampleCount);
 }
 
-/* Identique a V307 : une fois apres le demarrage, jamais apres un chargement. */
+/* Une fois apres le demarrage, jamais apres un chargement. */
 function OpexTerrainProbeRunOnce(loadedFromSave)
 {
   if (TERRAIN_BLOCKS_PROBE_DONE || loadedFromSave) return;

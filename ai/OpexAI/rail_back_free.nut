@@ -2,7 +2,7 @@
 // Copyright (C) 2026 jrdoublet
 /* rail_back_free (27/12, defaut 0) : ligne de fret neuve, quai dont la case de derriere est libre et plate
  * prefere aux autres. La boucle (rail_loop.nut) part de l'arriere des deux quais : une ligne nee avec un bout
- * bouche n'en aura pas, et rien ne le regardait (journal du 26/12 : six lignes de fret sur dix).
+ * bouche ne pourra donc pas accueillir cette seconde voie.
  * La recherche de voie choisit les quais en meme temps que le trace, guidee par la distance qui reste (poids
  * RAIL_PATH_ADAPT_WEIGHT_PCT) : un quai bouche y compte donc comme s'il etait plus loin, au depart comme a
  * l'arrivee. Valeur 1 : moins d'une demi-case, ce qui departage les quais au meme prix. Valeur n : n - 1 cases.

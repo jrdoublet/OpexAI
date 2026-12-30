@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 jrdoublet
-/* Module AIR extrait de builder_air.nut (R11) : revenus C119 et economie physique C121, choix moteur C121. */
+/* Module AIR extrait de builder_air.nut : revenus du transport et economie physique aerien, choix du moteur. */
 /* Revenu par passager transporte. Le courrier reste un forfait de 15 % du tarif postal. */
 function OpexAirFarePerPax(catalog, plane, distance, incomeDays)
 {
@@ -23,7 +23,7 @@ function OpexAirPhysicalPaymentDays(trip)
   return days > 0 ? days : 1;
 }
 
-/* C121 : type physique de l'aeroport a une extremite du plan. */
+/* aerien : type physique de l'aeroport a une extremite du plan. */
 function OpexAirEndpointAirportType(plan, which)
 {
   if (plan == null || !("airport" in plan) || plan.airport == null) return AIAirport.AT_SMALL;
@@ -35,11 +35,11 @@ function OpexAirEndpointAirportType(plan, which)
   return plan.airport.type;
 }
 
-/* C121 : socle physique d'un leg. Ce helper est partage avec la sonde C117
+/* aerien : socle physique d'un leg. Ce helper est partage avec la sonde de trafic
  * afin que le residu appris compare exactement la meme cinematique que celle
  * utilisee au scoring. Aucun terme appris ne depend du moteur.
  * Les 8 tuiles de repli, le facteur d'emprise 2/3 et les 300 ticks de manoeuvre sont
- * des approximations historiques ; la revue du 07/12 (rapport 16, P3-8) ne donne pas
+ * des approximations historiques ; on ne dispose pas
  * de derivation complete de ces valeurs depuis les mouvements de chaque aeroport. */
 function OpexAirPhysicalOneWayDaysBySpeed(distance, speed, typeA, typeB,
                                              groundTiles = -1.0, ticksPerDay = 0.0)
@@ -114,15 +114,15 @@ function OpexAirColdStartMailCapacity(paxCapacity)
 /* Valeur d'echec de AIStation.GetCargoRating (NoAI 15). */
 const OPEX_AIR_UNKNOWN_RATING = -1;
 
-/* Invariants de projet C121 : calcules une seule fois avant le scan moteur.
+/* Invariants du projet aerien : calcules une seule fois avant le scan moteur.
  * Aucun champ ci-dessous ne depend du moteur ni du nombre d'avions. */
 function OpexAirPrepareEngineStatic(catalog, plan)
 {
-  if (catalog == null || plan == null || !("c121Demand" in plan)
+  if (catalog == null || plan == null || !("airRouteDemand" in plan)
       || !("siteA" in plan) || !("siteB" in plan)
       || !("airport" in plan) || plan.airport == null) return null;
-  if (("c121EngineStatic" in plan) && plan.c121EngineStatic != null) {
-    return plan.c121EngineStatic;
+  if (("sharedAircraftInputs" in plan) && plan.sharedAircraftInputs != null) {
+    return plan.sharedAircraftInputs;
   }
   local typeA = OpexAirEndpointAirportType(plan, 0);
   local typeB = OpexAirEndpointAirportType(plan, 1);
@@ -136,7 +136,7 @@ function OpexAirPrepareEngineStatic(catalog, plan)
   if (paymentDistance < 1) paymentDistance = plan.distance;
   local newAirportCount = (reuseA ? 0 : 1) + (reuseB ? 0 : 1);
   local infrastructureMaintenance = AIGameSettings.GetValue("economy.infrastructure_maintenance") != 0;
-  local demand = plan.c121Demand;
+  local demand = plan.airRouteDemand;
   local decisionKDec = OpexGetCachedDiscountFactor();
   if (decisionKDec < 0) decisionKDec = 0;
   local runwayServiceDaysA = OpexAirRunwayServiceDays(typeA);
@@ -145,8 +145,8 @@ function OpexAirPrepareEngineStatic(catalog, plan)
     pickupRate = 0.0, paxRate = 0.0, mailRate = 0.0,
     paxIncome = 0.0, mailIncome = 0.0, lines = 0, vehicles = 0
   };
-  local serviceA = ("c121ServiceA" in plan) ? plan.c121ServiceA : emptyService;
-  local serviceB = ("c121ServiceB" in plan) ? plan.c121ServiceB : emptyService;
+  local serviceA = ("airStationServiceA" in plan) ? plan.airStationServiceA : emptyService;
+  local serviceB = ("airStationServiceB" in plan) ? plan.airStationServiceB : emptyService;
   local runwayRateA = runwayServiceDaysA > 0.0 ? 1.0 / runwayServiceDaysA : 0.0;
   local runwayRateB = runwayServiceDaysB > 0.0 ? 1.0 / runwayServiceDaysB : 0.0;
   /* Cle absente = note inconnue NoAI. Debit nul aussi au defaut (rating <= 0).
@@ -217,18 +217,18 @@ function OpexAirPrepareEngineStatic(catalog, plan)
    * Le capital reste le prix catalogue. Extremite reutilisee : niveau 0 en
    * calcul, champ -2. Devis -1 (nivellement de test impossible) : 0 livre
    * et quote_fail. */
-  plan.c121EngineStatic <- state;
+  plan.sharedAircraftInputs <- state;
   return state;
 }
 
-/* C121 : cycle physique + adaptation stationnaire distinct du temps de paiement.
+/* aerien : cycle physique + adaptation stationnaire distinct du temps de paiement.
  * Un tour complet contient deux legs physiques et une contribution de delai
  * propre a chaque hub. Les deux delais sont identiques pour tous les moteurs. */
 function OpexAirPhysicalTripModel(plan, plane)
 {
   if (plan == null || plane == null || !("distance" in plan) || plan.distance <= 0
       || !("id" in plane)) return null;
-  local engineStatic = ("c121EngineStatic" in plan) ? plan.c121EngineStatic : null;
+  local engineStatic = ("sharedAircraftInputs" in plan) ? plan.sharedAircraftInputs : null;
   local typeA = engineStatic != null ? engineStatic.airportTypeA : OpexAirEndpointAirportType(plan, 0);
   local typeB = engineStatic != null ? engineStatic.airportTypeB : OpexAirEndpointAirportType(plan, 1);
   local speed = (("speed" in plane) && plane.speed > 0) ? plane.speed : 0;
@@ -275,7 +275,7 @@ function OpexAirPhysicalTripModel(plan, plane)
   };
 }
 
-/* C121 : temps de service de la ressource piste partagee, derive du source
+/* aerien : temps de service de la ressource piste partagee, derive du source
  * OpenTTD 15.3. Retour 0 si le type n'est pas encore modele : mieux vaut ne
  * pas plafonner que fabriquer une capacite d'aeroport.
  *
@@ -291,12 +291,12 @@ function OpexAirPhysicalTripModel(plan, plane)
  * mouvement vehicule, UpdateAircraftSpeed est appele deux fois/tick et
  * GetOldAdvanceSpeed applique speed*3/4 (division entiere) sur les axes.
  *
- * REVUE-AIR-P1 (P1-4) : la phrase precedente decrit l'ancien calcul, inverse.
+ * La phrase precedente decrit l'ancien calcul, inverse.
  * Le moteur rend `(direction & 1) ? speed : speed * 3 / 4` (vehicle_base.h:385)
  * et les directions impaires sont les axiales (map.cpp:150-157, _tileoffs_by_dir) :
  * pas axiaux a pleine vitesse, pas diagonaux a 3/4. Bit 1 d'air_review_fix :
  * sens du moteur et pas recomptes sur airport_movement.h
- * (OpexC121LargeRunwaySteps) ; a 0, calcul historique inchange. */
+ * (OpexAirLargeRunwaySteps) ; a 0, calcul historique inchange. */
 /* Coordonnees pixel des positions du City Airport (AT_LARGE) parcourues sous le
  * bloc RunwayInOut, copiees de _airport_moving_data_city (OpenTTD 15.3,
  * src/table/airport_movement.h:124-127 pour 08->11, :129-131 et :133 pour
@@ -361,7 +361,7 @@ function OpexAirRunwayServiceDays(airportType)
   return steps.axial / axialPixelsPerDay + steps.diagonal / diagonalPixelsPerDay;
 }
 
-/* C121 : service AIR deja present a une gare, exprime en visites/jour et
+/* aerien : service AIR deja present a une gare, exprime en visites/jour et
  * capacite/jour. Cette photo est calculee une fois par plan puis reutilisee
  * pour tous les nombres d'avions candidats. */
 function OpexAirExistingStationService(catalog, site, lines)
@@ -464,7 +464,7 @@ function OpexAirExistingMonthlyBefore(rawMonthly, currentRating, competition,
   return allocated < capacityMonthly ? allocated : capacityMonthly;
 }
 
-/* C121 : points de rating OpenTTD calculables avant construction.
+/* aerien : points de rating OpenTTD calculables avant construction.
  * Aucune ancre STATION_RATING_PCT n'entre ici. */
 function OpexAirPickupRatingPoints(headwayDays)
 {
@@ -608,9 +608,9 @@ function OpexAirRatingTarget(plane, town, capturableMonthly, headwayDays, capaci
  * Pas de borne globale historique ni de cadence copiee d'un autre AI. */
 function OpexAirFleetScanCap(plan, roundTripDays, paxCapacity, mailCapacity)
 {
-  if (plan == null || !("c121Demand" in plan) || roundTripDays <= 0 || paxCapacity <= 0) return 1;
+  if (plan == null || !("airRouteDemand" in plan) || roundTripDays <= 0 || paxCapacity <= 0) return 1;
   local daysPerMonth = OpexEstimDaysPerMonth();
-  local demand = plan.c121Demand;
+  local demand = plan.airRouteDemand;
   local paxPerPlaneDirection = paxCapacity * daysPerMonth / roundTripDays;
   local maxPax = demand.paxA > demand.paxB ? demand.paxA : demand.paxB;
   local cap = OpexCeilDiv(maxPax, paxPerPlaneDirection);
@@ -625,14 +625,14 @@ function OpexAirFleetScanCap(plan, roundTripDays, paxCapacity, mailCapacity)
   return cap > 0 ? cap : 1;
 }
 
-/* C121 : economie PASS/MAIL directionnelle, sans forfait mail ni plein retour. */
+/* aerien : economie PASS/MAIL directionnelle, sans forfait mail ni plein retour. */
 function OpexAirPhysicalEconomics(catalog, plan, plane, paxCapacity, mailCapacity, fixedPlanes = 0,
                              decisionOnly = false, decisionScoreFloor = null, openingOut = null,
                              engineContext = null)
 {
-  if (catalog == null || plan == null || plane == null || !("c121Demand" in plan)) return null;
+  if (catalog == null || plan == null || plane == null || !("airRouteDemand" in plan)) return null;
   if (paxCapacity <= 0 || mailCapacity < 0 || catalog.paxCargo < 0) return null;
-  /* Cold start C121 : tant que la sous-capacite MAIL exacte du refit PASS n'a
+  /* Demarrage sans historique : tant que la sous-capacite MAIL exacte du refit PASS n'a
    * jamais ete observee, mailCapacity=0 signifie explicitement PASS-only. Ne
    * pas inventer de ratio MAIL et ne pas faire participer le cargo MAIL aux
    * ratings, parts de route ou bornes de flotte. */
@@ -643,7 +643,7 @@ function OpexAirPhysicalEconomics(catalog, plan, plane, paxCapacity, mailCapacit
   }
   local trip = engineContext != null ? engineContext.trip : OpexAirPhysicalTripModel(plan, plane);
   if (trip == null || trip.roundTripDays <= 0) return null;
-  local engineStatic = ("c121EngineStatic" in plan) ? plan.c121EngineStatic : null;
+  local engineStatic = ("sharedAircraftInputs" in plan) ? plan.sharedAircraftInputs : null;
   local paymentDistance = engineStatic != null ? engineStatic.paymentDistance
       : AIMap.DistanceManhattan(plan.siteA.anchor, plan.siteB.anchor);
   if (paymentDistance < 1) paymentDistance = plan.distance;
@@ -674,10 +674,10 @@ function OpexAirPhysicalEconomics(catalog, plan, plane, paxCapacity, mailCapacit
   local scoreBest = null;
   local decisionKDec = engineStatic != null ? engineStatic.decisionKDec : OpexGetCachedDiscountFactor();
   if (decisionKDec < 0) decisionKDec = 0;
-  local demand = plan.c121Demand;
+  local demand = plan.airRouteDemand;
   local emptyService = { pickupRate = 0.0, paxRate = 0.0, mailRate = 0.0, lines = 0, vehicles = 0 };
-  local serviceA = ("c121ServiceA" in plan) ? plan.c121ServiceA : emptyService;
-  local serviceB = ("c121ServiceB" in plan) ? plan.c121ServiceB : emptyService;
+  local serviceA = ("airStationServiceA" in plan) ? plan.airStationServiceA : emptyService;
+  local serviceB = ("airStationServiceB" in plan) ? plan.airStationServiceB : emptyService;
   local vehicleOffset = OpexAirVehicleRatingOffset(plane);
   local ratingBaseA = vehicleOffset + OPEX_AIR_FRESH_AGE_POINTS
       + (engineStatic != null ? engineStatic.statueRatingA : OpexAirStatueRatingPoints(plan.siteA.town));
@@ -815,7 +815,7 @@ function OpexAirPhysicalEconomics(catalog, plan, plane, paxCapacity, mailCapacit
     local carriedMailB = (offeredMailB < mailDirectionCapacity ? offeredMailB : mailDirectionCapacity).tointeger();
     local carriedPax = carriedPaxA + carriedPaxB;
     local carriedMail = carriedMailA + carriedMailB;
-    /* Externalite C121 : une nouvelle ligne sur une gare existante ne cree pas
+    /* Externalite aerienne : une nouvelle ligne sur une gare existante ne cree pas
      * tout son trafic. Une partie est detournee des lignes deja presentes et la
      * congestion de piste peut aussi reduire leur debit. Comparer le trafic
      * existant avant le candidat a ce qu'il lui reste apres partage, puis
@@ -862,13 +862,13 @@ function OpexAirPhysicalEconomics(catalog, plan, plane, paxCapacity, mailCapacit
     local roi = totalCapital > 0 ? (profitAnnual * 1000) / totalCapital : 0;
     /* La profondeur de flotte est une optimisation interne au projet, pas un
      * arbitrage entre projets concurrents. K_dec mesure le budget d'opportunite
-     * du portefeuille (C69) et ne doit donc pas creer une zone de capital
+     * du portefeuille et ne doit donc pas creer une zone de capital
      * "gratuit" sous son seuil. Pour la flotte, comparer le rendement du capital
      * reellement immobilise par le projet. K_dec reste attache au resultat pour
-     * le futur classement portefeuille C121. */
+     * le futur classement portefeuille aerien. */
     /* La profondeur locale historique maximise P/C. Le prototype portfolio-depth
      * ne change PAS le scan moteur (decisionOnly=true) : une fois le moteur choisi,
-     * son scan complet maximise exactement le score que C69 appliquera au projet
+     * son scan complet maximise exactement le score que le portefeuille appliquera au projet
      * AIR, soit P / max(C_decision, K_dec). C_decision inclut immobilisation et
      * marge de chantier, comme OpexProjectFromAir. */
     local decisionCapital = totalCapital;
@@ -880,14 +880,14 @@ function OpexAirPhysicalEconomics(catalog, plan, plane, paxCapacity, mailCapacit
       if (decisionOnly) {
         /* Le chooser moteur n'a besoin que d'un petit tuple de classement.
          * L'economie complete du gagnant est reconstruite une seule fois apres
-         * l'argmax : ne pas allouer ici le gros snapshot C121 a chaque moteur. */
+         * l'argmax : ne pas allouer ici le gros snapshot aerien a chaque moteur. */
         scoreBest = {
           planes = planes, targetPlanes = planes, score = decisionScore,
           profitAnnual = profitAnnual, revenueAnnual = revenueAnnual,
           capital = capital, immobilise = immobilise, roi = roi,
           rawRevenueAnnual = rawRevenueAnnual, realizationFactor = realizationFactor,
           cannibalLossAnnual = cannibalLossAnnual, rawCannibalLossAnnual = rawCannibalLossAnnual,
-          c121RealizationApplied = true,
+          airRealizationApplied = true,
           fleetScanCap = fleetScanCap,
         };
       } else {
@@ -899,7 +899,7 @@ function OpexAirPhysicalEconomics(catalog, plan, plane, paxCapacity, mailCapacit
         cannibalLossAnnual = cannibalLossAnnual, rawCannibalLossAnnual = rawCannibalLossAnnual,
         lostPaxA = lostPaxA, lostPaxB = lostPaxB,
         lostMailA = lostMailA, lostMailB = lostMailB,
-        c121RealizationApplied = true,
+        airRealizationApplied = true,
         runningAnnual = runningAnnual, vehicleRunningAnnual = vehicleRunningAnnual,
         infraRunningAnnual = airportMaintenanceAnnual,
         amortAnnual = amortAnnual, vehicleAmortAnnual = vehicleAmortAnnual,
@@ -948,7 +948,7 @@ function OpexAirPhysicalEconomics(catalog, plan, plane, paxCapacity, mailCapacit
         cannibalLossAnnual = cannibalLossAnnual, rawCannibalLossAnnual = rawCannibalLossAnnual,
         lostPaxA = lostPaxA, lostPaxB = lostPaxB,
         lostMailA = lostMailA, lostMailB = lostMailB,
-        c121RealizationApplied = true,
+        airRealizationApplied = true,
         runningAnnual = runningAnnual, vehicleRunningAnnual = vehicleRunningAnnual,
         infraRunningAnnual = airportMaintenanceAnnual,
         amortAnnual = amortAnnual, vehicleAmortAnnual = vehicleAmortAnnual,
@@ -1094,7 +1094,7 @@ function OpexAirOpeningEconomics(best, scoreBest, decisionKDec)
   return best;
 }
 
-/* Evaluation C121 avec l'etat de connaissance courant d'un moteur : le premier
+/* Evaluation aerienne avec l'etat de connaissance courant d'un moteur : le premier
  * contact utilise la capacite PASS du catalogue et MAIL=0 ; apres la premiere
  * construction/refit PASS, le couple PASS/MAIL exact observe remplace ce cold
  * start. Aucun catalogue OpenGFX externe ni pourcentage MAIL n'intervient. */
@@ -1158,14 +1158,14 @@ function OpexAirOneOrTwoInvariants(catalog, plan, plane)
   } else {
     mailCapacity = OpexAirColdStartMailCapacity(paxCapacity);
   }
-  if (catalog == null || plan == null || !("c121Demand" in plan)) return null;
+  if (catalog == null || plan == null || !("airRouteDemand" in plan)) return null;
   if (paxCapacity <= 0 || mailCapacity < 0 || catalog.paxCargo < 0) return null;
   /* MAIL inconnu : mailCapacity reste 0, le cargo MAIL ne participe pas.
    * Aucun ratio invente, aucun GetCargoIncome courrier. */
   local useMail = mailCapacity > 0 && ("mailCargo" in catalog) && catalog.mailCargo >= 0;
   local trip = OpexAirPhysicalTripModel(plan, plane);
   if (trip == null || trip.roundTripDays <= 0) return null;
-  local engineStatic = ("c121EngineStatic" in plan) ? plan.c121EngineStatic : null;
+  local engineStatic = ("sharedAircraftInputs" in plan) ? plan.sharedAircraftInputs : null;
   local paymentDistance = engineStatic != null ? engineStatic.paymentDistance
       : AIMap.DistanceManhattan(plan.siteA.anchor, plan.siteB.anchor);
   if (paymentDistance < 1) paymentDistance = plan.distance;
@@ -1188,16 +1188,16 @@ function OpexAirOneOrTwoInvariants(catalog, plan, plane)
   local fleetScanCap = OpexAirFleetScanCap(plan, trip.roundTripDays, paxCapacity, mailCapacity);
   local decisionKDec = engineStatic != null ? engineStatic.decisionKDec : OpexGetCachedDiscountFactor();
   if (decisionKDec < 0) decisionKDec = 0;
-  local demand = plan.c121Demand;
+  local demand = plan.airRouteDemand;
   /* Cle absente seulement. Un service present mais null reste null : le
-   * ternaire de OpexC121AirEconomics ne substitue pas dans ce cas. Les
+   * ternaire de OpexAirPhysicalEconomics ne substitue pas dans ce cas. Les
    * cotes manquantes partagent une seule table vide. */
-  local serviceA = ("c121ServiceA" in plan) ? plan.c121ServiceA : null;
-  local serviceB = ("c121ServiceB" in plan) ? plan.c121ServiceB : null;
-  if (!("c121ServiceA" in plan) || !("c121ServiceB" in plan)) {
+  local serviceA = ("airStationServiceA" in plan) ? plan.airStationServiceA : null;
+  local serviceB = ("airStationServiceB" in plan) ? plan.airStationServiceB : null;
+  if (!("airStationServiceA" in plan) || !("airStationServiceB" in plan)) {
     local emptyService = { pickupRate = 0.0, paxRate = 0.0, mailRate = 0.0, lines = 0, vehicles = 0 };
-    if (!("c121ServiceA" in plan)) serviceA = emptyService;
-    if (!("c121ServiceB" in plan)) serviceB = emptyService;
+    if (!("airStationServiceA" in plan)) serviceA = emptyService;
+    if (!("airStationServiceB" in plan)) serviceB = emptyService;
   }
   local vehicleOffset = OpexAirVehicleRatingOffset(plane);
   local ratingBaseA = vehicleOffset + OPEX_AIR_FRESH_AGE_POINTS
@@ -1252,7 +1252,7 @@ function OpexAirOneOrTwoInvariants(catalog, plan, plane)
 }
 
 /* Une profondeur N fixe. Meme arithmetique que l'unique iteration de
- * OpexC121AirEconomics(..., fixedPlanes=N, decisionOnly=false). Le snapshot
+ * OpexAirPhysicalEconomics(..., fixedPlanes=N, decisionOnly=false). Le snapshot
  * de profit est le clone du snapshot de decision, sans la cle score. */
 function OpexAirOneOrTwoDepth(inv, planes)
 {
@@ -1436,7 +1436,7 @@ function OpexAirOneOrTwoDepth(inv, planes)
     cannibalLossAnnual = cannibalLossAnnual, rawCannibalLossAnnual = rawCannibalLossAnnual,
     lostPaxA = lostPaxA, lostPaxB = lostPaxB,
     lostMailA = lostMailA, lostMailB = lostMailB,
-    c121RealizationApplied = true,
+    airRealizationApplied = true,
     runningAnnual = runningAnnual, vehicleRunningAnnual = vehicleRunningAnnual,
     infraRunningAnnual = airportMaintenanceAnnual,
     amortAnnual = amortAnnual, vehicleAmortAnnual = vehicleAmortAnnual,
@@ -1479,7 +1479,7 @@ function OpexAirOneOrTwoDepth(inv, planes)
   delete best.score;
   local fleetEvaluated = 1;
   /* Apres delete, best n'a pas score. decisionEconomics le garde, comme
-   * le litteral scoreBest de OpexC121AirEconomics a N fixe. */
+   * le litteral scoreBest de OpexAirPhysicalEconomics a N fixe. */
   scoreBest.fleetEvaluated <- fleetEvaluated;
   scoreBest.fleetBoundPruned <- false;
   scoreBest.decisionKDec <- decisionKDec;
@@ -1550,8 +1550,8 @@ function OpexAirOneOrTwoFused(catalog, plan, plane)
  * gagne ; a score egal, le profit de decision ; a profit egal, N=1.
  * initial et full decrivent le meme N, pour que le chantier, le classement
  * et le financement lisent la meme profondeur. Le choix du moteur reste
- * celui du scan N d'ouverture dans OpexC121ChooseRoutePlane.
- * Les deux profondeurs partagent les invariants via OpexC121OneOrTwoFused. */
+ * celui du scan N d'ouverture dans OpexAirChooseRoutePlane.
+ * Les deux profondeurs partagent les invariants via OpexAirOneOrTwoFused. */
 function OpexAirOneOrTwoWinner(catalog, plan, plane, engineContext)
 {
   return OpexAirOneOrTwoFused(catalog, plan, plane);
@@ -1565,8 +1565,8 @@ function OpexAirWinnerEconomics(catalog, plan, plane, engineContext = null)
 function OpexAirEngineContextMatches(ctx, catalog, plan, plane, paxCapacity = null, mailCapacity = null)
 {
   if (ctx == null || ctx.catalog != catalog || ctx.plan != plan || ctx.plane != plane || ctx.date != AIDate.GetCurrentDate()
-      || !("c121EngineStatic" in plan) || !("c121Demand" in plan) || ctx.engineStatic != plan.c121EngineStatic
-      || ctx.demand != plan.c121Demand || ctx.distance != plan.distance || ctx.price != plane.price
+      || !("sharedAircraftInputs" in plan) || !("airRouteDemand" in plan) || ctx.engineStatic != plan.sharedAircraftInputs
+      || ctx.demand != plan.airRouteDemand || ctx.distance != plan.distance || ctx.price != plane.price
       || ctx.speed != (("speed" in plane) ? plane.speed : null) || ctx.ageYears != (("ageYears" in plane) ? plane.ageYears : null)
       || ctx.paxCargo != catalog.paxCargo || ctx.mailCargo != (("mailCargo" in catalog) ? catalog.mailCargo : -1)
       || ctx.incomeDays != (OpexAirPhysicalPaymentDays(ctx.trip))) return false;
@@ -1586,7 +1586,7 @@ function OpexAirEngineContextMatches(ctx, catalog, plan, plane, paxCapacity = nu
       && (mailCapacity == null || mailCapacity == mail);
 }
 
-/* Borne superieure bon marche du score initial C121 a un avion. Elle ignore
+/* Borne superieure bon marche du score initial aerien a un avion. Elle ignore
  * rating, partage de route et saturation de piste, mais respecte la capacite
  * physique d'UN avion a sa cadence de rotation exacte. Elle reste donc
  * optimiste sans pretendre qu'un petit avion peut transporter 100 % d'une
@@ -1594,10 +1594,10 @@ function OpexAirEngineContextMatches(ctx, catalog, plan, plane, paxCapacity = nu
  * depasser cette borne, donc le scan evalue tous les candidats viables. */
 function OpexAirInitialEngineUpperScore(catalog, plan, plane, engineContext = null)
 {
-  if (catalog == null || plan == null || plane == null || !("c121Demand" in plan)
-      || !("c121EngineStatic" in plan) || plan.c121EngineStatic == null
+  if (catalog == null || plan == null || plane == null || !("airRouteDemand" in plan)
+      || !("sharedAircraftInputs" in plan) || plan.sharedAircraftInputs == null
       || plane.price <= 0 || plane.runningCost < 0) return null;
-  local st = plan.c121EngineStatic;
+  local st = plan.sharedAircraftInputs;
   if (engineContext != null && !OpexAirEngineContextMatches(engineContext, catalog, plan, plane)) {
     engineContext = null;
   }
@@ -1648,7 +1648,7 @@ function OpexAirInitialEngineUpperScore(catalog, plan, plane, engineContext = nu
   return capital > 0 ? profitUpper.tofloat() * 1000.0 / capital.tofloat() : 0.0;
 }
 
-/* La serie de victoires du meme moteur sert uniquement au journal C121_GE.
+/* La serie de victoires du meme moteur sert uniquement au journaldu choix de moteur.
  * Elle ne dispense jamais du balayage exhaustif. */
 const OPEX_AIR_WINNER_STREAK = 8;
 
@@ -1752,16 +1752,16 @@ function OpexAirScanRoutePlaneEngines(catalog, plan)
             && plane.id < best.plane.id)) best = item;
   }
   local scanTick1 = AIController.GetTick();
-  plan.c121EngineScanTicks <- scanTick1 - scanTick0;
-  plan.c121EngineScanOps <- OpexAirCalcDeltaOps(scanTick0, scanOps0);
-  plan.c121EngineEvalCount <- evaluated;
-  plan.c121EngineKnownCount <- known;
-  plan.c121EngineEvalOpsTotal <- evalOpsTotal;
-  plan.c121EngineEvalOpsSameTick <- evalOps;
-  plan.c121EngineEvalSameTickCount <- evalSameTick;
+  plan.aircraftScanTicks <- scanTick1 - scanTick0;
+  plan.aircraftScanOps <- OpexAirCalcDeltaOps(scanTick0, scanOps0);
+  plan.aircraftEvaluations <- evaluated;
+  plan.knownAircraftCount <- known;
+  plan.totalAircraftEvalOps <- evalOpsTotal;
+  plan.sameTickAircraftEvalOps <- evalOps;
+  plan.sameTickAircraftEvaluations <- evalSameTick;
   if (perf != null) {
-    if (plan.c121EngineScanOps >= 0) perf.scanOps += plan.c121EngineScanOps;
-    perf.scanTicks += plan.c121EngineScanTicks;
+    if (plan.aircraftScanOps >= 0) perf.scanOps += plan.aircraftScanOps;
+    perf.scanTicks += plan.aircraftScanTicks;
     perf.engineEvals += evaluated;
   }
   return best;
@@ -1780,22 +1780,22 @@ function OpexAirChooseRoutePlane(catalog, plan, lines = null)
   local demandMark = PROBE_SPAN_TRACE ? OpexOpsMeasureBegin() : null;
   OpexAirPrepareDemandShadow(catalog, plan, lines);
   if (demandMark != null) OpexSpanAgg("air.c121.demand", demandMark);
-  if (perf != null && ("c121DemandOps" in plan)) {
-    if (plan.c121DemandOps >= 0) perf.demandOps += plan.c121DemandOps;
-    perf.demandTicks += ("c121DemandTicks" in plan) ? plan.c121DemandTicks : 0;
+  if (perf != null && ("airDemandEstimateOps" in plan)) {
+    if (plan.airDemandEstimateOps >= 0) perf.demandOps += plan.airDemandEstimateOps;
+    perf.demandTicks += ("airDemandEstimateTicks" in plan) ? plan.airDemandEstimateTicks : 0;
   }
-  if (!("c121Demand" in plan)) return null;
+  if (!("airRouteDemand" in plan)) return null;
   local staticTick0 = AIController.GetTick();
   local staticOps0 = AIController.GetOpsTillSuspend();
   local staticMark = PROBE_SPAN_TRACE ? OpexOpsMeasureBegin() : null;
   OpexAirPrepareEngineStatic(catalog, plan);
   if (staticMark != null) OpexSpanAgg("air.c121.static", staticMark);
   local staticTick1 = AIController.GetTick();
-  plan.c121EngineStaticTicks <- staticTick1 - staticTick0;
-  plan.c121EngineStaticOps <- OpexAirCalcDeltaOps(staticTick0, staticOps0);
+  plan.sharedAircraftInputTicks <- staticTick1 - staticTick0;
+  plan.sharedAircraftInputOps <- OpexAirCalcDeltaOps(staticTick0, staticOps0);
   if (perf != null) {
-    if (plan.c121EngineStaticOps >= 0) perf.staticOps += plan.c121EngineStaticOps;
-    perf.staticTicks += plan.c121EngineStaticTicks;
+    if (plan.sharedAircraftInputOps >= 0) perf.staticOps += plan.sharedAircraftInputOps;
+    perf.staticTicks += plan.sharedAircraftInputTicks;
   }
 
   local best = OpexAirScanRoutePlaneEngines(catalog, plan);
@@ -1812,11 +1812,11 @@ function OpexAirChooseRoutePlane(catalog, plan, lines = null)
   local initialEconomics = winnerEconomics.initial;
   local fullBest = winnerEconomics.full;
   local fullTick1 = AIController.GetTick();
-  plan.c121WinnerFullTicks <- fullTick1 - fullTick0;
-  plan.c121WinnerFullOps <- OpexAirCalcDeltaOps(fullTick0, fullOps0);
+  plan.winningAircraftEvalTicks <- fullTick1 - fullTick0;
+  plan.winningAircraftEvalOps <- OpexAirCalcDeltaOps(fullTick0, fullOps0);
   if (perf != null) {
-    if (plan.c121WinnerFullOps >= 0) perf.winnerOps += plan.c121WinnerFullOps;
-    perf.winnerTicks += plan.c121WinnerFullTicks;
+    if (plan.winningAircraftEvalOps >= 0) perf.winnerOps += plan.winningAircraftEvalOps;
+    perf.winnerTicks += plan.winningAircraftEvalTicks;
   }
   if (initialEconomics == null) {
     if (winnerMark != null) OpexSpanAgg("air.c121.winner", winnerMark);
@@ -1825,8 +1825,8 @@ function OpexAirChooseRoutePlane(catalog, plan, lines = null)
   if (fullBest == null) fullBest = initialEconomics;
   local decisionEconomics = fullBest;
   local portfolioEconomics = null;
-  plan.c121ChosenEngine <- best.plane.id;
-  plan.c121ChosenMailKnown <- (("engineMailKnown" in initialEconomics) && initialEconomics.engineMailKnown);
+  plan.chosenAircraftEngineId <- best.plane.id;
+  plan.chosenMailCapacityKnown <- (("engineMailKnown" in initialEconomics) && initialEconomics.engineMailKnown);
   if (winnerMark != null) OpexSpanAgg("air.c121.winner", winnerMark);
   local routeChoice = { plane = best.plane, economics = initialEconomics, decisionEconomics = decisionEconomics,
       portfolioEconomics = portfolioEconomics, targetPlanes = initialEconomics.planes };

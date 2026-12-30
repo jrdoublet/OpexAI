@@ -7,8 +7,8 @@
 // Keep fields and rocks explicit: clearing them also makes them
 // eligible for town rating restoration. On failure OpexRollback
 // clears the unbuilt platform tiles itself.
-OpexBeforePlatformClear <- OpexRailDemolish;
-OpexBeforePlatformQuote <- OpexSimulateRailInfraCost;
+OpexRailDemolishBeforeClearing <- OpexRailDemolish;
+OpexSimulateRailInfraCostBeforeClearing <- OpexSimulateRailInfraCost;
 OPEX_PLATFORM_AUTO_CLEAR <- false;
 
 function OpexPlatformWithoutTrees(p)
@@ -23,10 +23,10 @@ function OpexPlatformWithoutTrees(p)
 // Each execution quotes again, including after a geometry refresh.
 // A tree on either platform can trigger town rating restoration on
 // ground cleared earlier. Keep the entire original sequence in that case.
-function OpexQuoteBeforeClearing(plan, failure = null)
+function OpexSimulateRailInfraCostClearing(plan, failure = null)
 {
   OPEX_PLATFORM_AUTO_CLEAR = false;
-  local quote = OpexBeforePlatformQuote(plan, failure);
+  local quote = OpexSimulateRailInfraCostBeforeClearing(plan, failure);
   if (quote != null && OpexPlatformWithoutTrees(plan.planA) && OpexPlatformWithoutTrees(plan.planB) &&
       (!("doubleTrack" in plan) || plan.doubleTrack != 1 ||
        (OpexPlatformWithoutTrees(plan.planA2) && OpexPlatformWithoutTrees(plan.planB2)))) {
@@ -35,7 +35,7 @@ function OpexQuoteBeforeClearing(plan, failure = null)
   return quote;
 }
 
-function OpexClearWithPlatform(tile, where)
+function OpexRailDemolishClearing(tile, where)
 {
   if (OPEX_PLATFORM_AUTO_CLEAR &&
       (where == "exec_pre_a" || where == "exec_pre_b" ||
@@ -45,7 +45,7 @@ function OpexClearWithPlatform(tile, where)
     if (tile in RAIL_DEMOLISH_KEPT) delete RAIL_DEMOLISH_KEPT[tile];
     return true;
   }
-  return OpexBeforePlatformClear(tile, where);
+  return OpexRailDemolishBeforeClearing(tile, where);
 }
 
 // Automatic clearing bypasses the company limit. Require replenishment
@@ -55,6 +55,6 @@ if (AIGameSettings.IsValid("construction.clear_per_64k_frames") &&
     AIGameSettings.IsValid("construction.clear_frame_burst") &&
     AIGameSettings.GetValue("construction.clear_per_64k_frames") >= (1 << 16) &&
     AIGameSettings.GetValue("construction.clear_frame_burst") >= 1) {
-  ::OpexSimulateRailInfraCost = OpexQuoteBeforeClearing;
-  ::OpexRailDemolish = OpexClearWithPlatform;
+  ::OpexSimulateRailInfraCost = OpexSimulateRailInfraCostClearing;
+  ::OpexRailDemolish = OpexRailDemolishClearing;
 }

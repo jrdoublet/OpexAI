@@ -29,7 +29,7 @@ function OpexDispatchTaskGuardedCounted(task, year, dispatch)
   local ran = this._loopGuard(task, year, dispatch);
   local ops = OpexOpsMeasureEnd(mark);
   local ticks = AIController.GetTick() - mark.tick;
-  OpexLoopProfAddRaw("task." + task.name, ops, ticks, mark);
+  OpexLoopProfAddRaw("task." + OpexTaskExternalName(task), ops, ticks, mark);
   if (annual) OpexLoopProfAddRaw("annual", ops, ticks, mark);
   return ran;
 }

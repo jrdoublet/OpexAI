@@ -54,7 +54,7 @@ function OpexKeepReplaced(owner, line, pending, airIndex = -1)
 }
 
 // Avant la reconstitution par ordres : un avion sans ticket serait reintegre.
-function OpexProfitLoad()
+function OpexReconcileAfterLoadProfit()
 {
   if (typeof this._pendingLines == "array") foreach (line in this._pendingLines) {
     if (typeof line != "table" || !("airProfit" in line)) continue;
@@ -82,7 +82,7 @@ function OpexProfitLoad()
     }
     delete line.airProfit;
   }
-  this._loadBeforeProfit();
+  this._reconcileAfterLoadBeforeProfit();
 }
 
 // La projection est une copie superficielle. Vider la table partagee rend
@@ -111,42 +111,42 @@ function OpexTakeReplaced(line, year, profit)
   return amount;
 }
 
-OpexGrowBeforeProfit <- OpexRailGrowAdoptTrain;
-function OpexGrowWithProfit(owner, line, pending)
+OpexRailGrowAdoptTrainBeforeProfit <- OpexRailGrowAdoptTrain;
+function OpexRailGrowAdoptTrainProfit(owner, line, pending)
 {
   if (!pending.add) OpexKeepReplaced(owner, line, pending);
-  OpexGrowBeforeProfit(owner, line, pending);
+  OpexRailGrowAdoptTrainBeforeProfit(owner, line, pending);
 }
 
-OpexSwapBeforeProfit <- OpexRailLocoSwapAdopt;
-function OpexSwapWithProfit(owner, p, line)
+OpexRailLocoSwapAdoptBeforeProfit <- OpexRailLocoSwapAdopt;
+function OpexRailLocoSwapAdoptProfit(owner, p, line)
 {
   OpexKeepReplaced(owner, line, p);
-  OpexSwapBeforeProfit(owner, p, line);
+  OpexRailLocoSwapAdoptBeforeProfit(owner, p, line);
 }
 
 require("replaced_profit_generated.nut");
-OpexAI._loadBeforeProfit <- OpexAI._reconcileAfterLoad;
-OpexAI._reconcileAfterLoad <- OpexProfitLoad;
-::OpexRailGrowAdoptTrain = OpexGrowWithProfit;
-::OpexRailLocoSwapAdopt = OpexSwapWithProfit;
-::OpexLocoReplaceReconcile = OpexReconcileReplaced;
-OpexAI._locoReplaceStep <- OpexReplaceTrain;
+OpexAI._reconcileAfterLoadBeforeProfit <- OpexAI._reconcileAfterLoad;
+OpexAI._reconcileAfterLoad <- OpexReconcileAfterLoadProfit;
+::OpexRailGrowAdoptTrain = OpexRailGrowAdoptTrainProfit;
+::OpexRailLocoSwapAdopt = OpexRailLocoSwapAdoptProfit;
+::OpexLocoReplaceReconcile = OpexLocoReplaceReconcileProfit;
+OpexAI._locoReplaceStep <- OpexLocoReplaceStepProfit;
 // Conserver les enveloppes des sondes, dans leur ordre d'installation.
-OpexAI._opcodeReportLinesBeforeBanded <- OpexReportReplaced;
+OpexAI._opcodeReportLinesBeforeBanded <- OpexOpcodeReportLinesProfit;
 
-if (AIR_AIRPORT_UPGRADE) ::OpexAirUpgradeBuy = OpexReplaceUpgrade;
-if (LOAN_GATE_OFF) OpexAI._dispatchAirFleetRenew <- OpexReplaceCash;
+if (AIR_AIRPORT_UPGRADE) ::OpexAirUpgradeBuy = OpexAirUpgradeBuyProfit;
+if (LOAN_GATE_OFF) OpexAI._dispatchAirFleetRenew <- OpexDispatchAirFleetRenewCashProfit;
 else {
   local renew = AIR_GROW_IDLE ? OpexAI._dispatchAirFleetRenewBeforeIdleGrow : OpexAI._dispatchAirFleetRenew;
   // Le lot automatique conserve deja les deux profits dans OpenTTD.
   if (!("OpexRenewBatch" in this) || renew != OpexRenewBatch) {
-    if ("OpexRenewRefresh" in this && renew == OpexRenewRefresh) {
-      if (AIR_GROW_IDLE) OpexAI._dispatchAirFleetRenewBeforeIdleGrow <- OpexReplaceIdle;
-      else OpexAI._dispatchAirFleetRenew <- OpexReplaceIdle;
+    if ("OpexDispatchAirFleetRenewRefresh" in this && renew == OpexDispatchAirFleetRenewRefresh) {
+      if (AIR_GROW_IDLE) OpexAI._dispatchAirFleetRenewBeforeIdleGrow <- OpexDispatchAirFleetRenewIdleProfit;
+      else OpexAI._dispatchAirFleetRenew <- OpexDispatchAirFleetRenewIdleProfit;
     } else {
-      if (AIR_GROW_IDLE) OpexAI._dispatchAirFleetRenewBeforeIdleGrow <- OpexReplaceAircraft;
-      else OpexAI._dispatchAirFleetRenew <- OpexReplaceAircraft;
+      if (AIR_GROW_IDLE) OpexAI._dispatchAirFleetRenewBeforeIdleGrow <- OpexDispatchAirFleetRenewAirProfit;
+      else OpexAI._dispatchAirFleetRenew <- OpexDispatchAirFleetRenewAirProfit;
     }
   }
 }

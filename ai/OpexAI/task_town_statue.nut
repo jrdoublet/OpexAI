@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 jrdoublet
-/* V249 : au plus une visite par mois, sans emprunt ni passe projets arretee faute de caisse.
+/* au plus une visite par mois, sans emprunt ni passe projets arretee faute de caisse.
  * OpexStatueExtraTownsHook examine les autres villes apres le premier achat.
  * Sans avance de valeur, remboursement sur dix ans au gain plafonne par la recette observee.
  * Le gain et la capacite sont evalues aux gares.
@@ -9,14 +9,14 @@
 
 const STATUE_LOG_HORIZON_YEARS = 5; // Horizon historique du journal hors politique stricte.
 /* Remboursement strict sur dix ans tant que la garde d'avance de valeur est fausse
- * (decision utilisateur du 29/10, docs/taches.md) : gain annuel x 10 > cout. */
+ * (decision utilisateur du 29/10) : gain annuel x 10 > cout. */
 const STATUE_STRICT_HORIZON_YEARS = 10;
 /* Quand notre valeur vaut au moins 110 % de celle du
  * meilleur concurrent, la contrainte stricte de remboursement est levee (decision
  * utilisateur du 05/12). */
 const STATUE_LEAD_VALUE_PCT = 110;
 
-/* Note PASS des aeroports AAAHogEx mesuree fin 1970 (docs/taches.md:156, mesure du 06/12).
+/* Note PASS des aeroports AAAHogEx mesuree fin 1970 (mesure du 06/12).
  * Plancher de la note rivale inconnue : une note rivale plus haute rend le gain plus petit.
  * Cette estimation sert aux campagnes municipales du niveau Easy. */
 const OPEX_SHARED_RIVAL_RATING_FLOOR = 183;
@@ -38,7 +38,7 @@ function OpexSharedRivalRating(supplied, production)
 }
 
 /* Valeur d'entreprise courante (CalculateCompanyValue du moteur) de chaque
- * compagnie ; vrai si la notre vaut au moins V249_LEAD_VALUE_PCT % de la
+ * compagnie ; vrai si la notre vaut au moins STATUE_LEAD_VALUE_PCT % de la
  * meilleure valeur adverse, ou s'il n'y a aucun adversaire. */
 function OpexStatueHasValueLead()
 {
@@ -105,7 +105,7 @@ function OpexEstimVLog(kind, id, project)
       + " score=" + project.score);
 }
 
-/* V249 mode 2 : capital du meilleur projet admissible et financable maintenant dans la liste des projets */
+/* capital du meilleur projet admissible et financable maintenant dans la liste des projets */
 function OpexStatueBestProjectCapital(projects, lines, currentCash)
 {
   if (projects == null || !("best" in projects) || projects.best == null) return 0;
@@ -121,7 +121,7 @@ function OpexStatueBestProjectCapital(projects, lines, currentCash)
   return 0;
 }
 
-/* V249 mode 2 : cout du renouvellement V252 en attente sur une ligne rentable (ne pas l'evincer) */
+/* cout du renouvellement des avions en attente sur une ligne rentable (ne pas l'evincer) */
 function OpexStatueGetPendingRenewCost(ai)
 {
   if (ai == null || ai._lines == null || ai._lines.len() == 0 || ai._catalog == null) return 0;
@@ -214,45 +214,42 @@ function OpexStatueMeasureCost(townId)
   return account.GetCosts();
 }
 
+// Sans file commune, chaque ligne applique sa propre limite de saturation.
+function OpexStatueStationQueue(lines, station, cargo)
+{
+  return null;
+}
+
 /* Capacite disponible et revenu unitaire estime d'une ligne pour un cargo donne */
-function OpexStatueLineServiceInfo(line, stationId, cargo)
+function OpexStatueLineServiceInfo(line, stationId, cargo, queue = null)
 {
   local vehicles = OpexEndBLineVehicleIds(line, stationId);
   local totalVehCap = 0;
-  local vehCount = 0;
   if (vehicles != null) {
     foreach (v in vehicles) {
       if (!AIVehicle.IsValidVehicle(v)) continue;
       totalVehCap += AIVehicle.GetCapacity(v, cargo);
-      vehCount++;
     }
   }
-  if (vehCount == 0 || totalVehCap <= 0) {
+  if (totalVehCap <= 0) {
     return { spareCapacity = 0, unitRevenue = 0.0 };
   }
 
   /* Seuil de saturation historique : deux capacites de vehicules en attente,
-   * pas la capacite d'une rotation mesuree (revue 07/12, rapport 33, P3-2). */
-  local waiting = AIStation.GetCargoWaiting(stationId, cargo);
-  if (waiting > totalVehCap * 2) {
+   * pas la capacite d'une rotation mesuree. */
+  if (queue == null && AIStation.GetCargoWaiting(stationId, cargo) > totalVehCap * 2) {
     return { spareCapacity = 0, unitRevenue = 0.0 };
   }
 
   /* Replis historiques : la distance est utilisee directement comme des jours, puis
    * 30 jours si elle manque. Il n'y a pas de conversion par vitesse dans ce chemin ;
-   * limite d'unite signalee dans la revue du 07/12, rapport 33, P3-2. */
-  local oneWayDays = 0;
-  if (("predOneWayDays" in line) && line.predOneWayDays > 0) {
-    oneWayDays = line.predOneWayDays;
-  } else if (("distance" in line) && line.distance > 0) {
-    oneWayDays = line.distance;
-  } else {
-    oneWayDays = 30;
-  }
+   * limite d'unite signalee par le recours a la distance brute. */
+  local oneWayDays = ("predOneWayDays" in line) ? line.predOneWayDays : null;
+  if (oneWayDays == null || oneWayDays <= 0)
+    oneWayDays = (("distance" in line) && line.distance > 0) ? line.distance : 30;
   local roundTripDays = 2 * oneWayDays;
   if (roundTripDays < 1) roundTripDays = 1;
-  local annualTrips = 365.0 / roundTripDays;
-  local annualCapacity = (totalVehCap * annualTrips).tointeger();
+  local annualCapacity = (totalVehCap * (365.0 / roundTripDays)).tointeger();
 
   /* predCarried est mensuel (economy.nut, air_economics_c121.nut : capacite par mois) ; le reste
    * du calcul est annuel. */
@@ -267,10 +264,10 @@ function OpexStatueLineServiceInfo(line, stationId, cargo)
     foreach (vehicle in vehicles)
       if (AIVehicle.IsValidVehicle(vehicle)) expenses += AIVehicle.GetRunningCost(vehicle);
     unitRevenue = (profit + expenses).tofloat() / currentCarried;
-  } else if (("predRevenue" in line) && line.predRevenue > 0 && ("predCarried" in line) && line.predCarried > 0) {
-    unitRevenue = line.predRevenue.tofloat() / (line.predCarried * 12);
-  } else if (("predicted" in line) && line.predicted > 0 && ("predCarried" in line) && line.predCarried > 0) {
-    unitRevenue = line.predicted.tofloat() / (line.predCarried * 12);
+  } else if (("predRevenue" in line) && line.predRevenue > 0 && currentCarried > 0) {
+    unitRevenue = line.predRevenue.tofloat() / currentCarried;
+  } else if (("predicted" in line) && line.predicted > 0 && currentCarried > 0) {
+    unitRevenue = line.predicted.tofloat() / currentCarried;
   }
 
   /* Sans prix, ne pas diluer la recette unitaire des autres lignes de la gare. */
@@ -281,7 +278,7 @@ function OpexStatueLineServiceInfo(line, stationId, cargo)
 /* Apres la meilleure ville, les autres villes admises attendent une autre visite. */
 function OpexStatueExtraTownsHook(ai, strict, kept) {}
 
-/* V249 mode 2 : gain marginal capturable (V249a + V249b + V249c) */
+/* gain marginal capturable (trois composantes) */
 function OpexStatueDispatchMarginal(ai, ym, year)
 {
   /* Regles strictes seulement sans avance de valeur. */
@@ -292,7 +289,7 @@ function OpexStatueDispatchMarginal(ai, ym, year)
     foreach (line in ai._lines) {
       if (line == null) continue;
       nLines++;
-      local isFreight = (("kind" in line) && line.kind == "freight");
+      local loadingEnds = (("kind" in line) && line.kind == "freight") ? ["A"] : ["A", "B"];
       local cargos = [line.cargo];
       if (("cargo2" in line) && line.cargo2 >= 0 && line.cargo2 != line.cargo) {
         cargos.append(line.cargo2);
@@ -300,14 +297,6 @@ function OpexStatueDispatchMarginal(ai, ym, year)
 
       foreach (cg in cargos) {
         if (!AICargo.IsValidCargo(cg)) continue;
-        local loadingEnds = [];
-        if (isFreight) {
-          loadingEnds.append("A");
-        } else {
-          loadingEnds.append("A");
-          loadingEnds.append("B");
-        }
-
         foreach (endName in loadingEnds) {
           local stationId = OpexLineStationId(line, endName);
           if (stationId < 0 || !AIStation.IsValidStation(stationId)) continue;
@@ -316,11 +305,11 @@ function OpexStatueDispatchMarginal(ai, ym, year)
           if (!AITown.IsValidTown(townId)) continue;
 
           if (!(townId in byTownCargoStation)) byTownCargoStation[townId] <- {};
-          if (!(cg in byTownCargoStation[townId])) byTownCargoStation[townId][cg] <- {};
-          if (!(stationId in byTownCargoStation[townId][cg])) {
-            byTownCargoStation[townId][cg][stationId] <- [];
-          }
-          byTownCargoStation[townId][cg][stationId].append(line);
+          local town = byTownCargoStation[townId];
+          if (!(cg in town)) town[cg] <- {};
+          local stops = town[cg];
+          if (!(stationId in stops)) stops[stationId] <- [];
+          stops[stationId].append(line);
         }
       }
     }
@@ -412,18 +401,22 @@ function OpexStatueDispatchMarginal(ai, ym, year)
           }
         }
         local stationDeltaCargo = (annualProd * deltaByte) / OPEX_SHARED_RATING_DIV;
+        local queue = OpexStatueStationQueue(linesList, stId, cg);
+        if (queue && queue < 0) continue;
         local stationSpareCap = 0;
         local stationRevWeighted = 0.0;
 
         foreach (line in linesList) {
-          local sInfo = OpexStatueLineServiceInfo(line, stId, cg);
+          local sInfo = OpexStatueLineServiceInfo(line, stId, cg, queue);
           stationSpareCap += sInfo.spareCapacity;
           stationRevWeighted += sInfo.spareCapacity * sInfo.unitRevenue;
         }
 
         if (stationSpareCap <= 0) continue;
         local stationAvgUnitRev = stationRevWeighted / stationSpareCap;
-        local deliverableStation = stationDeltaCargo < stationSpareCap ? stationDeltaCargo : stationSpareCap;
+        // La file passe avant le trafic neuf, sans changer les poids des lignes.
+        local free = queue ? stationSpareCap - queue : stationSpareCap;
+        local deliverableStation = stationDeltaCargo < free ? stationDeltaCargo : free;
         if (deliverableStation <= 0) continue;
 
         local stGain = (deliverableStation * stationAvgUnitRev).tointeger();
@@ -438,7 +431,7 @@ function OpexStatueDispatchMarginal(ai, ym, year)
         cargoExtraTotal += deliverableStation;
         cargoRevSum += deliverableStation * stationAvgUnitRev;
         foreach (line in linesList) {
-          local sInfo = OpexStatueLineServiceInfo(line, stId, cg);
+          local sInfo = OpexStatueLineServiceInfo(line, stId, cg, queue);
           local mode = ("mode" in line) ? line.mode : "unknown";
           if (!(mode in cargoModeRevenues)) cargoModeRevenues.rawset(mode, 0.0);
           cargoModeRevenues[mode] += deliverableStation * sInfo.spareCapacity
@@ -538,8 +531,8 @@ function OpexAI::_dispatchTownStatue(task, year)
 {
   local date = AIDate.GetCurrentDate();
   local ym = year * 12 + AIDate.GetMonth(date);
-  if (this._v249StatueMonth == ym) return false;
-  this._v249StatueMonth = ym;
+  if (this._lastStatueMonth == ym) return false;
+  this._lastStatueMonth = ym;
 
   local cashStop = STATUE_CASH_STOP_ACTIVE;
   ::STATUE_CASH_STOP_ACTIVE = false;
@@ -553,7 +546,7 @@ function OpexAI::_dispatchTownStatue(task, year)
     return true;
   }
 
-  /* V249 mode 2 (V249a+b+c), seul mode depuis le 18/11 ; le mode 1 est retire. */
+  /* Statues avec trois composantes de gain, seul mode depuis le 18/11 ; le mode 1 est retire. */
   local res = OpexStatueDispatchMarginal(this, ym, year);
   return res;
 }

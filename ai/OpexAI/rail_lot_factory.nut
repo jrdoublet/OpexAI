@@ -120,14 +120,14 @@ function OpexFactoryPublish(owner, s, generated, row, c)
       if (kept.len()) groups[k] = kept;
       else delete groups[k];
     }
-    if (k in s.eb14Published) delete s.eb14Published[k];
+    if (k in s.publishedRailPairs) delete s.publishedRailPairs[k];
   }
   if (!("factoryQuotes" in generated)) generated.factoryQuotes <- {};
   if (previous.key != null && previous.key in generated.factoryQuotes) delete generated.factoryQuotes[previous.key];
   previous.key = key;
   if (p != null) {
     previous.offer = clone c;
-    s.eb14Published.rawset(key, true);
+    s.publishedRailPairs.rawset(key, true);
     generated.factoryQuotes.rawset(key, p);
     OpexProjectRememberAll(groups, p, { modeCandidates = 0, modeAlternatives = 0 });
   }
@@ -265,14 +265,14 @@ function OpexFactoryStep(owner, s, generated)
       if (!carry || !(site.tile in f.last)) continue;
       local last = f.last[site.tile];
       local c = last.offer;
-      if (c == null || last.id != site.id || last.cargo != cargo || last.key in s.eb14Published
+      if (c == null || last.id != site.id || last.cargo != cargo || last.key in s.publishedRailPairs
           || !OpexFactoryFed(owner, item) || !OpexFactoryValid(owner, c)
           || OpexAbandonedPairKey(c) in owner._abandonedPairs || OpexOriginServed(owner._lines, c.dst, false)) continue;
       // Only the private batch needs a copy. FilterLiveRail rebuilds its
       // top list from projects and checks for refusals before merging.
       if (!("factoryQuotes" in generated)) generated.factoryQuotes <- {};
       generated.factoryQuotes.rawset(last.key, OpexProjectFromCandidate(clone c));
-      s.eb14Published.rawset(last.key, true);
+      s.publishedRailPairs.rawset(last.key, true);
     }
   }
   for (local i = 0; i < queue.len(); i++) {
@@ -355,9 +355,9 @@ function OpexFactoryBuild(catalog, budget, c, ratio, cap = null)
   return OpexFactoryBuildBase(catalog, budget, c, ratio, cap);
 }
 
-function OpexFactoryClose(event)
+function OpexOnIndustryCloseFactory(event)
 {
-  this._factoryCloseBase(event);
+  this._onIndustryCloseBeforeFactory(event);
   local closed = AIEventIndustryClose.Convert(event);
   if (closed == null) return;
   local id = closed.GetIndustryID();
@@ -368,9 +368,9 @@ function OpexFactoryClose(event)
 
 // Settings run after all optional list and band wrappers have been installed.
 // A reload in the same VM must bind the new controller, not wrap twice.
-function OpexFactorySettings()
+function OpexLoadSettingsFactory()
 {
-  OpexFactorySettingsBase();
+  OpexLoadSettingsBeforeFactory();
   this._factory = { month = -1, next = 0, steel = null, goods = null, rows = {}, extra = {}, last = {}, cursor = 0 };
   if (OpexAsyncGenerateRail != OpexFactoryGenerate) {
     ::OpexFactoryGenerateBase <- OpexAsyncGenerateRail;
@@ -399,7 +399,7 @@ function OpexFactorySettings()
   ::OpexProjectInsertDefensive = OpexFactoryInsert.bindenv(this);
 }
 
-::OpexFactorySettingsBase <- OpexLoadSettings;
-::OpexLoadSettings = OpexFactorySettings;
-OpexAI._factoryCloseBase <- OpexAI._onIndustryClose;
-OpexAI._onIndustryClose <- OpexFactoryClose;
+::OpexLoadSettingsBeforeFactory <- OpexLoadSettings;
+::OpexLoadSettings = OpexLoadSettingsFactory;
+OpexAI._onIndustryCloseBeforeFactory <- OpexAI._onIndustryClose;
+OpexAI._onIndustryClose <- OpexOnIndustryCloseFactory;

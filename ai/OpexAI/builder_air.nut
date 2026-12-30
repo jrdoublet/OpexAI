@@ -23,7 +23,7 @@ AIR_PLAN_SLICE_OPS <- 180000;
 AIR_SCAN_SLICE_OPS <- 150000;
 AIR_MAX_PLANES_PER_ROUTE <- 16;
 AIR_PLAN_DIAG_SEQ <- 0;
-/* Plafond de distance aerienne (0 = illimite, docs/taches.md C6 supprime) */
+/* Plafond de distance aerienne (0 pour une distance illimitee). */
 AIR_MAX_DISTANCE <- 0;
 /* Cache de sites d'aeroport par ville et type d'aeroport (C33.1) */
 AIR_SITE_CACHE_ENABLED <- true;
@@ -41,7 +41,7 @@ AIR_STATION_COVERAGE_MISSES <- 0;
  * evaluations endpoint x PASS/MAIL de reutiliser exactement le meme ensemble
  * AITileList_StationCoverage. Les ratings ne sont volontairement pas caches. */
 OPEX_AIR_STATION_COVER_CACHE <- {};
-/* C36.3 : Filtre d'emprise sans AITestMode avant la sonde (defaut 1, banc 20x10). */
+/* Verifier l'emprise sans AITestMode avant de simuler la construction. */
 /* C33.2 : Arrets de bus joints au chantier aeroport */
 
 require("air_coverage.nut");

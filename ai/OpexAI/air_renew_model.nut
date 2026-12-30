@@ -7,15 +7,15 @@ OPEX_RENEW_MODEL <- null;
 // Only the log needs the preview ID. Remember the name before acceptance,
 // then use the same tie breaker as OpexAirIntroLogResolve.
 OPEX_MODEL_OFFER <- null;
-function OpexModelOffer(event)
+function OpexAirIntroLogOfferModel(event)
 {
-  ::OPEX_MODEL_OFFER = OpexModelOfferBase(event);
+  ::OPEX_MODEL_OFFER = OpexAirIntroLogOfferBeforeModel(event);
   return OPEX_MODEL_OFFER;
 }
 
 if ("OpexAirIntroLogOffer" in this) {
-  ::OpexModelOfferBase <- OpexAirIntroLogOffer;
-  ::OpexAirIntroLogOffer = OpexModelOffer;
+  ::OpexAirIntroLogOfferBeforeModel <- OpexAirIntroLogOffer;
+  ::OpexAirIntroLogOffer = OpexAirIntroLogOfferModel;
 }
 
 function OpexModelPreview()
@@ -51,7 +51,7 @@ function OpexModelCatalog(owner)
   }
 }
 
-function OpexModelDirty(reason, catalogLayers = null, candidateLayers = null,
+function OpexMarkDirtyModel(reason, catalogLayers = null, candidateLayers = null,
                         portfolio = false, selection = false, affectedKind = null,
                         affectedId = -1, affectedMode = null, targetedRelevant = true)
 {
@@ -71,7 +71,7 @@ function OpexModelDirty(reason, catalogLayers = null, candidateLayers = null,
                               affectedKind, affectedId, affectedMode, targetedRelevant);
 }
 
-function OpexModelNext()
+function OpexRunNextTaskWithSlackLedgerModel()
 {
   local model = OPEX_RENEW_MODEL;
   // A visit can outlast a month even at the normal opcode budget.
@@ -79,7 +79,7 @@ function OpexModelNext()
   // another priority visit. A new signal replaces the model and goes first.
   if (model != null && ("queueDue" in model)) {
     delete model.queueDue;
-    return this._modelNextBase();
+    return this._runNextTaskWithSlackLedgerBeforeModel();
   }
   if (model != null && MODE_AIR && this._projects != null && this._catalog != null && this._lines != null && this._taskQueue != null) {
     // Let the ordinary queue finish the search holding a band publication.
@@ -87,22 +87,22 @@ function OpexModelNext()
     local job = this._po01cJob;
     if (job != null && (OpexAsyncPoolHoldWaiting(this, job)
         || (("handSearch" in job) && this._railSearch != null && job.handSearch == this._railSearch)))
-      return this._modelNextBase();
+      return this._runNextTaskWithSlackLedgerBeforeModel();
     local date = AIDate.GetCurrentDate();
     local year = AIDate.GetYear(date);
     local month = year * AIR_MAIL_MONTHS_PER_YEAR + AIDate.GetMonth(date);
     if (model.month != month) foreach (task in this._taskQueue) {
-      if (task.name != "v252_air_engine_refresh") continue;
+      if (task.name != "renew_aircraft") continue;
       if (!task.enabled || task.name in this._failedTasks) break;
       if (model.catalog != this._catalog) OpexModelCatalog(this);
       // Do not move the ordinary cursor. A fresh signal can follow a visit
       // earlier this month. Preserve the elapsed quota in all other cases.
-      if (this._v252RefreshMonth == month) this._v252RefreshMonth = -1;
+      if (this._lastAirRenewalReviewMonth == month) this._lastAirRenewalReviewMonth = -1;
       task.dueCycle = this._taskCycle + 1;
       local ran = this._dispatchTaskGuarded(task, year, OpexDispatchSelectedTask);
       // Remember the opening month, never the closing one. If the payer
       // stopped on a new book, next turn re-quotes without the pending orders.
-      model.month = this._v252RefreshMonth;
+      model.month = this._lastAirRenewalReviewMonth;
       if (DECISION_LOG) OpexModelLog("visit");
       if (model.left == 0) {
         if (DECISION_LOG) OpexModelLog("done");
@@ -116,14 +116,14 @@ function OpexModelNext()
       return ran;
     }
   }
-  return this._modelNextBase();
+  return this._runNextTaskWithSlackLedgerBeforeModel();
 }
 
 // Never persist the book, offers or catalog. A save inside a visit keeps
 // the previous month until dispatch returns, so a partial visit can retry.
-function OpexModelSave()
+function OpexSaveModel()
 {
-  local data = this._modelSaveBase();
+  local data = this._saveBeforeModel();
   local model = OPEX_RENEW_MODEL;
   if (model != null) {
     data.airRenewModel <- { engine = model.engine, date = model.date, left = model.left };
@@ -132,9 +132,9 @@ function OpexModelSave()
   return data;
 }
 
-function OpexModelLoad(version, data)
+function OpexLoadModel(version, data)
 {
-  this._modelLoadBase(version, data);
+  this._loadBeforeModel(version, data);
   ::OPEX_RENEW_MODEL = null;
   if (typeof data != "table" || !("airRenewModel" in data)) return;
   local saved = data.airRenewModel;
@@ -159,13 +159,13 @@ function OpexModelCapacity(ym, previous, cache, stats)
 }
 
 OpexAI._modelDirtyBase <- OpexAI._markDirty;
-OpexAI._modelSaveBase <- OpexAI.Save;
-OpexAI.Save <- OpexModelSave;
-OpexAI._modelLoadBase <- OpexAI.Load;
-OpexAI.Load <- OpexModelLoad;
-OpexAI._markDirty <- OpexModelDirty;
-OpexAI._modelNextBase <- OpexAI._runNextTaskWithSlackLedger;
-OpexAI._runNextTaskWithSlackLedger <- OpexModelNext;
+OpexAI._saveBeforeModel <- OpexAI.Save;
+OpexAI.Save <- OpexSaveModel;
+OpexAI._loadBeforeModel <- OpexAI.Load;
+OpexAI.Load <- OpexLoadModel;
+OpexAI._markDirty <- OpexMarkDirtyModel;
+OpexAI._runNextTaskWithSlackLedgerBeforeModel <- OpexAI._runNextTaskWithSlackLedger;
+OpexAI._runNextTaskWithSlackLedger <- OpexRunNextTaskWithSlackLedgerModel;
 if ("_renewBeforeCapacity" in OpexAI) {
   OpexAI._renewBeforeCapacity <- OpexModelVisit;
   OpexAI._renewCapacityBatches <- OpexModelCapacity;
@@ -185,13 +185,13 @@ function OpexModelInstallBatch()
   }
 }
 
-// Generated by sweeps/air_renew_model_generate.py
+// Reuse the current fleet quote until a change invalidates it.
 
 function OpexRenewBatchModel(task, year)
 {
   local date = AIDate.GetCurrentDate();
   local ym = AIDate.GetYear(date) * AIR_MAIL_MONTHS_PER_YEAR + AIDate.GetMonth(date);
-  local previous = this._v252RefreshMonth;
+  local previous = this._lastAirRenewalReviewMonth;
   if (previous == ym) return false;
   local mark = DECISION_LOG ? OpexOpsMeasureBegin() : null;
   local cache = { tick = null, total = 0, reads = 0 };
@@ -206,7 +206,7 @@ function OpexRenewBatchModel(task, year)
 function OpexRenewVisitModel(ym, previous, cache, stats)
 {
   local quota = previous > 0 && ym > previous ? ym - previous : 1;
-  this._v252RefreshMonth = ym;
+  this._lastAirRenewalReviewMonth = ym;
   local cashStop = OPEX_AIR_RENEW_CASH_STOP;
   local logVisit = DECISION_LOG;
   ::OPEX_AIR_RENEW_CASH_STOP = false;
@@ -349,7 +349,7 @@ function OpexRenewVisitModel(ym, previous, cache, stats)
 function OpexRenewCapacityBatchesModel(ym, previous, cache, stats)
 {
   local quota = previous > 0 && ym > previous ? ym - previous : 1;
-  this._v252RefreshMonth = ym;
+  this._lastAirRenewalReviewMonth = ym;
   local cashStop = OPEX_AIR_RENEW_CASH_STOP;
   local logVisit = DECISION_LOG;
   ::OPEX_AIR_RENEW_CASH_STOP = false;

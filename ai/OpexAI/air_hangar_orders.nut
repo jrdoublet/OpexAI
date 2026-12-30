@@ -12,10 +12,10 @@
  * - sans ordre de hangar dans la liste, le jeu ne revise qu'au premier atterrissage apres 100 jours.
  *   Une etape de 60 jours attend donc 120 jours, une etape de 90 jours en attend 180.
  *
- * Constat (docs/journaux/avions_en_panne_20261222.md) : 15 % de nos avions volent en panne sur une
- * carte de 512x512 et 22 % sur 1024x1024, contre 1 a 9 % pour AAAHogEx, qui met un ordre de hangar
- * dans la liste de chaque avion. L'envoi par l'IA (air_service_cliff, retire) echouait : un ordre
- * donne en vol peut viser l'aeroport quitte. Une liste d'ordres n'a pas ce defaut.
+ * Un avion en panne perd du temps en vol. L'envoyer au hangar a cet
+ * instant peut lui faire viser l'aeroport qu'il vient de quitter.
+ * Un ordre d'entretien place dans le parcours permet de choisir le
+ * hangar du prochain arret et d'eviter ce retour en arriere.
  *
  * Quoi : pour chaque ligne, la cadence qui perd le moins de jours par etape, pannes et detour au
  * sol compris : celle du jeu, un hangar par aller-retour, ou un hangar a chaque bout. Sur une etape

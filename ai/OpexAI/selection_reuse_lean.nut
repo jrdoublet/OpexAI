@@ -3,8 +3,8 @@
 // A previous empty result is a hint, never a proof. Groups, ready stock
 // and even individual quotes can change in place. Check the actual live
 // sequence after merging and filtering. No saved state is needed.
-OpexSelectBeforeReuse <- OpexProjectSelectAffordable;
-OpexStampBeforeReuse <- OpexProjectsStampSelectionStats;
+OpexProjectSelectAffordableBeforeReused <- OpexProjectSelectAffordable;
+OpexProjectsStampSelectionStatsPreReuse <- OpexProjectsStampSelectionStats;
 SELECTION_EMPTY_BOUND <- null;
 SELECTION_PENDING_STATS <- null;
 
@@ -22,12 +22,12 @@ function OpexSelectionQuote(p)
   return cap;
 }
 
-function OpexSelectChecked(alternatives, capitalBudget, limit, realSelection = true, abandonedPairs = null)
+function OpexProjectSelectAffordableReused(alternatives, capitalBudget, limit, realSelection = true, abandonedPairs = null)
 {
   SELECTION_PENDING_STATS = null;
   if (!realSelection || DECISION_LOG || PROBE_SPAN_TRACE || PROBE_SELECT_REJECT
       || SELECT_TRACE_TEST_ONLY || PROBE_BOTTLENECK_ENABLED)
-    return OpexSelectBeforeReuse(alternatives, capitalBudget, limit, realSelection, abandonedPairs);
+    return OpexProjectSelectAffordableBeforeReused(alternatives, capitalBudget, limit, realSelection, abandonedPairs);
   if (SELECTION_EMPTY_BOUND != null && capitalBudget < SELECTION_EMPTY_BOUND
       && alternatives.len() > 0) {
     local minimum = null;
@@ -40,7 +40,7 @@ function OpexSelectChecked(alternatives, capitalBudget, limit, realSelection = t
     }
     if (minimum != null) {
       // Keep K_dec, pressure samples, slot state and the insertion stamp.
-      local empty = OpexSelectBeforeReuse([], capitalBudget, limit, true, abandonedPairs);
+      local empty = OpexProjectSelectAffordableBeforeReused([], capitalBudget, limit, true, abandonedPairs);
       SELECTION_PENDING_STATS = { pool = alternatives, funded = empty, minimum = minimum };
       return empty;
     }
@@ -49,7 +49,7 @@ function OpexSelectChecked(alternatives, capitalBudget, limit, realSelection = t
   local funded;
   OpexProjectFinanceCapital = OpexSelectionQuote;
   try {
-    funded = OpexSelectBeforeReuse(alternatives, capitalBudget, limit, true, abandonedPairs);
+    funded = OpexProjectSelectAffordableBeforeReused(alternatives, capitalBudget, limit, true, abandonedPairs);
   } catch (error) {
     OpexProjectFinanceCapital = OpexUncachedQuote;
     SELECTION_QUOTES = null;
@@ -60,20 +60,20 @@ function OpexSelectChecked(alternatives, capitalBudget, limit, realSelection = t
   return funded;
 }
 
-function OpexStampChecked(stats, projects, alternatives, funded, capitalBudget, extras)
+function OpexProjectsStampSelectionStatsReuse(stats, projects, alternatives, funded, capitalBudget, extras)
 {
   local pending = SELECTION_PENDING_STATS;
   SELECTION_PENDING_STATS = null;
   local paired = pending != null && pending.pool == alternatives && pending.funded == funded;
   if (paired && pending.minimum != null) {
-    OpexStampBeforeReuse(stats, projects, [], funded, capitalBudget, extras);
+    OpexProjectsStampSelectionStatsPreReuse(stats, projects, [], funded, capitalBudget, extras);
     stats.minCapital = pending.minimum;
     stats.nextProjectCapital = pending.minimum;
     stats.emptyCause = "all_unaffordable";
   } else {
     if (paired) OpexProjectFinanceCapital = OpexSelectionQuote;
     try {
-      OpexStampBeforeReuse(stats, projects, alternatives, funded, capitalBudget, extras);
+      OpexProjectsStampSelectionStatsPreReuse(stats, projects, alternatives, funded, capitalBudget, extras);
     } catch (error) {
       OpexProjectFinanceCapital = OpexUncachedQuote;
       SELECTION_QUOTES = null;
@@ -85,12 +85,12 @@ function OpexStampChecked(stats, projects, alternatives, funded, capitalBudget, 
   SELECTION_EMPTY_BOUND = funded.len() == 0 ? stats.minCapital : null;
 }
 
-OpexProjectSelectAffordable = OpexSelectChecked;
-OpexProjectsStampSelectionStats = OpexStampChecked;
+OpexProjectSelectAffordable = OpexProjectSelectAffordableReused;
+OpexProjectsStampSelectionStats = OpexProjectsStampSelectionStatsReuse;
 
 // Keep the arbitration wrapper (including its deletions). Only keys
 // actually present in stock need to be recorded as seen.
-function OpexMergeSelectionStock(alternatives, railReadyStock)
+function OpexRailPrepMergeAlternativesReused(alternatives, railReadyStock)
 {
   if (!(MODE_AIR && MODE_RAIL) || OPEX_AIR_CAT_FIRST_YEAR_ACTIVE) return alternatives;
   if (railReadyStock == null || alternatives == null) return alternatives;
@@ -107,7 +107,7 @@ function OpexMergeSelectionStock(alternatives, railReadyStock)
     if (("ok" in entry.plan) && !entry.plan.ok) continue;
     if (("payload" in project) && project.payload != null) {
       project.payload.rawset("railPlan", entry.plan);
-      project.payload.rawset("c121PrepStock", true);
+      project.payload.rawset("preparedDuringAirYear", true);
     }
   }
   foreach (pairKey, entry in railReadyStock) {
@@ -117,7 +117,7 @@ function OpexMergeSelectionStock(alternatives, railReadyStock)
     if (("ok" in entry.plan) && !entry.plan.ok) continue;
     if (("payload" in entry.project) && entry.project.payload != null) {
       entry.project.payload.rawset("railPlan", entry.plan);
-      entry.project.payload.rawset("c121PrepStock", true);
+      entry.project.payload.rawset("preparedDuringAirYear", true);
     }
     alternatives.push(entry.project);
   }
@@ -125,10 +125,10 @@ function OpexMergeSelectionStock(alternatives, railReadyStock)
 }
 
 if (OpexRailPrepMergeAlternatives == OpexArbitrageDirectMerge)
-  OpexRailPrepMergeAlternatives = OpexMergeSelectionStock;
-OpexArbitrageDirectMerge = OpexMergeSelectionStock;
+  OpexRailPrepMergeAlternatives = OpexRailPrepMergeAlternativesReused;
+OpexArbitrageDirectMerge = OpexRailPrepMergeAlternativesReused;
 
-// Use the ordinary V279 prologue, including month and revision changes.
+// Use the ordinary filter prologue, including month and revision changes.
 // On any miss or second slot let the original process the entire batch.
 // Do not commit any hit counts before that decision.
 function OpexFilterSelectionHits(pool, abandoned, lines)
@@ -140,12 +140,12 @@ function OpexFilterSelectionHits(pool, abandoned, lines)
   foreach (p in pool) {
     if (p != null && ("mode" in p) && p.mode == "air") {
       local plan = ("payload" in p) ? p.payload : null;
-      if (!("_v279Stamp" in p) || p._v279Stamp != stamp
-          || (plan != null && ((("c83OwnSecondSlotA" in plan) && plan.c83OwnSecondSlotA)
-              || (("c83OwnSecondSlotB" in plan) && plan.c83OwnSecondSlotB))))
+      if (!("_projectFilterStamp" in p) || p._projectFilterStamp != stamp
+          || (plan != null && ((("secondAirportSlotA" in plan) && plan.secondAirportSlotA)
+              || (("secondAirportSlotB" in plan) && plan.secondAirportSlotB))))
         return OpexFilterAirAltsLargeMap(pool, abandoned, lines);
       hits++;
-      if (!p._v279Live) continue;
+      if (!p._cachedProjectIsLive) continue;
     }
     live.append(p);
   }
@@ -155,12 +155,12 @@ function OpexFilterSelectionHits(pool, abandoned, lines)
 
 // Uninstrumented publication. Keep the original when any diagnostic
 // consumes the original sequence or observes intermediate phases.
-OpexReselectBeforeReuse <- OpexReselectProjects;
-function OpexReselectCompact(projects, capitalBudget, abandonedPairs = null, lines = null, railReadyStock = null)
+OpexReselectProjectsBeforeReused <- OpexReselectProjects;
+function OpexReselectProjectsReused(projects, capitalBudget, abandonedPairs = null, lines = null, railReadyStock = null)
 {
   if (DECISION_LOG || PROBE_SPAN_TRACE || PROBE_BOTTLENECK_ENABLED
       || RAIL_FAILURE_AUDIT || ESTIMATOR_SCORES_PROBE)
-    return OpexReselectBeforeReuse(projects, capitalBudget, abandonedPairs, lines, railReadyStock);
+    return OpexReselectProjectsBeforeReused(projects, capitalBudget, abandonedPairs, lines, railReadyStock);
   if ("selectionStale" in projects) projects.selectionStale = false;
   local mark = OpexOpsMeasureBegin();
   local pool = [];
@@ -204,4 +204,4 @@ function OpexReselectCompact(projects, capitalBudget, abandonedPairs = null, lin
   return projects;
 }
 
-OpexReselectProjects = OpexReselectCompact;
+OpexReselectProjects = OpexReselectProjectsReused;

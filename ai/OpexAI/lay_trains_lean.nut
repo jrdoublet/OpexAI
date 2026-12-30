@@ -6,10 +6,10 @@
 // The hub installs its bound guard at Start. Wrap its delegate so the
 // guard still runs first and cannot overwrite the lean executor.
 OpexLayOriginalPlan <- ("OpexHubOriginalExecute" in this) ? OpexHubOriginalExecute : OpexExecuteRailPlan;
-OpexLayOriginalTrains <- OpexBuildTrains;
+OpexBuildTrainsBeforeBatched <- OpexBuildTrains;
 OPEX_LAY_TRAINS <- { first = false, models = {} }; // empty on script load
 
-function OpexLayPlan(catalog, budget, candidate, plan)
+function OpexExecuteRailPlanBatched(catalog, budget, candidate, plan)
 {
   OPEX_LAY_TRAINS.first = true;
   local result = OpexLayOriginalPlan(catalog, budget, candidate, plan);
@@ -17,7 +17,7 @@ function OpexLayPlan(catalog, budget, candidate, plan)
   return result;
 }
 
-function OpexLayDispatch(catalog, cargo, kind, depot, a, b, wanted, loco, n, platform,
+function OpexBuildTrainsBatched(catalog, cargo, kind, depot, a, b, wanted, loco, n, platform,
                          startVehicles = true, cargo2 = -1, n2 = 0)
 {
   if (OPEX_LAY_TRAINS.first) {
@@ -25,7 +25,7 @@ function OpexLayDispatch(catalog, cargo, kind, depot, a, b, wanted, loco, n, pla
     return OpexBuildLayTrain(catalog, cargo, kind, depot, a, b, wanted, loco, n, platform,
                              startVehicles, cargo2, n2);
   }
-  return OpexLayOriginalTrains(catalog, cargo, kind, depot, a, b, wanted, loco, n, platform,
+  return OpexBuildTrainsBeforeBatched(catalog, cargo, kind, depot, a, b, wanted, loco, n, platform,
                                startVehicles, cargo2, n2);
 }
 
@@ -163,7 +163,7 @@ function OpexBuildLayTrain(catalog, cargo, kind, depot, a, b, wanted, loco, n, p
       !AIEngine.CanRunOnRail(loco.id, rail) || !AIEngine.IsBuildable(car) ||
       !AIEngine.CanRunOnRail(car, rail) || (n2 && (!AIEngine.IsBuildable(second.id) ||
       !AIEngine.CanRunOnRail(second.id, rail)))) {
-    return OpexLayOriginalTrains(catalog, cargo, kind, depot, a, b, wanted, loco, n, platform,
+    return OpexBuildTrainsBeforeBatched(catalog, cargo, kind, depot, a, b, wanted, loco, n, platform,
                                  startVehicles, cargo2, n2);
   }
   // Lengths in sixteenths of a tile, as in OpexBuildTrains.
@@ -202,7 +202,7 @@ function OpexBuildLayTrain(catalog, cargo, kind, depot, a, b, wanted, loco, n, p
     if (result != null && !r.failed && n2 && AIVehicle.GetNumWagons(train) == n + 1)
       result = OpexLayChain(spec, r, second.id, n2);
     if (result == null)
-      return OpexLayOriginalTrains(catalog, cargo, kind, depot, a, b, wanted, loco, n, platform,
+      return OpexBuildTrainsBeforeBatched(catalog, cargo, kind, depot, a, b, wanted, loco, n, platform,
                                    startVehicles, cargo2, n2);
   }
   if (r.failed) return r;
@@ -221,8 +221,8 @@ function OpexBuildLayTrain(catalog, cargo, kind, depot, a, b, wanted, loco, n, p
 }
 
 if ("OpexHubOriginalExecute" in this) {
-  ::OpexHubOriginalExecute = OpexLayPlan;
+  ::OpexHubOriginalExecute = OpexExecuteRailPlanBatched;
 } else {
-  ::OpexExecuteRailPlan = OpexLayPlan;
+  ::OpexExecuteRailPlan = OpexExecuteRailPlanBatched;
 }
-::OpexBuildTrains = OpexLayDispatch;
+::OpexBuildTrains = OpexBuildTrainsBatched;

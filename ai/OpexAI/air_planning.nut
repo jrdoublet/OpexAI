@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 jrdoublet
 /* Module AIR extrait de builder_air.nut (R11) : planification des liaisons (OpexAirPlans et etapes). */
-/* Seuils historiques du planificateur (revue 07/12, rapport 14, P3-9) : distances
+/* Seuils historiques du planificateur : distances
  * 30/32 au depart et 20 pour un hub, seuil de vitesse 400, population 2500 pour un petit
  * aeroport et demande minimale 10. Aucune derivation commune ni calibration de ces
  * valeurs n'est citee dans le rapport ; elles ne sont pas les limites physiques du jeu. */
@@ -71,7 +71,7 @@ function OpexAirPlansPrepare(ctx)
   }
 
   /* V278 : seule la preparation stable est sautee ; les entrees vivantes sont relues. */
-  if (OPEX_AIR_LAZY_SITES_ENABLED && sliced && ("v278Prepare" in resumeState)
+  if (OPEX_AIR_LAZY_SITES_ENABLED && sliced && ("sitePreparationMemo" in resumeState)
       && !resumeState.done && OpexAirLazyRestorePrepare(ctx)) return true;
   if (sliced) {
     if (!("done" in resumeState)) resumeState.done <- false;
@@ -100,18 +100,18 @@ function OpexAirPlansPrepare(ctx)
     if (!("scanProbes" in resumeState)) resumeState.scanProbes <- null;
     if (!("rankIndex" in resumeState)) resumeState.rankIndex <- 0;
     if (!("rankSites" in resumeState)) resumeState.rankSites <- [];
-    if (!("c83TopTownIds" in resumeState)) resumeState.c83TopTownIds <- null;
+    if (!("topSlotTownIds" in resumeState)) resumeState.topSlotTownIds <- null;
   }
   if (sliced) {
-    if (!("c121PlanPerf" in resumeState)) {
-      resumeState.c121PlanPerf <- { calls = 0, demandOps = 0, demandTicks = 0,
+    if (!("airPlanCounters" in resumeState)) {
+      resumeState.airPlanCounters <- { calls = 0, demandOps = 0, demandTicks = 0,
           staticOps = 0, staticTicks = 0, scanOps = 0, scanTicks = 0,
           engineEvals = 0, winnerOps = 0, winnerTicks = 0, noWinner = 0,
           endpointHits = 0, endpointMisses = 0 };
     }
-    if (!("c121EndpointCache" in resumeState)) resumeState.c121EndpointCache <- {};
-    OPEX_AIR_PLAN_PERF_STATS = resumeState.c121PlanPerf;
-    OPEX_AIR_ENDPOINT_CACHE = resumeState.c121EndpointCache;
+    if (!("airEndpointCache" in resumeState)) resumeState.airEndpointCache <- {};
+    OPEX_AIR_PLAN_PERF_STATS = resumeState.airPlanCounters;
+    OPEX_AIR_ENDPOINT_CACHE = resumeState.airEndpointCache;
   } else {
     OPEX_AIR_PLAN_PERF_STATS = { calls = 0, demandOps = 0, demandTicks = 0,
         staticOps = 0, staticTicks = 0, scanOps = 0, scanTicks = 0,
@@ -190,8 +190,8 @@ function OpexAirPlansPrepare(ctx)
     }
   }
 
-  local c83TopTownIds = sliced && resumeState.c83TopTownIds != null
-      ? resumeState.c83TopTownIds
+  local topSlotTownIds = sliced && resumeState.topSlotTownIds != null
+      ? resumeState.topSlotTownIds
       : {};
   local towns = sliced && resumeState.towns != null
       ? resumeState.towns
@@ -205,15 +205,15 @@ function OpexAirPlansPrepare(ctx)
         && OpexLevelAllows("second_airport_same_town")) {
       /* Cette liste autorise le second slot proactif d'une ville
        * deja servie par Opex (C83.1 adopte), au niveau 2 seulement (07/12). */
-      local c83TopLimit = towns.len() < OPEX_AIR_SLOT_TARGET_TOWNS
+      local slotTownLimit = towns.len() < OPEX_AIR_SLOT_TARGET_TOWNS
           ? towns.len() : OPEX_AIR_SLOT_TARGET_TOWNS;
-      for (local c83i = 0; c83i < c83TopLimit; c83i++) {
-        if (towns[c83i].pop >= AIR_EARLY_SLOT_MIN_POP) {
-          c83TopTownIds.rawset(towns[c83i].id, true);
+      for (local slotTownIndex = 0; slotTownIndex < slotTownLimit; slotTownIndex++) {
+        if (towns[slotTownIndex].pop >= AIR_EARLY_SLOT_MIN_POP) {
+          topSlotTownIds.rawset(towns[slotTownIndex].id, true);
         }
       }
     }
-    if (sliced) resumeState.c83TopTownIds = c83TopTownIds;
+    if (sliced) resumeState.topSlotTownIds = topSlotTownIds;
     if (targetTownId >= 0) {
       local targetedTowns = [];
       foreach (town in towns) if (town.id == targetTownId) targetedTowns.append(town);
@@ -233,29 +233,29 @@ function OpexAirPlansPrepare(ctx)
    * d'API au defaut). Les bornes et les tuiles permettent de situer toute paire d'AAAHogEx par
    * rapport aux bandes de distance (airMin = bascule rail/avion). En mode reprenable (C78.4),
    * la decision est prise a la premiere tranche et conservee dans resumeState. */
-  local c78Year = -1;
-  local c78Gen = false;
-  if (sliced && ("c78Gen" in resumeState)) {
-    c78Year = resumeState.c78Year;
-    c78Gen = resumeState.c78Gen;
+  local airSiteScanYear = -1;
+  local logAirSiteScan = false;
+  if (sliced && ("logAirSiteScan" in resumeState)) {
+    airSiteScanYear = resumeState.airSiteScanYear;
+    logAirSiteScan = resumeState.logAirSiteScan;
   } else {
     if (PROBE_BOTTLENECK_ENABLED && targetTownId < 0) {
-      c78Year = AIDate.GetYear(AIDate.GetCurrentDate());
-      c78Gen = OPEX_AIR_GEN_LOG_YEAR != c78Year;
+      airSiteScanYear = AIDate.GetYear(AIDate.GetCurrentDate());
+      logAirSiteScan = OPEX_AIR_GEN_LOG_YEAR != airSiteScanYear;
     }
-    if (c78Gen) {
-      OPEX_AIR_GEN_LOG_YEAR = c78Year;
+    if (logAirSiteScan) {
+      OPEX_AIR_GEN_LOG_YEAR = airSiteScanYear;
       local poolLimit = towns.len() < 120 ? towns.len() : 120;
       local townsStr = "";
       for (local idx = 0; idx < poolLimit; idx++) {
         if (idx > 0) townsStr += ",";
         townsStr += towns[idx].id + ":" + towns[idx].pop + ":" + towns[idx].tile;
       }
-      local c78B = OpexCatalogBounds(catalog);
-      OpexLogAirSlotProbe("C78_AIRPOOL", "year=" + c78Year + " pool=" + limit
-          + " mapx=" + AIMap.GetMapSizeX() + " airMin=" + c78B.airMin + " airMax=" + c78B.airMax
-          + " railMin=" + c78B.railMin + " railMax=" + c78B.railMax
-          + " overlap=" + c78B.railAirOverlapMin
+      local airDistanceBounds = OpexCatalogBounds(catalog);
+      OpexLogAirSlotProbe("C78_AIRPOOL", "year=" + airSiteScanYear + " pool=" + limit
+          + " mapx=" + AIMap.GetMapSizeX() + " airMin=" + airDistanceBounds.airMin + " airMax=" + airDistanceBounds.airMax
+          + " railMin=" + airDistanceBounds.railMin + " railMax=" + airDistanceBounds.railMax
+          + " overlap=" + airDistanceBounds.railAirOverlapMin
           + " e_cash=" + AIError.ERR_NOT_ENOUGH_CASH + " e_authority=" + AIError.ERR_LOCAL_AUTHORITY_REFUSES
           + " e_clear=" + AIError.ERR_AREA_NOT_CLEAR + " e_flat=" + AIError.ERR_FLAT_LAND_REQUIRED
           + " e_site=" + AIError.ERR_SITE_UNSUITABLE
@@ -264,16 +264,16 @@ function OpexAirPlansPrepare(ctx)
           + " towns=" + townsStr);
     }
     if (sliced) {
-      resumeState.c78Year <- c78Year;
-      resumeState.c78Gen <- c78Gen;
+      resumeState.airSiteScanYear <- airSiteScanYear;
+      resumeState.logAirSiteScan <- logAirSiteScan;
     }
   }
   local stationLimitedTowns = sliced ? resumeState.stationLimitedTowns : {};
   local bestPlan = sliced ? resumeState.bestPlan : null;
   /* GetMonthlyMaintenanceCost expose le tarif potentiel, pas une depense toujours active.
-   * CompaniesGenStatistics ne le debite que si le reglage de partie est arme. La configuration
-   * gelee le laisse a false : compter ce tarif rendait toutes les paires de la graine 42
-   * artificiellement deficitaires (270 000/an pour deux AT_LARGE). */
+   * CompaniesGenStatistics ne le debite que si l'entretien est actif.
+   * Verifier le reglage de la partie pour eviter de rejeter des paires
+   * rentables en leur imputant des frais que le jeu ne facture pas. */
   local infrastructureMaintenance =
       AIGameSettings.GetValue("economy.infrastructure_maintenance") != 0;
   local comboStart = sliced ? resumeState.combo : 0;
@@ -281,11 +281,11 @@ function OpexAirPlansPrepare(ctx)
   ctx.combos = combos;
   ctx.servedDiag = servedDiag;
   ctx.hubIndex = hubIndex;
-  ctx.c83TopTownIds = c83TopTownIds;
+  ctx.topSlotTownIds = topSlotTownIds;
   ctx.towns = towns;
   ctx.limit = limit;
-  ctx.c78Year = c78Year;
-  ctx.c78Gen = c78Gen;
+  ctx.airSiteScanYear = airSiteScanYear;
+  ctx.logAirSiteScan = logAirSiteScan;
   ctx.stationLimitedTowns = stationLimitedTowns;
   ctx.bestPlan = bestPlan;
   ctx.infrastructureMaintenance = infrastructureMaintenance;
@@ -313,9 +313,9 @@ function OpexAirPlansFindSites(ctx, comboIndex, combo, airport, plane, resumingC
   local lines = ctx.lines;
   local targetTownId = ctx.targetTownId;
   local servedDiag = ctx.servedDiag;
-  local c83TopTownIds = ctx.c83TopTownIds;
-  local c78Gen = ctx.c78Gen;
-  local c78Year = ctx.c78Year;
+  local topSlotTownIds = ctx.topSlotTownIds;
+  local logAirSiteScan = ctx.logAirSiteScan;
+  local airSiteScanYear = ctx.airSiteScanYear;
   local t0_all = ctx.t0_all;
   local l0_all = ctx.l0_all;
   local perfOpsSites = ctx.perfOpsSites;
@@ -337,7 +337,7 @@ function OpexAirPlansFindSites(ctx, comboIndex, combo, airport, plane, resumingC
           };
     local scanStart = sliced ? resumeState.scanIndex : 0;
     local scanEnd = limit;
-    if (OPEX_AIR_LAZY_SITES_ENABLED && ("v278ScanEnd" in ctx)) scanEnd = ctx.v278ScanEnd;
+    if (OPEX_AIR_LAZY_SITES_ENABLED && ("siteScanEnd" in ctx)) scanEnd = ctx.siteScanEnd;
     local testedBefore = probes.tested;
     local cheapBefore = ("cheapSkip" in probes) ? probes.cheapSkip : 0;
     local foundBefore = scanSites.len();
@@ -353,44 +353,44 @@ function OpexAirPlansFindSites(ctx, comboIndex, combo, airport, plane, resumingC
          * gare ferroviaire, et exclure les villes deja servies en rail empechait toute
          * construction aerienne sur une carte partiellement couverte. */
         local isServed = OpexAirTownServed(towns[i], lines, servedDiag);
-        local c83OwnSecondSlot = isServed && (towns[i].id in c83TopTownIds)
+        local secondAirportSlot = isServed && (towns[i].id in topSlotTownIds)
             && OpexAirSecondSlotOpen(towns[i]);
-        local skipServed = isServed && !c83OwnSecondSlot;
+        local skipServed = isServed && !secondAirportSlot;
         if (skipServed) {
           if (PROBE_BOTTLENECK_ENABLED) OpexPoolPipelineRecordReject("air", "origin_served", 1);
-          if (c78Gen) OpexLogAirSlotProbe("C78_AIRTOWN", "year=" + c78Year + " combo=" + airport.type + ":" + plane.id + " town=" + towns[i].id + " rank=" + i + " outcome=origin_served");
+          if (logAirSiteScan) OpexLogAirSlotProbe("C78_AIRTOWN", "year=" + airSiteScanYear + " combo=" + airport.type + ":" + plane.id + " town=" + towns[i].id + " rank=" + i + " outcome=origin_served");
         } else if (towns[i].pop < OPEX_AIRPORT_MIN_TOWN_POP) {
           /* V93 fige : plancher minimal, grand ou petit. */
           if (PROBE_BOTTLENECK_ENABLED) OpexPoolPipelineRecordReject("air", "town_pop_v93", 1);
-          if (c78Gen) OpexLogAirSlotProbe("C78_AIRTOWN", "year=" + c78Year + " combo=" + airport.type + ":" + plane.id + " town=" + towns[i].id + " rank=" + i + " outcome=town_pop_v93");
+          if (logAirSiteScan) OpexLogAirSlotProbe("C78_AIRTOWN", "year=" + airSiteScanYear + " combo=" + airport.type + ":" + plane.id + " town=" + towns[i].id + " rank=" + i + " outcome=town_pop_v93");
         } else {
-          local c83RequiredSlotTown = (targetTownId >= 0 && towns[i].id == targetTownId)
+          local secondSlotTownId = (targetTownId >= 0 && towns[i].id == targetTownId)
               ? targetTownId : -1;
-          if (c78Gen && ("c78NoSite" in probes)) probes.c78NoSite = null;
-          local v278Started = OPEX_AIR_LAZY_SITES_ENABLED ? AIController.GetTick() : -1;
-          local site = OpexAirFindSite(towns[i], airport, probes, c83RequiredSlotTown);
+          if (logAirSiteScan && ("airSiteRejection" in probes)) probes.airSiteRejection = null;
+          local siteSearchStartTick = OPEX_AIR_LAZY_SITES_ENABLED ? AIController.GetTick() : -1;
+          local site = OpexAirFindSite(towns[i], airport, probes, secondSlotTownId);
           if (site != null) {
-            if (c83OwnSecondSlot) site.c83OwnSecondSlot <- true;
-            if (OPEX_AIR_LAZY_SITES_ENABLED) OpexAirLazyRememberSite(site, airport, v278Started);
+            if (secondAirportSlot) site.secondAirportSlot <- true;
+            if (OPEX_AIR_LAZY_SITES_ENABLED) OpexAirLazyRememberSite(site, airport, siteSearchStartTick);
             scanSites.append(site);
-            if (c78Gen) {
+            if (logAirSiteScan) {
               if (towns[i].pop < 600) {
-                OpexLogAirSlotProbe("C78_AIRTOWN", "year=" + c78Year + " combo=" + airport.type + ":" + plane.id + " town=" + towns[i].id + " rank=" + i + " outcome=site v93=1 pop=" + towns[i].pop);
+                OpexLogAirSlotProbe("C78_AIRTOWN", "year=" + airSiteScanYear + " combo=" + airport.type + ":" + plane.id + " town=" + towns[i].id + " rank=" + i + " outcome=site v93=1 pop=" + towns[i].pop);
               } else {
-                OpexLogAirSlotProbe("C78_AIRTOWN", "year=" + c78Year + " combo=" + airport.type + ":" + plane.id + " town=" + towns[i].id + " rank=" + i + " outcome=site");
+                OpexLogAirSlotProbe("C78_AIRTOWN", "year=" + airSiteScanYear + " combo=" + airport.type + ":" + plane.id + " town=" + towns[i].id + " rank=" + i + " outcome=site");
               }
             }
           }
           else {
             if (PROBE_BOTTLENECK_ENABLED) OpexPoolPipelineRecordReject("air", "no_site", 1);
-            if (c78Gen) {
-              local c78Outcome = "no_site_terrain";
-              if (("c78NoSite" in probes) && probes.c78NoSite != null) c78Outcome = probes.c78NoSite;
-              if (c78Outcome != "no_site_slot" && OpexAirSlotSignalEnabled()
+            if (logAirSiteScan) {
+              local siteFailureReason = "no_site_terrain";
+              if (("airSiteRejection" in probes) && probes.airSiteRejection != null) siteFailureReason = probes.airSiteRejection;
+              if (siteFailureReason != "no_site_slot" && OpexAirSlotSignalEnabled()
                   && AITown.GetAllowedNoise(towns[i].id) < 1) {
-                c78Outcome = "no_site_slot";
+                siteFailureReason = "no_site_slot";
               }
-              OpexLogAirSlotProbe("C78_AIRTOWN", "year=" + c78Year + " combo=" + airport.type + ":" + plane.id + " town=" + towns[i].id + " rank=" + i + " outcome=" + c78Outcome);
+              OpexLogAirSlotProbe("C78_AIRTOWN", "year=" + airSiteScanYear + " combo=" + airport.type + ":" + plane.id + " town=" + towns[i].id + " rank=" + i + " outcome=" + siteFailureReason);
             }
           }
         }
@@ -519,8 +519,8 @@ function OpexAirPlansNewPairs(ctx, comboIndex, combo, airport, plane, minDist, r
   local infrastructureMaintenance = ctx.infrastructureMaintenance;
   local maxCapital = ctx.maxCapital;
   local projects = ctx.projects;
-  local c78Gen = ctx.c78Gen;
-  local c78Year = ctx.c78Year;
+  local logAirSiteScan = ctx.logAirSiteScan;
+  local airSiteScanYear = ctx.airSiteScanYear;
   local t0_all = ctx.t0_all;
   local l0_all = ctx.l0_all;
   local perfOpsSites = ctx.perfOpsSites;
@@ -616,29 +616,29 @@ function OpexAirPlansNewPairs(ctx, comboIndex, combo, airport, plane, minDist, r
       local flightDistance = OpexFlightDistance(sites[a].anchor, sites[b].anchor);
       if (distance < minDist) {
         if (PROBE_BOTTLENECK_ENABLED) OpexPoolPipelineRecordReject("air", "distance_short", 1);
-        if (c78Gen) OpexLogAirSlotProbe("C78_AIRPAIR", "year=" + c78Year + " arm=newpair combo=" + airport.type + ":" + plane.id + " townA=" + sites[a].town.id + " townB=" + sites[b].town.id + " dist=" + distance + " outcome=distance_short P=-1 C=-1");
+        if (logAirSiteScan) OpexLogAirSlotProbe("C78_AIRPAIR", "year=" + airSiteScanYear + " arm=newpair combo=" + airport.type + ":" + plane.id + " townA=" + sites[a].town.id + " townB=" + sites[b].town.id + " dist=" + distance + " outcome=distance_short P=-1 C=-1");
         continue;
       }
       if (!OpexAirPairInBand(catalog, distance, flightDistance, paxBand)) {
         if (PROBE_BOTTLENECK_ENABLED) OpexPoolPipelineRecordReject("air", "pax_band", 1);
-        if (c78Gen) OpexLogAirSlotProbe("C78_AIRPAIR", "year=" + c78Year + " arm=newpair combo=" + airport.type + ":" + plane.id + " townA=" + sites[a].town.id + " townB=" + sites[b].town.id + " dist=" + distance + " outcome=pax_band P=-1 C=-1");
+        if (logAirSiteScan) OpexLogAirSlotProbe("C78_AIRPAIR", "year=" + airSiteScanYear + " arm=newpair combo=" + airport.type + ":" + plane.id + " townA=" + sites[a].town.id + " townB=" + sites[b].town.id + " dist=" + distance + " outcome=pax_band P=-1 C=-1");
         continue;
       }
       if (AIR_MAX_DISTANCE > 0 && flightDistance > AIR_MAX_DISTANCE) {
         if (PROBE_BOTTLENECK_ENABLED) OpexPoolPipelineRecordReject("air", "distance_long", 1);
-        if (c78Gen) OpexLogAirSlotProbe("C78_AIRPAIR", "year=" + c78Year + " arm=newpair combo=" + airport.type + ":" + plane.id + " townA=" + sites[a].town.id + " townB=" + sites[b].town.id + " dist=" + distance + " outcome=distance_long P=-1 C=-1");
+        if (logAirSiteScan) OpexLogAirSlotProbe("C78_AIRPAIR", "year=" + airSiteScanYear + " arm=newpair combo=" + airport.type + ":" + plane.id + " townA=" + sites[a].town.id + " townB=" + sites[b].town.id + " dist=" + distance + " outcome=distance_long P=-1 C=-1");
         continue;
       }
       if (plane.maxOrderDistance > 0 && flightDistance > plane.maxOrderDistance) {
         if (PROBE_BOTTLENECK_ENABLED) OpexPoolPipelineRecordReject("air", "max_order_distance", 1);
-        if (c78Gen) OpexLogAirSlotProbe("C78_AIRPAIR", "year=" + c78Year + " arm=newpair combo=" + airport.type + ":" + plane.id + " townA=" + sites[a].town.id + " townB=" + sites[b].town.id + " dist=" + distance + " outcome=max_order_distance P=-1 C=-1");
+        if (logAirSiteScan) OpexLogAirSlotProbe("C78_AIRPAIR", "year=" + airSiteScanYear + " arm=newpair combo=" + airport.type + ":" + plane.id + " townA=" + sites[a].town.id + " townB=" + sites[b].town.id + " dist=" + distance + " outcome=max_order_distance P=-1 C=-1");
         continue;
       }
 
       if (abandoned != null) {
         if (OpexAirPairIsAbandoned(abandoned, sites[a], sites[b])) {
           if (PROBE_BOTTLENECK_ENABLED) OpexPoolPipelineRecordReject("air", "abandoned", 1);
-          if (c78Gen) OpexLogAirSlotProbe("C78_AIRPAIR", "year=" + c78Year + " arm=newpair combo=" + airport.type + ":" + plane.id + " townA=" + sites[a].town.id + " townB=" + sites[b].town.id + " dist=" + distance + " outcome=abandoned P=-1 C=-1");
+          if (logAirSiteScan) OpexLogAirSlotProbe("C78_AIRPAIR", "year=" + airSiteScanYear + " arm=newpair combo=" + airport.type + ":" + plane.id + " townA=" + sites[a].town.id + " townB=" + sites[b].town.id + " dist=" + distance + " outcome=abandoned P=-1 C=-1");
           continue;
         }
       }
@@ -648,7 +648,7 @@ function OpexAirPlansNewPairs(ctx, comboIndex, combo, airport, plane, minDist, r
       local monthlyPax = ((popA + popB) * TOWN_CATCHMENT_SHARE_PCT) / 100;
       local opcodePadding = 0;
       if (monthlyPax < 10) monthlyPax = 10;
-      if (a == 0 && b == 1 && !(OPEX_AIR_LAZY_SITES_ENABLED && ("v278SinglePair" in ctx))) {
+      if (a == 0 && b == 1 && !(OPEX_AIR_LAZY_SITES_ENABLED && ("singleSitePair" in ctx))) {
         OpexSign(AIMap.GetTileIndex(1, 5), "AX|PA=" + popA + "|PB=" + popB + "|MPX=" + monthlyPax);
       }
 
@@ -658,8 +658,8 @@ function OpexAirPlansNewPairs(ctx, comboIndex, combo, airport, plane, minDist, r
         airport = airport, plane = plane,
         monthlyPax = monthlyPax, planes = 1, capital = 0, economics = null,
         reuseA = false, reuseB = false, hubRoutes = 0, arm = "newpair",
-        c83OwnSecondSlotA = ("c83OwnSecondSlot" in sites[a]) && sites[a].c83OwnSecondSlot,
-        c83OwnSecondSlotB = ("c83OwnSecondSlot" in sites[b]) && sites[b].c83OwnSecondSlot,
+        secondAirportSlotA = ("secondAirportSlot" in sites[a]) && sites[a].secondAirportSlot,
+        secondAirportSlotB = ("secondAirportSlot" in sites[b]) && sites[b].secondAirportSlot,
       };
       local routeChoice = OpexAirCatalogChoice(catalog, plan, ctx.lines);
       local routePlane = routeChoice != null ? routeChoice.plane : null;
@@ -675,7 +675,7 @@ function OpexAirPlansNewPairs(ctx, comboIndex, combo, airport, plane, minDist, r
       }
       if (economics == null) {
         if (PROBE_BOTTLENECK_ENABLED) OpexPoolPipelineRecordReject("air", "economics_unavailable", 1);
-        if (c78Gen) OpexLogAirSlotProbe("C78_AIRPAIR", "year=" + c78Year + " arm=newpair combo=" + airport.type + ":" + plane.id + " townA=" + sites[a].town.id + " townB=" + sites[b].town.id + " dist=" + distance + " outcome=economics_unavailable P=-1 C=-1");
+        if (logAirSiteScan) OpexLogAirSlotProbe("C78_AIRPAIR", "year=" + airSiteScanYear + " arm=newpair combo=" + airport.type + ":" + plane.id + " townA=" + sites[a].town.id + " townB=" + sites[b].town.id + " dist=" + distance + " outcome=economics_unavailable P=-1 C=-1");
         continue;
       }
 
@@ -689,7 +689,7 @@ function OpexAirPlansNewPairs(ctx, comboIndex, combo, airport, plane, minDist, r
       plan.targetPlanes <- routeChoice.targetPlanes;
       OpexAirReserveJoinedStops(catalog, plan);
 
-      if (a == 0 && b == 1 && !(OPEX_AIR_LAZY_SITES_ENABLED && ("v278SinglePair" in ctx))) {
+      if (a == 0 && b == 1 && !(OPEX_AIR_LAZY_SITES_ENABLED && ("singleSitePair" in ctx))) {
         OpexSign(AIMap.GetTileIndex(1, 8), "AY|" + economics.capital + "|"
                                               + economics.profitAnnual);
         OpexSign(AIMap.GetTileIndex(1, 9), "AV|" + routePlane.speed + "|" + routePlane.capacity
@@ -698,10 +698,10 @@ function OpexAirPlansNewPairs(ctx, comboIndex, combo, airport, plane, minDist, r
       }
       if (admissionEconomics.profitAnnual <= 0) {
         if (PROBE_BOTTLENECK_ENABLED) OpexPoolPipelineRecordReject("air", "profit_nonpositive", 1);
-        if (c78Gen) OpexLogAirSlotProbe("C78_AIRPAIR", "year=" + c78Year + " arm=newpair combo=" + airport.type + ":" + plane.id + " townA=" + sites[a].town.id + " townB=" + sites[b].town.id + " dist=" + distance + " outcome=profit_nonpositive P=" + economics.profitAnnual + " C=" + economics.capital);
+        if (logAirSiteScan) OpexLogAirSlotProbe("C78_AIRPAIR", "year=" + airSiteScanYear + " arm=newpair combo=" + airport.type + ":" + plane.id + " townA=" + sites[a].town.id + " townB=" + sites[b].town.id + " dist=" + distance + " outcome=profit_nonpositive P=" + economics.profitAnnual + " C=" + economics.capital);
       } else {
-        if (c78Gen) {
-          OpexLogAirSlotProbe("C78_AIRPAIR", "year=" + c78Year + " arm=newpair combo=" + airport.type + ":" + plane.id + " townA=" + sites[a].town.id + " townB=" + sites[b].town.id + " dist=" + distance + " outcome=admitted P=" + economics.profitAnnual + " C=" + economics.capital);
+        if (logAirSiteScan) {
+          OpexLogAirSlotProbe("C78_AIRPAIR", "year=" + airSiteScanYear + " arm=newpair combo=" + airport.type + ":" + plane.id + " townA=" + sites[a].town.id + " townB=" + sites[b].town.id + " dist=" + distance + " outcome=admitted P=" + economics.profitAnnual + " C=" + economics.capital);
         }
         bestPlan = OpexAirStoreRoutePlan(projects, plan, routeChoice, bestPlan);
       }
@@ -763,8 +763,8 @@ function OpexAirHubTopologySignature(lines)
 
 function OpexAirNoteHubOrigin(ctx, orphan)
 {
-  if (!("air0310HubOrphan" in ctx)) ctx.air0310HubOrphan <- [];
-  ctx.air0310HubOrphan.append(orphan);
+  if (!("orphanHubFlags" in ctx)) ctx.orphanHubFlags <- [];
+  ctx.orphanHubFlags.append(orphan);
 }
 
 function OpexAirCopyHubList(hubs)
@@ -820,16 +820,16 @@ function OpexAirCountStationRoutes(ctx, stationId)
 function OpexAirValidateHubsAtUsage(ctx)
 {
   foreach (hub in ctx.hubs) {
-    hub.ac04Blocked <- false;
+    hub.hubRouteLimitReached <- false;
     if (hub.routes != 0) continue;
     local effective = OpexAirCountStationRoutes(ctx, hub.stationId);
     if (effective <= 0) continue;
     if (!AIMap.IsValidTile(hub.anchor) || !AIAirport.IsAirportTile(hub.anchor)) {
-      hub.ac04Blocked = true;
+      hub.hubRouteLimitReached = true;
       continue;
     }
     hub.routes = effective;
-    hub.ac04Blocked = effective >= OpexAirAirportMaxRoutes(AIAirport.GetAirportType(hub.anchor));
+    hub.hubRouteLimitReached = effective >= OpexAirAirportMaxRoutes(AIAirport.GetAirportType(hub.anchor));
   }
 }
 
@@ -847,24 +847,24 @@ function OpexAirRefreshHubRoutes(ctx, orphan)
 function OpexAirRestoredHubUsable(ctx, hub)
 {
   if (hub == null || !("stationId" in hub)) return false;
-  if (!("air0310HubLive" in ctx)) ctx.air0310HubLive <- {};
+  if (!("liveHubCache" in ctx)) ctx.liveHubCache <- {};
   local key = hub.stationId;
-  if (key in ctx.air0310HubLive) return ctx.air0310HubLive[key];
+  if (key in ctx.liveHubCache) return ctx.liveHubCache[key];
   local ok = AIMap.IsValidTile(hub.anchor) && AIAirport.IsAirportTile(hub.anchor)
       && AIStation.IsValidStation(hub.stationId);
   if (ok && hub.routes >= OpexAirAirportMaxRoutes(AIAirport.GetAirportType(hub.anchor))) ok = false;
-  ctx.air0310HubLive.rawset(key, ok);
+  ctx.liveHubCache.rawset(key, ok);
   return ok;
 }
 
 function OpexAirRestoredSiteUsable(ctx, site, airport, plane)
 {
   if (site == null || !("anchor" in site)) return false;
-  if (!("air0310SiteLive" in ctx)) ctx.air0310SiteLive <- {};
+  if (!("liveAirportSiteCache" in ctx)) ctx.liveAirportSiteCache <- {};
   local key = site.anchor;
-  if (key in ctx.air0310SiteLive) return ctx.air0310SiteLive[key];
+  if (key in ctx.liveAirportSiteCache) return ctx.liveAirportSiteCache[key];
   local ok = OpexAirSiteStillBuildable(site, airport, plane, false, ctx.stationLimitedTowns);
-  ctx.air0310SiteLive.rawset(key, ok);
+  ctx.liveAirportSiteCache.rawset(key, ok);
   return ok;
 }
 
@@ -889,20 +889,20 @@ function OpexAirRememberHubPairs(ctx, airport)
       skip.rawset(plan.arm + "|" + airportType + "|" + OpexAirPairKey(plan.siteA, plan.siteB), true);
     }
   }
-  ctx.resumeState.air0310HubSkip <- skip;
-  ctx.air0310HubSkip = skip;
+  ctx.resumeState.skippedHubPairs <- skip;
+  ctx.skippedHubPairs = skip;
 }
 
 function OpexAirSkipRestoredHubPair(ctx, airport, arm, hubA, hubB, site, plane)
 {
-  if (ctx.air0310HubSkip != null && airport != null && hubA != null) {
+  if (ctx.skippedHubPairs != null && airport != null && hubA != null) {
     local other = site != null ? site : hubB;
     if (other != null) {
       local key = arm + "|" + airport.type + "|" + OpexAirPairKey(hubA, other);
-      if (key in ctx.air0310HubSkip) return true;
+      if (key in ctx.skippedHubPairs) return true;
     }
   }
-  if (!ctx.air0310HubRestored) return false;
+  if (!ctx.hubSnapshotRestored) return false;
   if (hubA != null && !OpexAirRestoredHubUsable(ctx, hubA)) return true;
   if (hubB != null && !OpexAirRestoredHubUsable(ctx, hubB)) return true;
   if (site != null && !OpexAirRestoredSiteUsable(ctx, site, airport, plane)) return true;
@@ -916,21 +916,21 @@ function OpexAirPrepareHubSnapshot(ctx, comboIndex, airport, plane)
 {
   local resumeState = ctx.resumeState;
   local sig = OpexAirHubTopologySignature(ctx.lines);
-  ctx.air0310HubSig <- sig;
-  ctx.air0310HubRestored = false;
-  ctx.air0310HubSkip = ("air0310HubSkip" in resumeState) ? resumeState.air0310HubSkip : null;
-  ctx.air0310HubLive <- {};
-  ctx.air0310SiteLive <- {};
-  local snap = ("air0310HubSnap" in resumeState) ? resumeState.air0310HubSnap : null;
+  ctx.hubSnapshotSignature <- sig;
+  ctx.hubSnapshotRestored = false;
+  ctx.skippedHubPairs = ("skippedHubPairs" in resumeState) ? resumeState.skippedHubPairs : null;
+  ctx.liveHubCache <- {};
+  ctx.liveAirportSiteCache <- {};
+  local snap = ("savedHubSnapshot" in resumeState) ? resumeState.savedHubSnapshot : null;
   if (snap != null && snap.combo == comboIndex && snap.sig == sig) {
     ctx.hubs = OpexAirCopyHubList(snap.hubs);
     ctx.sites = OpexAirCopySiteList(snap.sites);
     OpexAirRefreshHubRoutes(ctx, ("orphan" in snap) ? snap.orphan : null);
-    ctx.air0310HubRestored = true;
+    ctx.hubSnapshotRestored = true;
     return "reuse";
   }
   if (snap != null && snap.combo == comboIndex) {
-    delete resumeState.air0310HubSnap;
+    delete resumeState.savedHubSnapshot;
     resumeState.hubPhase <- 0;
     resumeState.hubSiteI <- 0;
     resumeState.hubSiteJ <- 0;
@@ -944,12 +944,12 @@ function OpexAirPrepareHubSnapshot(ctx, comboIndex, airport, plane)
 
 function OpexAirStoreHubSnapshot(ctx, comboIndex)
 {
-  local orphan = ("air0310HubOrphan" in ctx) ? ctx.air0310HubOrphan : [];
+  local orphan = ("orphanHubFlags" in ctx) ? ctx.orphanHubFlags : [];
   local orphanCopy = [];
   foreach (flag in orphan) orphanCopy.append(flag ? 1 : 0);
-  local sig = ("air0310HubSig" in ctx) ? ctx.air0310HubSig
+  local sig = ("hubSnapshotSignature" in ctx) ? ctx.hubSnapshotSignature
       : OpexAirHubTopologySignature(ctx.lines);
-  ctx.resumeState.air0310HubSnap <- {
+  ctx.resumeState.savedHubSnapshot <- {
     combo = comboIndex,
     sig = sig,
     hubs = OpexAirCopyHubList(ctx.hubs),
@@ -961,10 +961,10 @@ function OpexAirStoreHubSnapshot(ctx, comboIndex)
 function OpexAirCountHubSnapshot(ctx, kind)
 {
   local resumeState = ctx.resumeState;
-  if (!("air0310HubCounts" in resumeState)) {
-    resumeState.air0310HubCounts <- { discover = 0, reuse = 0, invalidate = 0 };
+  if (!("hubSnapshotCounters" in resumeState)) {
+    resumeState.hubSnapshotCounters <- { discover = 0, reuse = 0, invalidate = 0 };
   }
-  local counts = resumeState.air0310HubCounts;
+  local counts = resumeState.hubSnapshotCounters;
   if (kind == "discover") counts.discover++;
   else if (kind == "reuse") counts.reuse++;
   else if (kind == "invalidate") counts.invalidate++;
@@ -1008,7 +1008,7 @@ function OpexAirPlansDiscoverHubs(ctx, combo, airport, plane)
   local towns = ctx.towns;
   local targetTownId = ctx.targetTownId;
   local servedDiag = ctx.servedDiag;
-  local c83TopTownIds = ctx.c83TopTownIds;
+  local topSlotTownIds = ctx.topSlotTownIds;
   local hubIndex = ctx.hubIndex;
   local _calcDeltaOps = OpexAirCalcDeltaOps;
 
@@ -1025,30 +1025,30 @@ function OpexAirPlansDiscoverHubs(ctx, combo, airport, plane)
         hubProbes.townsLeft = limit - i;
         if (OPEX_LEVEL_LIMITS && !OpexTownAirportAllowedByLevel(towns[i], null, -1, ctx.catalog)) continue;
         local isServed = OpexAirTownServed(towns[i], lines, servedDiag);
-        local c83OwnSecondSlot = isServed && (towns[i].id in c83TopTownIds)
+        local secondAirportSlot = isServed && (towns[i].id in topSlotTownIds)
             && OpexAirSecondSlotOpen(towns[i]);
-        if (isServed && !c83OwnSecondSlot) continue;
+        if (isServed && !secondAirportSlot) continue;
         /* V93 fige : plancher sanitaire commun aux types d'aeroport. */
         if (towns[i].pop < OPEX_AIRPORT_MIN_TOWN_POP) continue;
         if (combo.kind == "small" && towns[i].pop >= 2500) continue;
-        local c83RequiredSlotTown = (targetTownId >= 0 && towns[i].id == targetTownId)
+        local secondSlotTownId = (targetTownId >= 0 && towns[i].id == targetTownId)
             ? targetTownId : -1;
-        local extraSite = OpexAirFindSite(towns[i], airport, hubProbes, c83RequiredSlotTown);
+        local extraSite = OpexAirFindSite(towns[i], airport, hubProbes, secondSlotTownId);
         if (extraSite != null) {
           if (OpexAirExtraSiteKnown(sites, extraSite))
             continue;
-          if (c83OwnSecondSlot) extraSite.c83OwnSecondSlot <- true;
+          if (secondAirportSlot) extraSite.secondAirportSlot <- true;
           /* v93=1 seulement si le scan principal n'a pas deja retenu cette ville. */
-          if (towns[i].pop < 600 && ("c78Gen" in ctx) && ctx.c78Gen) {
-            local v93Already = false;
+          if (towns[i].pop < 600 && ("logAirSiteScan" in ctx) && ctx.logAirSiteScan) {
+            local townAlreadyListed = false;
             foreach (prev in sites) {
               if (("town" in prev) && prev.town != null && ("id" in prev.town) && prev.town.id == towns[i].id) {
-                v93Already = true;
+                townAlreadyListed = true;
                 break;
               }
             }
-            if (!v93Already) {
-              OpexLogAirSlotProbe("C78_AIRTOWN", "year=" + ctx.c78Year + " combo=" + airport.type + ":" + plane.id + " town=" + towns[i].id + " rank=" + i + " outcome=site v93=1 pop=" + towns[i].pop);
+            if (!townAlreadyListed) {
+              OpexLogAirSlotProbe("C78_AIRTOWN", "year=" + ctx.airSiteScanYear + " combo=" + airport.type + ":" + plane.id + " town=" + towns[i].id + " rank=" + i + " outcome=site v93=1 pop=" + towns[i].pop);
             }
           }
           sites.append(extraSite);
@@ -1170,8 +1170,8 @@ function OpexAirPlansHubToSite(ctx, combo, airport, plane)
   local abandoned = ctx.abandoned;
   local infrastructureMaintenance = ctx.infrastructureMaintenance;
   local maxCapital = ctx.maxCapital;
-  local c78Year = ctx.c78Year;
-  local c78Gen = ctx.c78Gen;
+  local airSiteScanYear = ctx.airSiteScanYear;
+  local logAirSiteScan = ctx.logAirSiteScan;
   local projects = ctx.projects;
   local bestPlan = ctx.bestPlan;
   local targetTownId = ctx.targetTownId;
@@ -1185,7 +1185,7 @@ function OpexAirPlansHubToSite(ctx, combo, airport, plane)
   local progressed = false;
   for (local hi = resumeHub; hi < hubs.len(); hi++) {
     local hub = hubs[hi];
-    if (hub.ac04Blocked) continue;
+    if (hub.hubRouteLimitReached) continue;
     for (local sj = hi == resumeHub ? resumeSite : 0; sj < sites.len(); sj++) {
       if (incrementalSlice) {
         local used = OpexAirCalcDeltaOps(ctx.t0_all, ctx.l0_all);
@@ -1200,14 +1200,14 @@ function OpexAirPlansHubToSite(ctx, combo, airport, plane)
       }
       local site = sites[sj];
       local hubSiteMark = PROBE_SPAN_TRACE ? OpexOpsMeasureBegin() : null;
-      if ((ctx.air0310HubRestored || ctx.air0310HubSkip != null) && OpexAirSkipRestoredHubPair(ctx, airport, "hubsite", hub, null, site, plane)) continue;
+      if ((ctx.hubSnapshotRestored || ctx.skippedHubPairs != null) && OpexAirSkipRestoredHubPair(ctx, airport, "hubsite", hub, null, site, plane)) continue;
       if (targetTownId >= 0
           && hub.town.id != targetTownId && site.town.id != targetTownId) continue;
       if (PROBE_BOTTLENECK_ENABLED) OpexPoolPipelineRecordExamined("air", 1);
       local distance = AIMap.DistanceManhattan(hub.town.tile, site.town.tile);
       if (distance < 20) {
         if (PROBE_BOTTLENECK_ENABLED) OpexPoolPipelineRecordReject("air", "distance_short", 1);
-        if (c78Gen) OpexLogAirSlotProbe("C78_AIRPAIR", "year=" + c78Year + " arm=hubsite combo=" + airport.type + ":" + plane.id + " townA=" + OpexAirHubTownId(hub) + " townB=" + site.town.id + " dist=" + distance + " outcome=distance_short P=-1 C=-1");
+        if (logAirSiteScan) OpexLogAirSlotProbe("C78_AIRPAIR", "year=" + airSiteScanYear + " arm=hubsite combo=" + airport.type + ":" + plane.id + " townA=" + OpexAirHubTownId(hub) + " townB=" + site.town.id + " dist=" + distance + " outcome=distance_short P=-1 C=-1");
         continue;
       }
       local orderDistance = AIOrder.GetOrderDistance(AIVehicle.VT_AIR,
@@ -1215,23 +1215,23 @@ function OpexAirPlansHubToSite(ctx, combo, airport, plane)
       local flightDistance = OpexFlightDistance(hub.anchor, site.anchor);
       if (!OpexAirPairInBand(catalog, distance, flightDistance, paxBand)) {
         if (PROBE_BOTTLENECK_ENABLED) OpexPoolPipelineRecordReject("air", "pax_band", 1);
-        if (c78Gen) OpexLogAirSlotProbe("C78_AIRPAIR", "year=" + c78Year + " arm=hubsite combo=" + airport.type + ":" + plane.id + " townA=" + OpexAirHubTownId(hub) + " townB=" + site.town.id + " dist=" + distance + " outcome=pax_band P=-1 C=-1");
+        if (logAirSiteScan) OpexLogAirSlotProbe("C78_AIRPAIR", "year=" + airSiteScanYear + " arm=hubsite combo=" + airport.type + ":" + plane.id + " townA=" + OpexAirHubTownId(hub) + " townB=" + site.town.id + " dist=" + distance + " outcome=pax_band P=-1 C=-1");
         continue;
       }
       if (AIR_MAX_DISTANCE > 0 && flightDistance > AIR_MAX_DISTANCE) {
         if (PROBE_BOTTLENECK_ENABLED) OpexPoolPipelineRecordReject("air", "distance_long", 1);
-        if (c78Gen) OpexLogAirSlotProbe("C78_AIRPAIR", "year=" + c78Year + " arm=hubsite combo=" + airport.type + ":" + plane.id + " townA=" + OpexAirHubTownId(hub) + " townB=" + site.town.id + " dist=" + distance + " outcome=distance_long P=-1 C=-1");
+        if (logAirSiteScan) OpexLogAirSlotProbe("C78_AIRPAIR", "year=" + airSiteScanYear + " arm=hubsite combo=" + airport.type + ":" + plane.id + " townA=" + OpexAirHubTownId(hub) + " townB=" + site.town.id + " dist=" + distance + " outcome=distance_long P=-1 C=-1");
         continue;
       }
       if (plane.maxOrderDistance > 0 && flightDistance > plane.maxOrderDistance) {
         if (PROBE_BOTTLENECK_ENABLED) OpexPoolPipelineRecordReject("air", "max_order_distance", 1);
-        if (c78Gen) OpexLogAirSlotProbe("C78_AIRPAIR", "year=" + c78Year + " arm=hubsite combo=" + airport.type + ":" + plane.id + " townA=" + OpexAirHubTownId(hub) + " townB=" + site.town.id + " dist=" + distance + " outcome=max_order_distance P=-1 C=-1");
+        if (logAirSiteScan) OpexLogAirSlotProbe("C78_AIRPAIR", "year=" + airSiteScanYear + " arm=hubsite combo=" + airport.type + ":" + plane.id + " townA=" + OpexAirHubTownId(hub) + " townB=" + site.town.id + " dist=" + distance + " outcome=max_order_distance P=-1 C=-1");
         continue;
       }
       if (abandoned != null) {
         if (OpexAirPairIsAbandoned(abandoned, hub, site)) {
           if (PROBE_BOTTLENECK_ENABLED) OpexPoolPipelineRecordReject("air", "abandoned", 1);
-          if (c78Gen) OpexLogAirSlotProbe("C78_AIRPAIR", "year=" + c78Year + " arm=hubsite combo=" + airport.type + ":" + plane.id + " townA=" + OpexAirHubTownId(hub) + " townB=" + site.town.id + " dist=" + distance + " outcome=abandoned P=-1 C=-1");
+          if (logAirSiteScan) OpexLogAirSlotProbe("C78_AIRPAIR", "year=" + airSiteScanYear + " arm=hubsite combo=" + airport.type + ":" + plane.id + " townA=" + OpexAirHubTownId(hub) + " townB=" + site.town.id + " dist=" + distance + " outcome=abandoned P=-1 C=-1");
           continue;
         }
       }
@@ -1245,8 +1245,8 @@ function OpexAirPlansHubToSite(ctx, combo, airport, plane)
         airport = airport, plane = plane, monthlyPax = monthlyPax, planes = 1,
         capital = 0, economics = null,
         reuseA = true, reuseB = false, hubRoutes = hub.routes, arm = "hubsite",
-        c83OwnSecondSlotA = false,
-        c83OwnSecondSlotB = ("c83OwnSecondSlot" in site) && site.c83OwnSecondSlot,
+        secondAirportSlotA = false,
+        secondAirportSlotB = ("secondAirportSlot" in site) && site.secondAirportSlot,
       };
       local routeChoice = OpexAirCatalogChoice(catalog, plan, ctx.lines);
       local routePlane = routeChoice != null ? routeChoice.plane : null;
@@ -1265,11 +1265,11 @@ function OpexAirPlansHubToSite(ctx, combo, airport, plane)
           if (economics == null) OpexPoolPipelineRecordReject("air", "economics_unavailable", 1);
           else OpexPoolPipelineRecordReject("air", "profit_nonpositive", 1);
         }
-        if (c78Gen) {
+        if (logAirSiteScan) {
           if (economics == null) {
-            OpexLogAirSlotProbe("C78_AIRPAIR", "year=" + c78Year + " arm=hubsite combo=" + airport.type + ":" + plane.id + " townA=" + OpexAirHubTownId(hub) + " townB=" + site.town.id + " dist=" + distance + " outcome=economics_unavailable P=-1 C=-1");
+            OpexLogAirSlotProbe("C78_AIRPAIR", "year=" + airSiteScanYear + " arm=hubsite combo=" + airport.type + ":" + plane.id + " townA=" + OpexAirHubTownId(hub) + " townB=" + site.town.id + " dist=" + distance + " outcome=economics_unavailable P=-1 C=-1");
           } else {
-            OpexLogAirSlotProbe("C78_AIRPAIR", "year=" + c78Year + " arm=hubsite combo=" + airport.type + ":" + plane.id + " townA=" + OpexAirHubTownId(hub) + " townB=" + site.town.id + " dist=" + distance + " outcome=profit_nonpositive P=" + economics.profitAnnual + " C=" + economics.capital);
+            OpexLogAirSlotProbe("C78_AIRPAIR", "year=" + airSiteScanYear + " arm=hubsite combo=" + airport.type + ":" + plane.id + " townA=" + OpexAirHubTownId(hub) + " townB=" + site.town.id + " dist=" + distance + " outcome=profit_nonpositive P=" + economics.profitAnnual + " C=" + economics.capital);
           }
         }
         if (hubSiteMark != null) OpexSpanAgg("air.hub_site_pair", hubSiteMark);
@@ -1289,8 +1289,8 @@ function OpexAirPlansHubToSite(ctx, combo, airport, plane)
         if (hubSiteMark != null) OpexSpanAgg("air.hub_site_pair", hubSiteMark);
         continue;
       }
-      if (c78Gen) {
-        OpexLogAirSlotProbe("C78_AIRPAIR", "year=" + c78Year + " arm=hubsite combo=" + airport.type + ":" + plane.id + " townA=" + OpexAirHubTownId(hub) + " townB=" + site.town.id + " dist=" + distance + " outcome=admitted P=" + economics.profitAnnual + " C=" + economics.capital);
+      if (logAirSiteScan) {
+        OpexLogAirSlotProbe("C78_AIRPAIR", "year=" + airSiteScanYear + " arm=hubsite combo=" + airport.type + ":" + plane.id + " townA=" + OpexAirHubTownId(hub) + " townB=" + site.town.id + " dist=" + distance + " outcome=admitted P=" + economics.profitAnnual + " C=" + economics.capital);
       }
       bestPlan = OpexAirStoreRoutePlan(projects, plan, routeChoice, bestPlan);
       if (hubSiteMark != null) OpexSpanAgg("air.hub_site_pair", hubSiteMark);
@@ -1314,8 +1314,8 @@ function OpexAirPlansHubToHub(ctx, combo, airport, plane)
   local abandoned = ctx.abandoned;
   local infrastructureMaintenance = ctx.infrastructureMaintenance;
   local maxCapital = ctx.maxCapital;
-  local c78Year = ctx.c78Year;
-  local c78Gen = ctx.c78Gen;
+  local airSiteScanYear = ctx.airSiteScanYear;
+  local logAirSiteScan = ctx.logAirSiteScan;
   local projects = ctx.projects;
   local lines = ctx.lines;
   local hubIndex = ctx.hubIndex;
@@ -1343,9 +1343,9 @@ function OpexAirPlansHubToHub(ctx, combo, airport, plane)
       }
       local hub1 = hubs[i];
       local hub2 = hubs[j];
-      if ((hub1.ac04Blocked || hub2.ac04Blocked)) continue;
+      if ((hub1.hubRouteLimitReached || hub2.hubRouteLimitReached)) continue;
       local hubHubMark = PROBE_SPAN_TRACE ? OpexOpsMeasureBegin() : null;
-      if ((ctx.air0310HubRestored || ctx.air0310HubSkip != null) && OpexAirSkipRestoredHubPair(ctx, airport, "hubhub", hub1, hub2, null, plane)) continue;
+      if ((ctx.hubSnapshotRestored || ctx.skippedHubPairs != null) && OpexAirSkipRestoredHubPair(ctx, airport, "hubhub", hub1, hub2, null, plane)) continue;
       if (targetTownId >= 0
           && hub1.town.id != targetTownId && hub2.town.id != targetTownId) continue;
       if (PROBE_BOTTLENECK_ENABLED) OpexPoolPipelineRecordExamined("air", 1);
@@ -1368,38 +1368,38 @@ function OpexAirPlansHubToHub(ctx, combo, airport, plane)
       }
       if (alreadyConnected) {
         if (PROBE_BOTTLENECK_ENABLED) OpexPoolPipelineRecordReject("air", "already_connected", 1);
-        if (c78Gen) {
-          local c78Dist = AIMap.DistanceManhattan(hub1.town.tile, hub2.town.tile);
-          OpexLogAirSlotProbe("C78_AIRPAIR", "year=" + c78Year + " arm=hub combo=" + airport.type + ":" + plane.id + " townA=" + OpexAirHubTownId(hub1) + " townB=" + OpexAirHubTownId(hub2) + " dist=" + c78Dist + " outcome=already_connected P=-1 C=-1");
+        if (logAirSiteScan) {
+          local hubPairDistance = AIMap.DistanceManhattan(hub1.town.tile, hub2.town.tile);
+          OpexLogAirSlotProbe("C78_AIRPAIR", "year=" + airSiteScanYear + " arm=hub combo=" + airport.type + ":" + plane.id + " townA=" + OpexAirHubTownId(hub1) + " townB=" + OpexAirHubTownId(hub2) + " dist=" + hubPairDistance + " outcome=already_connected P=-1 C=-1");
         }
         continue;
       }
       local distance = AIMap.DistanceManhattan(hub1.town.tile, hub2.town.tile);
       if (distance < 20) {
         if (PROBE_BOTTLENECK_ENABLED) OpexPoolPipelineRecordReject("air", "distance_short", 1);
-        if (c78Gen) OpexLogAirSlotProbe("C78_AIRPAIR", "year=" + c78Year + " arm=hub combo=" + airport.type + ":" + plane.id + " townA=" + OpexAirHubTownId(hub1) + " townB=" + OpexAirHubTownId(hub2) + " dist=" + distance + " outcome=distance_short P=-1 C=-1");
+        if (logAirSiteScan) OpexLogAirSlotProbe("C78_AIRPAIR", "year=" + airSiteScanYear + " arm=hub combo=" + airport.type + ":" + plane.id + " townA=" + OpexAirHubTownId(hub1) + " townB=" + OpexAirHubTownId(hub2) + " dist=" + distance + " outcome=distance_short P=-1 C=-1");
         continue;
       }
       local orderDistance = AIOrder.GetOrderDistance(AIVehicle.VT_AIR, hub1.anchor, hub2.anchor);
       local flightDistance = OpexFlightDistance(hub1.anchor, hub2.anchor);
       if (!OpexAirPairInBand(catalog, distance, flightDistance, paxBand)) {
         if (PROBE_BOTTLENECK_ENABLED) OpexPoolPipelineRecordReject("air", "pax_band", 1);
-        if (c78Gen) OpexLogAirSlotProbe("C78_AIRPAIR", "year=" + c78Year + " arm=hub combo=" + airport.type + ":" + plane.id + " townA=" + OpexAirHubTownId(hub1) + " townB=" + OpexAirHubTownId(hub2) + " dist=" + distance + " outcome=pax_band P=-1 C=-1");
+        if (logAirSiteScan) OpexLogAirSlotProbe("C78_AIRPAIR", "year=" + airSiteScanYear + " arm=hub combo=" + airport.type + ":" + plane.id + " townA=" + OpexAirHubTownId(hub1) + " townB=" + OpexAirHubTownId(hub2) + " dist=" + distance + " outcome=pax_band P=-1 C=-1");
         continue;
       }
       if (AIR_MAX_DISTANCE > 0 && flightDistance > AIR_MAX_DISTANCE) {
         if (PROBE_BOTTLENECK_ENABLED) OpexPoolPipelineRecordReject("air", "distance_long", 1);
-        if (c78Gen) OpexLogAirSlotProbe("C78_AIRPAIR", "year=" + c78Year + " arm=hub combo=" + airport.type + ":" + plane.id + " townA=" + OpexAirHubTownId(hub1) + " townB=" + OpexAirHubTownId(hub2) + " dist=" + distance + " outcome=distance_long P=-1 C=-1");
+        if (logAirSiteScan) OpexLogAirSlotProbe("C78_AIRPAIR", "year=" + airSiteScanYear + " arm=hub combo=" + airport.type + ":" + plane.id + " townA=" + OpexAirHubTownId(hub1) + " townB=" + OpexAirHubTownId(hub2) + " dist=" + distance + " outcome=distance_long P=-1 C=-1");
         continue;
       }
       if (plane.maxOrderDistance > 0 && flightDistance > plane.maxOrderDistance) {
         if (PROBE_BOTTLENECK_ENABLED) OpexPoolPipelineRecordReject("air", "max_order_distance", 1);
-        if (c78Gen) OpexLogAirSlotProbe("C78_AIRPAIR", "year=" + c78Year + " arm=hub combo=" + airport.type + ":" + plane.id + " townA=" + OpexAirHubTownId(hub1) + " townB=" + OpexAirHubTownId(hub2) + " dist=" + distance + " outcome=max_order_distance P=-1 C=-1");
+        if (logAirSiteScan) OpexLogAirSlotProbe("C78_AIRPAIR", "year=" + airSiteScanYear + " arm=hub combo=" + airport.type + ":" + plane.id + " townA=" + OpexAirHubTownId(hub1) + " townB=" + OpexAirHubTownId(hub2) + " dist=" + distance + " outcome=max_order_distance P=-1 C=-1");
         continue;
       }
       if (OpexAirPairIsAbandoned(abandoned, hub1, hub2)) {
         if (PROBE_BOTTLENECK_ENABLED) OpexPoolPipelineRecordReject("air", "abandoned", 1);
-        if (c78Gen) OpexLogAirSlotProbe("C78_AIRPAIR", "year=" + c78Year + " arm=hub combo=" + airport.type + ":" + plane.id + " townA=" + OpexAirHubTownId(hub1) + " townB=" + OpexAirHubTownId(hub2) + " dist=" + distance + " outcome=abandoned P=-1 C=-1");
+        if (logAirSiteScan) OpexLogAirSlotProbe("C78_AIRPAIR", "year=" + airSiteScanYear + " arm=hub combo=" + airport.type + ":" + plane.id + " townA=" + OpexAirHubTownId(hub1) + " townB=" + OpexAirHubTownId(hub2) + " dist=" + distance + " outcome=abandoned P=-1 C=-1");
         continue;
       }
       local monthly1 = (((hub1.town.pop * TOWN_CATCHMENT_SHARE_PCT) / 100) / (hub1.routes + 1));
@@ -1431,11 +1431,11 @@ function OpexAirPlansHubToHub(ctx, combo, airport, plane)
           if (economics == null) OpexPoolPipelineRecordReject("air", "economics_unavailable", 1);
           else OpexPoolPipelineRecordReject("air", "profit_nonpositive", 1);
         }
-        if (c78Gen) {
+        if (logAirSiteScan) {
           if (economics == null) {
-            OpexLogAirSlotProbe("C78_AIRPAIR", "year=" + c78Year + " arm=hub combo=" + airport.type + ":" + plane.id + " townA=" + OpexAirHubTownId(hub1) + " townB=" + OpexAirHubTownId(hub2) + " dist=" + distance + " outcome=economics_unavailable P=-1 C=-1");
+            OpexLogAirSlotProbe("C78_AIRPAIR", "year=" + airSiteScanYear + " arm=hub combo=" + airport.type + ":" + plane.id + " townA=" + OpexAirHubTownId(hub1) + " townB=" + OpexAirHubTownId(hub2) + " dist=" + distance + " outcome=economics_unavailable P=-1 C=-1");
           } else {
-            OpexLogAirSlotProbe("C78_AIRPAIR", "year=" + c78Year + " arm=hub combo=" + airport.type + ":" + plane.id + " townA=" + OpexAirHubTownId(hub1) + " townB=" + OpexAirHubTownId(hub2) + " dist=" + distance + " outcome=profit_nonpositive P=" + economics.profitAnnual + " C=" + economics.capital);
+            OpexLogAirSlotProbe("C78_AIRPAIR", "year=" + airSiteScanYear + " arm=hub combo=" + airport.type + ":" + plane.id + " townA=" + OpexAirHubTownId(hub1) + " townB=" + OpexAirHubTownId(hub2) + " dist=" + distance + " outcome=profit_nonpositive P=" + economics.profitAnnual + " C=" + economics.capital);
           }
         }
         if (hubHubMark != null) OpexSpanAgg("air.hub_hub_pair", hubHubMark);
@@ -1457,8 +1457,8 @@ function OpexAirPlansHubToHub(ctx, combo, airport, plane)
       OpexAirReserveJoinedStops(catalog, plan);
       if (hubHubMark != null && admissionEconomics.profitAnnual <= 0) OpexSpanAgg("air.hub_hub_pair", hubHubMark);
       if (admissionEconomics.profitAnnual <= 0) continue;
-      if (c78Gen) {
-        OpexLogAirSlotProbe("C78_AIRPAIR", "year=" + c78Year + " arm=hub combo=" + airport.type + ":" + plane.id + " townA=" + OpexAirHubTownId(hub1) + " townB=" + OpexAirHubTownId(hub2) + " dist=" + distance + " outcome=admitted P=" + economics.profitAnnual + " C=" + economics.capital);
+      if (logAirSiteScan) {
+        OpexLogAirSlotProbe("C78_AIRPAIR", "year=" + airSiteScanYear + " arm=hub combo=" + airport.type + ":" + plane.id + " townA=" + OpexAirHubTownId(hub1) + " townB=" + OpexAirHubTownId(hub2) + " dist=" + distance + " outcome=admitted P=" + economics.profitAnnual + " C=" + economics.capital);
       }
       bestPlan = OpexAirStoreRoutePlan(projects, plan, routeChoice, bestPlan);
       if (hubHubMark != null) OpexSpanAgg("air.hub_hub_pair", hubHubMark);
@@ -1510,11 +1510,11 @@ function OpexAirPlansFinalize(ctx)
     resumeState.sites = null;
     resumeState.towns = null;
     resumeState.combos = null;
-    if (OPEX_AIR_LAZY_SITES_ENABLED && ("v278Prepare" in resumeState)) delete resumeState.v278Prepare;
+    if (OPEX_AIR_LAZY_SITES_ENABLED && ("sitePreparationMemo" in resumeState)) delete resumeState.sitePreparationMemo;
   }
   /* Conversion historique du journal : 74 est DAY_TICKS (ticks de jeu), alors que
    * GetTick compte des tours IA. Ce champ days n'est donc pas une duree calendaire fiable
-   * (revue 07/12, rapport 14, P3-6) ; aucune decision ne le lit. */
+   * pour le calendrier du jeu. Aucune decision ne lit cette estimation. */
   local elapsedDays = elapsedTicks / 74;
   if (DECISION_LOG) {
     local scanNum = (servedDiag != null && ("scan" in servedDiag)) ? servedDiag.scan : 0;
@@ -1631,7 +1631,7 @@ function OpexAirPlansCompleteCombo(ctx, comboIndex, combo)
     }
     OpexSign(AIMap.GetTileIndex(1, 4), "AE|S=" + ctx.sites.len() + "|B=" + (ctx.bestPlan != null ? ctx.bestPlan.economics.profitAnnual : "NO"));
     if (ctx.sliced) {
-      if (OPEX_AIR_LAZY_SITES_ENABLED && ("v278Lazy" in ctx.resumeState)) delete ctx.resumeState.v278Lazy;
+      if (OPEX_AIR_LAZY_SITES_ENABLED && ("deferredSiteScan" in ctx.resumeState)) delete ctx.resumeState.deferredSiteScan;
       ctx.resumeState.combo = comboIndex + 1;
       ctx.resumeState.a = 0;
       ctx.resumeState.b = 1;
@@ -1649,8 +1649,8 @@ function OpexAirPlansCompleteCombo(ctx, comboIndex, combo)
         ctx.resumeState.hubHubJ <- 1;
       }
       {
-        if ("air0310HubSnap" in ctx.resumeState) delete ctx.resumeState.air0310HubSnap;
-        if ("air0310HubSkip" in ctx.resumeState) delete ctx.resumeState.air0310HubSkip;
+        if ("savedHubSnapshot" in ctx.resumeState) delete ctx.resumeState.savedHubSnapshot;
+        if ("skippedHubPairs" in ctx.resumeState) delete ctx.resumeState.skippedHubPairs;
       }
       ctx.resumeState.bestPlan = ctx.bestPlan;
       ctx.resumeState.stationLimitedTowns = ctx.stationLimitedTowns;
@@ -1689,7 +1689,7 @@ function OpexAirPlansHubDiscoveryPhase(ctx, comboIndex, combo, airport, plane)
       reuseHubs = hubSnapAction == "reuse";
     }
     if (!reuseHubs) {
-      ctx.air0310HubOrphan <- [];
+      ctx.orphanHubFlags <- [];
       local spDisc = PROBE_SPAN_TRACE ? OpexSpanBegin("air.hub_discover") : null;
       OpexAirPlansDiscoverHubs(ctx, combo, airport, plane);
       if (spDisc != null) OpexSpanEnd(spDisc);
@@ -1740,11 +1740,11 @@ function OpexAirPlans(catalog, lines = null, maxCapital = 0, projects = null, ab
     combos = null,
     servedDiag = null,
     hubIndex = null,
-    c83TopTownIds = null,
+    topSlotTownIds = null,
     towns = null,
     limit = 0,
-    c78Year = -1,
-    c78Gen = false,
+    airSiteScanYear = -1,
+    logAirSiteScan = false,
     stationLimitedTowns = null,
     bestPlan = null,
     infrastructureMaintenance = false,
@@ -1756,8 +1756,8 @@ function OpexAirPlans(catalog, lines = null, maxCapital = 0, projects = null, ab
     perfSitesFound = 0,
     sites = [],
     hubs = [],
-    air0310HubRestored = false,
-    air0310HubSkip = null,
+    hubSnapshotRestored = false,
+    skippedHubPairs = null,
   };
 
   local spPlans = PROBE_SPAN_TRACE ? OpexSpanBegin("air.plans") : null;
@@ -1789,7 +1789,7 @@ function OpexAirPlans(catalog, lines = null, maxCapital = 0, projects = null, ab
 
     OpexAirPlansHubDiscoveryPhase(ctx, comboIndex, combo, airport, plane);
 
-    local c56PlansBefore = (ctx.projects != null) ? ctx.projects.len() : 0;
+    local plansBeforeHubRoutes = (ctx.projects != null) ? ctx.projects.len() : 0;
     if (PROBE_TASK_DISPATCH_TRACE) OpexLogTaskDispatchTrace("STAGE_ENTER", "air_hub_to_site", "-");
     local tHubEval0 = AIController.GetTick();
     local lHubEval0 = AIController.GetOpsTillSuspend();
@@ -1800,9 +1800,9 @@ function OpexAirPlans(catalog, lines = null, maxCapital = 0, projects = null, ab
       return ctx.bestPlan;
     }
     if (spHubSite != null) OpexSpanEnd(spHubSite);
-    local c56PlansMid = (ctx.projects != null) ? ctx.projects.len() : 0;
+    local plansBeforeHubPairs = (ctx.projects != null) ? ctx.projects.len() : 0;
     if (PROBE_TASK_DISPATCH_TRACE) OpexLogTaskDispatchTrace("STAGE_EXIT", "air_hub_to_site", "-",
-        "hubs=" + ctx.hubs.len() + " sites=" + ctx.sites.len() + " admitted=" + (c56PlansMid - c56PlansBefore));
+        "hubs=" + ctx.hubs.len() + " sites=" + ctx.sites.len() + " admitted=" + (plansBeforeHubPairs - plansBeforeHubRoutes));
     if (PROBE_TASK_DISPATCH_TRACE) OpexLogTaskDispatchTrace("STAGE_ENTER", "air_hub_to_hub", "-");
     local spHubHub = PROBE_SPAN_TRACE ? OpexSpanBegin("air.hub_hub") : null;
     local hubsOk = OpexAirPlansHubToHub(ctx, combo, airport, plane);
@@ -1812,7 +1812,7 @@ function OpexAirPlans(catalog, lines = null, maxCapital = 0, projects = null, ab
       return ctx.bestPlan;
     }
     if (PROBE_TASK_DISPATCH_TRACE) OpexLogTaskDispatchTrace("STAGE_EXIT", "air_hub_to_hub", "-",
-        "hubs=" + ctx.hubs.len() + " admitted=" + (((ctx.projects != null) ? ctx.projects.len() : 0) - c56PlansMid));
+        "hubs=" + ctx.hubs.len() + " admitted=" + (((ctx.projects != null) ? ctx.projects.len() : 0) - plansBeforeHubPairs));
     ctx.perfOpsEval += _calcDeltaOps(tHubEval0, lHubEval0);
     if (PROBE_TASK_DISPATCH_TRACE) OpexLogTaskDispatchTrace("STAGE_EXIT", "air_hubs", "-", "hubs=" + ctx.hubs.len());
 

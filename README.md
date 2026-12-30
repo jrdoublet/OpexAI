@@ -22,7 +22,7 @@ Each transport mode can be switched off in the AI settings. See the
 ## Requirements
 
 - OpenTTD 15 or later (AI API version 15). OpexAI was developed and tested with
-  OpenTTD 15.3 and also runs unchanged on OpenTTD 16.0; older OpenTTD versions
+  OpenTTD 15.3 and earlier versions also ran on OpenTTD 16.0; older OpenTTD versions
   cannot load it.
 - No additional AI libraries are required.
 

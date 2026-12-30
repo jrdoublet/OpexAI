@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 jrdoublet
 // mail_group: same station band, no data retained between calls.
-OpexMailGroupOriginal <- OpexMailBandBuckets;
+OpexMailBandBucketsBeforeGrouped <- OpexMailBandBuckets;
 
-function OpexMailGroupBuckets(town, cargo, cargoTiles, candidateStationId = -1)
+function OpexMailBandBucketsGrouped(town, cargo, cargoTiles, candidateStationId = -1)
 {
   local result = { buckets = [], totalWeight = 0, competingWeight = 0, competingStations = 0 };
   if (town == null || !AITown.IsValidTown(town.id) || cargo < 0 || cargoTiles == null) return result;
@@ -18,7 +18,7 @@ function OpexMailGroupBuckets(town, cargo, cargoTiles, candidateStationId = -1)
     if (producedHere <= 0) continue;
     result.totalWeight += producedHere;
     // TileIndex is row-major. Preserve the native fallback for sentinel IDs.
-    if (tile < 0 || tile >= mapSize) return OpexMailGroupOriginal(town, cargo, cargoTiles, candidateStationId);
+    if (tile < 0 || tile >= mapSize) return OpexMailBandBucketsBeforeGrouped(town, cargo, cargoTiles, candidateStationId);
     local x = tile % mapX;
     if (x < minX) minX = x;
     if (x > maxX) maxX = x;
@@ -110,4 +110,4 @@ function OpexMailGroupBuckets(town, cargo, cargoTiles, candidateStationId = -1)
   return result;
 }
 
-::OpexMailBandBuckets = OpexMailGroupBuckets;
+::OpexMailBandBuckets = OpexMailBandBucketsGrouped;

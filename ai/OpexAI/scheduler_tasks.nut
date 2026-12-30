@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 jrdoublet
-/* C65 passe 3 : un dispatch par tache de file, corps deplace depuis
+/* un dispatch par tache de file, corps deplace depuis
  * _runNextTask. */
-/* R4 : seuil d'admission, pas estimation du cout total d'une paire AIR.
+/* seuil d'admission, pas estimation du cout total d'une paire AIR.
  * Garder 2000 opcodes de marge de dispatch plutot qu'exiger plus qu'un tick
  * complet (10000). Les 2000 restent une marge historique, sans calibration
- * citee par la revue 07/12 etape 03 P3-6. Une tranche peut suspendre la VM : ne pas enchainer alors
+ * documentee. Une tranche peut suspendre la VM : ne pas enchainer alors
  * sur le budget neuf, rendre la main a la boucle d'evenements. */
 function OpexAirCatalogCanContinue(owner, continuationTick)
 {
@@ -16,7 +16,7 @@ function OpexAirCatalogCanContinue(owner, continuationTick)
 }
 
 function OpexAirRebuildStart(owner, task, ym, fleetPlan, refreshReason,
-                                       c76Full = false, c76Quarter = 0, c76Reason = null)
+                                       fullLayerRegen = false, generationStartYear = 0, layerRegenReason = null)
 {
   /* Every phase is required to finish. Let catalog use its synchronous
    * rebuild if any phase has failed, including after a reload. */
@@ -31,7 +31,7 @@ function OpexAirRebuildStart(owner, task, ym, fleetPlan, refreshReason,
            && owner._catalog.airCombos.len() > 0)
           || owner._catalog.airport != null);
   if (!hasAir) return false;
-  /* Le catalogue C121 est decoupe quelle que soit la taille du vivier. */
+  /* Le catalogue aerien est decoupe quelle que soit la taille du vivier. */
   if (!("towns" in owner._catalog) || owner._catalog.towns == null) return false;
 
   task.c78AirRebuild <- {
@@ -50,11 +50,11 @@ function OpexAirRebuildStart(owner, task, ym, fleetPlan, refreshReason,
     airOps = 0,
     regenOps = 0,
     refreshReason = refreshReason,
-    c76Full = c76Full,
-    c76Quarter = c76Quarter,
-    c76Reason = c76Reason,
-    /* AC06 v2 : snapshot apres refresh initial, avant les evenements tardifs. */
-    c76StartRevisions = c76Full
+    fullLayerRegen = fullLayerRegen,
+    generationStartYear = generationStartYear,
+    layerRegenReason = layerRegenReason,
+    /* Figer les revisions apres le premier calcul pour detecter les changements tardifs. */
+    generationStartRevisions = fullLayerRegen
         ? OpexCaptureLayerRevisions(owner) : null,
   };
   OpexAirPhaseArm(owner);
@@ -78,7 +78,7 @@ function OpexScheduleCatalogRetry(owner)
 
 function OpexRebuildCatalogAfterAirError(fleetPlan)
 {
-  /* V276 otherwise supplies the previously published plans as a complete
+  /* The sliced generator otherwise supplies the previously published plans as a complete
    * override. Force OpexBuildProjects to scan before catalog acknowledges. */
   this._rebuildProjects(fleetPlan, {complete = false});
 }
@@ -89,7 +89,7 @@ function OpexAI::_continueAirCatalogPhase(task, year)
   return this._dispatchTaskGuarded(task, year, this._dispatchAirCatalogPhase);
 }
 
-/* V147 (CD07/B) : entrees de file des phases du rebuild AIR. L'etat reste porte par
+/* Entrees de file des phases du rebuild AIR. L'etat reste porte par
  * l'entree catalog (index 0) ; seule l'entree de la phase courante est activee. */
 function OpexAirPhaseInitQueue(owner)
 {
@@ -163,8 +163,8 @@ function OpexAI::_dispatchAirCatalogPhase(task, year)
   return ran;
 }
 
-/* CD06: publication au passage suivant et apply final restent des transactions
- * distinctes, sans changer le budget ou le curseur de C78. */
+/* publication au passage suivant et apply final restent des transactions
+ * distinctes, sans changer le budget ou le curseur du catalogue aerien. */
 function OpexAirPublishPartial(owner, s)
 {
     local partialAir = {
@@ -229,15 +229,15 @@ function OpexAirFinishRebuild(owner, s)
       s.lastPublishedCount, s.airOps, s.bestPlan) != null;
 }
 
-/* EB-14 : la fin d'un scan AIR ne peut acquitter ni les couches RAIL ni
- * les autres modes qui n'ont PAS ete regeneres. PO01C consommera leurs
+/* la fin d'un scan AIR ne peut acquitter ni les couches RAIL ni
+ * les autres modes qui n'ont PAS ete regeneres. Le generateur asynchrone consommera leurs
  * revisions independamment et progressivement. */
 function OpexAirAcknowledgeOnly(owner, snapshot)
 {
   if (snapshot != null) {
-    if (!("air" in owner._c76ModeConsumed))
-      owner._c76ModeConsumed.rawset("air", {});
-    local consumed = owner._c76ModeConsumed["air"];
+    if (!("air" in owner._revisionsUsedByMode))
+      owner._revisionsUsedByMode.rawset("air", {});
+    local consumed = owner._revisionsUsedByMode["air"];
     local sumRev = 0;
     foreach (layer in owner._getModeLayerDeps("air")) {
       local rev = OpexGetSnapshotLayerRev(snapshot, layer);
@@ -245,7 +245,7 @@ function OpexAirAcknowledgeOnly(owner, snapshot)
       consumed.rawset(layer, rev > old ? rev : old);
       sumRev += consumed[layer];
     }
-    owner._c76ModeConsumedRevision.rawset("air", sumRev);
+    owner._revisionSumByMode.rawset("air", sumRev);
     ASYNC_LAST_PUBLISH_DATE["air"] = AIDate.GetCurrentDate();
   }
   owner._po01cPending = true;
@@ -262,7 +262,7 @@ function OpexAirApplyRebuild(owner, task, year, s)
     };
     local rebuildMark = OpexOpsMeasureBegin();
     local spApply = PROBE_SPAN_TRACE ? OpexSpanBegin("catalog.rebuild") : null;
-    /* EB-14 : la tranche AIR a deja ete publiee dans le portefeuille
+    /* la tranche AIR a deja ete publiee dans le portefeuille
      * courant. Revaluer seulement les plans neufs et les candidats vivants,
      * sans reconstruire les autres modes a chaque fermeture de curseur. */
     if (!OpexAirFinishRebuild(owner, s))
@@ -270,24 +270,24 @@ function OpexAirApplyRebuild(owner, task, year, s)
     if (spApply != null) OpexSpanEnd(spApply);
     s.regenOps += OpexOpsMeasureEnd(rebuildMark);
     if (PROBE_POOL_INVALIDATION) {
-      local reason = s.c76Full && s.c76Reason != null ? s.c76Reason : s.refreshReason;
+      local reason = s.fullLayerRegen && s.layerRegenReason != null ? s.layerRegenReason : s.refreshReason;
       // Conversion de sonde historique : 186000 ops/jour, arrondi par demi-diviseur.
-      // Pas une conversion API ; calibration non citee (revue 07/12 etape 03 P3-6).
+      // Pas une conversion API ; calibration non citee.
       local regenDays = (s.regenOps + 93000) / 186000;
       owner._recordLayerRegenMetric("full", s.regenOps, regenDays, year, reason);
     }
-    if (s.c76Full) {
+    if (s.fullLayerRegen) {
       if (ASYNC_REGEN_ENABLED) {
         OpexAirAcknowledgeOnly(owner,
-            ("c76StartRevisions" in s) ? s.c76StartRevisions : null);
-      } else if (("c76StartRevisions" in s)
-          && s.c76StartRevisions != null) {
-        OpexAckLayerSnapshot(owner, s.c76StartRevisions);
+            ("generationStartRevisions" in s) ? s.generationStartRevisions : null);
+      } else if (("generationStartRevisions" in s)
+          && s.generationStartRevisions != null) {
+        OpexAckLayerSnapshot(owner, s.generationStartRevisions);
       } else {
         owner._acknowledgeAllLayers();
       }
-      owner._c76LastRegenQuarter = s.c76Quarter;
-      owner._c76ForceReloadRegen = false;
+      owner._lastFullRegenYear = s.generationStartYear;
+      owner._regenerateAfterLoad = false;
     }
     owner._lastCatalogMonth = s.ym;
     delete task.c78AirRebuild;
@@ -322,9 +322,9 @@ function OpexAirContinueRebuild(owner, task, year)
   local liveOps = AIController.GetOpsTillSuspend();
   local sliceBudget = liveOps;
   if (sliceBudget <= 0) sliceBudget = 1;
-  /* Plafonds historiques inertes au budget moteur par defaut
-   * (revue du 07/12, rapport 02 P3-4). Garder ces comparaisons :
-   * les retirer changerait les opcodes executes. */
+  /* Au budget moteur par defaut, ces plafonds ne limitent pas la tranche.
+   * Conserver les comparaisons pour reproduire le cout de cette boucle
+   * et le point de suspension du calcul. */
   if (sliceBudget > AIR_PLAN_SLICE_OPS) sliceBudget = AIR_PLAN_SLICE_OPS;
   if (sliceBudget > AIR_SCAN_SLICE_OPS) sliceBudget = AIR_SCAN_SLICE_OPS;
   local mark = OpexOpsMeasureBegin();
@@ -370,7 +370,7 @@ function OpexAI::_dispatchCatalog(task, year)
   }
   local refreshReason = "event";
   if (("c78AirRebuild" in task) && task.c78AirRebuild != null) {
-    /* Un chantier peut marquer C76 invalide pendant le scan. Le portefeuille
+    /* Un chantier peut invalider les revisions pendant le scan. Le portefeuille
      * partiel est revalide a l'execution et le scan continue sans redemarrer. */
     if (task.c78AirRebuild.published) {
       if (DECISION_LOG) OpexDecide("PORTFOLIO_FLAG", "op=lower site=dispatch_catalog was=" + (this._portfolioInvalidated ? 1 : 0));
@@ -381,7 +381,7 @@ function OpexAI::_dispatchCatalog(task, year)
       refreshReason = task.c78AirRebuild.refreshReason;
     }
     if (!IN_CATALOG_PHASE_DISPATCH) {
-      /* CD07/B : la phase courante tourne dans sa propre entree de file. */
+      /* Chaque phase a sa propre entree de file et peut ceder la main. */
       OpexAirPhaseArm(this);
       if (PROBE_TASK_DISPATCH_TRACE) OpexLogTaskDispatchTrace("TASK_EXIT", task.name, this._taskCycle);
       return false;
@@ -411,26 +411,26 @@ function OpexAI::_dispatchCatalog(task, year)
       PORTFOLIO_REFRESH_PROBE_CHECKS++;
       if (gainOk) PORTFOLIO_REFRESH_PROBE_GAIN_OK++;
       if (doubleOk) PORTFOLIO_REFRESH_PROBE_DOUBLE_OK++;
-      /* C43/E3 : le seul cas ou PORTFOLIO_REFRESH_MIN_GAIN bloque reellement un rafraichissement
+      /* le seul cas ou PORTFOLIO_REFRESH_MIN_GAIN bloque reellement un rafraichissement
        * que le doublement aurait seul autorise -- utile seulement si budgetThen < MIN_GAIN. */
       if (doubleOk && !gainOk) PORTFOLIO_REFRESH_PROBE_DOUBLE_ONLY++;
     }
     stale = gainOk && doubleOk;
   }
-  local c76LayerChanged = false;
-  local c76PeriodicDue = false;
-  local c76ReloadDue = false;
-  local c76CurYear = 0;
+  local hasLayerChanges = false;
+  local annualRegenDue = false;
+  local reloadRegenDue = false;
+  local regenCheckYear = 0;
   {
-    c76LayerChanged = this._anyLayerChanged();
-    c76CurYear = year;
-    /* _c76LastRegenQuarter contient une annee ; le nom historique du champ
-     * et la cle sauvee lastRegenQuarter sont conserves pour la persistance. */
-    c76PeriodicDue = (this._c76LastRegenQuarter < 0 || c76CurYear > this._c76LastRegenQuarter);
-    c76ReloadDue = this._c76ForceReloadRegen;
+    hasLayerChanges = this._anyLayerChanged();
+    regenCheckYear = year;
+    /* La cadence est annuelle. La cle de sauvegarde lastRegenQuarter
+     * garde la mention de trimestre pour relire les anciennes parties. */
+    annualRegenDue = (this._lastFullRegenYear < 0 || regenCheckYear > this._lastFullRegenYear);
+    reloadRegenDue = this._regenerateAfterLoad;
     local cadenceFresh = this._lastCatalogMonth == ym;
     if (cadenceFresh && this._projects != null && !stale && !this._portfolioInvalidated
-        && !c76LayerChanged && !c76PeriodicDue && !c76ReloadDue) {
+        && !hasLayerChanges && !annualRegenDue && !reloadRegenDue) {
       if (spGuard != null) OpexSpanEnd(spGuard);
       if (PROBE_TASK_DISPATCH_TRACE) OpexLogTaskDispatchTrace("TASK_EXIT", task.name, this._taskCycle);
       return false;
@@ -438,7 +438,7 @@ function OpexAI::_dispatchCatalog(task, year)
   }
   if (spGuard != null) OpexSpanEnd(spGuard);
   refreshReason = this._portfolioInvalidated ? "event"
-      : (stale ? "capital" : (c76ReloadDue ? "reload" : (c76LayerChanged ? "layers" : "event")));
+      : (stale ? "capital" : (reloadRegenDue ? "reload" : (hasLayerChanges ? "layers" : "event")));
   if (DECISION_LOG) {
     OpexDecide("PORTFOLIO_REFRESH", "reason=" + refreshReason + " budget="
                + OpexAvailableCapital());
@@ -467,42 +467,42 @@ function OpexAI::_dispatchCatalog(task, year)
   }
   {
     local budgetStale = stale;
-    local c76NeedFullRegen = (this._projects == null) || c76LayerChanged ||
-        this._portfolioInvalidated || budgetStale || c76PeriodicDue || c76ReloadDue;
-    local c80Modes = null;
-    if (c76LayerChanged && this._projects != null
-        && !this._portfolioInvalidated && !budgetStale && !c76PeriodicDue && !c76ReloadDue) {
-      c80Modes = this._modeRegenTargets();
+    local needsFullLayerRegen = (this._projects == null) || hasLayerChanges ||
+        this._portfolioInvalidated || budgetStale || annualRegenDue || reloadRegenDue;
+    local modesToRegenerate = null;
+    if (hasLayerChanges && this._projects != null
+        && !this._portfolioInvalidated && !budgetStale && !annualRegenDue && !reloadRegenDue) {
+      modesToRegenerate = this._modeRegenTargets();
     }
-    if (c80Modes != null) {
+    if (modesToRegenerate != null) {
       local spModeRegen = PROBE_SPAN_TRACE ? OpexSpanBegin("catalog.mode_regen") : null;
-      this._doTargetedModeRegen(c80Modes, "layers", year);
+      this._doTargetedModeRegen(modesToRegenerate, "layers", year);
       if (spModeRegen != null) OpexSpanEnd(spModeRegen);
-    } else if (c76NeedFullRegen) {
-      local c76Reason = c76ReloadDue ? "reload"
-          : (c76LayerChanged ? "layers"
+    } else if (needsFullLayerRegen) {
+      local layerRegenReason = reloadRegenDue ? "reload"
+          : (hasLayerChanges ? "layers"
           : (this._portfolioInvalidated ? "invalidated"
           : (budgetStale ? "budget"
-          : (c76PeriodicDue ? "periodic" : "initial"))));
+          : (annualRegenDue ? "periodic" : "initial"))));
       if (OpexAirRebuildStart(this, task, ym, fleetPlan, refreshReason,
-                                        true, c76CurYear, c76Reason)) {
+                                        true, regenCheckYear, layerRegenReason)) {
         if (PROBE_TASK_DISPATCH_TRACE) OpexLogTaskDispatchTrace("TASK_EXIT", task.name, this._taskCycle);
         return false;
       }
-      local c76Mark = PROBE_POOL_INVALIDATION ? OpexOpsMeasureBegin() : null;
+      local invalidationCostMark = PROBE_POOL_INVALIDATION ? OpexOpsMeasureBegin() : null;
       local spRebuild = PROBE_SPAN_TRACE ? OpexSpanBegin("catalog.rebuild") : null;
       this._rebuildCatalogProjects(fleetPlan);
       if (spRebuild != null) OpexSpanEnd(spRebuild);
       this._advanceRailSearchThroughput();
       if (PROBE_POOL_INVALIDATION) {
-        local c76Ops = OpexOpsMeasureEnd(c76Mark);
+        local measuredRegenOps = OpexOpsMeasureEnd(invalidationCostMark);
         // Meme conversion historique de sonde que regenDays, pas une mesure de jours API.
-        local c76Days = (c76Ops + 93000) / 186000;
-        this._recordLayerRegenMetric("full", c76Ops, c76Days, year, c76Reason);
+        local estimatedRegenDays = (measuredRegenOps + 93000) / 186000;
+        this._recordLayerRegenMetric("full", measuredRegenOps, estimatedRegenDays, year, layerRegenReason);
       }
       this._acknowledgeAllLayers();
-      this._c76LastRegenQuarter = c76CurYear;
-      this._c76ForceReloadRegen = false;
+      this._lastFullRegenYear = regenCheckYear;
+      this._regenerateAfterLoad = false;
     } else {
       // Regeneration evitee : reselection du vivier existant sous capital courant
       local budgetNow = OpexAvailableCapital();
@@ -515,7 +515,7 @@ function OpexAI::_dispatchCatalog(task, year)
   this._lastCatalogMonth = ym;
   }
   this._advanceRailSearchThroughput();
-  /* C39.5 : le vivier vient d'etre (re)genere. Horodater ici, et pas seulement au prochain
+  /* le vivier vient d'etre (re)genere. Horodater ici, et pas seulement au prochain
    * tour projects, pour que D2 mesure toute la fenetre de financabilite. */
   if (PROBE_PROJECTS_CADENCE) this._stampProjectsFinanceable();
   if (this._catalog != null && this._catalog.bounds != null) {
@@ -729,7 +729,7 @@ function OpexAI::_dispatchCatalog(task, year)
   }
   local anchor = AIMap.GetTileIndex(1, 1);
   local yy = year % 100;
-  /* M1 : knapsackExact est un slot legacy de compatibilite. Aucun solveur knapsack/B&B n'existe
+  /* knapsackExact est un slot legacy de compatibilite. Aucun solveur knapsack/B&B n'existe
    * dans le chemin courant ; projects.nut le force donc a false afin de ne jamais publier un
    * " optimum prouve " fictif. */
   /* Dernier champ : cout reel de CETTE selection en milliers d'opcodes.
@@ -750,20 +750,19 @@ function OpexAI::_dispatchLostRailSignalRepair(task, year)
 {
   task.dueCycle = 2147483647;
   // Tache conservee pour les anciennes files. La reparation est desarmee dans settings.
-  if (PROBE_TASK_DISPATCH_TRACE) OpexLogTaskDispatchTrace("TASK_EXIT", task.name, this._taskCycle);
+  if (PROBE_TASK_DISPATCH_TRACE) OpexLogTaskDispatchTrace("TASK_EXIT", OpexTaskExternalName(task), this._taskCycle);
   return false;
 }
 function OpexAI::_dispatchLostRailJunctionHeal(task, year)
 {
   task.dueCycle = 2147483647;
   // Tache conservee pour les anciennes files. La reparation est desarmee dans settings.
-  if (PROBE_TASK_DISPATCH_TRACE) OpexLogTaskDispatchTrace("TASK_EXIT", task.name, this._taskCycle);
+  if (PROBE_TASK_DISPATCH_TRACE) OpexLogTaskDispatchTrace("TASK_EXIT", OpexTaskExternalName(task), this._taskCycle);
   return false;
 }
 function OpexAI::_dispatchReport(task, year)
 {
   if (this._lastReportYear == year) { if (PROBE_TASK_DISPATCH_TRACE) OpexLogTaskDispatchTrace("TASK_EXIT", task.name, this._taskCycle); return false; }
-  this._lastReportYear = year;
   this._ensureSelection();
   if (DECISION_LOG) {
     local bank = AICompany.GetBankBalance(AICompany.COMPANY_SELF);
@@ -776,7 +775,7 @@ function OpexAI::_dispatchReport(task, year)
   /* Diagnostic passif de tresorerie sous probe_portfolio. Les quatre panneaux
    * sont volontairement compacts (< 31 caracteres) pour etre relus depuis le
    * chunk SIGN sans dependre du journal stdout d'OpenTTD. Ils sont publies
-   * avant _logC49ScarcityLedger(), qui remet le registre annuel a zero. */
+   * avant _logCapitalScarcityLedger(), qui remet le registre annuel a zero. */
   if (LEDGER_SCARCITY_ENABLED) {
     local ucCash = AICompany.GetBankBalance(AICompany.COMPANY_SELF);
     local ucLoan = AICompany.GetLoanAmount();
@@ -801,13 +800,13 @@ function OpexAI::_dispatchReport(task, year)
     OpexSign(AIMap.GetTileIndex(2, 1), "UC|" + (year % 100) + "|" + ucCash + "|" + ucLoan + "|0");
     OpexSign(AIMap.GetTileIndex(2, 2), "UP|" + (year % 100) + "|" + ucAvail + "|" + ucHeadNeed + "|" + ucHeadMode);
     OpexSign(AIMap.GetTileIndex(2, 3), "UR|" + (year % 100) + "|" + ucRailPhase + "|" + ucRailNeed);
-    if (this._c49ScarcityLedger != null) {
-      local ucDecision = this._c49ScarcityLedger.decision_attempted + this._c49ScarcityLedger.decision_unattempted;
-      OpexSign(AIMap.GetTileIndex(2, 4), "US|" + (year % 100) + "|" + this._c49ScarcityLedger.cash
-               + "|" + this._c49ScarcityLedger.site + "|" + ucDecision + "|" + this._c49ScarcityLedger.none);
-      OpexSign(AIMap.GetTileIndex(2, 5), "UT|" + (year % 100) + "|" + this._c49ScarcityLedger.stop_k_pass
-               + "|" + this._c49ScarcityLedger.stop_cash + "|" + this._c49ScarcityLedger.stop_rail_search
-               + "|" + this._c49ScarcityLedger.stop_list_end + "|" + this._c49ScarcityLedger.stop_other);
+    if (this._resourceScarcityLedger != null) {
+      local ucDecision = this._resourceScarcityLedger.decision_attempted + this._resourceScarcityLedger.decision_unattempted;
+      OpexSign(AIMap.GetTileIndex(2, 4), "US|" + (year % 100) + "|" + this._resourceScarcityLedger.cash
+               + "|" + this._resourceScarcityLedger.site + "|" + ucDecision + "|" + this._resourceScarcityLedger.none);
+      OpexSign(AIMap.GetTileIndex(2, 5), "UT|" + (year % 100) + "|" + this._resourceScarcityLedger.stop_k_pass
+               + "|" + this._resourceScarcityLedger.stop_cash + "|" + this._resourceScarcityLedger.stop_rail_search
+               + "|" + this._resourceScarcityLedger.stop_list_end + "|" + this._resourceScarcityLedger.stop_other);
     }
     if (CHAIN_BUILD_YEAR_LEDGER != null) {
       OpexSign(AIMap.GetTileIndex(2, 6), "UB|" + (year % 100) + "|" + CHAIN_BUILD_YEAR_LEDGER.passes
@@ -831,7 +830,7 @@ function OpexAI::_dispatchReport(task, year)
                                  + " double_ok=" + doubleOk + " double_only=" + doubleOnly
                                  + " refresh_ops=" + refreshOps + " refresh_count=" + refreshCount);
   }
-  /* C41.11 : le rapport exclut son propre cout, publie au plus une fois par an. */
+  /* le rapport exclut son propre cout, publie au plus une fois par an. */
   this._logAnnualSlackLedger(year);
   this._logLayerOpportunityLedger(year);
   this._logTaskAdmissionLedger(year);
@@ -849,7 +848,12 @@ function OpexAI::_dispatchReport(task, year)
   this._reportYear(year, this._ranked);
   if (spReportYear != null) OpexSpanEnd(spReportYear);
   local spReportLines = PROBE_SPAN_TRACE ? OpexSpanBegin("report.lines") : null;
+  local before = SAVE_FULL_STATE ? OpexBeginReport(this) : null;
   this._reportLines(year);
+  if (before != null && this._lines.len() >= SAVE_PROJECTION_MIN_LINES)
+    this._saveProjection = OpexSaveProjectionBuild(this, null);
+  this._lastReportYear = year;
+  this._reportBefore = null;
   if (spReportLines != null) OpexSpanEnd(spReportLines);
   if (PROBE_INVEST_LEDGER_ENABLED) OpexInvestLedgerEnsureYear(year);
   if (PROBE_TASK_DISPATCH_TRACE) OpexLogTaskDispatchTrace("TASK_EXIT", task.name, this._taskCycle);
@@ -876,21 +880,21 @@ function OpexAI::_dispatchScrap(task, year)
 }
 function OpexAI::_dispatchAir(task, year)
 {
-  /* C34.1 : sous air_portfolio, la construction aerienne passe EXCLUSIVEMENT par le portefeuille.
-   * Motif mesure (docs/taches.md 0 novemquinquagesies) : OpexAirPlans est appele DEUX fois par
-   * cycle -- une fois ici (main.nut:971) et une fois dans OpexBuildProjects (projects.nut:693) --
-   * et chaque passage coute ~21 jours de temps de jeu. Sur la graine 1, 11 passages ont mange
-   * 63 % de l'annee 1. Eteindre cette tache supprime la moitie du goulot, et l'executeur du
-   * portefeuille sait deja batir mode == "air" (main.nut:1839). */
+  /* sous air_portfolio, la construction aerienne passe EXCLUSIVEMENT par le portefeuille.
+   * Laisser la tache autonome active ferait appeler OpexAirPlans deux fois par
+   * cycle, ici puis lors de la construction du portefeuille. Chaque appel
+   * peut prendre plusieurs semaines de temps de jeu. Desactiver cette tache
+   * evite de recalculer les memes plans. L'executeur du portefeuille sait
+   * deja construire les projets dont le mode est "air". */
   task.enabled = false;
   if (PROBE_TASK_DISPATCH_TRACE) OpexLogTaskDispatchTrace("TASK_EXIT", task.name, this._taskCycle);
   return false;
 }
 function OpexAI::_dispatchAirFleet(task, year)
 {
-  /* C34.2 / C36.2 : sous fleet_portfolio, la croissance de flotte est arbitree par le portefeuille.
-   * La tache dediee ne depense plus a l'aveugle, mais inspecte la flotte et injecte
-   * les opportunites mures dans le vivier incremental du portefeuille sans attendre un an. */
+  // Meme au plafond d'avions, avant le court-circuit d'OpexResizeAirFleetsAirRest.
+  if (OPEX_AIR_DELIVERY_PENDING) OpexAirRetryDeliveries(this);
+  // Le portefeuille arbitre les renforts proposes par cette tache.
   task.dueCycle = this._taskCycle + 1;
   {
     if (this._projects != null) {
@@ -919,26 +923,26 @@ function OpexAI::_dispatchProjects(task, year)
   if (PROBE_PROJECTS_CADENCE) {
     local date = AIDate.GetCurrentDate();
     local tick = AIController.GetTick();
-    /* C39.5b : un seul OpexAvailableCapital() par dispatch -- reutilise pour le comptage
+    /* un seul OpexAvailableCapital() par dispatch -- reutilise pour le comptage
      * financable ET pour le champ capital= ci-dessous, au lieu de l'appeler deux fois pour la
      * meme valeur. isProjectsTurn=true : c'est le seul site qui doit avancer turns/topTurns. */
     local capitalNow = OpexAvailableCapital();
     local financeable = this._stampProjectsFinanceable(capitalNow, true);
     OpexLogProjectsCadenceProbe("phase=dispatch days_since_last="
-        + (this._c39CadenceLastDate >= 0 ? date - this._c39CadenceLastDate : -1)
+        + (this._lastCadenceDate >= 0 ? date - this._lastCadenceDate : -1)
         + " ticks_since_last="
-        + (this._c39CadenceLastTick >= 0 ? tick - this._c39CadenceLastTick : -1)
+        + (this._lastCadenceTick >= 0 ? tick - this._lastCadenceTick : -1)
         + " cycles_since_last="
-        + (this._c39CadenceLastCycle >= 0 ? this._taskCycle - this._c39CadenceLastCycle : -1)
+        + (this._lastCadenceCycle >= 0 ? this._taskCycle - this._lastCadenceCycle : -1)
         + " rail_search=" + (this._railSearch != null ? 1 : 0)
         + " rail_phase=" + (this._railSearch != null ? this._railSearch.phase : "-")
         + " rail_kind=" + (this._railSearch != null ? this._railSearch.kind : "-")
         + " invalidated=" + (this._portfolioInvalidated ? 1 : 0)
         + " best_len=" + (this._projects != null ? this._projects.best.len() : -1)
         + " capital=" + capitalNow + " financeable=" + financeable);
-    this._c39CadenceLastDate = date;
-    this._c39CadenceLastTick = tick;
-    this._c39CadenceLastCycle = this._taskCycle;
+    this._lastCadenceDate = date;
+    this._lastCadenceTick = tick;
+    this._lastCadenceCycle = this._taskCycle;
   }
   if (this._portfolioInvalidated) {
     if (DECISION_LOG) OpexDecide("PORTFOLIO_FLAG", "op=block site=projects");
@@ -955,7 +959,7 @@ function OpexAI::_dispatchProjects(task, year)
 function OpexAI::_dispatchExpand(task, year)
 {
 
-  /* G6S1 : le bloc RAIL_REFLEET (second train, double voie) vit dans _expandRailLines. */
+  /* le bloc RAIL_REFLEET (second train, double voie) vit dans _expandRailLines. */
 
   this._expandRailLines(year);
   if (PROBE_TASK_DISPATCH_TRACE) OpexLogTaskDispatchTrace("TASK_EXIT", task.name, this._taskCycle);

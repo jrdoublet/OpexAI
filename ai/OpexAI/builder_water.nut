@@ -2,7 +2,7 @@
 // Copyright (C) 2026 jrdoublet
 /* Liaison maritime passagers v1 : pas de canal, ecluse ni bouee. */
 /* Pools 12/4, distance 45, sondes 720/96, marge BFS 24 et plafond 12000 :
- * bornes historiques sans derivation citee en revue du 07/12, etape 21 P3-1. */
+ * bornes historiques sans derivation citee. */
 WATER_TOWN_POOL <- 12;
 WATER_TOWN_MIN_DISTANCE <- 45;
 WATER_MAX_SITE_PROBES <- 720;
@@ -32,7 +32,7 @@ function OpexWaterTownServed(town, lines)
   if (lines == null) return false;
   foreach (line in lines) {
     if (!("mode" in line) || line.mode != "water") continue;
-    /* Rayon historique de 15 cases, non derive du captage d'un quai (revue 21 P3-1). */
+    /* Rayon historique de 15 cases, non derive du captage d'un quai. */
     if (AIMap.DistanceManhattan(town.tile, line.originA) < 15) return true;
     if (AIMap.DistanceManhattan(town.tile, line.originB) < 15) return true;
   }
@@ -327,9 +327,9 @@ function OpexWaterFindDepot(siteA, siteB)
 /* `navigableDistance` (tuiles d'eau du chemin trouve par le BFS borne)
  * sert au temps de trajet -- un detour cotier doit rester lent. `tariffDistance` (Manhattan
  * entre les deux quais) sert UNIQUEMENT au revenu : le jeu paie sur la distance a vol d'oiseau
- * entre stations, jamais sur la distance parcourue (bug corrige le 2026-09-09, voir
- * docs/taches.md -- avant ce correctif, `AICargo.GetCargoIncome` etait appele avec la distance
- * navigable, surpayant systematiquement les routes maritimes sinueuses). */
+ * entre stations. Passer la distance navigable a AICargo.GetCargoIncome
+ * surpayerait les lignes sinueuses. Un detour allonge le trajet et retarde
+ * donc le paiement sans augmenter la distance remuneree. */
 function OpexWaterEconomics(catalog, navigableDistance, tariffDistance, orderDistance, monthlyPax)
 {
   local best = null;
@@ -379,6 +379,11 @@ function OpexWaterEconomics(catalog, navigableDistance, tariffDistance, orderDis
   return best;
 }
 
+function OpexWaterPassengers(townA, townB, cargo)
+{
+  return ((townA.pop + townB.pop) * 22) / 100;
+}
+
 function OpexWaterPlans(catalog, lines = null, projects = null, profile = null, siteCatalog = null)
 {
   if (catalog.ships.len() == 0 || catalog.paxCargo < 0) {
@@ -390,33 +395,26 @@ function OpexWaterPlans(catalog, lines = null, projects = null, profile = null, 
   local towns = OpexWaterSortedTowns(catalog.towns);
   if (PROBE_TASK_DISPATCH_TRACE) OpexLogTaskDispatchTrace("STAGE_EXIT", "water_town_sort", "-");
   if (profile != null) profile.town_sort_ops = OpexOpsMeasureEnd(mark);
-  local historical = siteCatalog == null;
-  local limit = towns.len() < (historical ? WATER_TOWN_POOL : WATER_TOWN_POOL)
-      ? towns.len() : (historical ? WATER_TOWN_POOL : WATER_TOWN_POOL);
-  local sites = historical ? [] : [];
+  local limit = towns.len() < WATER_TOWN_POOL ? towns.len() : WATER_TOWN_POOL;
+  local sites = [];
   local probes = { left = WATER_MAX_SITE_PROBES, townsLeft = limit };
   mark = profile != null ? OpexOpsMeasureBegin() : null;
-  local start = 0;
-  if (!historical && towns.len() > 0 && siteCatalog != null) start = 0;
-  local c56TownsScanned = 0;
+  local waterTownsScanned = 0;
   if (PROBE_TASK_DISPATCH_TRACE) OpexLogTaskDispatchTrace("STAGE_ENTER", "water_site_scan", "-");
-  for (local step = 0; step < limit; step++) {
-    if (PROBE_TASK_DISPATCH_TRACE) c56TownsScanned++;
-    local i = historical ? step : step;
+  for (local i = 0; i < limit; i++) {
+    if (PROBE_TASK_DISPATCH_TRACE) waterTownsScanned++;
     if (profile != null) profile.towns_considered++;
     if (OpexWaterTownServed(towns[i], lines)) {
       if (PROBE_BOTTLENECK_ENABLED) OpexPoolPipelineRecordReject("water", "origin_served", 1);
       continue;
     }
-    local wasKnownComplete = !historical && siteCatalog != null;
     local townSites = OpexWaterHistoricalSites(towns[i], siteCatalog, probes,
                                                   null);
     if (townSites.len() == 0 && PROBE_BOTTLENECK_ENABLED) OpexPoolPipelineRecordReject("water", "no_site", 1);
-    if (historical || !wasKnownComplete) foreach (site in townSites) sites.append(site);
+    foreach (site in townSites) sites.append(site);
   }
   if (PROBE_TASK_DISPATCH_TRACE) OpexLogTaskDispatchTrace("STAGE_EXIT", "water_site_scan",
-                                      "- towns=" + c56TownsScanned);
-  if (!historical && towns.len() > 0 && siteCatalog != null) start = 0;
+                                      "- towns=" + waterTownsScanned);
   if (profile != null) {
     profile.site_ops = OpexOpsMeasureEnd(mark);
     profile.site_scan_filter_ops = profile.site_ops - profile.dock_test_ops;
@@ -428,31 +426,33 @@ function OpexWaterPlans(catalog, lines = null, projects = null, profile = null, 
    * Le bassin est deja borne par WATER_TOWN_POOL ; chaque paire admissible est donc chiffree
    * avec sa longueur navigable avant son classement. */
   local ranked = [];
-  local c73WaterProduced = 0;
-  local c56PairsExamined = 0;
-  local c56LegacyInZero = 0;
-  local c56LegacyOutZero = 0;
-  local c56BfsIn = 0;
-  local c56BfsOut = 0;
+  local waterCandidatesProduced = 0;
+  local waterPairsExamined = 0;
+  local legacyLakeEntries = 0;
+  local legacyLakeExits = 0;
+  local waterSearchesStarted = 0;
+  local waterSearchesFinished = 0;
   /* Deux compteurs zero conservent le format et le cout du trace C56 historique. */
   if (PROBE_TASK_DISPATCH_TRACE) OpexLogTaskDispatchTrace("STAGE_ENTER", "water_pair_loop", "-");
   for (local a = 0; a < sites.len(); a++) {
+    local townA = sites[a].town;
     for (local b = a + 1; b < sites.len(); b++) {
       if (PROBE_BOTTLENECK_ENABLED) OpexPoolPipelineRecordExamined("water", 1);
       /* Intervalle ramene de 500 a 10 le 2026-09-11 : a 500, la ligne n'etait JAMAIS atteinte
        * avant le gel, et la sonde restait muette sur le cas meme qu'elle devait diagnostiquer.
        * Un appel sain examine 0 paire (moins de deux sites), donc ce pas fin ne coute rien. */
       if (PROBE_TASK_DISPATCH_TRACE) {
-        c56PairsExamined++;
-        if (c56PairsExamined % 10 == 0) {
+        waterPairsExamined++;
+        if (waterPairsExamined % 10 == 0) {
           OpexLogTaskDispatchTrace("WATER_PROBE_COUNTERS", "water_probe_counters",
-                         "- pairs=" + c56PairsExamined + " lakes_in=" + c56LegacyInZero
-                         + " lakes_out=" + c56LegacyOutZero + " bfs_in=" + c56BfsIn
-                         + " bfs_out=" + c56BfsOut);
+                         "- pairs=" + waterPairsExamined + " lakes_in=" + legacyLakeEntries
+                         + " lakes_out=" + legacyLakeExits + " bfs_in=" + waterSearchesStarted
+                         + " bfs_out=" + waterSearchesFinished);
         }
       }
       if (profile != null) profile.pairs_considered++;
-      local distance = AIMap.DistanceManhattan(sites[a].town.tile, sites[b].town.tile);
+      local townB = sites[b].town;
+      local distance = AIMap.DistanceManhattan(townA.tile, townB.tile);
       if (distance < WATER_TOWN_MIN_DISTANCE) {
         if (PROBE_BOTTLENECK_ENABLED) OpexPoolPipelineRecordReject("water", "distance_short", 1);
         continue;
@@ -464,9 +464,7 @@ function OpexWaterPlans(catalog, lines = null, projects = null, profile = null, 
         continue;
       }
       if (profile != null) profile.pairs_after_range++;
-      /* 22 % : fraction de population historique sans calibration citee
-       * en revue 21 P3-1 ; ce n'est pas une production lue autour des quais. */
-      local monthlyPax = ((sites[a].town.pop + sites[b].town.pop) * 22) / 100;
+      local monthlyPax = OpexWaterPassengers(townA, townB, catalog.paxCargo);
 
       /* Distance TARIFAIRE (Manhattan entre quais, pas entre centres-villes) : corrige
        * inconditionnellement, independamment du calcul de distance navigable ; voir
@@ -478,11 +476,11 @@ function OpexWaterPlans(catalog, lines = null, projects = null, profile = null, 
         /* Comportement historique : un seul BFS fait connectivite ET distance, les deux
          * bornees par WATER_BFS_MARGIN. */
         local bfsMark = profile != null ? OpexOpsMeasureBegin() : null;
-        if (PROBE_TASK_DISPATCH_TRACE) { c56BfsIn++; OpexLogTaskDispatchTrace("PAIR", "bfs_enter", "- pair=" + c56PairsExamined); }
+        if (PROBE_TASK_DISPATCH_TRACE) { waterSearchesStarted++; OpexLogTaskDispatchTrace("PAIR", "bfs_enter", "- pair=" + waterPairsExamined); }
         navigableDistance = OpexWaterFindConnection(sites[a], sites[b]);
         if (WATER_EXPOSURE_PROBE) OpexWaterExposureNotePair(sites[a], sites[b], navigableDistance,
                                                          tariffDistance, orderDistance, monthlyPax);
-        if (PROBE_TASK_DISPATCH_TRACE) { c56BfsOut++; OpexLogTaskDispatchTrace("PAIR", "bfs_exit", "- pair=" + c56PairsExamined); }
+        if (PROBE_TASK_DISPATCH_TRACE) { waterSearchesFinished++; OpexLogTaskDispatchTrace("PAIR", "bfs_exit", "- pair=" + waterPairsExamined); }
         if (profile != null) {
           profile.bfs_ops += OpexOpsMeasureEnd(bfsMark);
           profile.bfs_attempts++;
@@ -506,7 +504,7 @@ function OpexWaterPlans(catalog, lines = null, projects = null, profile = null, 
         continue;
       }
       if (profile != null) profile.positive_economics++;
-      if (PROBE_BOTTLENECK_ENABLED) c73WaterProduced++;
+      if (PROBE_BOTTLENECK_ENABLED) waterCandidatesProduced++;
       local plan = { siteA = sites[a], siteB = sites[b], distance = navigableDistance,
                      tariffDistance = tariffDistance,
                      orderDistance = orderDistance, economics = economics };
@@ -518,9 +516,9 @@ function OpexWaterPlans(catalog, lines = null, projects = null, profile = null, 
       if (ranked.len() > WATER_PROJECT_POOL) ranked.pop();
     }
   }
-  if (PROBE_BOTTLENECK_ENABLED) OpexPoolPipelineRecordProduced("water", c73WaterProduced, ranked.len());
+  if (PROBE_BOTTLENECK_ENABLED) OpexPoolPipelineRecordProduced("water", waterCandidatesProduced, ranked.len());
   if (PROBE_TASK_DISPATCH_TRACE) OpexLogTaskDispatchTrace("STAGE_EXIT", "water_pair_loop",
-                                      "- pairs=" + c56PairsExamined);
+                                      "- pairs=" + waterPairsExamined);
   if (profile != null) {
     profile.pair_total_ops = OpexOpsMeasureEnd(mark);
     profile.pair_filter_rank_ops = profile.pair_total_ops - profile.bfs_ops - profile.economics_ops;
@@ -531,9 +529,9 @@ function OpexWaterPlans(catalog, lines = null, projects = null, profile = null, 
     if (best == null) best = plan;
   }
   if (PROBE_TASK_DISPATCH_TRACE) OpexLogTaskDispatchTrace("WATER_PROBE_COUNTERS", "water_probe_counters",
-                                      "- pairs=" + c56PairsExamined + " lakes_in=" + c56LegacyInZero
-                                      + " lakes_out=" + c56LegacyOutZero + " bfs_in=" + c56BfsIn
-                                      + " bfs_out=" + c56BfsOut);
+                                      "- pairs=" + waterPairsExamined + " lakes_in=" + legacyLakeEntries
+                                      + " lakes_out=" + legacyLakeExits + " bfs_in=" + waterSearchesStarted
+                                      + " bfs_out=" + waterSearchesFinished);
   return best;
 }
 
@@ -725,7 +723,7 @@ function OpexWaterRefleetCrashedShip(line)
     result.reason = "REFIT"; return result;
   }
   local price = AIEngine.GetPrice(line.refleetEngine);
-  if (price <= 0 || AICompany.GetBankBalance(AICompany.COMPANY_SELF) < price) {
+  if (price <= 0 || OpexAvailableCapital() < price) {
     result.reason = "CASH"; return result;
   }
   local ship = AIVehicle.BuildVehicleWithRefit(line.depot, line.refleetEngine, line.cargo);

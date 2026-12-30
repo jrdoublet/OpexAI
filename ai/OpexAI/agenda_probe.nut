@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 jrdoublet
-/* Sonde de la file des taches (reglage probes_more, bit 1 ; docs/journaux/agenda_sonde_20261225.md).
+/* Sonde de la file des taches (reglage probes_more, bit 1).
  *
  * Elle observe la file (OpexAI._runNextTask), la garde de la tache que la file lance
  * (OpexAI._dispatchTaskGuarded) et l'orchestrateur (OpexAI._runOrchestratorTick), et
@@ -20,8 +20,8 @@ AGENDA_PROBE_SCAN <- "SCALE_SCAN" in this;
 // renew : le renouvellement, seul item dont la visite a sa ligne (AGENDA_RENEW).
 AGENDA_PROBE_ITEMS <- [
   { key = "report", task = "report", field = "_lastReportYear", yearly = true, renew = false },
-  { key = "statue", task = "v249_statue", field = "_v249StatueMonth", yearly = false, renew = false },
-  { key = "renew", task = "v252_air_engine_refresh", field = "_v252RefreshMonth", yearly = false, renew = true }
+  { key = "statue", task = "town_statue", field = "_lastStatueMonth", yearly = false, renew = false },
+  { key = "renew", task = "renew_aircraft", field = "_lastAirRenewalReviewMonth", yearly = false, renew = true }
 ];
 foreach (i, item in AGENDA_PROBE_ITEMS) item.id <- i;
 
@@ -184,7 +184,7 @@ function OpexAgendaProbeContext(owner, tick, date)
   if (AGENDA_PROBE_SCAN && SCALE_SCAN != null) writer = true;
   local projects = owner._projects;
   local stale = projects != null && ("selectionStale" in projects) && projects.selectionStale;
-  local hold = OpexAgendaProbeHoldBase(owner);
+  local hold = OpexAsyncRepublishHoldsBuildBeforeAgenda(owner);
   out += " purse=" + OpexAgendaProbePurse(date) + " cash_stop=" + OpexAgendaProbeCashStop()
       + " stale=" + (stale ? 1 : 0) + " writer=" + (writer ? 1 : 0) + " hold=" + (hold ? 1 : 0);
   return out;
@@ -229,7 +229,7 @@ function OpexAgendaProbeMonthLine(st, owner, ym, date)
     fields += " " + item.key + "_age=" + OpexAgendaProbeAge(period, real) + " " + item.key + "_ghost_age="
         + OpexAgendaProbeAge(period, ghost);
   }
-  local review = owner._v284State;
+  local review = owner._trainGrowthState;
   local expand = (review != null && ("nextDate" in review)) ? "" + (review.nextDate - date) : "none";
   local visits = "";
   local first = "";
@@ -250,7 +250,7 @@ function OpexAgendaProbeYearLine(st, year, date)
   local queue = st.queue;
   for (local i = 0; i < y.taskN.len(); i++) {
     if (y.taskN[i] == 0 || queue == null || i >= queue.len()) continue;
-    tasks += (tasks.len() ? "," : "") + queue[i].name + ":" + y.taskN[i] + "/" + y.taskTicks[i] + "/" + y.taskOps[i];
+    tasks += (tasks.len() ? "," : "") + OpexTaskExternalName(queue[i]) + ":" + y.taskN[i] + "/" + y.taskTicks[i] + "/" + y.taskOps[i];
   }
   // Tours du script ecoules depuis la ligne precedente (ou depuis le premier appel observe).
   local tick = AIController.GetTick();
@@ -384,7 +384,7 @@ function OpexAgendaProbeAfter(st, owner, pre, ops)
     m.repasses++;
     y.repasseTicks += st.taskTicks;
   } else m.vides++;
-  if (pre.items != null && kind != "repasse") OpexAgendaProbeWould(st, pre, task != null ? task.name : kind);
+  if (pre.items != null && kind != "repasse") OpexAgendaProbeWould(st, pre, task != null ? OpexTaskExternalName(task) : kind);
   // La date et le tick d'un increment sont ceux du point de choix : la file avance au debut de l'appel.
   if (cycle != pre.cycle) {
     y.cycles++;
@@ -396,7 +396,7 @@ function OpexAgendaProbeAfter(st, owner, pre, ops)
     st.incTick = pre.tick;
   }
   if (OpexAgendaProbeMonthOf(now) != OpexAgendaProbeMonthOf(pre.now)) {
-    st.span = task != null ? task.name : kind;
+    st.span = task != null ? OpexTaskExternalName(task) : kind;
     m.span = st.span;
   }
   st.lastEnd = tick;
@@ -434,12 +434,12 @@ function OpexAgendaProbeWould(st, pre, next)
 /* Les opcodes de la sonde sont ceux de l'enveloppe entiere moins ceux de la fonction enveloppee : les
  * mesures elles-memes y entrent. Restent hors compte l'appel de l'enveloppe, sa derniere addition et son
  * retour, et les deux enveloppes globales, qui ne mesurent rien. */
-function OpexAgendaProbeNext()
+function OpexRunNextTaskAgenda()
 {
   local mark = OpexOpsMeasureBegin();
   local st = OpexAgendaProbeState(this);
   if (st.depth > 0) {
-    local inner = this._runNextTaskBeforeAgendaProbe();
+    local inner = this._runNextTaskBeforeAgenda();
     return inner;
   }
   local pre = OpexAgendaProbeBefore(st, this);
@@ -448,7 +448,7 @@ function OpexAgendaProbeNext()
   local call = OpexOpsMeasureBegin();
   local ran = false;
   try {
-    ran = this._runNextTaskBeforeAgendaProbe();
+    ran = this._runNextTaskBeforeAgenda();
   } catch (error) {
     st.depth--;
     st.task = null;
@@ -467,11 +467,11 @@ function OpexAgendaProbeNext()
 /* La garde de la tache que la file lance (scheduler.nut : _runNextTask l'appelle, une fois, avec la tache
  * choisie) : quelle tache, ses ticks et ses opcodes seuls. Toute autre garde (hors de la file, ou appelee
  * dans une tache) passe sans rien noter. */
-function OpexAgendaProbeGuard(task, year, dispatch)
+function OpexDispatchTaskGuardedAgenda(task, year, dispatch)
 {
   local st = AGENDA_PROBE;
   if (st == null || st.depth != 1 || st.task != null || st.owner != this) {
-    local inner = this._dispatchTaskGuardedBeforeAgendaProbe(task, year, dispatch);
+    local inner = this._dispatchTaskGuardedBeforeAgenda(task, year, dispatch);
     return inner;
   }
   local mark = OpexOpsMeasureBegin();
@@ -484,7 +484,7 @@ function OpexAgendaProbeGuard(task, year, dispatch)
     st.cashStop = OpexAgendaProbeCashStop();
   }
   local call = OpexOpsMeasureBegin();
-  local ran = this._dispatchTaskGuardedBeforeAgendaProbe(task, year, dispatch);
+  local ran = this._dispatchTaskGuardedBeforeAgenda(task, year, dispatch);
   local ops = OpexOpsMeasureEnd(call);
   st.taskTicks = AIController.GetTick() - call.tick;
   st.taskOps = ops;
@@ -495,12 +495,12 @@ function OpexAgendaProbeGuard(task, year, dispatch)
 
 /* Un appel sans tache : intention reactive servie, retenue de la republication (relevees par les deux
  * enveloppes ci-dessous), sinon tranche d'un travailleur autre que le rail, seule autre sortie. */
-function OpexAgendaProbeTick()
+function OpexRunOrchestratorTickAgenda()
 {
   local mark = OpexOpsMeasureBegin();
   local st = OpexAgendaProbeState(this);
   if (st.inTick) {
-    local inner = this._runOrchestratorTickBeforeAgendaProbe();
+    local inner = this._runOrchestratorTickBeforeAgenda();
     return inner;
   }
   OpexAgendaProbeRoll(st, this, AIDate.GetCurrentDate());
@@ -511,7 +511,7 @@ function OpexAgendaProbeTick()
   local call = OpexOpsMeasureBegin();
   local result = null;
   try {
-    result = this._runOrchestratorTickBeforeAgendaProbe();
+    result = this._runOrchestratorTickBeforeAgenda();
   } catch (error) {
     st.inTick = false;
     st.y.errors++;
@@ -530,31 +530,31 @@ function OpexAgendaProbeTick()
   return result;
 }
 
-function OpexAgendaProbeDispatch(owner, intention)
+function OpexTraceDispatchReactiveAgenda(owner, intention)
 {
-  local dispatched = OpexAgendaProbeDispatchBase(owner, intention);
+  local dispatched = OpexTraceDispatchReactiveBeforeAgenda(owner, intention);
   local st = AGENDA_PROBE;
   if (dispatched && st != null && st.inTick && st.depth == 0) st.exit = "reactive";
   return dispatched;
 }
 
-function OpexAgendaProbeHold(owner)
+function OpexAsyncRepublishHoldsBuildAgenda(owner)
 {
-  local held = OpexAgendaProbeHoldBase(owner);
+  local held = OpexAsyncRepublishHoldsBuildBeforeAgenda(owner);
   local st = AGENDA_PROBE;
   if (held && st != null && st.inTick && st.depth == 0) st.exit = "hold";
   return held;
 }
 
-::OpexAgendaProbeDispatchBase <- OpexTraceDispatchReactive;
-::OpexTraceDispatchReactive = OpexAgendaProbeDispatch;
-::OpexAgendaProbeHoldBase <- OpexAsyncRepublishHoldsBuild;
-::OpexAsyncRepublishHoldsBuild = OpexAgendaProbeHold;
-OpexAI._runNextTaskBeforeAgendaProbe <- OpexAI._runNextTask;
-OpexAI._runNextTask <- OpexAgendaProbeNext;
-OpexAI._runOrchestratorTickBeforeAgendaProbe <- OpexAI._runOrchestratorTick;
-OpexAI._runOrchestratorTick <- OpexAgendaProbeTick;
+::OpexTraceDispatchReactiveBeforeAgenda <- OpexTraceDispatchReactive;
+::OpexTraceDispatchReactive = OpexTraceDispatchReactiveAgenda;
+::OpexAsyncRepublishHoldsBuildBeforeAgenda <- OpexAsyncRepublishHoldsBuild;
+::OpexAsyncRepublishHoldsBuild = OpexAsyncRepublishHoldsBuildAgenda;
+OpexAI._runNextTaskBeforeAgenda <- OpexAI._runNextTask;
+OpexAI._runNextTask <- OpexRunNextTaskAgenda;
+OpexAI._runOrchestratorTickBeforeAgenda <- OpexAI._runOrchestratorTick;
+OpexAI._runOrchestratorTick <- OpexRunOrchestratorTickAgenda;
 // Par-dessus loop_counters.nut et loop_wait.nut (OpexLoadBusDistrictSettings, charge avant) : sous F1 et F2,
 // le prix d'une tache comprend leur journal, et leurs lignes ne voient pas la sonde.
-OpexAI._dispatchTaskGuardedBeforeAgendaProbe <- OpexAI._dispatchTaskGuarded;
-OpexAI._dispatchTaskGuarded <- OpexAgendaProbeGuard;
+OpexAI._dispatchTaskGuardedBeforeAgenda <- OpexAI._dispatchTaskGuarded;
+OpexAI._dispatchTaskGuarded <- OpexDispatchTaskGuardedAgenda;

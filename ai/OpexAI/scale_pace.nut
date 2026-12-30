@@ -3,11 +3,11 @@
 
 /* GRANDES-CARTES-SUITE (reglage scale_fix, bits 32 et plus ; en dessous, module non charge).
  *
- * Constats, docs/journaux/grandes_cartes_suite_20261222.md sections 4 et 5. En 512 x 512, la tache
- * qui construit passe 5 a 12 fois par an : chaque tour de file attend toutes les autres taches, un
- * trace fini attend le tour suivant, et la caisse deborde. En 1024 x 1024, les industries ouvertes
- * font relire le catalogue 16 a 22 % du temps ; en 2048 x 2048, la premiere fait recalculer le premier
- * portefeuille d'un seul bloc, pendant deux ans.
+ * Sur une grande carte, un tour complet de la file peut etre long. Si la construction
+ * doit attendre ce tour a chaque trace acheve, elle peut rester inactive alors que
+ * la compagnie a les moyens de lancer le chantier suivant. De meme, relire tout le
+ * catalogue a chaque changement d'industrie retarde les autres taches. Donner une
+ * part du temps de calcul a chaque travail permet de poursuivre les chantiers en cours.
  *   bit 32 : la construction repasse entre deux autres taches tant qu'elle a de quoi faire ;
  *   bit 64 : une passe qui pose une ligne de rail lance le trace suivant quand la caisse paie toute la
  *            liste (avec le bit 32) ;
@@ -19,7 +19,7 @@
  *   bit 1024 : une visite de la tache des statues sert toutes les villes admises, et plus la seule
  *              meilleure, tant que la caisse paie en plus toute la liste.
  *
- * loop_lean (docs/taches.md) economisait des opcodes dans chaque tache sans changer leur ordre.
+ * Reduire le cout individuel des taches laisse leur ordre de passage intact.
  * Ici l'ordre change : la construction n'attend plus un tour complet. */
 
 /* ----------------------------------------------------------------- bit 32 */
@@ -112,9 +112,9 @@ function OpexFloorProjectsPaced(year)
   return ran;
 }
 
-function OpexFinalizeChainBuildPassPaced(year, builtCount, c75KPassData, c75StopReason, c80DiscardsThisPass)
+function OpexFinalizeChainBuildPassPaced(year, builtCount, c75KPassData, chainStopReason, discardedInPass)
 {
-  local stop = this._finalizeChainBuildPassBeforePaced(year, builtCount, c75KPassData, c75StopReason, c80DiscardsThisPass);
+  local stop = this._finalizeChainBuildPassBeforePaced(year, builtCount, c75KPassData, chainStopReason, discardedInPass);
   if (builtCount > 0 && stop != "cash" && SCALE_BUILD != null) SCALE_BUILD.due = true;
   return stop;
 }
@@ -233,11 +233,11 @@ function OpexScanFindTownPaced(ctx, scan, town, airport)
   if (!("target" in scan) || town.id != scan.target) return OpexScanFindTownBeforePaced(ctx, scan, town, airport);
   if (OPEX_LEVEL_LIMITS && !OpexTownAirportAllowedByLevel(town, null, -1, ctx.catalog)) return null;
   local second = OpexAirTownServed(town, ctx.lines, ctx.servedDiag);
-  if (second && (!(town.id in ctx.c83TopTownIds) || !OpexAirSecondSlotOpen(town))) return null;
+  if (second && (!(town.id in ctx.topSlotTownIds) || !OpexAirSecondSlotOpen(town))) return null;
   scan.searched++;
   scan.work.probes.townsLeft = scan.work.townsLeft--;
   local site = OpexAirFindSite(town, airport, scan.work.probes, town.id);
-  if (site != null && second) site.c83OwnSecondSlot <- true;
+  if (site != null && second) site.secondAirportSlot <- true;
   return site;
 }
 
@@ -247,7 +247,7 @@ function OpexAirPlansHubToSitePhasePaced(ctx, combo, airport, plane)
 {
   local scan = OpexScanState(ctx);
   if (scan == null || !("target" in scan)) return OpexAirPlansHubToSitePhaseBeforePaced(ctx, combo, airport, plane);
-  if (scan.work == null || !ctx.air0310HubRestored) {
+  if (scan.work == null || !ctx.hubSnapshotRestored) {
     OpexScanOpen(ctx, scan, airport);
     local ends = scan.work.open, at = 0;
     while (at < ends.len() && (ends[at].hub || ends[at].town.id != scan.target)) at++;

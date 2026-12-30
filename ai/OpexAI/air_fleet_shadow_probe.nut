@@ -116,7 +116,7 @@ function OpexAirFleetShadowBefore(ai, channel, lineId, price, project, rank,
   local calProfit = project != null ? OpexCalibratedProfit(project) : -1;
   local finance = project != null ? OpexProjectFinanceCapital(project) : price;
   /* Pour le renfort la depense planifiee peut etre de plusieurs avions.
-   * V252 est toujours une unite. La depense effective est dans OUTCOME. */
+   * Le renouvellement est toujours une unite. La depense effective est dans OUTCOME. */
   local plannedSpend = project != null && ("capital" in project)
       ? project.capital : price;
   local score = project != null && ("fundScore" in project) ? project.fundScore : -1;
@@ -131,10 +131,10 @@ function OpexAirFleetShadowBefore(ai, channel, lineId, price, project, rank,
   }
   local kdec = OPEX_AIR_FLEET_SHADOW_KDEC;
   local kdecTick = OPEX_AIR_FLEET_SHADOW_TICK;
-  if (ai._projects != null && ("c69KDecData" in ai._projects)
-      && ai._projects.c69KDecData != null
-      && ("K_dec" in ai._projects.c69KDecData))
-    kdec = ai._projects.c69KDecData.K_dec;
+  if (ai._projects != null && ("capitalDiscountInputs" in ai._projects)
+      && ai._projects.capitalDiscountInputs != null
+      && ("K_dec" in ai._projects.capitalDiscountInputs))
+    kdec = ai._projects.capitalDiscountInputs.K_dec;
   local best = (ai._projects != null && ("best" in ai._projects))
       ? ai._projects.best : null;
   OpexAirFleetShadowQueue(logs, "AIRF1_BUY", "id=" + id + " channel=" + channel + " phase=before"
@@ -148,9 +148,9 @@ function OpexAirFleetShadowBefore(ai, channel, lineId, price, project, rank,
       + " raw_profit=" + rawProfit + " calibrated_profit=" + calProfit
       + " raw_roi=" + (project != null ? project.roi : -1)
       + " fund_score=" + score + " v161_src="
-      + (project != null && ("v161Source" in project) ? project.v161Source : "unknown")
-      + " v161_model=" + (project != null && ("v161ModelPerPlane" in project)
-                          ? project.v161ModelPerPlane : -1)
+      + (project != null && ("marginalAirSource" in project) ? project.marginalAirSource : "unknown")
+      + " v161_model=" + (project != null && ("modeledProfitPerPlane" in project)
+                          ? project.modeledProfitPerPlane : -1)
       + " old_engine=" + oldEngine + " new_engine=" + newEngine
       + " rail_search_phase=" + railSearchPhase
       + " rail_search_kind=" + railSearchKind

@@ -2,7 +2,7 @@
 // Copyright (C) 2026 jrdoublet
 /* Dimensionnement des rames fret de RAIL-GROW.
  *
- * Constat du 04/11 (docs/cloud_capacite-rame_20261104.md) :
+ * Le trafic livre ne suffit pas a estimer la demande.
  *  - les rames Opex sont dimensionnees sur la demande OBSERVEE, elle-meme
  *    plafonnee par la rame courante (V257, V284 : `carried <= captured`
  *    ou `captured` est le fret deja livre) : une rame courte justifie une
@@ -15,9 +15,9 @@
  * une rame remplie n'est plus revue par V257 (drapeau railFill).
  * Traction : le debit doit augmenter a chaque allongement. Si aucune
  * locomotive ne le permet, la taille descend jusqu'a +1 wagon.
- * Historique : le reglage rail_fill (porte 250 kGBP / deux ans) a ete retire
- * le 20/11 (porte A echec, subsume par RAIL-GROW) ; les noms RAIL_FILL_* et
- * OpexRailFill* restent ceux du code partage. */
+ * Le remplissage et la croissance des rames utilisent les memes calculs.
+ * Les constantes RAIL_FILL_* et les fonctions OpexRailFill* s'appliquent
+ * aux deux chemins pour garder des estimations comparables. */
 
 /* 75 % et 3/2 cycle : cibles historiques, sans derivation citee en revue
  * du 07/12, etape 28 P3-5. Les conversions mensuelles ci-dessous supposent
@@ -69,7 +69,7 @@ function OpexRailFillLog(line, fields)
 function OpexRailGrowIndustry(line)
 {
   /* line.originA est l'emplacement de l'industrie (coin nord), rarement une de ses tuiles :
-   * AIIndustry.GetIndustryID(originA) est alors invalide (porte A v1 : aucun wagon ajoute).
+   * AIIndustry.GetIndustryID(originA) est alors invalide.
    * OpexRSOriginIndustry retrouve l'industrie par son emplacement exact ; le resultat est
    * garde sur la ligne et revalide a chaque lecture. */
   if (("railGrowIndustry" in line) && AIIndustry.IsValidIndustry(line.railGrowIndustry)
@@ -387,14 +387,14 @@ function OpexRailGrowLineReserved(line)
  * uniquement ce balayage, sans changer les globales en cours d'execution.
  * V233 garde l'offre de base jusque dans OpexEstimV284Project et ne fait
  * aucun releve dans sa tranche V233L_SLICE_OPS. */
-function OpexRailGrowSelectLine(owner, year, v233Input = false)
+function OpexRailGrowSelectLine(owner, year, checkGoodsInput = false)
 {
   local scan = { select = OpexRailGrowSelectBase };
-  if (v233Input) scan.OpexRailGrowMonthly <- OpexRailGrowMonthlyBase;
+  if (checkGoodsInput) scan.OpexRailGrowMonthly <- OpexRailGrowMonthlyBase;
   else {
     scan.growOwner <- owner;
     scan.growDate <- AIDate.GetCurrentDate();
     scan.OpexIsRailGrowLineReserved <- OpexRailGrowLineReserved;
   }
-  return scan.select(owner, year, v233Input);
+  return scan.select(owner, year, checkGoodsInput);
 }

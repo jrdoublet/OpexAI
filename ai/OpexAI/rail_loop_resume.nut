@@ -41,7 +41,7 @@ function OpexRailLoopAfterLoad(owner)
 function OpexRailLoopStartBought(owner, line)
 {
   if (!("trains" in line) || !("vehicles" in line) || line.vehicles == null) return;
-  if (OpexRailGrowBusy(owner) && owner._v284State.pending.lineId == line.lineId) return;
+  if (OpexRailGrowBusy(owner) && owner._trainGrowthState.pending.lineId == line.lineId) return;
   if (owner._v257Pending != null && owner._v257Pending.lineId == line.lineId) return;
   local known = {};
   foreach (train in line.vehicles) known.rawset(train, true);
@@ -148,7 +148,7 @@ function OpexRailLoopClearSignals(route, flow)
  * OpexRailLoopSelect, pas sur la ligne dont la rame est en cours de remplacement (V284) : a la passe suivante. */
 function OpexRailLoopRestart(owner, line, now)
 {
-  if (OpexRailGrowBusy(owner) && owner._v284State.pending.lineId == line.lineId) return false;
+  if (OpexRailGrowBusy(owner) && owner._trainGrowthState.pending.lineId == line.lineId) return false;
   line.rawset("railLoop", 0);
   local live = OpexRailLoopLiveVehicles(line);
   local station = AIStation.GetStationID(line.stationA);

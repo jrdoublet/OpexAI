@@ -3,7 +3,7 @@
 /* PUB-05b : A* ferroviaire d'OpexAI, ecrit de zero pour la publication sous GPL v3.
  *
  * Conception independante, a partir des appelants d'OpexAI (builder_rail.nut, task_rail.nut,
- * rail_loop.nut, v233_long_good.nut, probe_v307.nut), des contrats des tests sweeps/ et de
+ * rail_loop.nut et rail_long_goods.nut), des contrats des tests et de
  * l'API NoAI d'OpenTTD 15 (AIList, AITile, AIRail, AIRoad, AIBridge, AITunnel, AIMap).
  * Aucune bibliotheque NoAI de recherche de chemin n'y est reprise.
  *
@@ -12,9 +12,9 @@
  *   pf.cost.<champ> = valeur;            table simple, champs listes dans le constructeur
  *   pf._v214RouteDist = d;               facultatif : distance du trajet complet (recherche
  *                                        segmentee) pour la regle du coude serre
- *   pf.SetGuide(table);                  facultatif : couloir guide de la sonde V307
+ *   pf.SetGuide(table);                  facultatif : couloir prefere pour guider la recherche
  *   pf._sourceStructs = false;           facultatif : aucun ouvrage ne part d'un lead source
- *                                        (sonde inverse V294f : relu a l'envers, ce serait un
+ *                                        (recherche en sens inverse : relu a l'envers, ce serait un
  *                                        saut d'arrivee refuse par OpexRailPathGeometryIssue)
  *   pf.InitializePath(sources, goals, ignored);
  *       sources : [lead, station_exit] ou [lead, station_exit, approach] ; une source de
@@ -37,7 +37,7 @@
  *   Chaine rendue : [approach,] station_exit A, lead A, ..., lead B, station_exit B.
  *
  * CHOIX DE CONCEPTION
- * 1. L'opcode est la ressource rare (ai/OpexAI/CLAUDE.md). La boucle chaude ne cree aucun
+ * 1. L'opcode est la ressource rare. La boucle chaude ne cree aucun
  *    objet Squirrel et n'appelle aucune fonction de rappel : les noeuds sont quatre tableaux
  *    paralleles (tuile, parent, g, code) et l'objet chemin n'est construit qu'une fois, a la
  *    fin. La file ouverte est une AIList triee par valeur croissante : insertion et retrait
@@ -60,9 +60,9 @@
  *    autre sens quand le premier mene a une impasse (abords d'un quai, couloir etroit).
  * 5. Couts de pas precalcules : une table de 512 entrees (code du noeud x pas suivant) donne
  *    -1 pour un pas interdit (demi-tour, 90 degres) ou le cout du morceau de voie pose sur la
- *    tuile quittee : tuile droite ou diagonale, sortie de diagonale (V214_RAIL_TURN_COST,
- *    entree gratuite), coude serre droite-coin-droite (V214_RAIL_TIGHT_TURN_COST, ramene a
- *    100 sous 40 tuiles de trajet). A V214_RAIL_TURN_COST = 0, chaque changement de 45 degres
+ *    tuile quittee : tuile droite ou diagonale, sortie de diagonale (RAIL_PATH_TURN_COST,
+ *    entree gratuite), coude serre droite-coin-droite (RAIL_PATH_TIGHT_TURN_COST, ramene a
+ *    100 sous 40 tuiles de trajet). A RAIL_PATH_TURN_COST = 0, chaque changement de 45 degres
  *    paie cost.turn. La boucle chaude fait une lecture de tableau au lieu de comparaisons.
  *    Les tables sont partagees entre recherches de memes couts (OPEX_RAIL_PATH_TABLES) :
  *    les construire coute environ dix mille opcodes, une fois par jeu de couts.
@@ -107,11 +107,11 @@
  *    diagonale D au lieu de T, donc le cout jusqu'au lead peut etre l'octile moins (T - D) ;
  *    le but est la sortie de quai, un pas de plus qui coute au moins D >= T - D (deux
  *    diagonales >= une droite), donc h minore le cout restant. Si deux diagonales coutaient
- *    moins qu'une droite, h = Manhattan * D. Sous guide (sonde V307, x0,5 dans le couloir),
- *    h n'est plus minorant : la sonde suit le couloir en glouton, c'est voulu. Mesure
- *    (smoke rail seul, graine 42) : le
+ *    moins qu'une droite, h = Manhattan * D. Sous guide (sonde de guidage, x0,5 dans le couloir),
+ *    h n'est plus minorant. La sonde suit volontairement le couloir en glouton.
+ *    Le choix de la borne influe sur le nombre de tuiles developpees. Le
  *    rectangle seul economisait ~40 % d'opcodes par iteration mais, sans gradient lateral,
- *    une sonde V294f (manh 190) epuisait son plafond de 300 iterations la ou les minima
+ *    une recherche inverse (manh 190) epuisait son plafond de 300 iterations la ou les minima
  *    exacts (deux AIList.Valuate par tuile, ~150 opcodes) trouvaient en 208.
  * 10. max_cost borne g, pas f. Un chemin ne repasse jamais par une de ses tuiles : quand
  *    une tuile deja developpee est retiree dans un autre etat, ses ancetres sont remontes
@@ -133,7 +133,7 @@
 const OPEX_RP_LAND = 1;          /* constructible : terrain nu, arbres, champs, cote */
 const OPEX_RP_ROAD = 2;          /* route : passage a niveau valide par commande */
 const OPEX_RP_PLAIN = 4;         /* constructible et plat : toute piece y est posable */
-const OPEX_RP_GUIDE = 32;        /* couloir guide de la sonde V307 */
+const OPEX_RP_GUIDE = 32;        /* couloir prefere pour guider la recherche */
 const OPEX_RP_COAST = 64;        /* table des tuiles : cote, un pont peut passer par-dessus */
 const OPEX_RP_STRUCT = 64;       /* code de noeud : sortie de pont ou de tunnel */
 const OPEX_RP_FORBID = 128;      /* table des tuiles : interdite par l'appelant, bout de quai */
@@ -225,8 +225,8 @@ class OpexRailPath
   _maxBridge = 6;
   _maxTunnel = 6;
   _maxCost = 2000000000;
-  _v214Turn = 0;
-  _v214Tight = 0;
+  _singleTurnCost = 0;
+  _tightTurnCost = 0;
   _finished = false;
   _result = null;
   _consumed = 0;
@@ -253,7 +253,7 @@ class OpexRailPath
 
   constructor()
   {
-    /* Valeurs par defaut ; builder_rail.nut (OpexV294ApplyRailCosts) en fixe la plupart.
+    /* Valeurs par defaut ; builder_rail.nut (OpexRailApplyPathfinderCosts) en fixe la plupart.
      * Les longueurs d'ouvrage comptent les deux tetes. Un champ inconnu fait echouer
      * l'affectation (table sans emplacement), ce qui attrape les fautes de frappe. */
     this.cost = {
@@ -303,11 +303,11 @@ class OpexRailPath
     local sources = this._args[0];
     local goals = this._args[1];
     local ignored = this._args[2];
-    /* Reglages V214 lus une fois par recherche, avant tout cout. */
-    this._v214Turn = RAIL_PATH_TURN_COST;
-    this._v214Tight = RAIL_PATH_TIGHT_TURN_COST;
+    /* Couts de virage lus une fois par recherche, avant tout cout. */
+    this._singleTurnCost = RAIL_PATH_TURN_COST;
+    this._tightTurnCost = RAIL_PATH_TIGHT_TURN_COST;
     if (this._v214RouteDist < 0) this._v214RouteDist = this._RouteDistance(sources, goals);
-    if (this._v214RouteDist >= 0 && this._v214RouteDist < 40 && this._v214Tight > 100) this._v214Tight = 100;
+    if (this._v214RouteDist >= 0 && this._v214RouteDist < 40 && this._tightTurnCost > 100) this._tightTurnCost = 100;
     this._Prepare();
     local tab = this._tab;
     local mx = this._mx;
@@ -394,8 +394,8 @@ class OpexRailPath
           }
         }
       } else if (dist == 1 && node.len() >= 3 && node[2] != null) {
-        /* Approche (V233) : vrai grand-parent, pour que le premier pas respecte l'interdit des
-         * 90 degres ; elle ouvre le chemin rendu, que v233_long_good.nut retire ensuite. */
+        /* Approche : vrai grand-parent, pour que le premier pas respecte l'interdit des
+         * 90 degres ; elle ouvre le chemin rendu, que rail_long_goods.nut retire ensuite. */
         local approach = node[2];
         local da = this._DirIndex(prev - approach);
         if (da >= 0 && da != (d1 ^ 1)) {
@@ -585,16 +585,16 @@ class OpexRailPath
     return out;
   }
 
-  /* Cout d'un trace complet (sonde V307) avec les memes regles que FindPath, sans guide ni
+  /* Cout d'un trace complet (sonde de guidage) avec les memes regles que FindPath, sans guide ni
    * validation : sortie de quai -> lead gratuit (g = 0 a la source), entree d'ouvrage par le
    * meme pas que _PushStruct. -1 si le trace est vide ou contient un saut non aligne.
    * Reinitialise l'instance : a appeler sur une instance neuve, jamais en cours de recherche. */
   function TraceCost(tiles)
   {
     if (tiles == null || tiles.len() == 0) return -1;
-    this._v214Turn = RAIL_PATH_TURN_COST;
-    this._v214Tight = RAIL_PATH_TIGHT_TURN_COST;
-    if (AIMap.DistanceManhattan(tiles[0], tiles[tiles.len() - 1]) < 40 && this._v214Tight > 100) this._v214Tight = 100;
+    this._singleTurnCost = RAIL_PATH_TURN_COST;
+    this._tightTurnCost = RAIL_PATH_TIGHT_TURN_COST;
+    if (AIMap.DistanceManhattan(tiles[0], tiles[tiles.len() - 1]) < 40 && this._tightTurnCost > 100) this._tightTurnCost = 100;
     this._guide = null;
     this._Prepare();
     local total = 0;
@@ -608,7 +608,7 @@ class OpexRailPath
         local d = this._DirIndex((b - a) / dist);
         if (d < 0 || a + this._offs[d] * dist != b) return -1;
         local enter = (code < 0) ? this._costTile : this._trans[(code << 2) + d];
-        if (enter < 0) enter = this._costTile + this._v214Tight;
+        if (enter < 0) enter = this._costTile + this._tightTurnCost;
         total += enter + this._StructCost(dist, AITunnel.GetOtherTunnelEnd(a) != b);
         code = OPEX_RP_STRUCT | (d << 4) | (d << 2) | d;
         continue;
@@ -620,7 +620,7 @@ class OpexRailPath
         continue;
       }
       local step = this._trans[(code << 2) + dn];
-      if (step < 0) step = this._costTile + this._v214Tight;
+      if (step < 0) step = this._costTile + this._tightTurnCost;
       if ((code & OPEX_RP_STRUCT) == 0) {
         local e = (a in this._tab) ? this._tab[a] : this._Probe(a);
         if ((e & 3) == OPEX_RP_ROAD) step += this._costCrossing;
@@ -742,8 +742,8 @@ class OpexRailPath
     local T = this._costTile;
     local D = this._costDiag;
     local turn = this._costTurn;
-    local vt = this._v214Turn;
-    local tight = this._v214Tight;
+    local vt = this._singleTurnCost;
+    local tight = this._tightTurnCost;
     local key = T + "/" + D + "/" + turn + "/" + vt + "/" + tight;
     /* Global modifie depuis une methode : le prefixe :: est obligatoire. */
     if (::OPEX_RAIL_PATH_TABLES == null) ::OPEX_RAIL_PATH_TABLES = {};
@@ -1204,7 +1204,7 @@ class OpexRailPath
     if ((far in this._tab) && (this._tab[far] & OPEX_RP_FORBID) != 0) return -1;
     this._nTunnelTests++;
     if (!AITunnel.BuildTunnel(AIVehicle.VT_RAIL, t)) return -1;
-    /* Chemin relu a l'envers (sonde inverse V294f) : la pose part de far. */
+    /* Chemin relu a l'envers (recherche en sens inverse) : la pose part de far. */
     if (AITunnel.GetOtherTunnelEnd(far) != t) return -1;
     return far;
   }

@@ -43,8 +43,8 @@ function OpexLotOriginBuild(year, project, rank, built, discards, anchor, yy)
       && !OpexProjectIsPersistentSpecial(project)) {
     local c = project.payload;
     // Busy searches that cannot enter the planner do not need another
-    // pass over the lines. A prepared C121 plan can still be dispatched.
-    if (this._railSearch == null || ("c121PrepStock" in c && c.c121PrepStock)) {
+    // pass over the lines. A precomputed rail plan can still be dispatched.
+    if (this._railSearch == null || ("preparedDuringAirYear" in c && c.preparedDuringAirYear)) {
       if ("originCargoKeep" in c) delete c.originCargoKeep;
       if (OpexOriginServed(this._lines, c.src, false)) {
         local why = OpexOriginCargoWhy(this._lines, c.src, c.cargo);
@@ -60,7 +60,7 @@ function OpexLotOriginBuild(year, project, rank, built, discards, anchor, yy)
   return result;
 }
 
-// Final PO01C publication otherwise reinstalls the held project whenever
+// Final asynchronous publication otherwise reinstalls the held project whenever
 // only its pickup, not both endpoints, has been served in the meantime.
 function OpexLotOriginMerge(generated, lines, abandoned)
 {
@@ -77,8 +77,8 @@ function OpexLotOriginMerge(generated, lines, abandoned)
   OpexLotOriginBaseMerge(generated, lines, abandoned);
 }
 
-// Ordinary GOOD bands leave long trips from our fed factories to V233.
-// On large maps the single V233 unit at the tail may never be reached.
+// Ordinary GOOD bands leave long trips from our fed factories to the long-haul planner.
+// On large maps the single long-haul goods unit at the tail may never be reached.
 // Move that unit once, after a durable positive window was observed for
 // a producer still in this catalogue. Its own live input, export, supply
 // and station checks still decide admission when the unit starts.
@@ -87,7 +87,7 @@ function OpexLotOriginGoods(s, units, pos)
   if (!SAVE_FULL_STATE || LONG_GOODS_STATE == null || !("lotGoods" in s)
       || s.lotGoods < 0 || "lotGoodsMoved" in s || pos >= units.len()) return;
   local state = LONG_GOODS_STATE;
-  local cat = s.eb14Catalog;
+  local cat = s.railScanCatalog;
   if (!state.rows.len() || !(s.lotGoods in cat.producers)) return;
   foreach (si in cat.producers[s.lotGoods]) {
     local site = cat.industries[si];
@@ -115,9 +115,9 @@ function OpexLotOriginRecord(owner, s, generated, unit, candidates, stats)
   else OpexLotOriginGoods(s, this.units, this.index);
 }
 
-function OpexLotOriginInstall()
+function OpexLoadRailListFirstByOrigin()
 {
-  OpexLotOriginLoadList();
+  OpexLoadRailListFirstBeforeByOrigin();
   OpexAI._lotOriginBuildBase <- OpexAI._tryBuildRailProject;
   OpexAI._tryBuildRailProject <- OpexLotOriginBuild;
   ::OpexLotOriginBaseMerge <- OpexAsyncFilterLiveRail;
@@ -132,5 +132,5 @@ function OpexLotOriginInstall()
   }
 }
 
-::OpexLotOriginLoadList <- OpexLoadRailListFirst;
-::OpexLoadRailListFirst = OpexLotOriginInstall;
+::OpexLoadRailListFirstBeforeByOrigin <- OpexLoadRailListFirst;
+::OpexLoadRailListFirst = OpexLoadRailListFirstByOrigin;

@@ -129,6 +129,14 @@ function OpexAirportFeederRecover(owner)
       }
       if (!AIVehicle.SellVehicle(v)) { pending = true; continue; }
     }
+    // Removing the stop can take another visit. A sold or vanished bus
+    // must not be identified by its recycled number on that visit.
+    if (v != null) {
+      line.vehicle = null;
+      line.rawset("vehicles", []);
+      line.rawset("recoveryEngine", -1);
+      OpexSaveProjectionDrop(owner, line);
+    }
     if (("createdSourceStop" in line) && line.createdSourceStop) {
       /* A delayed station demolition is safe only if it is still our
        * original isolated source and no vehicle is visiting it. */

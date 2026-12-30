@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 jrdoublet
-/* REFONTE RAIL lot 0 (rail_net_probe = pourcentage d'opcodes du tour, defaut 0) : sonde en LECTURE SEULE de
- * l'invariant de reseau I1 (docs/refonte_rail_20261201/conception.md sections 4.1 et 7).
+/* Verifier la connectivite du reseau sans modifier la partie.
+ * rail_net_probe limite le travail a une fraction des opcodes du tour.
  * Ne construit rien, ne touche a aucun ordre, n'achete ni ne vend rien.
  *
  * Pour chaque ligne rail en service, un parcours en largeur part de la sortie
@@ -36,10 +36,10 @@
  *    GetSignalType(cur, prev) (front = cote d'ou il arrive, convention de
  *    v190_fix_directional.nut et rail_loop.nut) et le signal contraire est
  *    GetSignalType(cur, next). e80ad893 testait l'inverse ;
- *  - 90 degres : refuse toujours, comme e80ad893 et le reste du code (contrat
- *    T28 de test_v261_forum_behaviours : aucun code ne lit pf.forbid_90_deg ;
- *    nos bancs jouent avec forbid_90_deg=1). Une partie a forbid_90_deg=0
- *    sur-declarerait des violations ;
+ * - Refuser les virages a 90 degres comme le constructeur de voies.
+ *   La sonde applique cette contrainte sans lire pf.forbid_90_deg.
+ *   Si le jeu autorise ces virages, une liaison que le jeu juge
+ *   praticable peut donc etre signalee comme inaccessible.
  *  - une gare atteinte ne coupe pas le parcours : une gare de passage ou une
  *    boucle peut mener a l'autre gare.
  *
@@ -303,6 +303,14 @@ function OpexRailNetProbeAdvance(st)
 {
   if (st.job != null) {
     if (st.job.head < st.job.open.len() && st.job.reached.len() < st.wanted.len()) {
+      // Comme OpexSecondDepotReaches, ne pas suivre un ouvrage routier
+      // de la compagnie dans le prolongement de la voie.
+      local cur = st.job.open[st.job.head].cur;
+      if (AIMap.IsValidTile(cur) && (AIBridge.IsBridgeTile(cur) || AITunnel.IsTunnelTile(cur))
+          && !AITile.HasTransportType(cur, AITile.TRANSPORT_RAIL)) {
+        st.job.head++;
+        return;
+      }
       OpexRailNetProbeVisit(st);
     } else {
       OpexRailNetProbeEndWalk(st);
@@ -345,7 +353,7 @@ function OpexRailNetProbeReport(st)
 
 /* Un appel par passage de la boucle principale, en tete. Un passage n'est pas
  * un tick : en rail seul une tache longue occupe le passage pendant des
- * centaines de ticks (smoke du 01/12 : 64 passages en deux ans). Le budget est
+ * centaines de ticks. Le budget attribue a cette lecture est
  * donc une PART du temps de l'IA : RAIL_NET_PROBE pour cent des opcodes ecoules
  * depuis le passage precedent (ticks ecoules x OPS_PER_TICK) sont credites a
  * la sonde, qui enchaine les pas tant que son credit est positif, en

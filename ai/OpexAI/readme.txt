@@ -1,7 +1,7 @@
 OpexAI - an AI for OpenTTD
 ==========================
 
-Version: 1.0.3 (AI version 12)
+Version: 1.0.4 (AI version 13)
 Author:  jrdoublet
 URL:     https://github.com/jrdoublet/OpexAI
 License: GNU General Public License, version 3 or later (GPL-3.0-or-later)
@@ -16,12 +16,17 @@ compares possible routes across these modes by their expected return on
 investment, builds the selected lines and grows their fleets within the
 money available to the company. Its state is stored in the savegame.
 
+Keep a copy of your saved game before upgrading. OpexAI 1.0.4 keeps the
+level you chose in 1.0.3. If you switch back to an older version, load
+the original copy. The older AI may lose track of work in progress in a
+game saved with 1.0.4.
+
 
 Requirements
 ------------
 
-- OpenTTD 15 or later (AI API version 15). Tested with OpenTTD 15.3;
-  also runs on OpenTTD 16.0.
+- OpenTTD 15 or later (AI API version 15). Development and testing use
+  OpenTTD 15.3.
 - No AI libraries need to be installed.
 
 
@@ -56,12 +61,16 @@ choice in openttd.cfg. Choose a level again or play on Medium.
 Known limitations
 -----------------
 
+- If the game blocks a transport mode or sets its vehicle limit to zero
+  when you load a save, OpexAI may keep that mode off. After you allow
+  it again and set a positive limit, save the game and reload it.
 - Tested mainly in the temperate climate, with default OpenGFX vehicles and
   no NewGRFs: 256x256 and 1024x1024 maps starting in 1930, 1950, 1970 and
   1990, and 512x512 maps starting in 1930 and 1970.
-- Arctic, tropical and toyland climates: tried in 21 games starting in 1930
-  or 1970. OpexAI starts slowly there in 1930, when few vehicles are on
-  sale. In toyland it built nothing before 1946.
+- Earlier development versions played 21 games in the arctic, tropical
+  and toyland climates starting in 1930 or 1970. OpexAI started slowly
+  in 1930, when few vehicles were on sale. In toyland it built nothing
+  before 1946.
 - On maps of 2048x2048 tiles, OpexAI starts very slowly and may build
   little for a long time; this size has only been tried in two-year test
   games. Use maps of up to 1024x1024 tiles.

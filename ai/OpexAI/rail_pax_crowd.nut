@@ -15,11 +15,11 @@
  *  - le tour ne s'arrete que sur les lignes voyageurs, chacune relue une fois
  *    par rotation ; seule une recherche de doublement le suspend ;
  *  - une visite au depot attelle autant de voitures que le devis en accepte, et
- *    cede la transaction aux ajouts de rames (OpexCrowdYield).
+ *    cede la transaction aux ajouts de rames (OpexCoachSelectCrowded).
  * La transaction, sa reprise apres Load, l'envoi au depot et les gardes des
  * boucles restent ceux du defaut, qui sait aussi finir une visite ouverte ici.
  *
- * Etat dans owner._v284State, entiers seulement : crowdDate (prochain passage), crowdParked
+ * Etat dans owner._trainGrowthState, entiers seulement : crowdDate (prochain passage), crowdParked
  * (visite ecartee le temps d'une passe), crowdSamples[lineId] = { date, next, stocks =
  * [{ cargo, a, b, added }] }, stocks des deux bouts au releve et voitures attelees depuis. */
 
@@ -322,8 +322,8 @@ function OpexCrowdRefusal(line, reason, now)
 
 function OpexCrowdState(owner)
 {
-  if (owner._v284State == null) owner._v284State = { nextDate = 0, dates = {}, loops = {}, pending = null };
-  local state = owner._v284State;
+  if (owner._trainGrowthState == null) owner._trainGrowthState = { nextDate = 0, dates = {}, loops = {}, pending = null };
+  local state = owner._trainGrowthState;
   if (!("crowdSamples" in state)) {
     state.crowdSamples <- {};
     state.crowdDate <- 0;
@@ -365,7 +365,7 @@ function OpexCrowdPick(owner, line, queues)
 /* Ouvre la transaction du defaut. Le releve reste en place : la visite s'en sert. */
 function OpexCrowdSend(owner, line, train, offer, seen, now)
 {
-  local state = owner._v284State, stock = OpexCrowdStock(seen, offer.cargo);
+  local state = owner._trainGrowthState, stock = OpexCrowdStock(seen, offer.cargo);
   local p = { lineId = line.lineId, vehicle = train, newVehicle = -1, cargo = offer.cargo, coach = offer.coach,
       before = AIVehicle.GetNumWagons(train) - 1, a = offer.a, b = offer.b, profit = offer.profit,
       waitA = offer.waitA, waitB = offer.waitB, phase = "depot", car = -1,
@@ -415,7 +415,7 @@ function OpexCrowdReview(owner, line, state, now)
   return false;
 }
 
-/* Appele par OpexCrowdTick. Les lignes echues passent dans l'ordre de leur
+/* Appele par OpexRailGrowTickCrowded. Les lignes echues passent dans l'ordre de leur
  * echeance : une ligne jamais lue d'abord, et celles qu'un passage n'a pas
  * atteintes en tete du suivant. true : une rame part au depot. */
 function OpexCrowdSelect(owner)
@@ -427,8 +427,8 @@ function OpexCrowdSelect(owner)
       || owner._railExpansion != null
       || (search != null && ("kind" in search) && search.kind == "upgrade")) return false;
   if (owner._lines.len() == 0) {
-    if (owner._v284State != null && ("crowdSamples" in owner._v284State))
-      owner._v284State.crowdSamples.clear();
+    if (owner._trainGrowthState != null && ("crowdSamples" in owner._trainGrowthState))
+      owner._trainGrowthState.crowdSamples.clear();
     return false;
   }
   local state = OpexCrowdState(owner);
@@ -474,11 +474,11 @@ function OpexCrowdSelect(owner)
 
 /* Remplace OpexV284Tick : un passage par jour utile, sans attendre la passe
  * d'extension, qui ne vient plus que quelques fois par an en fin de partie. */
-function OpexCrowdTick(owner)
+function OpexRailGrowTickCrowded(owner)
 {
   local due = AIDate.GetCurrentDate() >= CROWD_DUE;
   if (due) OpexCrowdReturn(owner);
-  OpexCrowdTickBase(owner);
+  OpexRailGrowTickBeforeCrowded(owner);
   if (due) OpexCrowdSelect(owner);
 }
 
@@ -486,26 +486,26 @@ function OpexCrowdTick(owner)
  * choisit une rame que si la transaction V284 est libre, et une passe refusee lui coute une
  * periode entiere : une visite dont la rame est encore en route s'ecarte. Copie d'abord,
  * pour qu'un Save entre les deux la garde. */
-function OpexCrowdYield(owner)
+function OpexCoachSelectCrowded(owner)
 {
-  local state = owner._v284State, p = state != null ? state.pending : null;
+  local state = owner._trainGrowthState, p = state != null ? state.pending : null;
   if (p != null && ("crowd" in p) && !("loopCoach" in p) && p.phase == "depot"
       && AIVehicle.IsValidVehicle(p.vehicle) && !AIVehicle.IsStoppedInDepot(p.vehicle)) {
     state.crowdParked <- p;
     state.pending = null;
     owner._coachRecovery = false; // Pose par Load pour cette visite, pas pour la rame qui prendra sa place.
-    CROWD_DUE = 0; // Le prochain pas la reprend si la passe s'arrete avant OpexCrowdGrowth.
+    CROWD_DUE = 0; // Le prochain pas la reprend si la passe s'arrete avant OpexRailGrowSelectCrowded.
   }
   return false;
 }
 
 /* Remplace OpexRailGrowSelectBase, dernier choix de la passe : la visite ecartee revient
  * avant la suite, qui saute la ligne de la transaction. Le fret long l'appelle
- * aussi (v233Input), avant les rames voyageurs : la visite attend encore. */
-function OpexCrowdGrowth(owner, year, v233Input = false)
+ * aussi (checkGoodsInput), avant les rames voyageurs : la visite attend encore. */
+function OpexRailGrowSelectCrowded(owner, year, checkGoodsInput = false)
 {
-  local sent = OpexCrowdGrowthBase(owner, year, v233Input);
-  if (!v233Input) OpexCrowdReturn(owner);
+  local sent = OpexRailGrowSelectBeforeCrowded(owner, year, checkGoodsInput);
+  if (!checkGoodsInput) OpexCrowdReturn(owner);
   return sent;
 }
 
@@ -522,7 +522,7 @@ function OpexCrowdCalled(v)
 function OpexCrowdRetry(owner)
 {
   OpexCrowdReturn(owner);
-  if (owner._v284State.crowdParked == null) ::OpexRailGrowTick = OpexCrowdRetryBase;
+  if (owner._trainGrowthState.crowdParked == null) ::OpexRailGrowTick = OpexCrowdRetryBase;
   OpexCrowdRetryBase(owner);
 }
 
@@ -533,7 +533,7 @@ function OpexCrowdRetry(owner)
  * la relancerait. Il est donc redonne, une fois : un envoi de plus l'annulerait encore. */
 function OpexCrowdReturn(owner)
 {
-  local state = owner._v284State;
+  local state = owner._trainGrowthState;
   if (state == null || !("crowdParked" in state) || state.crowdParked == null) return;
   local p = state.crowdParked, v = p.vehicle, other = state.pending;
   if (other == null) state.pending = p;
@@ -577,7 +577,7 @@ function OpexCrowdModel(owner, line, v, cargo)
  * OpexCoachTickBase reconnait la voiture attelee ou rend la voiture libre. */
 function OpexCrowdBuy(owner, line, p)
 {
-  local v = p.vehicle, samples = owner._v284State.crowdSamples;
+  local v = p.vehicle, samples = owner._trainGrowthState.crowdSamples;
   if (!(p.lineId in samples)) return "cancel";
   local seen = samples[p.lineId];
   local offer = OpexCrowdOffer(owner, line, v, OpexCrowdQueues(owner, line), seen, AIDate.GetCurrentDate());
@@ -640,7 +640,7 @@ function OpexCrowdClose(owner, line, p)
 }
 
 /* Remplace OpexCoachTickBase : plusieurs voitures par arret au depot. */
-function OpexCrowdVisit(owner, line, p)
+function OpexCoachTickCrowded(owner, line, p)
 {
   local v = p.vehicle;
   // Un entretien a pu remplacer l'arret. Un envoi le transformerait en
@@ -659,8 +659,8 @@ function OpexCrowdVisit(owner, line, p)
     p.reason <- reason;
     p.phase = "finish";
   }
-  OpexCrowdVisitBase(owner, line, p);
-  if (owner._v284State.pending == null) OpexCrowdClose(owner, line, p);
+  OpexCoachTickBeforeCrowded(owner, line, p);
+  if (owner._trainGrowthState.pending == null) OpexCrowdClose(owner, line, p);
 }
 
 /* --- Journal et installation --------------------------------------------------------- */
@@ -686,11 +686,11 @@ function OpexCrowdLog(line, train, queues, seen, offer, now, ops)
 
 function OpexCrowdInstall()
 {
-  ::OpexCoachSelect = OpexCrowdYield;
-  ::OpexCrowdVisitBase <- OpexCoachTickBase;
-  ::OpexCoachTickBase = OpexCrowdVisit;
-  ::OpexCrowdTickBase <- OpexRailGrowTick;
-  ::OpexRailGrowTick = OpexCrowdTick;
-  ::OpexCrowdGrowthBase <- OpexRailGrowSelectBase;
-  ::OpexRailGrowSelectBase = OpexCrowdGrowth;
+  ::OpexCoachSelect = OpexCoachSelectCrowded;
+  ::OpexCoachTickBeforeCrowded <- OpexCoachTickBase;
+  ::OpexCoachTickBase = OpexCoachTickCrowded;
+  ::OpexRailGrowTickBeforeCrowded <- OpexRailGrowTick;
+  ::OpexRailGrowTick = OpexRailGrowTickCrowded;
+  ::OpexRailGrowSelectBeforeCrowded <- OpexRailGrowSelectBase;
+  ::OpexRailGrowSelectBase = OpexRailGrowSelectCrowded;
 }

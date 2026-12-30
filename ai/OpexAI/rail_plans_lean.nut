@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 jrdoublet
-// Genere par sweeps/rail_plans_lean_generate.py.
+// Materialiser le trajet retenu en suivant les maillons du chemin.
 // OpenTTD 15.3, script_tile.cpp, ScriptTile::IsBuildable renvoie false
 // si !::IsValidTile(tile), le meme predicat que ScriptMap::IsValidTile.
 // On garde le court-circuit avant GetSlope et chaque lecture du terrain.
@@ -127,7 +127,7 @@ if ("OpexRailPassengerSitePlansDirectOffsets" in this)
 
 // Les noeuds ne sont publies qu'au retour. Relier chacun a son parent
 // des sa creation evite le tableau intermediaire et le second parcours.
-function OpexRailMaterializeDirect(m)
+function OpexMaterializeDirect(m)
 {
   local tiles = this._tile, costs = this._g, codes = this._code, pars = this._par;
   if (m <= 0) return null;
@@ -140,5 +140,5 @@ function OpexRailMaterializeDirect(m)
   }
   return result;
 }
-OpexRailPath._Materialize <- OpexRailMaterializeDirect;
-OpexRailTerrainPath._Materialize <- OpexRailMaterializeDirect;
+OpexRailPath._Materialize <- OpexMaterializeDirect;
+OpexRailTerrainPath._Materialize <- OpexMaterializeDirect;

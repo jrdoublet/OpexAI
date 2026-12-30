@@ -61,8 +61,8 @@ function OpexAI::_dispatchAirFleetRenew(task, year)
 {
   local date = AIDate.GetCurrentDate();
   local ym = year * 12 + AIDate.GetMonth(date);
-  if (this._v252RefreshMonth == ym) return false;
-  this._v252RefreshMonth = ym;
+  if (this._lastAirRenewalReviewMonth == ym) return false;
+  this._lastAirRenewalReviewMonth = ym;
 
   local cashStop = OPEX_AIR_RENEW_CASH_STOP;
   ::OPEX_AIR_RENEW_CASH_STOP = false;
@@ -179,13 +179,13 @@ function OpexAI::_dispatchAirFleetRenew(task, year)
   local cargo = ("cargo" in bestLine) ? bestLine.cargo : this._catalog.paxCargo;
   /* AIR-FLOTTE-1 : cette trace recoit le profit historique de l'ancien appareil.
    * Il est distinct du delta marginal evalue dans bestProject. */
-  local airF1Event = OPEX_AIR_FLEET_SHADOW_PROBE
+  local fleetShadowEvent = OPEX_AIR_FLEET_SHADOW_PROBE
       ? OpexAirFleetShadowBefore(this, "renewal", bestLine.lineId, price,
                         null, -1, curEngine, bestNewEngine, null, threshold, bestProfit) : null;
-  if (airF1Event != null) OpexAirFleetShadowReady(airF1Event);
+  if (fleetShadowEvent != null) OpexAirFleetShadowReady(fleetShadowEvent);
   local newPlane = AIVehicle.BuildVehicleWithRefit(hangar, bestNewEngine, cargo);
   if (!AIVehicle.IsValidVehicle(newPlane)) {
-    if (airF1Event != null) OpexAirFleetShadowAfter(airF1Event, "build_failed");
+    if (fleetShadowEvent != null) OpexAirFleetShadowAfter(fleetShadowEvent, "build_failed");
     if (DECISION_LOG) OpexDecide("V252_SKIP", "reason=build_failed line=" + bestLine.lineId + " engine=" + bestNewEngine);
     return true;
   }
@@ -196,14 +196,14 @@ function OpexAI::_dispatchAirFleetRenew(task, year)
       : (AIOrder.ShareOrders(newPlane, bestVeh) || AIOrder.CopyOrders(newPlane, bestVeh));
   if (!ordersOk) {
     if (AIVehicle.IsStoppedInDepot(newPlane)) AIVehicle.SellVehicle(newPlane);
-    if (airF1Event != null) OpexAirFleetShadowAfter(airF1Event, "order_failed");
+    if (fleetShadowEvent != null) OpexAirFleetShadowAfter(fleetShadowEvent, "order_failed");
     if (DECISION_LOG) OpexDecide("V252_SKIP", "reason=order_failed line=" + bestLine.lineId);
     return true;
   }
 
   if (!AIVehicle.StartStopVehicle(newPlane)) {
     if (AIVehicle.IsStoppedInDepot(newPlane)) AIVehicle.SellVehicle(newPlane);
-    if (airF1Event != null) OpexAirFleetShadowAfter(airF1Event, "start_failed");
+    if (fleetShadowEvent != null) OpexAirFleetShadowAfter(fleetShadowEvent, "start_failed");
     if (DECISION_LOG) OpexDecide("V252_SKIP", "reason=start_failed line=" + bestLine.lineId);
     return true;
   }
@@ -219,7 +219,7 @@ function OpexAI::_dispatchAirFleetRenew(task, year)
     bestLine.vehicle = newPlane;
   }
   bestLine.refleetEngine = bestNewEngine;
-  if (airF1Event != null) OpexAirFleetShadowAfter(airF1Event, "built", 0, 1);
+  if (fleetShadowEvent != null) OpexAirFleetShadowAfter(fleetShadowEvent, "built", 0, 1);
 
   /* Retraite et mise a la casse de l'ancien appareil via le mecanisme existant */
   if (this._vehiclesToRetire == null) this._vehiclesToRetire = {};

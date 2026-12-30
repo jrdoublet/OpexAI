@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 jrdoublet
-/* AEROPORTS-AMELIORATION (22/12/2026), reglage air_airport_upgrade : remplacer un aeroport en
- * place par un type plus grand, pour que ses lignes recoivent les avions rapides que les petits
- * aeroports refusent. Conception, mesures et limites :
- * docs/journaux/aeroports_amelioration_20261222.md.
+/* Remplacer un aeroport en place par un type plus grand. Les lignes
+ * peuvent alors recevoir les avions rapides que les petits aeroports
+ * refusent. Conserver la gare evite de refaire les ordres des vehicules
+ * qui la desservent, y compris les rabattements routiers.
  *
  * OpenTTD 15.3 (station_cmd.cpp) : une gare garde numero, ordres et notes quand son aeroport est
  * demoli, et BuildAirport accepte ce numero ; vide, elle meurt apres 2 000 ticks environ ; un
@@ -868,7 +868,7 @@ function OpexAirUpgradeOthers(owner, line)
  * pose a l'ancre : celui d'un emplacement propose est donc corrige ici. Le trafic des autres
  * lignes de la gare ne depend pas de notre devis : il garde sa valeur d'aujourd'hui. C121 ne borne
  * que la piste du grand aeroport : un type sans borne garde celle d'aujourd'hui, sinon la place
- * gagnee compterait comme un gain, ce que rien ne montre (#407). */
+ * gagnee serait comptee comme recette sans demande supplementaire. */
 function OpexAirUpgradePlan(ctx, a, b)
 {
   local plan = {
@@ -877,8 +877,8 @@ function OpexAirUpgradePlan(ctx, a, b)
     siteA = { anchor = a.tile, stationId = ctx.stationA.sid, town = ctx.stationA.town },
     siteB = { anchor = b.tile, stationId = ctx.stationB.sid, town = ctx.stationB.town },
     reuseA = true, reuseB = true,
-    c121ServiceA = ctx.serviceA, c121ServiceB = ctx.serviceB,
-    c121Demand = {
+    airStationServiceA = ctx.serviceA, airStationServiceB = ctx.serviceB,
+    airRouteDemand = {
       paxA = a.pax, paxB = b.pax, mailA = a.mail, mailB = b.mail,
       paxRawA = a.pax, paxRawB = b.pax, mailRawA = a.mail, mailRawB = b.mail,
       currentPaxRatingA = ctx.paxA, currentPaxRatingB = ctx.paxB,
@@ -1028,7 +1028,7 @@ function OpexAirUpgradeQuote(owner, line, recA, recB)
   local siteA = { anchor = recA.now.tile, stationId = recA.station.sid };
   local siteB = { anchor = recB.now.tile, stationId = recB.station.sid };
   local ctx = {
-    catalog = catalog, arm = ("c121Arm" in line) ? line.c121Arm : "hubhub",
+    catalog = catalog, arm = ("airRouteKind" in line) ? line.airRouteKind : "hubhub",
     stationA = recA.station, stationB = recB.station, fleet = fleet, floor = floor,
     first = null, ratio = 1.0, net = 0.0, current = {}, date = AIDate.GetCurrentDate(),
     serviceA = OpexAirExistingStationService(catalog, siteA, others),
@@ -1885,7 +1885,7 @@ function OpexAirUpgradeRefresh(owner, line, planes, twin, plane)
       town = { id = townId, tile = AITown.GetLocation(townId) }, routes = routes > 0 ? routes : 0 });
   }
   local type = AIAirport.GetAirportType(line.stationA);
-  local plan = { arm = ("c121Arm" in line) ? line.c121Arm : "hubhub", distance = line.distance,
+  local plan = { arm = ("airRouteKind" in line) ? line.airRouteKind : "hubhub", distance = line.distance,
     plane = plane, planes = n, monthlyPax = 0,
     airport = { type = type, width = AIAirport.GetAirportWidth(type), height = AIAirport.GetAirportHeight(type),
                 price = 0, maintenance = 0 },
@@ -1896,7 +1896,7 @@ function OpexAirUpgradeRefresh(owner, line, planes, twin, plane)
   OpexAirMeasureBuiltEconomics(catalog, plan, result);
   OpexDropFleetProjection(owner, line);
   OpexAirAttachLineEconShadow(line, line.lineId, plan, result);
-  local actual = ("c121ActualEconomics" in result) ? result.c121ActualEconomics : null;
+  local actual = ("builtAirEconomics" in result) ? result.builtAirEconomics : null;
   if (actual != null) {
     line.predicted <- actual.profitAnnual;
     line.predRevenue <- actual.revenueAnnual;
@@ -1911,7 +1911,7 @@ function OpexAirUpgradeRefresh(owner, line, planes, twin, plane)
   line.planeId <- plane.id;
   /* Demande inconnue : V252 garde alors le modele, et OpexAirUpgradeFloor prend la suite. Son trafic par ligne,
    * le bassin divise par les lignes de la gare, lui faisait racheter un avion de 30 places lent a la place d'un
-   * rapide de 200, chaque annee (#487). */
+   * rapide de 200 lors du renouvellement annuel. */
   line.airMonthlyPax <- 0;
   line.targetAirPlanes <- ("c121TargetPlanes" in line) ? line.c121TargetPlanes : n;
   line.year <- AIDate.GetYear(AIDate.GetCurrentDate());
@@ -1920,14 +1920,14 @@ function OpexAirUpgradeRefresh(owner, line, planes, twin, plane)
   line.vehCount <- n;
   line.lastLiveVehicles <- n;
   /* Observation marginale ouverte sur l'ancien avion. */
-  local observed = ["c121MarginalBaselineProfit", "c121MarginalBaselineRevenue",
-      "c121MarginalBaselineVehicles", "c121MarginalObserveYear"];
+  local observed = ["profitBeforeAirGrowth", "revenueBeforeAirGrowth",
+      "planesBeforeAirGrowth", "airGrowthReviewYear"];
   for (local i = 0; i < observed.len(); i++) {
     if (observed[i] in line) delete line[observed[i]];
   }
   if (DECISION_LOG) OpexDecide("AIR_UPGRADE_FLEET", "line=" + line.lineId + " engine=" + plane.id
       + " planes=" + n + " target=" + line.targetAirPlanes + " dist=" + line.distance
-      + " monthly=" + (plan.c121Demand.paxA + plan.c121Demand.paxB)
+      + " monthly=" + (plan.airRouteDemand.paxA + plan.airRouteDemand.paxB)
       + " pred=" + (actual != null ? actual.profitAnnual : -1));
 }
 
@@ -1981,7 +1981,7 @@ function OpexAirUpgradeStep(owner)
 
 /* La passe du planificateur est hors de la garde des taches : une erreur ici arrete le module pour
  * l'annee, jamais l'IA. Seul le repli d'un echange ouvert continue. */
-function OpexAirUpgradePass()
+function OpexRunNextTaskWithSlackLedgerAirUpgrade()
 {
   local st = AIR_UPGRADE;
   if (this._lines != null && (st.ticket != null || (MODE_AIR && this._catalog != null))) {
@@ -2017,9 +2017,9 @@ function OpexAirUpgradeTicket(data)
   return data.airAirportUpgrade;
 }
 
-function OpexAirUpgradeSave()
+function OpexSaveAirUpgrade()
 {
-  local data = this._airUpgradeBaseSave();
+  local data = this._saveBeforeAirUpgrade();
   // Le gain et les etudes de demande contiennent des flottants. Ne garder
   // que les commandes a prouver de nouveau et la provision correspondante.
   local work = AIR_UPGRADE.work;
@@ -2041,9 +2041,9 @@ function OpexAirUpgradeSave()
   return data;
 }
 
-function OpexAirUpgradeLoad(version, data)
+function OpexLoadAirUpgrade(version, data)
 {
-  this._airUpgradeBaseLoad(version, data);
+  this._loadBeforeAirUpgrade(version, data);
   OpexAirUpgradeRead(data);
 }
 
@@ -2088,23 +2088,23 @@ function OpexAirUpgradeFinishPass()
   return this._airportOriginalPass();
 }
 
-function OpexAirUpgradeReconcile()
+function OpexReconcileAfterLoadAirUpgrade()
 {
   OpexAirUpgradeResume(this);
-  return this._airUpgradeBaseReconcile();
+  return this._reconcileAfterLoadBeforeAirUpgrade();
 }
 
 // En reprise seule la classe est deja verrouillee.
 if (AIR_AIRPORT_UPGRADE) {
   OPEX_IDLE.upgrade <- AIR_UPGRADE;
   OpexAI._airUpgradeBasePass <- OpexAI._runNextTaskWithSlackLedger;
-  OpexAI._runNextTaskWithSlackLedger <- OpexAirUpgradePass;
-  OpexAI._airUpgradeBaseSave <- OpexAI.Save;
-  OpexAI.Save <- OpexAirUpgradeSave;
-  OpexAI._airUpgradeBaseLoad <- OpexAI.Load;
-  OpexAI.Load <- OpexAirUpgradeLoad;
-  OpexAI._airUpgradeBaseReconcile <- OpexAI._reconcileAfterLoad;
-  OpexAI._reconcileAfterLoad <- OpexAirUpgradeReconcile;
+  OpexAI._runNextTaskWithSlackLedger <- OpexRunNextTaskWithSlackLedgerAirUpgrade;
+  OpexAI._saveBeforeAirUpgrade <- OpexAI.Save;
+  OpexAI.Save <- OpexSaveAirUpgrade;
+  OpexAI._loadBeforeAirUpgrade <- OpexAI.Load;
+  OpexAI.Load <- OpexLoadAirUpgrade;
+  OpexAI._reconcileAfterLoadBeforeAirUpgrade <- OpexAI._reconcileAfterLoad;
+  OpexAI._reconcileAfterLoad <- OpexReconcileAfterLoadAirUpgrade;
 }
 
 /* Regles de niveau de difficulty.nut, appliquees par OpexLoadSettings des que le niveau est connu,
@@ -2128,23 +2128,23 @@ function OpexAirUpgradeDifficultyHooks()
  * et la preuve, refaite juste avant la demolition, refuse si un concurrent y est arrive depuis le
  * devis. Le repli d'un echange deja engage (OpexAirUpgradeRescue) n'est pas concerne : l'ancien
  * aeroport est deja demoli et la gare doit en retrouver un. Pose au niveau 0 seulement ; la lecture de
- * OPEX_LEVEL_LIMITS suit la convention de tous les appels de la regle (test_difficulty_levels). */
+ OPEX_LEVEL_LIMITS suit la convention de tous les appels de la regle. */
 function OpexAirRivalTownInstall()
 {
   AIR_UPGRADE.rivalOffer <- OpexAirUpgradeOffer;
   AIR_UPGRADE.rivalProof <- OpexAirUpgradeProof;
-  ::OpexAirUpgradeOffer = OpexAirRivalTownOffer;
-  ::OpexAirUpgradeProof = OpexAirRivalTownProof;
+  ::OpexAirUpgradeOffer = OpexAirUpgradeOfferRivalTown;
+  ::OpexAirUpgradeProof = OpexAirUpgradeProofRivalTown;
 }
 
-function OpexAirRivalTownOffer(owner, station, now, airport, catalog)
+function OpexAirUpgradeOfferRivalTown(owner, station, now, airport, catalog)
 {
   if (OPEX_LEVEL_LIMITS && !OpexTownAirportAllowedByLevel(station.town)) return null;
   local end = AIR_UPGRADE.rivalOffer(owner, station, now, airport, catalog);
   return end;
 }
 
-function OpexAirRivalTownProof(owner, station, to)
+function OpexAirUpgradeProofRivalTown(owner, station, to)
 {
   if (OPEX_LEVEL_LIMITS && !OpexTownAirportAllowedByLevel(station.town)) return "level";
   local reason = AIR_UPGRADE.rivalProof(owner, station, to);
@@ -2158,22 +2158,22 @@ function OpexAirFollowInstall()
   AIR_UPGRADE.misses <- {};
   AIR_UPGRADE.fees <- {};
   AIR_UPGRADE.level <- OpexAirUpgradeLevel;
-  ::OpexAirUpgradeLevel = OpexAirFollowLevel;
+  ::OpexAirUpgradeLevel = OpexAirUpgradeLevelFollow;
   AIR_UPGRADE.offer <- OpexAirUpgradeOffer;
   AIR_UPGRADE.proof <- OpexAirUpgradeProof;
   AIR_UPGRADE.swap <- OpexAirUpgradeSwap;
-  ::OpexAirUpgradeOffer = OpexAirFollowOffer;
-  ::OpexAirUpgradeProof = OpexAirFollowProof;
-  ::OpexAirUpgradeSwap = OpexAirFollowSwap;
+  ::OpexAirUpgradeOffer = OpexAirUpgradeOfferFollow;
+  ::OpexAirUpgradeProof = OpexAirUpgradeProofFollow;
+  ::OpexAirUpgradeSwap = OpexAirUpgradeSwapFollow;
 }
 
-function OpexAirFollowLevel(owner, to, sid)
+function OpexAirUpgradeLevelFollow(owner, to, sid)
 {
   AIR_UPGRADE.level(owner, to, sid);
   if (!to.level && "moves" in to) foreach (move in to.moves) to.cost += move.cost;
 }
 
-function OpexAirFollowOffer(owner, station, now, airport, catalog)
+function OpexAirUpgradeOfferFollow(owner, station, now, airport, catalog)
 {
   local end = AIR_UPGRADE.offer(owner, station, now, airport, catalog);
   // Identite des tableaux : SplitStops a renonce devant un usager inconnu.
@@ -2441,7 +2441,7 @@ function OpexAirFollowFind(sid, old, kind, road, box, spread, moves, sources)
   return null;
 }
 
-function OpexAirFollowProof(owner, station, to)
+function OpexAirUpgradeProofFollow(owner, station, to)
 {
   if ("moves" in to) {
     OpexAirUpgradeSplitStops(owner, station);
@@ -2531,7 +2531,7 @@ function OpexAirFollowWait(owner, ticket, loading)
   else OpexAirUpgradeDrop(owner, "occupied");
 }
 
-function OpexAirFollowSwap(owner, station, to)
+function OpexAirUpgradeSwapFollow(owner, station, to)
 {
   if ("moves" in to) {
     local st = AIR_UPGRADE;

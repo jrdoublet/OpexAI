@@ -2,7 +2,7 @@
 // Copyright (C) 2026 jrdoublet
 // Loaded once, only for project_selection_lean=1. Read each quote from
 // the current project, including changes made between two selections.
-function OpexProjectQuoteCapital(project)
+function OpexProjectFinanceCapitalQuoted(project)
 {
   if (project == null || !("budgetCapital" in project)) return 0;
   local mode = ("mode" in project) ? project.mode : "unknown";
@@ -23,14 +23,14 @@ function OpexProjectQuoteCapital(project)
   return OpexEstimFinanceCapital(mode, capital, distance, actual, immobilise);
 }
 
-OpexProjectFinanceCapital = OpexProjectQuoteCapital;
+OpexProjectFinanceCapital = OpexProjectFinanceCapitalQuoted;
 
 // Capture the raw minimum before the fleet adjustment used for nextCap.
 // Selection has already finished, and the quote only reads project data.
 // The test checks the rest of the publication against projects_selection.
-function OpexStampProjectMinimum(stats, projects, alternatives, funded, capitalBudget, extras)
+function OpexProjectsStampSelectionStatsMin(stats, projects, alternatives, funded, capitalBudget, extras)
 {
-  if (funded.len() != 0) return OpexStampFunded(stats, projects, alternatives, funded, capitalBudget, extras);
+  if (funded.len() != 0) return OpexProjectsStampSelectionStatsBeforeMin(stats, projects, alternatives, funded, capitalBudget, extras);
   local minCap = -1;
   local nextCap = -1;
   foreach (p in alternatives) {
@@ -88,12 +88,12 @@ function OpexStampProjectMinimum(stats, projects, alternatives, funded, capitalB
   stats.emptyCause <- emptyCause;
 }
 
-OpexStampFunded <- OpexProjectsStampSelectionStats;
-OpexProjectsStampSelectionStats = OpexStampProjectMinimum;
+OpexProjectsStampSelectionStatsBeforeMin <- OpexProjectsStampSelectionStats;
+OpexProjectsStampSelectionStats = OpexProjectsStampSelectionStatsMin;
 
 // Project records are plain tables. The newslot operator adds or replaces
 // each field, in the same order as OpexProjectSetEarlySlotField.
-// test_slot_writes checks both functions against projects_selection.nut.
+// Keep the slot checks in the same order as in projects_selection.nut.
 function OpexProjectRefreshEarlySlotDirect(project, state)
 {
   if (project == null || state == null) return;
@@ -172,8 +172,8 @@ function OpexProjectRefreshDefensiveSlotDirect(project, state)
     local plan = project.payload;
     local reuseA = ("reuseA" in plan) && plan.reuseA;
     local reuseB = ("reuseB" in plan) && plan.reuseB;
-    local ownSecondA = ("c83OwnSecondSlotA" in plan) && plan.c83OwnSecondSlotA;
-    local ownSecondB = ("c83OwnSecondSlotB" in plan) && plan.c83OwnSecondSlotB;
+    local ownSecondA = ("secondAirportSlotA" in plan) && plan.secondAirportSlotA;
+    local ownSecondB = ("secondAirportSlotB" in plan) && plan.secondAirportSlotB;
     local claimedTowns = {};
     local newTowns = observeNewTowns ? {} : null;
 
@@ -248,10 +248,10 @@ OpexProjectRefreshDefensiveSlot = OpexProjectRefreshDefensiveSlotDirect;
 // Same binary search and stamp checks. On project tables, direct writes
 // preserve the six fields even when the candidate falls outside the top K.
 // Read the next tie-break only if needed. Keep the shadow trace untouched.
-function OpexProjectInsertRanked(best, project, field, limit, applyEarlySlot = false, forceHistoric = false)
+function OpexProjectInsertDefensiveRanked(best, project, field, limit, applyEarlySlot = false, forceHistoric = false)
 {
   if (forceHistoric || (OPEX_AIR_REGIME_SHADOW_PROBE && OPEX_AIR_REAL_REGIME == 0))
-    return OpexProjectInsertBeforeRanked(best, project, field, limit, applyEarlySlot, forceHistoric);
+    return OpexProjectInsertDefensiveBeforeRanked(best, project, field, limit, applyEarlySlot, forceHistoric);
 
   local stamp = SELECT_BISECT_STAMP;
   local tier = OpexProjectDefensiveAirPriority(project);
@@ -292,5 +292,5 @@ function OpexProjectInsertRanked(best, project, field, limit, applyEarlySlot = f
   }
 }
 
-OpexProjectInsertBeforeRanked <- OpexProjectInsertDefensive;
-OpexProjectInsertDefensive = OpexProjectInsertRanked;
+OpexProjectInsertDefensiveBeforeRanked <- OpexProjectInsertDefensive;
+OpexProjectInsertDefensive = OpexProjectInsertDefensiveRanked;

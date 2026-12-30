@@ -317,7 +317,7 @@ function OpexRailLocoSwapRollback(owner, p, reason)
   }
   // Relance commune a V257 : depuis un depot de boucle, vers la gare en aval.
   if (AIVehicle.IsValidVehicle(old) && AIVehicle.IsStoppedInDepot(old)
-      && !OpexLocoReplaceRestartTrain(owner._v257PendingLine, old)) return;
+      && !OpexLocoReplaceRestartTrain(owner._v257PendingLine, old, AIDate.GetCurrentDate() >= p.deadline)) return;
   OpexRailLocoSwapEnd(owner, p, false, reason);
 }
 

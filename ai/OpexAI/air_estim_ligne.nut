@@ -25,7 +25,7 @@ function OpexAirExistingMonthlyBeforeByLine(rawMonthly, currentRating, competiti
  * l'exploitation est facturee chaque jour depuis l'achat. */
 function OpexAirLineEstimateOpenSample(line, year, vehCount, currentRevenue)
 {
-  if (!("c121RawRevenueAnnual" in line) || line.c121RawRevenueAnnual <= 0) return null;
+  if (!("rawAirRevenueAnnual" in line) || line.rawAirRevenueAnnual <= 0) return null;
   local n0 = ("trains0" in line) ? line.trains0 : 0;
   if (n0 <= 0 || vehCount != n0 || !("year" in line) || !("vehicles" in line)) return null;
   if (("mailPlanes" in line) && line.mailPlanes != null && line.mailPlanes.len() > 0) return null;
@@ -57,7 +57,7 @@ function OpexAirLineEstimateOpenSample(line, year, vehCount, currentRevenue)
     exposed = owned - line.predOneWayDays;
     if (exposed <= 0) return null;
   }
-  local pred = (line.c121RawRevenueAnnual * exposed / yearDays).tointeger();
+  local pred = (line.rawAirRevenueAnnual * exposed / yearDays).tointeger();
   if (pred <= 0) return null;
   return [real > 0 ? real.tointeger() : 0, pred];
 }

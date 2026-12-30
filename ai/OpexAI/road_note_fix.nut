@@ -8,8 +8,7 @@ function OpexRoadFreightRatingNeedsTruck(line, stationA, vehicles, have, cap, mo
   // pour laisser les ventes et les autres achats sur l'effectif historique.
   if (vehicles.len() > have) have = vehicles.len();
   if (have >= cap) return false;
-  if (have <= 0 || !AIStation.IsValidStation(stationA)
-      || !AIStation.HasCargoRating(stationA, line.cargo)) return false;
+  if (have <= 0 || !AIStation.HasCargoRating(stationA, line.cargo)) return false;
   local rating = AIStation.GetCargoRating(stationA, line.cargo);
   if (rating < 0) return false;
   // Anciennes sauvegardes sans duree : note de calibration du modele.

@@ -342,7 +342,6 @@ function OpexTroubleCommit(owner, need, alert)
   local coveredIn = pending.inTime;
   local covered = coveredIn;
   local late = pending.lateList.len() > 0;
-  local hadLate = late;
   local horizon = 0;
   if (covered >= need + out) {
     foreach (v in pending.lateList) OpexTroubleCancel(owner, v);
@@ -385,20 +384,26 @@ function OpexTroubleCommit(owner, need, alert)
     }
     covered += plane.value;
     if (plane.inTime) coveredIn += plane.value;
-    else if (months != null && months > horizon) horizon = months;
+    else {
+      // Alert order can still reach loaded aircraft in time after this one.
+      pending.lateList.append(v);
+      if (months != null && months > horizon) horizon = months;
+    }
     if (DECISION_LOG) OpexDecide("TROUBLE", "action=commit vehicle=" + v + " line=" + line.lineId
         + " value=" + plane.value + " need=" + need + " load=" + plane.load
         + " eta=" + (plane.eta == null ? "unknown" : plane.eta.tointeger()) + " to_check=" + toCheck
         + " hold=" + (alert ? 1 : 0));
+    if (coveredIn >= need + out) break;
+  }
+  if (coveredIn >= need + out) {
+    foreach (v in pending.lateList) {
+      if (v in OPEX_TROUBLE.tickets) OpexTroubleCancel(owner, v);
+    }
+    return;
   }
   if (late) {
     covered += pending.late;
     if (pending.last > horizon) horizon = pending.last;
-  }
-  if (hadLate && coveredIn >= need + out) {
-    foreach (v in pending.lateList) {
-      if (v in OPEX_TROUBLE.tickets) OpexTroubleCancel(owner, v);
-    }
   }
   if (covered < need + out * (1 + horizon) && DECISION_LOG)
     OpexDecide("TROUBLE", "action=none reason=no_candidate need=" + need + " covered=" + covered);
@@ -525,25 +530,18 @@ function OpexTroubleStep(owner, alert)
   local retire = owner._vehiclesToRetire;
   foreach (v in OpexTroublePending()) {
     local valid = AIVehicle.IsValidVehicle(v);
-    if (!valid && AIEventController.IsEventWaiting()) continue;
-    if (valid && AIVehicle.GetState(v) == AIVehicle.VS_CRASHED) {
-      // A wreck is neither sold nor sent: both registers let it go.
-      local lost = st.tickets[v];
-      delete st.tickets[v];
-      if (v in st.units) delete st.units[v];
-      if (v in st.held) delete st.held[v];
-      if (retire != null && (v in retire)) delete retire[v];
-      if (DECISION_LOG) OpexDecide("TROUBLE", "action=crashed vehicle=" + v + " line=" + lost);
+    if (!valid) {
+      if (!AIEventController.IsEventWaiting()) OpexTroubleDrop(owner, v, "gone");
       continue;
     }
-    if (valid && (v in st.held)) continue;
-    if (v in st.held) delete st.held[v];
-    if (valid && retire != null && (v in retire)) continue;
-    local lineId = st.tickets[v];
-    delete st.tickets[v];
-    if (v in st.units) delete st.units[v];
+    if (AIVehicle.GetState(v) == AIVehicle.VS_CRASHED) {
+      // A wreck is neither sold nor sent: both registers let it go.
+      OpexTroubleDrop(owner, v, "crashed");
+      continue;
+    }
+    if ((v in st.held) || (retire != null && (v in retire))) continue;
     // A sale is logged by the pass that made it; anything else (identity, timeout) is a release.
-    if (DECISION_LOG) OpexDecide("TROUBLE", "action=" + (valid ? "released" : "gone") + " vehicle=" + v + " line=" + lineId);
+    OpexTroubleDrop(owner, v, "released");
   }
   local margin = OpexTroubleMargin();
   if (margin < 0) {
@@ -574,19 +572,20 @@ function OpexTroubleStep(owner, alert)
   if (DECISION_LOG) OpexDecide("TROUBLE", "action=disarm margin=" + margin);
 }
 
-/* Before each pass of the queue: margin first, outgoings next; one month of
- * outgoings cancels every ticket still held or queued. */
+/* Before each pass and each sale: one month of outgoings cancels every
+ * remaining ticket. Stop selling even if a restart has to be retried. */
 function OpexTroublePass(owner)
 {
   local st = OPEX_TROUBLE;
   local margin = OpexTroubleMargin();
-  if (margin < 0 || margin < OpexOperatingMonthOutgoings()) return;
+  if (margin < 0 || margin < OpexOperatingMonthOutgoings()) return false;
   local retire = owner._vehiclesToRetire;
   foreach (v in OpexTroublePending()) {
     // A ticket that left the queue (sold, released) is left to the monthly bookkeeping.
     if (!(v in st.held) && (retire == null || !(v in retire))) continue;
     OpexTroubleCancel(owner, v);
   }
+  return true;
 }
 
 /* Arm and freeze; the step of the alert month is due. A second event while
@@ -636,10 +635,10 @@ function OpexTroubleArmedMonth(owner)
 }
 
 /* Monthly slot, after the loan task. Nothing is read while the net is at rest. */
-function OpexTroubleMonthly(year)
+function OpexTryBuildCompanyHqTrouble(year)
 {
   if (OPEX_TROUBLE.armed) OpexTroubleArmedMonth(this);
-  this._troubleBaseHq(year);
+  this._tryBuildCompanyHqBeforeTrouble(year);
 }
 
 /* Reduced trace C, under DECISION_LOG: one line per ticket and per pass. */
@@ -665,7 +664,7 @@ function OpexTroubleArmedScrap(owner, year)
   local st = OPEX_TROUBLE;
   if (st.due) OpexTroubleDueStep(owner);
   if (st.tickets.len() == 0) {
-    owner._troubleBaseScrap(year);
+    owner._scrapRetiredVehiclesBeforeTrouble(year);
     return;
   }
   OpexTroublePass(owner);
@@ -707,7 +706,7 @@ function OpexTroubleArmedScrap(owner, year)
     st.aside.rawset(v, retire[v]);
     delete retire[v];
   }
-  owner._troubleBaseScrap(year);
+  owner._scrapRetiredVehiclesBeforeTrouble(year);
   /* A ticket goes back to the queue before it leaves aside: the script may be suspended
    * between two instructions and saved there; Save skips a ticket already in the queue. */
   foreach (v in hidden) {
@@ -720,7 +719,11 @@ function OpexTroubleArmedScrap(owner, year)
     retire.rawset(v, st.aside[v]);
     delete st.aside[v];
   }
-  foreach (v in sales) OpexTroubleSell(owner, v);
+  foreach (v in sales) {
+    // The base queue or a previous sale may have covered the deficit.
+    if (OpexTroublePass(owner)) break;
+    OpexTroubleSell(owner, v);
+  }
   foreach (v in live) {
     if (AIVehicle.IsValidVehicle(v) || !(v in st.tickets)) continue;
     if (!AIEventController.IsEventWaiting()) OpexTroubleDrop(owner, v, "gone");
@@ -792,19 +795,19 @@ function OpexTroubleSold(owner, v, lineId)
 }
 
 /* Pass of the retirement queue. At rest: one test, then the base. */
-function OpexTroubleScrap(year)
+function OpexScrapRetiredVehiclesTrouble(year)
 {
   if (!OPEX_TROUBLE.armed) {
-    this._troubleBaseScrap(year);
+    this._scrapRetiredVehiclesBeforeTrouble(year);
     return;
   }
   OpexTroubleArmedScrap(this, year);
 }
 
 /* Nothing is written at rest: the save is that of the base chain. */
-function OpexTroubleSave()
+function OpexSaveTrouble()
 {
-  local data = this._troubleBaseSave();
+  local data = this._saveBeforeTrouble();
   if (OPEX_TROUBLE.armed) OpexTroubleSaveArmed(data);
   return data;
 }
@@ -826,9 +829,9 @@ function OpexTroubleSaveArmed(data)
   data.vehiclesToRetire = queue;
 }
 
-function OpexTroubleLoad(version, data)
+function OpexLoadTrouble(version, data)
 {
-  this._troubleBaseLoad(version, data);
+  this._loadBeforeTrouble(version, data);
   if (typeof data == "table" && ("trouble" in data)) OpexTroubleRestore(this, data.trouble);
 }
 
@@ -872,7 +875,7 @@ function OpexTroubleRestore(owner, saved)
  * number (unique among our aircraft) without freeing it. Require a hangar
  * stop and both stations too: a unit may be recycled after a real sale.
  * Keep the old key until the new hold and queue entry are both published. */
-function OpexTroubleReconcile()
+function OpexReconcileAfterLoadTrouble()
 {
   local st = OPEX_TROUBLE;
   if (st.units.len() != 0 && typeof this._pendingLines == "array") {
@@ -915,7 +918,7 @@ function OpexTroubleReconcile()
       }
     }
   }
-  this._troubleBaseReconcile();
+  this._reconcileAfterLoadBeforeTrouble();
 }
 
 /* Autoreplace: a ticket moved by the identity handler, and only then, follows
@@ -924,11 +927,11 @@ function OpexTroubleReconcile()
  * saved in between, it would come back with a queue ticket alone, and a held
  * aircraft would be sold before its decision. Undone when the queue does not
  * follow; the old number leaves the registers last. */
-function OpexTroubleReplaced(event)
+function OpexOnVehicleAutoreplacedTrouble(event)
 {
   local tickets = OPEX_TROUBLE.tickets;
   if (tickets.len() == 0) {
-    this._troubleBaseReplaced(event);
+    this._onVehicleAutoreplacedBeforeTrouble(event);
     return;
   }
   local e = AIEventVehicleAutoReplaced.Convert(event);
@@ -944,7 +947,16 @@ function OpexTroubleReplaced(event)
   }
   local ticket = ((old in tickets) && retire != null && (old in retire)) ? retire[old] : null;
   if (ticket == null) {
-    this._troubleBaseReplaced(event);
+    // A replacement may reuse a lost aircraft's ID even on the same route.
+    // A ticket already issued to the new unit while the event waited is its own.
+    if (e != null && !(old in tickets)) {
+      local nextId = e.GetNewVehicleID();
+      local units = OPEX_TROUBLE.units;
+      if ((nextId in tickets) && AIVehicle.IsValidVehicle(nextId)
+          && (!(nextId in units) || units[nextId] != AIVehicle.GetUnitNumber(nextId)))
+        OpexTroubleDrop(this, nextId, "gone");
+    }
+    this._onVehicleAutoreplacedBeforeTrouble(event);
     return;
   }
   local fresh = e.GetNewVehicleID();
@@ -954,7 +966,7 @@ function OpexTroubleReplaced(event)
   local wasHeld = fresh in OPEX_TROUBLE.held;
   tickets.rawset(fresh, lineId);
   if (held) OPEX_TROUBLE.held.rawset(fresh, true);
-  this._troubleBaseReplaced(event);
+  this._onVehicleAutoreplacedBeforeTrouble(event);
   if ((old in retire) || !(fresh in retire) || retire[fresh] != ticket) {
     if (held && !wasHeld) delete OPEX_TROUBLE.held[fresh];
     if (before == null) delete tickets[fresh];
@@ -969,26 +981,26 @@ function OpexTroubleReplaced(event)
   if (held) delete OPEX_TROUBLE.held[old];
 }
 
-OpexAI._troubleBaseHq <- OpexAI._tryBuildCompanyHq;
-OpexAI._tryBuildCompanyHq <- OpexTroubleMonthly;
-OpexAI._troubleBaseScrap <- OpexAI._scrapRetiredVehicles;
-OpexAI._scrapRetiredVehicles <- OpexTroubleScrap;
+OpexAI._tryBuildCompanyHqBeforeTrouble <- OpexAI._tryBuildCompanyHq;
+OpexAI._tryBuildCompanyHq <- OpexTryBuildCompanyHqTrouble;
+OpexAI._scrapRetiredVehiclesBeforeTrouble <- OpexAI._scrapRetiredVehicles;
+OpexAI._scrapRetiredVehicles <- OpexScrapRetiredVehiclesTrouble;
 if ("_onVehicleAutoreplaced" in OpexAI) {
-  OpexAI._troubleBaseReplaced <- OpexAI._onVehicleAutoreplaced;
-  OpexAI._onVehicleAutoreplaced <- OpexTroubleReplaced;
+  OpexAI._onVehicleAutoreplacedBeforeTrouble <- OpexAI._onVehicleAutoreplaced;
+  OpexAI._onVehicleAutoreplaced <- OpexOnVehicleAutoreplacedTrouble;
 }
 if ("_reconcileAfterLoad" in OpexAI) {
-  OpexAI._troubleBaseReconcile <- OpexAI._reconcileAfterLoad;
-  OpexAI._reconcileAfterLoad <- OpexTroubleReconcile;
+  OpexAI._reconcileAfterLoadBeforeTrouble <- OpexAI._reconcileAfterLoad;
+  OpexAI._reconcileAfterLoad <- OpexReconcileAfterLoadTrouble;
 }
 if ("Save" in OpexAI) {
-  OpexAI._troubleBaseSave <- OpexAI.Save;
-  OpexAI.Save <- OpexTroubleSave;
-  OpexAI._troubleBaseLoad <- OpexAI.Load;
-  OpexAI.Load <- OpexTroubleLoad;
+  OpexAI._saveBeforeTrouble <- OpexAI.Save;
+  OpexAI.Save <- OpexSaveTrouble;
+  OpexAI._loadBeforeTrouble <- OpexAI.Load;
+  OpexAI.Load <- OpexLoadTrouble;
 }
 
-// Generated by sweeps/company_trouble_generate.py
+// Preserve the retirement queue while the company recovers from financial trouble.
 function OpexTroubleEvents()
 {
   if (AIR_PICKUP_RELEASE.len() > 0) {
@@ -1167,4 +1179,4 @@ function OpexTroubleEventsLogged()
   }
 }
 
-OpexAI._processEvents <- (("OpexAirIntroLogEvents" in this) && OpexAI._processEvents == OpexAirIntroLogEvents) ? OpexTroubleEventsLogged : OpexTroubleEvents;
+OpexAI._processEvents <- (("OpexProcessEventsAirIntro" in this) && OpexAI._processEvents == OpexProcessEventsAirIntro) ? OpexTroubleEventsLogged : OpexTroubleEvents;

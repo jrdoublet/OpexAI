@@ -4,12 +4,12 @@
  *
  * Le budget du VM est un debit non reportable : le calcul disponible doit etre alloue aux
  * projets et a leur execution. Les scores de profit, capital et opcodes sont des heuristiques ;
- * leur hausse ne prouve pas une hausse du profit economique mesure au banc (AGENTS.md).
+ * leur hausse ne prouve pas une hausse du profit economique mesure en partie.
  *
  * Le catalogue et les generateurs alimentent le portefeuille multimodal ; les modeles
  * estiment les projets, le portefeuille les classe et les taches executent les constructions.
  * L'orchestrateur partage le temps entre intentions, travailleurs et file de maintenance.
- * Les modules specialises air, rail, route et eau sont decrits dans docs/architecture_courante.md.
+ * Chaque mode fournit ses propres constructeurs au portefeuille commun.
  *
  * Instrumentation : les harnais capturent AILog.Info avec le niveau de journal approprie.
  * Les panneaux restent un canal distinct, limite a 31 caracteres par AISign.BuildSign.
@@ -18,8 +18,8 @@
 require("globals_pre.nut");
 require("difficulty.nut");
 
-/* Delai historique de l'expansion rail, sans calibration de duree citee dans la revue
- * du 07/12 (rapport 02, P3-5) ; ce n'est pas une constante du calendrier du jeu. */
+/* Delai historique de l'expansion rail, sans duree calibree
+ * pour chaque taille de reseau. Ce n'est pas une constante du calendrier du jeu. */
 const RAIL_EXPAND_TIMEOUT_DAYS = 120;
 /* Meme enveloppe locale que les signaux d'approche rail
  * (builder_rail.nut::OpexPlacePathApproachSignal, maxDistance=8). L'expansion ne deroute donc
@@ -53,12 +53,12 @@ require("globals_post.nut");
 /* Filet physique : deux gares reellement posees trop pres l'une de l'autre partagent leur bassin
  * de desserte, MEME si ce sont deux villes/industries differentes. Un rayon de couverture de gare
  * "petite" standard est ~4 tuiles ; MIN_SEPARATION couvre le double (dos-a-dos) plus une marge.
- * Abaisse de 15 a 10 le 2026-08-28 : mesure sur graine 42/20 ans, 84 % des rejets _tooClose
- * etaient a distance <5 de la MEME origine deja servie (couverts desormais par ORIGIN_SEPARATION
- * ci-dessous, avec precision, pas par ce filet) ; les 16 % restants, a distance 5-14, rejetaient
+ * Cette limite a ete reduite de 15 a 10. Les rejets les plus frequents de _tooClose
+ * concernaient la MEME origine deja servie, a moins de 5 cases (ORIGIN_SEPARATION
+ * ci-dessous traite ce cas). Parmi les autres rejets, certains ecartaient
  * une ville VOISINE mais DIFFERENTE -- un faux positif du au seuil de 15, bien au-dela de tout
- * recouvrement de bassin plausible. Voir results/opex_full_campaign_20y.json (signs GT/GN).
- * Provenance historique anterieure au 09/09, pas une qualification du code courant ;
+ * recouvrement de bassin plausible. Les panneaux GT et GN distinguent les deux cas.
+ * Cette distance ne sert que de valeur de repli.
  * rail_pax_hub bit 2 remplace ce repli historique au chargement, pour tous
  * les controles rail, sans branche de plus dans les boucles de paires. */
 MIN_SEPARATION <- 10;
@@ -70,30 +70,30 @@ MIN_SEPARATION <- 10;
  * "pas de second raccordement sur une extremite deja servie" -- MIN_SEPARATION comparait a tort
  * l'origine du candidat a la gare BATIE d'une ligne existante, un proxy bruite par cet ecart de
  * recherche. La marge de 3 est une precaution historique, sans calibration citee par
- * la revue du 07/12 (rapport 02, P3-5), pas le mecanisme principal. */
+ * une mesure. Le test d'identite reste la protection principale. */
 const LEGACY_ORIGIN_SEPARATION = 3;
 ORIGIN_SEPARATION <- LEGACY_ORIGIN_SEPARATION;
 
 /* La marge de pose ajoutait 3000 tours du script aux boucles non rail (travailleurs
  * de planification et tranches de plan AIR). Le rail utilise OPEX_TICK_NEVER pour
  * laisser son propre budget d'iterations ou d'opcodes borner la boucle.
- * Voir docs/journaux/archive_taches_20261215.md:117.
- * Origine de la valeur : 826a6fa63 (28/08), une "fenetre de temps accordee a une
+ * Le delai inclut le temps passe a poser les ouvrages.
+ * Origine de la valeur : une "fenetre de temps accordee a une
  * tentative, en plus du budget d'iterations", ou "la marge couvre la pose elle-meme",
  * a cote d'un debit estime de 3,7 iterations A* par tick. Aucun calcul de 3000 n'est
- * cite (docs/journaux/opcodes_magiques_20261218.md) : valeur historique. L'unite est le
+ * cite pour cette marge : valeur historique. L'unite est le
  * tour du script (AIController.GetTick), ni le jour ni le tick du jeu. Une autre valeur
  * deplacerait des echeances, donc des parties : pas sans porte. */
 const BUILD_TICK_MARGIN = 3000;
 
 /* Gain absolu minimal avant de rejouer la generation : seuil historique de 50 000 livres,
- * sans mesure de rentabilite du calcul citee par la revue du 07/12 (rapport 02, P3-5).
+ * sans mesure de la rentabilite du calcul.
  * Il ne se deduit actuellement ni du capital d'un projet ni du budget d'opcodes. */
 const PORTFOLIO_REFRESH_MIN_GAIN = 50000;
 
 /* Ligne fret morte (2026-08-28) : une industrie source qui ferme NE garantit PAS l'effondrement --
- * la gare peut recuperer une industrie voisine du meme cargo (ligne 4, campagne 20 ans, restee
- * rentable malgre srcAlive=0). Le diagnostic se fie donc TOUJOURS a la performance REELLE
+ * la gare peut recuperer une industrie voisine du meme cargo et rester
+ * rentable malgre srcAlive=0. Le diagnostic se fie donc a la performance REELLE
  * (revenus et profits des vehicules), jamais a srcAlive seul, ET exige DEUX annees CONSECUTIVES
  * de confirmation pour exclure un accroc transitoire -- cf. OpexAI::_reportLines. */
 const DEAD_STREAK_THRESHOLD = 2;
@@ -136,7 +136,7 @@ class OpexAI extends AIController {
   _taskCycle = 0;
   _ranked = null;
   _projects = null;
-  /* V158 : compteurs annuels de selection paresseuse sous DECISION_LOG. */
+  /* compteurs annuels de selection paresseuse sous DECISION_LOG. */
   _lazyPubsYear = 0;
   _lazyDeferredYear = 0;
   _lazyMaterializedYear = 0;
@@ -148,54 +148,55 @@ class OpexAI extends AIController {
   _saveProjection = null;       // {line -> copie serialisable}, voir _refreshSaveProjection
   _saveProjectionPrev = null;   // derniere projection avant invalidation complete (secours de Save)
   _saveProjectionMonth = -1;
+  _reportBefore = null; // Image avant bilan, valable seulement sur la pile du rapport.
   _recomputeEpochBounds = false;
   /* Transaction asynchrone d'expansion rail : le train roule vers son depot pendant que la
    * boucle principale continue par pas de dix jours. Jamais de Sleep bloquant dans la tache. */
   _railExpansion = null;
   _coachRecovery = false; // Transaction chargee a terminer meme si le reglage change.
-  _v284State = null; // entiers/identites uniquement ; transaction et cadence hors projection.
+  _trainGrowthState = null; // entiers/identites uniquement ; transaction et cadence hors projection.
   _railLongV2Pending = null; // transaction d'agrandissement A/B, persistee meme option coupee.
-  _v233LReload = null; // donnees brutes de Load, consommees apres lecture des reglages.
-  /* Recherche A* ferroviaire reprise d'un tour de file a l'autre (docs/taches.md A4). Meme
+  _loadedLongGoodsState = null; // donnees brutes de Load, consommees apres lecture des reglages.
+  /* Recherche A* ferroviaire reprise d'un tour de file a l'autre. Meme
    * patron que _railExpansion : l'etat vit ici, il est repris en TETE de _runNextTask, et on
    * termine en remettant _railSearch = null. Le pathfinder lui-meme est dans state.pathfinder. */
   _railSearch = null;
   _doubleGrowV2State = null; // Recherche secondaire A* opt-in, transitoire et preemptable.
   _railLoopState = null; // RAIL-LOOP : recherche/armement transitoire, hors slot _railSearch.
-  /* V184 : etat des slots reinitialise au demarrage et au rechargement (une recherche). */
-  _v184RailSlots = null;
-  _v184SlotCursor = 0;
-  /* C80 : orchestrateur a double registre (intentions reactives et registre d'execution). */
+  /* etat des slots reinitialise au demarrage et au rechargement (une recherche). */
+  _railSearchSlots = null;
+  _railSearchSlotIndex = 0;
+  /* orchestrateur a double registre (intentions reactives et registre d'execution). */
   _reactiveQueue = null;
   _activeWorker = null;
   _po01cJob = null;
   _po01cPending = false;
-  _po01cLastTick = -1;
+  _lastAsyncGenerationTick = -1;
   /* Bit 4 : demande de republication en cours, et sa date. Transitoire. */
-  _eb14RepublishWait = false;
-  _eb14RepublishSince = -1;
-  _po01cLineState = null;
+  _waitingForRailPublication = false;
+  _railRepublishStartDate = -1;
+  _asyncLineSnapshot = null;
   _railWorkerSteppedThisTick = false;
-  /* C80 etape 1 : table des traces rail prets valides par les workers, indexee par pairKey.
+  /* table des traces rail prets valides par les workers, indexee par pairKey.
    * Transitoire / reconstructible : initialisee a {}, jamais persistee dans Save(). */
   _railReadyStock = null;
-  /* C80 etape 2 : table des paires en retrait temporaire (cooldown), indexee par pairKey.
+  /* table des paires en retrait temporaire (cooldown), indexee par pairKey.
    * Transitoire / reconstructible : initialisee a {}, jamais persistee dans Save(). */
   _railStockCooldown = null;
-  /* C121 preparation rail de l'annee AIR : liste de candidats et mois de generation.
+  /* Preparation rail de l'annee AIR : liste de candidats et mois de generation.
    * Non sauvegardes. Reconstructibles au prochain passage projects si le reglage est arme.
    * MinAirCap : -1 = aucun plan AIR vivant au dernier scan (fin de passe). */
-  _c121RailPrepCandidates = null;
-  _c121RailPrepMonth = -1;
-  _c121RailPrepHold = false;
-  _c121RailPrepYieldLogged = false;
-  _c121RailPrepMinAirCap = -1;
-  /* C80 etape 2 : seuil de score grossier pour le worker rail (score du dernier projet finance
+  _rankedRailPrepCandidates = null;
+  _railPrepRankingMonth = -1;
+  _railPrepOnHold = false;
+  _railPrepYieldLogged = false;
+  _cheapestLiveAirCapitalGBP = -1;
+  /* seuil de score grossier pour le worker rail (score du dernier projet finance
    * lors de la derniere selection non vide). Memoire transitoire, reinitialisee a 0 au chargement. */
   _railStockLastFundedScore = 0.0;
   _railStockLastFundedDate = -1;
-  /* C67.6 : sonde passive d'exposition eau, jamais sauvegardee. */
-  _c67Water = null;
+  /* sonde passive d'exposition eau, jamais sauvegardee. */
+  _waterExposureState = null;
   /* 11.6 : _railSearch contient un pathfinder vivant. Il n'est pas serialise ;
    * Save/Load conserve sa presence pour forcer une reconstruction propre du portefeuille. */
   _reloadDroppedRailSearch = false;
@@ -212,9 +213,9 @@ class OpexAI extends AIController {
   _nextLineId = 0;
   _lastCatalogMonth = -1;
   _lastReportYear = -1;
-  _c55PaxLastYear = -1;
-  _c55PaxLastFlushedYear = -1;
-  /* C43/E3 : dernier compte cumulatif publie, pour ne journaliser que le delta annuel. */
+  _lastPassengerTraceYear = -1;
+  _lastPassengerTraceFlushYear = -1;
+  /* dernier compte cumulatif publie, pour ne journaliser que le delta annuel. */
   _portfolioRefreshProbeLastChecks = 0;
   _portfolioRefreshProbeLastGainOk = 0;
   _portfolioRefreshProbeLastDoubleOk = 0;
@@ -222,17 +223,17 @@ class OpexAI extends AIController {
   _portfolioRefreshProbeLastRefreshOps = 0;
   _portfolioRefreshProbeLastRefreshCount = 0;
   _lastRepayMonth = -1;
-  /* V249 : mois du dernier passage statue, persiste pour eviter une seconde passe apres Load. */
-  _v249StatueMonth = -1;
+  /* mois du dernier passage statue, persiste pour eviter une seconde passe apres Load. */
+  _lastStatueMonth = -1;
   /* PUB-CAMPAGNE : mois persiste si la passe est achevee. Le travail decoupe reste
    * transitoire : Save ecrit -1 pour une passe en cours afin de la reprendre apres Load. */
   _pubCampaignMonth = -1;
   _pubCampaignWork = null;
-  /* V252 : mois du dernier rafraichissement aerien actif, persiste comme la cadence V249. */
-  _v252RefreshMonth = -1;
-  /* V292 : annee du dernier essai infructueux de pose du QG (au plus une fois par an). */
-  _v292LastHqTryYear = -1;
-  /* V257 : cadence/observations/transaction persistantes ; cache reconstructible. */
+  /* mois du dernier rafraichissement aerien actif, persiste comme la cadence des statues. */
+  _lastAirRenewalReviewMonth = -1;
+  /* annee du dernier essai infructueux de pose du QG (au plus une fois par an). */
+  _lastHeadquartersAttemptYear = -1;
+  /* cadence/observations/transaction persistantes ; cache reconstructible. */
   _v257Cursor = 0;
   _v257State = null;
   _v257Pending = null;
@@ -241,54 +242,54 @@ class OpexAI extends AIController {
   _v257CatalogRef = null;
   _v257EngineRevision = -1;
   _v257PriorityRemaining = 0;
-  /* V250 : cadence mensuelle, villes ciblees, villes dont le creneau a deja ete journalise. */
-  _v250Month = -1;
-  _v250Targets = null;  // Initialise au niveau 2 seulement, y compris avant le premier achat.
-  _v250Freed = {};
-  /* V259 : renouvellement des ponts */
-  _v259KnownBridgesCount = -1;
-  _v259Queue = null;
-  _v259Cursor = 0;
-  _v259LastCheckMonth = -1;
-  /* V89 : debit de recherche A* rail opportuniste et instrumentation passive.
+  /* cadence mensuelle, villes ciblees, villes dont le creneau a deja ete journalise. */
+  _lastRightsCheckMonth = -1;
+  _rightsTargetsByTown = null;  // Initialise au niveau 2 seulement, y compris avant le premier achat.
+  _freedRightsTowns = {};
+  /* renouvellement des ponts */
+  _knownBridgeCount = -1;
+  _bridgeReviewQueue = null;
+  _bridgeQueueIndex = 0;
+  _lastBridgeReviewMonth = -1;
+  /* debit de recherche A* rail opportuniste et instrumentation passive.
    * 2000 est l'amorce historique de l'estimation, avant la premiere tranche mesuree ;
-   * aucune distribution de cout ne justifie cette amorce dans la revue du 07/12. */
-  _v89EstimatedSliceOps = 2000;
-  _v89LastDay = -1;
-  _v89YearIters = 0;
-  _v89YearSlices = 0;
-  _v89SearchDaysThisYear = 0;
-  /* G2 : une ouverture d'industrie ou fondation de ville rend le catalogue ET le
+   * la distribution des couts avant la premiere tranche reste inconnue. */
+  _estimatedRailSliceOps = 2000;
+  _lastSearchSampleDate = -1;
+  _railIterationsThisYear = 0;
+  _railSlicesThisYear = 0;
+  _railSearchDaysThisYear = 0;
+  /* une ouverture d'industrie ou fondation de ville rend le catalogue ET le
    * portefeuille derive perimes. dueCycle = 0 ne suffit pas : catalog peut deja
    * avoir tourne ce mois-ci et sortir par son garde de cadence. */
   _portfolioInvalidated = false;
-  /* C39.0 : etat plat, coalescable et serialisable de ce qui est devenu stale.
+  /* etat plat, coalescable et serialisable de ce qui est devenu stale.
    * Il est strictement observatoire dans cette tranche : `_runNextTask` ne le lit
    * jamais pour choisir ou eviter un travail. */
   _staleness = null;
-  _c41SlackLedger = null;
-  _c41MonthlyBusyLedger = null;
-  _c41MonthlyBusyMonth = -1;
-  _c41OpportunityLedger = null;
-  _c41AdmissionLedger = null;
-  /* C41.46 : accumulateur unique (pas par categorie) -- separe la tranche A* nette de la tache de
-   * file executee dans la meme passe de _runNextTask. Les trois champs _c41RailSliceLast* sont un
+  _taskSlackLedger = null;
+  _monthlyTaskLoadLedger = null;
+  _taskLoadMonth = -1;
+  _layerOpportunityLedger = null;
+  _taskAdmissionLedger = null;
+  /* accumulateur unique (pas par categorie) -- separe la tranche A* nette de la tache de
+   * file executee dans la meme passe de _runNextTask. Les trois champs _lastRailSlice* sont un
    * scratch REMIS A -1/0 a chaque passe, lu par le wrapper juste apres _runNextTask(). */
-  _c41RailSliceLedger = null;
-  _c41RailSliceLastOps = -1;
-  _c41RailSliceLastIterDelta = 0;
-  _c41RailSliceLastDone = false;
-  _c41LastTaskName = "idle";
-  /* C39.6 : scratch de la SEULE tranche A* pour la passe courante -- meme patron que
-   * _c41RailSliceLast* : sentinelle -1 = aucune tranche cette passe, remise a chaque entree dans
+  _railSliceCostLedger = null;
+  _lastRailSliceOps = -1;
+  _lastRailSliceIterations = 0;
+  _lastRailSliceFinished = false;
+  _lastDispatchedTaskName = "idle";
+  /* scratch de la SEULE tranche A* pour la passe courante -- meme patron que
+   * _lastRailSlice* : sentinelle -1 = aucune tranche cette passe, remise a chaque entree dans
    * _runNextTask, lue par _runNextTaskWithSlackLedger juste apres son retour. Independant des
-   * champs _c41RailSliceLast* ci-dessus (reglages differents, duree de vie identique). */
-  _c39PassClockSliceDays = -1;
-  _c39PassClockSliceTicks = -1;
-  _c39PassClockSliceOps = -1;
-  /* C39.6 : accumulateur annuel, cle = "<nom de tache>|slice" ou "<nom de tache>|noslice". */
-  _c39PassClockLedger = null;
-  /* V95 item 1 : pile de frames observatoires (selection de tache). Jamais sauvegardee. */
+   * champs _lastRailSlice* ci-dessus (reglages differents, duree de vie identique). */
+  _passRailSliceDays = -1;
+  _passRailSliceTicks = -1;
+  _passRailSliceOps = -1;
+  /* accumulateur annuel, cle = "<nom de tache>|slice" ou "<nom de tache>|noslice". */
+  _passDurationLedger = null;
+  /* pile de frames observatoires (selection de tache). Jamais sauvegardee. */
   _schedIdlePeekTask = null;
   _schedIdlePredReason = null;
   _schedIdlePredClass = null;
@@ -300,7 +301,7 @@ class OpexAI extends AIController {
   _schedIdlePreProjects = null;
   _schedIdlePreBestLen = 0;
   _schedIdlePreHadAbandons = false;
-  _schedIdlePreC78Rebuild = null;
+  _airRebuildBeforeDispatch = null;
   _schedIdlePreDate = -1;
   _schedIdlePreTick = -1;
   _schedIdleLastWorkDate = null;
@@ -309,75 +310,75 @@ class OpexAI extends AIController {
   _schedIdleProjectsLastTick = -1;
   _schedIdleSinceProjectsSel = 0;
   _schedIdleSinceProjectsWork = 0;
-  /* P2 : observatoire du cycle de vie du portefeuille post-build (sous probe_scheduler). */
-  _p2BuildSeq = 0;
-  _p2PendingBuilds = null;
-  _p2PreCapital = 0;
-  _p2PreCandidateGroupsLen = 0;
-  _p2CatalogPreReason = null;
-  /* P2 bis : observatoire de reconciliation des passages projects (sous probe_scheduler). */
-  _p2ProjectsSeq = 0;
-  _p2TasksSinceProjects = null;
-  _p2LastProjectsPostBest = -1;
-  _p2LastProjectsPostCap = -1;
-  /* P5 : observatoire pre-planification A* rail et reliquat d'attente (sous probe_scheduler). */
-  _p5EpisodeActive = false;
-  _p5EpisodeId = -1;
-  _p5EpisodeUnusedOps = 0;
-  _p5EpisodeUsedOps = 0;
-  _p5EpisodeDispatches = 0;
-  _p5RailSearchSeq = 0;
-  _p5ActiveRailSearch = null;
-  _p5LastTrackedRailSearch = null;
+  /* observatoire du cycle de vie du portefeuille post-build (sous probe_scheduler). */
+  _buildTraceSequence = 0;
+  _buildsAwaitingRefill = null;
+  _capitalBeforeDispatchPounds = 0;
+  _candidateGroupsBeforeDispatch = 0;
+  _catalogReasonBeforeDispatch = null;
+  /* observatoire de reconciliation des passages projects (sous probe_scheduler). */
+  _projectPassSequence = 0;
+  _tasksSinceProjectPass = null;
+  _lastFundedProjectCount = -1;
+  _lastProjectCapitalPounds = -1;
+  /* observatoire pre-planification A* rail et reliquat d'attente (sous probe_scheduler). */
+  _refillTraceActive = false;
+  _refillTraceBuildId = -1;
+  _refillUnusedOps = 0;
+  _refillUsedOps = 0;
+  _refillDispatchCount = 0;
+  _railSearchTraceSequence = 0;
+  _activeRailSearchTrace = null;
+  _lastTrackedRailSearch = null;
   /* Meme hypothese de budget initial que OPS_PER_TICK (budget.nut), sans lecture moteur. */
   _schedIdlePreMarkLeft = 10000;
-  /* C48 : deux accumulateurs annuels distincts : une ligne par tentative et la vue par passe. */
-  _c49ScarcityLedger = null;
-  _c49ScarcityRegime = "cash";
-  /* C50 : cache mensuel des refus de tresorerie et memoire du dernier mois de releve tresorerie. */
-  _c50RefuseCache = null;
-  _c50LastTreasuryMonth = null;
-  _c39CadenceLastDate = null;
-  _c39CadenceLastTick = null;
-  _c39CadenceLastCycle = null;
-  _c39FinanceableSince = null;
+  /* deux accumulateurs annuels distincts : une ligne par tentative et la vue par passe. */
+  _resourceScarcityLedger = null;
+  _resourceScarcityRegime = "cash";
+  /* cache mensuel des refus de tresorerie et memoire du dernier mois de releve tresorerie. */
+  _treasuryRefusalCache = null;
+  _lastTreasurySampleMonth = null;
+  _lastCadenceDate = null;
+  _lastCadenceTick = null;
+  _lastCadenceCycle = null;
+  _fundableSinceByProject = null;
   _startYear = -1;
-  /* Dates C69/C75 lues dans la sauvegarde, restaurees par _reconcileAfterLoad(). */
-  _reloadC69BuildDates = null;
-  _reloadC75PassDates = null;
-  /* V250 : appliques par _reconcileAfterLoad seulement au niveau 2. */
-  _reloadV250Targets = null;
-  _reloadV250Freed = null;
-  /* V259 : ponts et queue recharges */
-  _reloadV259KnownBridgesCount = null;
-  _reloadV259Cursor = null;
-  _reloadV259Queue = null;
-  /* Retraites C52 unitaires, consommees par la tache de rebut dediee. */
+  /* Dates de chantiers et de passes lues dans la sauvegarde, restaurees par _reconcileAfterLoad(). */
+  _loadedBuildDates = null;
+  _loadedBuildPassDates = null;
+  /* appliques par _reconcileAfterLoad seulement au niveau 2. */
+  _loadedRightsTargets = null;
+  _loadedFreedTowns = null;
+  /* ponts et queue recharges */
+  _loadedBridgeCount = null;
+  _loadedBridgeQueueIndex = null;
+  _loadedBridgeQueue = null;
+  /* Retraites unitaires, consommees par la tache de rebut dediee. */
   _vehiclesToRetire = null;
-  /* C52 #4 : suivi des annees consecutives de deficit par vehicule */
+  /* suivi des annees consecutives de deficit par vehicule */
   _unprofitableStreaks = null;
-  /* C41.8 : ensemble coalesce par ligne, consomme par une seule micro-tache. */
-  _c41RailSignalLines = null;
-  /* C41.10 : meme schema, reparation de raccord au lieu de pose PBS. */
-  _c41RailJunctionLines = null;
+  /* ensemble coalesce par ligne, consomme par une seule micro-tache. */
+  _signalRepairLines = null;
+  /* meme schema, reparation de raccord au lieu de pose PBS. */
+  _junctionRepairLines = null;
   _activeSubsidies = null;
-  /* G4S1 : drapeau pose par _markPairAbandoned dans _tryBuildProjects, lu en fin de passe
+  /* drapeau pose par _markPairAbandoned dans _tryBuildProjects, lu en fin de passe
    * pour declencher la reelection incrementale sans dependre de DECISION_LOG. */
   _hadAbandonsThisPass = false;
   /* Consommes par _c63RecordPassAndProbe : sonde empty_probe a la transition
    * non-vide->vide ou une fois par mois, pas a chaque passe vide. */
   _lastBestCount = -1;
   _lastEmptyProbeMonth = -1;
-  /* C76 etape 2 / C80 tranche 3 : revisions reelles du vivier pilotees par les invalidations */
-  _c76Revisions = null;
-  _c76AckRevisions = null;
-  _c76ModeConsumed = null;
-  _c76ModeConsumedRevision = null;
-  _c76LastRegenQuarter = -1;
-  _c76ForceReloadRegen = false;
-  /* C83.1 : cache reconstructible townId -> etat slot/possession Opex.
+  /* Revisions reelles du vivier pilotees par les invalidations */
+  _layerRevisions = null;
+  _acknowledgedLayerRevisions = null;
+  _revisionsUsedByMode = null;
+  _revisionSumByMode = null;
+  _lastFullRegenYear = -1;
+  _regenerateAfterLoad = false;
+  /* cache reconstructible townId -> etat slot/possession Opex.
    * Non serialise : apres Load, les villes sont resondees. */
-  _c83SlotWatch = null;
+  _watchedAirportSlots = null;
 
   constructor()
   {
@@ -387,23 +388,23 @@ class OpexAI extends AIController {
     this._rebuildCatalogProjects = this._rebuildProjects;
     this._lastBestCount = -1;
     this._lastEmptyProbeMonth = -1;
-    this._c76Revisions = {
+    this._layerRevisions = {
       towns = 0,
       industries = 0,
       lines = 0,
       engines = { rail = 0, road = 0, air = 0, water = 0 }
     };
-    this._c76AckRevisions = {
+    this._acknowledgedLayerRevisions = {
       towns = 0,
       industries = 0,
       lines = 0,
       engines = { rail = 0, road = 0, air = 0, water = 0 }
     };
-    this._c76ModeConsumed = {};
-    this._c76ModeConsumedRevision = {};
-    this._c76LastRegenQuarter = -1;
-    this._c76ForceReloadRegen = false;
-    this._c83SlotWatch = {};
+    this._revisionsUsedByMode = {};
+    this._revisionSumByMode = {};
+    this._lastFullRegenYear = -1;
+    this._regenerateAfterLoad = false;
+    this._watchedAirportSlots = {};
     this._budget = OpexBudget();
     this._catalog = OpexCatalog();
     this._lines = [];
@@ -413,20 +414,20 @@ class OpexAI extends AIController {
     this._vehiclesToRetire = {};
     this._unprofitableStreaks = {};
     /* Avant Start(), vider les caches sans avancer l'epoque geometrique,
-     * comme avant le chargement des anciens interrupteurs C121. */
+     * comme avant le chargement des anciens interrupteurs de l'aerien. */
     OpexAirResetSiteCache(false);
     this._activeSubsidies = {};
     this._railReadyStock = {};
     this._railStockCooldown = {};
     this._railStockLastFundedScore = 0.0;
     this._railStockLastFundedDate = -1;
-    this._c121RailPrepCandidates = null;
-    this._c121RailPrepMonth = -1;
-    this._c121RailPrepHold = false;
-    this._c121RailPrepYieldLogged = false;
-    this._c121RailPrepMinAirCap = -1;
-    this._c41RailSignalLines = {};
-    this._c41RailJunctionLines = {};
+    this._rankedRailPrepCandidates = null;
+    this._railPrepRankingMonth = -1;
+    this._railPrepOnHold = false;
+    this._railPrepYieldLogged = false;
+    this._cheapestLiveAirCapitalGBP = -1;
+    this._signalRepairLines = {};
+    this._junctionRepairLines = {};
     this._staleness = {
       catalog = { cargos = false, towns = false, industries = false, rail = false,
                   road = false, air = false, water = false },
@@ -442,7 +443,7 @@ class OpexAI extends AIController {
         catalog = { cargos = 0, towns = 0, industries = 0, rail = 0, road = 0, air = 0, water = 0 },
         candidates = { rail = 0, road = 0, air = 0, water = 0 }, portfolio = 0, selection = 0,
       },
-      /* C41.3a : horodatage du premier salissement coalesce de catalog.water. Les revisions
+      /* horodatage du premier salissement coalesce de catalog.water. Les revisions
        * restent l'autorite ; ces deux scalaires ne servent qu'a mesurer sa fraicheur. */
       waterCatalogDirtyDate = -1, waterCatalogDirtyTick = -1,
       dirtySince = {
@@ -450,14 +451,14 @@ class OpexAI extends AIController {
         candidates = { rail = -1, road = -1, air = -1, water = -1 }, portfolio = -1, selection = -1,
       },
     };
-    this._c41SlackLedger = {};
-    this._c41OpportunityLedger = {};
-    this._c41AdmissionLedger = {};
-    this._c39PassClockLedger = {};
-    this._c39CadenceLastDate = -1;
-    this._c39CadenceLastTick = -1;
-    this._c39CadenceLastCycle = -1;
-    this._c39FinanceableSince = {};
+    this._taskSlackLedger = {};
+    this._layerOpportunityLedger = {};
+    this._taskAdmissionLedger = {};
+    this._passDurationLedger = {};
+    this._lastCadenceDate = -1;
+    this._lastCadenceTick = -1;
+    this._lastCadenceCycle = -1;
+    this._fundableSinceByProject = {};
     this._generationStage = 0;
     this._generationStageMonth = -1;
     this._lastFreightCargo = -1;
@@ -472,12 +473,12 @@ class OpexAI extends AIController {
       { name = "catalog", dueCycle = 0, enabled = true },
       /* Slots historiques conserves pour la compatibilite du taskCursor numerique des sauvegardes.
        * Ils restent toujours desactives et n'ont plus de dispatcher. */
-      { name = "c41_water", dueCycle = 2147483647, enabled = false },
-      { name = "c41_road", dueCycle = 2147483647, enabled = false },
-      /* C41.8 : ne travaille qu'une ligne rail explicitement signalee par VehicleLost. */
-      { name = "c41_rail_signals", dueCycle = 2147483647, enabled = false },
-      /* C41.10 : idem, reparation de raccord au lieu de pose PBS. */
-      { name = "c41_rail_junction", dueCycle = 2147483647, enabled = false },
+      { name = "reserved_water", externalName = "c41_water", dueCycle = 2147483647, enabled = false },
+      { name = "reserved_road", externalName = "c41_road", dueCycle = 2147483647, enabled = false },
+      /* ne travaille qu'une ligne rail explicitement signalee par VehicleLost. */
+      { name = "repair_rail_signals", externalName = "c41_rail_signals", dueCycle = 2147483647, enabled = false },
+      /* idem, reparation de raccord au lieu de pose PBS. */
+      { name = "repair_rail_junction", externalName = "c41_rail_junction", dueCycle = 2147483647, enabled = false },
       { name = "report", dueCycle = 0, enabled = true },
       { name = "scrap", dueCycle = 0, enabled = true },
       { name = "air", dueCycle = 0, enabled = true },
@@ -645,7 +646,7 @@ class OpexAI extends AIController {
   function _tryStartAirYearRailPrep();
 }
 
-/* C65 : modules extraits de main.nut, requis APRES la classe OpexAI. */
+/* modules extraits de main.nut, requis APRES la classe OpexAI. */
 require("capital.nut");
 require("events.nut");
 require("event_handlers.nut");
@@ -704,7 +705,10 @@ require("selftests.nut");
 function OpexAI::Start()
 {
   OpexAirSelectReplacement(this);
-  if (this._loadedFromSave) OpexAirRestoreDates(this);
+  if (this._loadedFromSave) {
+    OpexRestoreLineFieldNames(this._pendingLines);
+    OpexAirRestoreDates(this);
+  }
   /* PUB-27: set company name once at Start() with bounded fallback OpexAI #2..#20;
    * skip renaming on reload when the company is already named OpexAI*. */
   local companyName = AICompany.GetName(AICompany.COMPANY_SELF);
@@ -719,26 +723,27 @@ function OpexAI::Start()
   this._startTick = AIController.GetTick();
 
   OpexLoadSettings();
-  if (OpexLevelAllows("v250_rights")) this._v250Targets = {};
+  if (OpexLevelAllows("exclusive_rights")) this._rightsTargetsByTown = {};
   OpexAirPhaseInitQueue(this);
-  LONG_GOODS_STATE = OpexLongGoodsLoadState(this._v233LReload);
-  this._v233LReload = null;
+  LONG_GOODS_STATE = OpexLongGoodsLoadState(this._loadedLongGoodsState);
+  this._loadedLongGoodsState = null;
   if (SCHED_IDLE_PROBE_ENABLED) SCHED_IDLE_PROBE_STATE = null;
   if (CANDIDATE_SLICES_MODE > 0) CANDIDATE_SLICE_TASK = this._taskQueue[0];
   this._initRailSearchSlots();
-  /* Apres les phases V147 : un index insere avant elles decalerait taskCursor. */
+  /* Apres les phases du catalogue aerien : un index insere avant elles decalerait taskCursor. */
   if (this._taskQueue != null) {
     local firstLateTask = this._taskQueue.len();
-    this._taskQueue.append({ name = "v249_statue", dueCycle = 0, enabled = true });
-    this._taskQueue.append({ name = "v252_air_engine_refresh", dueCycle = 0, enabled = true });
-    this._taskQueue.append({ name = "v250_rights", dueCycle = 0, enabled = this._v250Targets != null });
+    this._taskQueue.append({ name = "town_statue", externalName = "v249_statue", dueCycle = 0, enabled = true });
+    this._taskQueue.append({ name = "renew_aircraft", externalName = "v252_air_engine_refresh", dueCycle = 0, enabled = true });
+    this._taskQueue.append({ name = "buy_exclusive_rights", externalName = "v250_rights", dueCycle = 0, enabled = this._rightsTargetsByTown != null });
     /* En Easy, ajouter les campagnes en fin de file pour conserver les indices. */
     if (OpexPubCampaignEnabled()) this._taskQueue.append({ name = "pub_campaign", dueCycle = 0, enabled = true });
     if (this._reloadTaskDue != null) {
       for (local i = firstLateTask; i < this._taskQueue.len(); i++) {
         local task = this._taskQueue[i];
-        if (task.name in this._reloadTaskDue && typeof this._reloadTaskDue[task.name] == "integer")
-          task.dueCycle = this._reloadTaskDue[task.name];
+        local key = OpexTaskExternalName(task);
+        if (key in this._reloadTaskDue && typeof this._reloadTaskDue[key] == "integer")
+          task.dueCycle = this._reloadTaskDue[key];
       }
       this._reloadTaskDue = null;
     }
@@ -749,14 +754,14 @@ function OpexAI::Start()
 
   if (TENSION_PROBE) OpexTensionEnable(this._budget);
   if (LEDGER_SCARCITY_ENABLED) {
-    this._c49ScarcityLedger = { passes = 0, cash = 0, vehicles = 0, site = 0,
+    this._resourceScarcityLedger = { passes = 0, cash = 0, vehicles = 0, site = 0,
         decision_attempted = 0, decision_unattempted = 0, none = 0,
         stop_k_pass = 0, stop_cash = 0, stop_rail_search = 0, stop_list_end = 0, stop_other = 0 };
-    this._c49ScarcityRegime = "cash";
+    this._resourceScarcityRegime = "cash";
   }
   if (PROBE_CHRONOLOGY_ENABLED) {
-    this._c50RefuseCache = {};
-    this._c50LastTreasuryMonth = -1;
+    this._treasuryRefusalCache = {};
+    this._lastTreasurySampleMonth = -1;
   }
   {
     DISCOUNT_BUILD_DATES = [];
@@ -786,8 +791,8 @@ function OpexAI::Start()
   OpexLogIndustryTypesOnce();
   OpexAirResetSiteCache();
 
-  /* [!] RENOUVELLEMENT AUTOMATIQUE (2026-08-29). Mesure : campagne 20 ans, graine 42 -- trois des
-   * quatre lignes ROUTIERES finissent la partie avec vehCount = 0 et un profit de zero, alors que
+  /* RENOUVELLEMENT AUTOMATIQUE. Des lignes routieres peuvent
+   * finir avec vehCount = 0 et un profit nul, alors que
    * leurs gares gardent une note de 48 a 60 et que l'industrie source produit toujours. Elles ne
    * sont pas mortes economiquement : leurs vehicules ont atteint l'age maximal et ont disparu, et
    * rien dans le code n'en rebatit. Un camion vit ~12 ans quand une locomotive en vit 20 a 30 --
@@ -795,9 +800,9 @@ function OpexAI::Start()
    * qui amputait la ligne routiere du tiers de sa vie utile.
    *
    * [!] Ce reglage vaut pour TOUTE la compagnie, rail compris : ce n'est donc PAS un morceau du mode
-   * route, et il ne doit pas etre attribue a lui au banc. Les mois negatifs veulent dire "avant"
+   * route, et il ne doit pas etre attribue a lui dans le rapport. Les mois negatifs veulent dire "avant"
    * l'age maximal ; -6 est une avance historique de six mois, sans mesure du retour au depot
-   * citee par la revue du 07/12 (rapport 02, P3-5). Le plancher de tresorerie est nul. */
+   * documentee. Le plancher de tresorerie est nul. */
   AICompany.SetAutoRenewStatus(true);
   AICompany.SetAutoRenewMonths(-6);
   AICompany.SetAutoRenewMoney(0);
@@ -837,7 +842,7 @@ function OpexAI::Start()
       OpexSpanYearRoll();
     }
     if (PROBE_TASK_DISPATCH_TRACE) {
-      /* C56 : une trace tous les 200 tours pour ne pas noyer le journal. */
+      /* une trace tous les 200 tours pour ne pas noyer le journal. */
       TASK_TRACE_LOOP_TICK_COUNT++;
       if (TASK_TRACE_LOOP_TICK_COUNT % 200 == 0) {
         OpexLogTaskDispatchTrace("LOOP_TICK", "-", this._taskCycle);
@@ -852,22 +857,22 @@ function OpexAI::Start()
       this._refreshSaveProjection();
       if (spSave != null) OpexSpanEnd(spSave);
     } else if (this._saveProjection != null) this._saveProjection = null;
-    local spC117 = PROBE_SPAN_TRACE ? OpexSpanBegin("loop.c117") : null;
+    local airThroughputSpan = PROBE_SPAN_TRACE ? OpexSpanBegin("loop.c117") : null;
     OpexAirThroughputStep(this._lines, this._catalog);
-    if (spC117 != null) OpexSpanEnd(spC117);
+    if (airThroughputSpan != null) OpexSpanEnd(airThroughputSpan);
     if (MODE_AIR) OpexAirMailStep(this);
     if (RAIL_FLOW_PROBE_ENABLED) OpexSampleRailFlowSnapshots(this._lines);
     if (PROBE_TASK_DISPATCH_TRACE) this._trackRailSearchDays(AIDate.GetCurrentDate());
     local spOrch = PROBE_SPAN_TRACE ? OpexSpanBegin("loop.orch") : null;
     this._runOrchestratorTick();
     if (spOrch != null) OpexSpanEnd(spOrch);
-    /* V276d : place immediatement apres l'orchestrateur et avant la reprise
-     * AIR (qui consomme jusqu'a 2 000 opcodes restants alors qu'OpexV276Tick
-     * en exige > 3 000, privant V276 de passages utiles). */
+    /* place immediatement apres l'orchestrateur et avant la reprise
+     * AIR (qui consomme jusqu'a 2 000 opcodes restants alors qu'OpexStepCandidateSlices
+     * en exige > 3 000, privant les paires par tranches de passages utiles). */
     if (CANDIDATE_SLICES_MODE > 0) {
-      local spV276 = PROBE_SPAN_TRACE ? OpexSpanBegin("loop.v276") : null;
+      local candidateSlicesSpan = PROBE_SPAN_TRACE ? OpexSpanBegin("loop.v276") : null;
       OpexStepCandidateSlices(this);
-      if (spV276 != null) OpexSpanEnd(spV276);
+      if (candidateSlicesSpan != null) OpexSpanEnd(candidateSlicesSpan);
     }
     {
       local spResume = null;
@@ -899,9 +904,9 @@ function OpexAI::Start()
     this._advanceRailSearchThroughput();
     if (spAstar != null) OpexSpanEnd(spAstar);
     if (WATER_EXPOSURE_SLACK_HOOK) {
-      local spC67 = PROBE_SPAN_TRACE ? OpexSpanBegin("loop.c67") : null;
+      local waterExposureSpan = PROBE_SPAN_TRACE ? OpexSpanBegin("loop.c67") : null;
       this._stepWaterExposureSlack();
-      if (spC67 != null) OpexSpanEnd(spC67);
+      if (waterExposureSpan != null) OpexSpanEnd(waterExposureSpan);
     }
     if (SCHED_IDLE_PROBE_ENABLED) OpexIdleProbeLoopEnd(this);
     this._refreshTownPopulationDuringSlack();
@@ -923,6 +928,7 @@ require("rail_pax_marginal_first.nut");
 OpexLoadRailServiceRating();
 require("rail_pax_site.nut");
 OpexLoadRailSidingFull();
+OpexLoadRailGrowYield();
 OpexLoadRailPaxCrowd();
 OpexLoadRailTraceStructure();
 OpexLoadRailTracePrice();
@@ -941,6 +947,7 @@ OpexLoadAirMailLean();
 OpexLoadAirTownShuttle();
 OpexLoadAirHangarOrders();
 OpexLoadAirFirstLoad();
+OpexLoadGameDataRules();
 if (LOAN_GATE_OFF) require("loan_gate_off.nut");
 OpexLoadAirCatalogCompact();
 OpexLoadRailScanLean();
@@ -948,6 +955,7 @@ OpexLoadFeederLean();
 OpexLoadPortfolioRefreshLean();
 OpexLoadProjectSelectionLean();
 OpexLoadReviewOpcode();
+OpexLoadRailReviewCases();
 OpexLoadRefillLean();
 OpexLoadRailBandKeep();
 OpexLoadRailArrivalAccept();

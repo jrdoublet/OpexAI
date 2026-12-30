@@ -4,7 +4,7 @@ This document is an overview of the public OpexAI source code. It describes the 
 
 ## Runtime and entry point
 
-OpexAI is a Squirrel AI for OpenTTD 15 and NoAI API 15, tested with OpenTTD 15.3 and also run on OpenTTD 16.0. The game's AI framework enters through `main.nut`. `info.nut` declares the public settings; `settings.nut` loads them. `globals_pre.nut` declares shared values before the implementation modules are loaded and `globals_post.nut` completes shared setup. The order of the `require` statements and function definitions matters; consult the `require` statements in `main.nut` for the authoritative load order.
+OpexAI is a Squirrel AI for OpenTTD 15 and NoAI API 15, tested with OpenTTD 15.3; earlier versions also ran on OpenTTD 16.0. The game's AI framework enters through `main.nut`. `info.nut` declares the public settings; `settings.nut` loads them. `globals_pre.nut` declares shared values before the implementation modules are loaded and `globals_post.nut` completes shared setup. The order of the `require` statements and function definitions matters; consult the `require` statements in `main.nut` for the authoritative load order.
 
 The AI runs under a bounded opcode budget per game tick. It divides work among resumable tasks instead of blocking the game while it searches for routes or builds a network. The task queue and scheduling logic live in `scheduler.nut`, `scheduler_tasks.nut`, `orchestrator.nut` and the `task_*.nut` modules.
 

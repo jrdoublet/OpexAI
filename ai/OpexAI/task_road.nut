@@ -11,7 +11,7 @@ require("airport_feeder_siting.nut");
 require("city_feeder.nut");
 require("airport_rail_feeder.nut");
 require("airport_rail_feeder_dispatch.nut");
-/* Historical road thresholds (review 2026-12-07, step 18 P3-7): four lines
+/* Historical road thresholds: four lines
  * per town, cash amounts 35000/60000/1000/50000, profit -200, rating 65 and
  * fallback capacity 25 have no measured derivation cited in that review. */
 /* C38 etape 2 : tentative synchrone route, y compris le siting vivant. */
@@ -348,8 +348,8 @@ function OpexAI::_tryBuildRoadProject(year, project, rank, passDiscards, anchor,
 
 }
 /* Une ligne routiere a zero (ou trop peu de) vehicules avec arrets et depot encore la :
- * l'infrastructure est payee, auto-renouvellement n'a pas suivi. Mesure, plusieurs campagnes
- * graine 42 : 2 -> 1 -> 0, notes 54 -> -1, plus jamais de reconstitution. On complete jusqu'au
+ * l'infrastructure reste disponible meme si le renouvellement des vehicules
+ * a echoue. Retablir le service en rachetant les vehicules manquants jusqu'au
  * predTrains d'origine, borne par les quais de la ligne (2 x min(nStops), sinon
  * OpexRoadPhysicalVehicleCap). Avant _tryBuild : un camion sur une route
  * deja posee rapporte plus, a l'opcode, qu'une ligne neuve. Panneau RF|year|id|added|after
@@ -641,8 +641,8 @@ function OpexAI::_refleetRoadLines(year)
 
     local ym = year * 12 + AIDate.GetMonth(AIDate.GetCurrentDate());
     local dedupRoad = false;
-    if (!("c50_road_ym" in line) || line.c50_road_ym != ym) {
-      line.c50_road_ym <- ym;
+    if (!("roadReviewCountedMonth" in line) || line.roadReviewCountedMonth != ym) {
+      line.roadReviewCountedMonth <- ym;
       dedupRoad = true;
     }
 

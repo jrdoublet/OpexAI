@@ -3,7 +3,7 @@
 // Une transaction V284 conserve la locomotive, ses ordres et son chargement.
 function OpexCoachPending(owner)
 {
-  return OpexRailGrowBusy(owner) && ("coach" in owner._v284State.pending);
+  return OpexRailGrowBusy(owner) && ("coach" in owner._trainGrowthState.pending);
 }
 
 function OpexCoachLog(p, after, reason)
@@ -17,7 +17,7 @@ function OpexCoachLog(p, after, reason)
 function OpexCoachLimit(owner, line)
 {
   local limit = OpexRailGrowMaxTrainLength(line);
-  local state = owner._v284State;
+  local state = owner._trainGrowthState;
   if (state != null && ("loops" in state) && line.lineId in state.loops) {
     local loop = state.loops[line.lineId];
     // Un ancien plan ne certifie aucune longueur pour une rame allongee.
@@ -25,6 +25,12 @@ function OpexCoachLimit(owner, line)
     limit = min(limit, loop.clearTiles);
   }
   return limit;
+}
+
+// Sans exercice complet, valoriser les places existantes pleines aux deux bouts.
+function OpexCoachEarlyLoss(train, lostShare, oldFare, oldCycle)
+{
+  return lostShare * 2 * oldFare * (365.0 / oldCycle);
 }
 
 function OpexCoachQuote(owner, line, p, sample, date)
@@ -53,7 +59,7 @@ function OpexCoachQuote(owner, line, p, sample, date)
     local cargo = AIEngine.GetCargoType(part);
     if (!AIEngine.IsWagon(part) || !AICargo.IsValidCargo(cargo)) return "equipment";
     local existing = OpexLocoReplaceBuildSpec(part, cargo, true);
-    capacities.rawset(cargo, AIVehicle.GetCapacity(train, cargo));
+    if (!(cargo in capacities)) capacities.rawset(cargo, AIVehicle.GetCapacity(train, cargo));
     // Squirrel max() takes integers only; the dwell is a float.
     local dwell = OpexRailStationDwellDays(existing);
     if (dwell > oldDwell) oldDwell = dwell;
@@ -114,8 +120,7 @@ function OpexCoachQuote(owner, line, p, sample, date)
   if (date - AIVehicle.GetAge(train) <= AIDate.GetDate(AIDate.GetYear(date) - 1, 1, 1)) {
     loss = lostShare * max(0, AIVehicle.GetProfitLastYear(train) + AIVehicle.GetRunningCost(train));
   } else {
-    // Sans exercice complet, valoriser les places existantes pleines aux deux bouts.
-    revenue -= lostShare * 2 * oldFare * (365.0 / oldCycle);
+    revenue -= OpexCoachEarlyLoss(train, lostShare, oldFare, oldCycle);
   }
   local project = OpexEstimVProject("rail", revenue,
       wagon.runningCost + loss, wagon.price * 365.0 / life, wagon.price, -1, null, line.distance);
@@ -163,7 +168,7 @@ function OpexCoachTickBase(owner, line, p)
         else if (!AIVehicle.MoveWagon(p.car, 0, v, 0)) reason = "attach_failed";
       }
       if (reason == "actual_length" || reason == "attach_failed" || reason == "build_failed") {
-        local state = owner._v284State;
+        local state = owner._trainGrowthState;
         if (!("coachRetry" in state)) state.coachRetry <- {};
         state.coachRetry.rawset(p.lineId + "/" + p.cargo, now + RAIL_EXPAND_TIMEOUT_DAYS);
       }
@@ -208,7 +213,7 @@ function OpexCoachTickBase(owner, line, p)
       && !(owner._vehiclesToRetire != null && v in owner._vehiclesToRetire)
       && !AIVehicle.StartStopVehicle(v)) return;
   owner._coachRecovery = false;
-  owner._v284State.pending = null;
+  owner._trainGrowthState.pending = null;
 }
 
 /* L'ordre d'arret peut deja avoir disparu au retour de la commande (ou au
@@ -280,8 +285,8 @@ function OpexCoachSelect(owner)
   if (OpexRailGrowBusy(owner)) return false;
   if (!SAVE_FULL_STATE || owner._lines == null || owner._lines.len() == 0 || owner._catalog == null
       || owner._railLongV2Pending != null || owner._v257Pending != null || owner._railSearch != null) return false;
-  if (owner._v284State == null) owner._v284State = { nextDate = 0, dates = {}, loops = {}, pending = null };
-  local state = owner._v284State;
+  if (owner._trainGrowthState == null) owner._trainGrowthState = { nextDate = 0, dates = {}, loops = {}, pending = null };
+  local state = owner._trainGrowthState;
   if (!("coachSamples" in state)) {
     state.coachSamples <- {}; state.coachCursor <- 0; state.coachDate <- 0;
   }

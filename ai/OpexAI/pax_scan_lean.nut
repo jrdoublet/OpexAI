@@ -70,20 +70,20 @@ function OpexPaxScanScale(box, context, src, dst, cargo, monthly)
 // Une demande commencee avant le premier palier peut reprendre au milieu du
 // marquage d'une gare. Garder son generateur, y compris pour la seconde ville.
 OpexPaxScanInitialCoverage <- OpexAsyncCatchmentCoverage;
-function OpexPaxScanDemand(box, context, src, dst, cargo, monthly)
+function OpexAsyncCatchmentScaleDemandByRow(box, context, src, dst, cargo, monthly)
 {
   if (OpexAsyncCatchmentCoverage == OpexPaxScanInitialCoverage
       || ESTIMATOR_SCORES_PROBE || CANDIDATE_SLICES_MODE <= 0
       || src == null || dst == null || src < 0 || dst < 0)
-    return OpexPaxScanOriginal(box, context, src, dst, cargo, monthly);
+    return OpexAsyncCatchmentScaleDemandBeforeByRow(box, context, src, dst, cargo, monthly);
   return OpexPaxScanScale(box, context, src, dst, cargo, monthly);
 }
 
 // Le vivier garde la main sur les villes rouvertes.
 if ("OpexAsyncCatchmentScaleDemandBeforePool" in this) {
-  OpexPaxScanOriginal <- OpexAsyncCatchmentScaleDemandBeforePool;
-  OpexAsyncCatchmentScaleDemandBeforePool = OpexPaxScanDemand;
+  OpexAsyncCatchmentScaleDemandBeforeByRow <- OpexAsyncCatchmentScaleDemandBeforePool;
+  OpexAsyncCatchmentScaleDemandBeforePool = OpexAsyncCatchmentScaleDemandByRow;
 } else {
-  OpexPaxScanOriginal <- OpexAsyncCatchmentScaleDemand;
-  OpexAsyncCatchmentScaleDemand = OpexPaxScanDemand;
+  OpexAsyncCatchmentScaleDemandBeforeByRow <- OpexAsyncCatchmentScaleDemand;
+  OpexAsyncCatchmentScaleDemand = OpexAsyncCatchmentScaleDemandByRow;
 }

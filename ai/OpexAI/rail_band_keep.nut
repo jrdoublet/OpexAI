@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 jrdoublet
-/* rail_band_keep. Tant que le lot PO01C vit, une cle de eb14Published designe un projet rail
+/* rail_band_keep. Tant que le lot PO01C vit, une cle de publishedRailPairs designe un projet rail
  * present au portefeuille, ou un projet qui n'est plus valide. Une bande ne republie jamais une
  * cle de cette table ; deux chemins remplacent pourtant tout le rail par le seul lot V276 :
  *   bit 1 : la publication V276 non ciblee du mode rail garde les projets des bandes ;
@@ -42,8 +42,8 @@ function OpexBandKeepCargoTiles(catalog, table, cargo)
 function OpexBandKeepCollect(owner)
 {
   local job = owner._po01cJob;
-  if (job == null || !("eb14Published" in job)) return null;
-  local published = job.eb14Published;
+  if (job == null || !("publishedRailPairs" in job)) return null;
+  local published = job.publishedRailPairs;
   if (published == null || published.len() == 0) return null;
   local projects = owner._projects;
   if (projects == null || !("candidateGroups" in projects)) return null;

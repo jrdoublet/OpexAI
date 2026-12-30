@@ -5,9 +5,9 @@ class OpexAIInfo extends AIInfo {
   function GetAuthor()        { return "jrdoublet"; }
   function GetName()          { return "OpexAI"; }
   function GetDescription()   { return "Multimodal AI using rail, road and air transport (ships experimental), selecting routes by return on investment and growing fleets under capital limits."; }
-  function GetVersion()       { return 12; }
+  function GetVersion()       { return 13; }
   function MinVersionToLoad() { return 9; }
-  function GetDate()          { return "2026-12-29"; }
+  function GetDate()          { return "2026-12-30"; }
   function GetURL()           { return "https://github.com/jrdoublet/OpexAI"; }
   function CreateInstance()   { return "OpexAI"; }
   function GetShortName()     { return "OPEX"; }

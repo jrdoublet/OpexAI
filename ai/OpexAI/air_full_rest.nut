@@ -30,7 +30,7 @@ function OpexAirContinueRebuildRested(owner, task, year)
 {
   local s = ("c78AirRebuild" in task) ? task.c78AirRebuild : null;
   if (s != null && typeof s == "table" && year > owner._startYear && owner._projects != null
-      && !owner._c76ForceReloadRegen && OpexAirPhaseCurrent(s) == "air_cat_scan"
+      && !owner._regenerateAfterLoad && OpexAirPhaseCurrent(s) == "air_cat_scan"
       && !OpexScanOutdated(owner, s, year) && OpexAirRest()) {
     if (!("scanFix" in s.cursor)) OpexScanBegin(owner, task, s, year);
     local scan = s.cursor.scanFix;
@@ -45,7 +45,7 @@ function OpexAirContinueRebuildRested(owner, task, year)
 }
 
 // La liste est propre a l'appelant, qui en tire ses comptes apres le choix : la filtrer sur place.
-function OpexProjectSelectRested(alternatives, capitalBudget, limit, realSelection = true, abandonedPairs = null)
+function OpexProjectSelectAffordableAirRest(alternatives, capitalBudget, limit, realSelection = true, abandonedPairs = null)
 {
   if (realSelection && OpexAirRest()) {
     for (local i = alternatives.len() - 1; i >= 0; i--) {
@@ -54,7 +54,7 @@ function OpexProjectSelectRested(alternatives, capitalBudget, limit, realSelecti
         alternatives.remove(i);
     }
   }
-  local funded = OpexProjectSelectBeforeRest(alternatives, capitalBudget, limit, realSelection, abandonedPairs);
+  local funded = OpexProjectSelectAffordableBeforeAirRest(alternatives, capitalBudget, limit, realSelection, abandonedPairs);
   return funded;
 }
 
@@ -65,23 +65,23 @@ function OpexModePrioHoldsAirRested()
 }
 
 // Une ville dont la derniere place d'aeroport est menacee, un site neuf : inutile sans avion a poser.
-function OpexAirRestRefresh(modes, entityKind = null, entityId = -1, buildAfter = false, reason = "event")
+function OpexEnqueueEntityRefreshAirRest(modes, entityKind = null, entityId = -1, buildAfter = false, reason = "event")
 {
   if (modes != null && OpexAirRest()) {
     local kept = [];
     foreach (mode in modes) if (mode != "air") kept.append(mode);
     modes = kept;
   }
-  local queued = this._enqueueEntityRefreshBeforeRest(modes, entityKind, entityId, buildAfter, reason);
+  local queued = this._enqueueEntityRefreshBeforeAirRest(modes, entityKind, entityId, buildAfter, reason);
   return queued;
 }
 
 /* Tous les appelants demandent un plan, la tache air_fleet comprise : le portefeuille achete. L'echange
  * d'un avion postal contre un avion de voyageurs attend, lui aussi, qu'une place se libere. */
-function OpexAirRestFleets(year, plan = null)
+function OpexResizeAirFleetsAirRest(year, plan = null)
 {
   if (plan != null && OpexAirRest()) return true;
-  local done = this._resizeAirFleetsBeforeRest(year, plan);
+  local done = this._resizeAirFleetsBeforeAirRest(year, plan);
   return done;
 }
 
@@ -90,12 +90,12 @@ function OpexAirRestInstall(mask)
   if ("OpexAirContinueRebuildBeforeRest" in this) return;
   ::OpexAirContinueRebuildBeforeRest <- OpexAirContinueRebuild;
   ::OpexAirContinueRebuild = OpexAirContinueRebuildRested;
-  ::OpexProjectSelectBeforeRest <- OpexProjectSelectAffordable;
-  ::OpexProjectSelectAffordable = OpexProjectSelectRested;
-  OpexAI._enqueueEntityRefreshBeforeRest <- OpexAI._enqueueEntityRefresh;
-  OpexAI._enqueueEntityRefresh <- OpexAirRestRefresh;
-  OpexAI._resizeAirFleetsBeforeRest <- OpexAI._resizeAirFleets;
-  OpexAI._resizeAirFleets <- OpexAirRestFleets;
+  ::OpexProjectSelectAffordableBeforeAirRest <- OpexProjectSelectAffordable;
+  ::OpexProjectSelectAffordable = OpexProjectSelectAffordableAirRest;
+  OpexAI._enqueueEntityRefreshBeforeAirRest <- OpexAI._enqueueEntityRefresh;
+  OpexAI._enqueueEntityRefresh <- OpexEnqueueEntityRefreshAirRest;
+  OpexAI._resizeAirFleetsBeforeAirRest <- OpexAI._resizeAirFleets;
+  OpexAI._resizeAirFleets <- OpexResizeAirFleetsAirRest;
   if (mask & 2) {
     ::OpexModePrioHoldsAirBeforeRest <- OpexModePrioHoldsAir;
     ::OpexModePrioHoldsAir = OpexModePrioHoldsAirRested;

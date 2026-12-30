@@ -2,7 +2,7 @@
 // Copyright (C) 2026 jrdoublet
 // Loaded after air_town_shuttle. Inline its guard once per line.
 // The date passed to every service is the SAME snapshot.
-function OpexFeederObserveLean(lines, catalog, owner = null)
+function OpexCityFeederObserveDaily(lines, catalog, owner = null)
 {
   if (lines == null || catalog == null) return;
   local now = AIDate.GetCurrentDate();
@@ -25,4 +25,4 @@ function OpexFeederObserveLean(lines, catalog, owner = null)
   foreach (key in expired) delete OPEX_CITY_FEEDER_SERVICE[key];
 }
 
-OpexCityFeederObserve = OpexFeederObserveLean;
+OpexCityFeederObserve = OpexCityFeederObserveDaily;

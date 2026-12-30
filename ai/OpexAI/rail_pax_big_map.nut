@@ -27,7 +27,7 @@ require("rail_pax_big_map_generated.nut");
 /* Remplace OpexRailPaxMailEnabled jusqu'a son premier appel : settings.nut le fait juste apres
  * le calcul du mode tranches et avant le choix V275, sous MODE_AIR && MODE_RAIL. Le modele est
  * pose la, puis la fonction d'origine reprend sa place. Sans avion, rien ne change. */
-function OpexRailPaxBigMapMailQuery()
+function OpexRailPaxMailEnabledBigMap()
 {
   ::OpexRailPaxMailEnabled = OpexRailPaxMailEnabledBeforeBigMap;
   if (MODE_AIR && MODE_RAIL && CANDIDATE_SLICES_MODE > 0) {
@@ -52,7 +52,7 @@ function OpexRailPaxBigMapMailQuery()
  * dont le bord haut ne depasse pas celui de la premiere bande de voyageurs de la base (la
  * bande placee tot). Les paliers lisent leur union : du plus bas de leurs bords bas au plus
  * haut de leurs bords hauts. */
-function OpexRailPaxTierUnits(catalog)
+function OpexAsyncBuildRailUnitsTiers(catalog)
 {
   local units = OpexAsyncBuildRailUnitsBeforeTiers(catalog);
   if (!(CANDIDATE_SLICES_MODE > 0) || !MODE_RAIL) return units;
@@ -138,7 +138,7 @@ function OpexRailPaxTierList(catalog, low, high)
 
 /* ------------------------------------------------------------- balayage d'un palier */
 
-function OpexRailPaxTierScan(s, unit, out, stats)
+function OpexAsyncScanRailBandTiers(s, unit, out, stats)
 {
   if (!("tier" in unit)) {
     if (RAIL_PAX_TIER_BEYOND && unit.kind == "pax") {
@@ -155,7 +155,7 @@ function OpexRailPaxTierScan(s, unit, out, stats)
 /* Une bande de voyageurs hors des paliers (au-dela de leur bord haut), sous le modele : le courrier
  * coupe la borne de recette du balayage borne, et le masque 1 de la garde envoie la bande vers le
  * balayage sans borne. Les deux producteurs prennent ici la borne de la base au defaut, etendue au
- * courrier (rail_pax_big_map_generate.py) : une paire n'est sautee que si la recette maximale de ses
+ * courrier. Une paire n'est sautee que si la recette maximale de ses
  * voyageurs et de son courrier ne passe pas MIN_RATIO. Les producteurs sont lus a la creation du
  * generateur, dans cet appel. */
 function OpexRailPaxBeyondScan(s, unit, out, stats)
@@ -175,7 +175,7 @@ function OpexRailPaxBeyondScan(s, unit, out, stats)
  * + identifiant, triee par le tri natif. Rend le rang de chaque ville du catalogue. */
 function OpexRailPaxTierRank(s)
 {
-  local catalog = s.eb14Catalog;
+  local catalog = s.railScanCatalog;
   local towns = catalog.towns;
   local rate = (MAGIC_FIX & 1) != 0 ? OpexBinomialTownPaxRate() : null;
   local prods = [];
@@ -217,7 +217,7 @@ function OpexRailPaxTierScanTier(s, unit, out, stats)
   local rank = s.paxTierRank;
   local view = [];
   local old = [];
-  foreach (i, town in s.eb14Catalog.towns) {
+  foreach (i, town in s.railScanCatalog.towns) {
     local r = rank[i];
     if (r > unit.rankHigh) continue;
     view.append(town);
@@ -284,7 +284,7 @@ function OpexRailPaxTierPublishLogged(owner, s, generated, unit, candidates, sta
       + " high=" + unit.high + " evaluated=" + unit.evaluated + " produced=" + candidates.len()
       + " admitted=" + (generated.projects.len() - before)
       + " lot=" + (("startTick" in s) ? s.startTick : -1)
-      + " unit=" + (("eb14BandsDone" in s) ? s.eb14BandsDone + "/" + s.eb14BandsTotal : "-"));
+      + " unit=" + (("railBandsCompleted" in s) ? s.railBandsCompleted + "/" + s.railBandCount : "-"));
   local date = AIDate.GetCurrentDate();
   for (local i = before; i < generated.projects.len(); i++) {
     local project = generated.projects[i];
@@ -490,7 +490,7 @@ function OpexRailPaxTierDistinct(candidates, taken, limit)
   return first;
 }
 
-function OpexRailPaxTierPublishTowns(owner, s, generated, unit, candidates, stats)
+function OpexAsyncPublishRailBandTierTowns(owner, s, generated, unit, candidates, stats)
 {
   if (!("tier" in unit) || candidates.len() <= TOP_K) {
     OpexAsyncPublishRailBandBeforeTierTowns(owner, s, generated, unit, candidates, stats);
@@ -537,13 +537,13 @@ function OpexRailPaxTierCut(all, k)
 /* ------------------------------------------------------------- zone couverte par nos gares */
 
 /* La base pose le rectangle de chacune de nos gares sur toute la carte avant d'estimer une paire :
- * un million et demi d'opcodes en 1934 sur 1024 cases, a chaque palier (#1266). Ici la lecture
+ * le cout de cette operation se repete alors a chaque palier. Ici la lecture
  * range les rectangles par carreau du cote d'un carre de ville ; chaque ville ne pose que ceux des
  * carreaux qu'elle touche. Memes cases, memes notes. Une table deja complete (lecture directe du
  * mois) sert telle quelle. */
-function OpexRailPaxTierMarkRect(po01dResult, po01fContext, table, x0, y0, x1, y1, ratings)
+function OpexRailPaxTierMarkRect(generatorResult, catchmentWork, table, x0, y0, x1, y1, ratings)
 {
-  local cover = po01fContext.cover;
+  local cover = catchmentWork.cover;
   if (ratings != null && table == cover.own) {
     if (!("rects" in cover)) {
       cover.rects <- {};
@@ -562,24 +562,24 @@ function OpexRailPaxTierMarkRect(po01dResult, po01fContext, table, x0, y0, x1, y
     }
     return;
   }
-  local child = OpexAsyncCatchmentMarkRectBeforeTiers(po01dResult, po01fContext, table, x0, y0, x1, y1, ratings);
+  local child = OpexAsyncCatchmentMarkRectBeforeTiers(generatorResult, catchmentWork, table, x0, y0, x1, y1, ratings);
   while (child.getstatus() != "dead") {
     resume child;
     if (child.getstatus() != "dead") yield null;
   }
 }
 
-function OpexRailPaxTierCoverage(po01dResult, po01fContext, center, cargo, radius)
+function OpexRailPaxTierCoverage(generatorResult, catchmentWork, center, cargo, radius)
 {
-  local cover = po01fContext.cover;
+  local cover = catchmentWork.cover;
   local box = { value = null };
   local child = null;
   if ("rects" in cover) {
     // La date du contexte est fixe : ce qu'il a lu vaut jusqu'a sa fin.
     local key = center + "|" + cargo + "|" + radius;
-    if (key in cover.cache) { po01dResult.value = cover.cache[key]; return; }
+    if (key in cover.cache) { generatorResult.value = cover.cache[key]; return; }
   } else {
-    child = OpexAsyncCatchmentRefreshCover(box, po01fContext);
+    child = OpexAsyncCatchmentRefreshCover(box, catchmentWork);
     while (child.getstatus() != "dead") {
       resume child;
       if (child.getstatus() != "dead") yield null;
@@ -601,7 +601,7 @@ function OpexRailPaxTierCoverage(po01dResult, po01fContext, center, cargo, radiu
           if (!(cell in cover.rects)) continue;
           foreach (r in cover.rects[cell]) {
             if (r[0] > right || r[2] < left || r[1] > bottom || r[3] < top) continue;
-            child = OpexAsyncCatchmentMarkRectBeforeTiers(box, po01fContext, own, r[0] > left ? r[0] : left,
+            child = OpexAsyncCatchmentMarkRectBeforeTiers(box, catchmentWork, own, r[0] > left ? r[0] : left,
                 r[1] > top ? r[1] : top, r[2] < right ? r[2] : right, r[3] < bottom ? r[3] : bottom, r[4]);
             while (child.getstatus() != "dead") {
               resume child;
@@ -615,7 +615,7 @@ function OpexRailPaxTierCoverage(po01dResult, po01fContext, center, cargo, radiu
     cover.own = cover.near[near];
   }
   // Le contexte n'a qu'un lecteur : la table de la ville y tient lieu de la table entiere.
-  child = OpexAsyncCatchmentCoverageBeforeTiers(po01dResult, po01fContext, center, cargo, radius);
+  child = OpexAsyncCatchmentCoverageBeforeTiers(generatorResult, catchmentWork, center, cargo, radius);
   while (child.getstatus() != "dead") {
     resume child;
     if (child.getstatus() != "dead") yield null;
@@ -634,15 +634,15 @@ RAIL_PAX_TIER_PRINT <- OpexRailBandPrint; // rail_band.nut is loaded before the 
 OpexRailPaxMailEnabledBeforeBigMap <- OpexRailPaxMailEnabled;
 OpexAsyncBuildRailUnitsBeforeTiers <- OpexAsyncBuildRailUnits;
 OpexAsyncScanRailBandBeforeTiers <- OpexAsyncScanRailBand;
-OpexRailPaxMailEnabled = OpexRailPaxBigMapMailQuery;
-OpexAsyncBuildRailUnits = OpexRailPaxTierUnits;
-OpexAsyncScanRailBand = OpexRailPaxTierScan;
+OpexRailPaxMailEnabled = OpexRailPaxMailEnabledBigMap;
+OpexAsyncBuildRailUnits = OpexAsyncBuildRailUnitsTiers;
+OpexAsyncScanRailBand = OpexAsyncScanRailBandTiers;
 OpexAsyncCatchmentMarkRectBeforeTiers <- OpexAsyncCatchmentMarkRect;
 OpexAsyncCatchmentCoverageBeforeTiers <- OpexAsyncCatchmentCoverage;
 if (RAIL_PAX_BIG_MAP & 4) {
   OpexTopKBeforeTierTowns <- OpexTopK;
   OpexAsyncPublishRailBandBeforeTierTowns <- OpexAsyncPublishRailBand;
-  OpexAsyncPublishRailBand = OpexRailPaxTierPublishTowns;
+  OpexAsyncPublishRailBand = OpexAsyncPublishRailBandTierTowns;
 }
 
 /* Bit 8. Le lot et ses candidats restent en memoire vive dans la VM courante.
@@ -654,9 +654,9 @@ if (RAIL_PAX_BIG_MAP & 8) {
   // ligne, le test des lignes vivantes laisse repasser son devis avec
   // le quai B deja joint. Consommer cet objet seul, jamais la paire :
   // une offre neuve doit pouvoir choisir un autre quai.
-  function OpexReserveRecordQuote(c, result, pos, year, plan = null)
+  function OpexRecordRailAttemptReserve(c, result, pos, year, plan = null)
   {
-    local built = this._reserveRecordBase(c, result, pos, year, plan);
+    local built = this._recordRailAttemptBeforeReserve(c, result, pos, year, plan);
     if (built && CANDIDATE_SLICES_MODE > 0 && c.kind == "freight"
         && "shared_dest" in c && c.shared_dest == 1 && "joinEnd" in c && c.joinEnd == "B")
       c.reserveQuoteUsed <- true;
@@ -665,17 +665,17 @@ if (RAIL_PAX_BIG_MAP & 8) {
 
   // Point commun aux validations V276 par index et par balayage et a
   // la reconstruction synchrone depuis la copie superficielle v276Rail.
-  function OpexReserveProject(c)
+  function OpexProjectFromCandidateReserve(c)
   {
     if (c != null && "reserveQuoteUsed" in c) return null;
-    local project = OpexReserveProjectBase(c);
+    local project = OpexProjectFromCandidateBeforeReserve(c);
     return project;
   }
 
-  OpexAI._reserveRecordBase <- OpexAI._recordRailAttempt;
-  OpexAI._recordRailAttempt <- OpexReserveRecordQuote;
-  OpexReserveProjectBase <- OpexProjectFromCandidate;
-  OpexProjectFromCandidate = OpexReserveProject;
+  OpexAI._recordRailAttemptBeforeReserve <- OpexAI._recordRailAttempt;
+  OpexAI._recordRailAttempt <- OpexRecordRailAttemptReserve;
+  OpexProjectFromCandidateBeforeReserve <- OpexProjectFromCandidate;
+  OpexProjectFromCandidate = OpexProjectFromCandidateReserve;
 
   // EB14 appends the new quote last. Replace the previous batch's rail
   // quote before selection, leaving alternatives from other modes intact.
@@ -697,25 +697,25 @@ if (RAIL_PAX_BIG_MAP & 8) {
   }
 
   // Bind only the synchronous publication, below the optional town cut.
-  function OpexReservePublishUnique(owner, s, generated, unit, candidates, stats)
+  function OpexAsyncPublishRailBandUnique(owner, s, generated, unit, candidates, stats)
   {
     // Keep the starting decision and the local eager publication mask.
     local scope = { OpexReselectProjects = OpexReserveSelectFresh,
         selectFresh = OpexReselectProjects.bindenv(this), RAIL_BAND_GATE_MASK = RAIL_BAND_GATE_MASK,
         batch = generated.projects, first = generated.projects.len() };
-    local publish = OpexReserveOriginalPublish.bindenv(scope);
+    local publish = OpexAsyncPublishRailBandBeforeUnique.bindenv(scope);
     publish(owner, s, generated, unit, candidates, stats);
   }
 
   if (RAIL_PAX_BIG_MAP & 4) {
-    OpexReserveOriginalPublish <- OpexAsyncPublishRailBandBeforeTierTowns;
-    OpexAsyncPublishRailBandBeforeTierTowns = OpexReservePublishUnique;
+    OpexAsyncPublishRailBandBeforeUnique <- OpexAsyncPublishRailBandBeforeTierTowns;
+    OpexAsyncPublishRailBandBeforeTierTowns = OpexAsyncPublishRailBandUnique;
   } else {
-    OpexReserveOriginalPublish <- OpexAsyncPublishRailBand;
-    OpexAsyncPublishRailBand = OpexReservePublishUnique;
+    OpexAsyncPublishRailBandBeforeUnique <- OpexAsyncPublishRailBand;
+    OpexAsyncPublishRailBand = OpexAsyncPublishRailBandUnique;
   }
 
-  function OpexRailPaxReservePublish(owner, s, generated, unit, candidates, stats)
+  function OpexAsyncPublishRailBandReserve(owner, s, generated, unit, candidates, stats)
   {
     local before = generated.projects.len();
     local offers = candidates;
@@ -727,7 +727,7 @@ if (RAIL_PAX_BIG_MAP & 8) {
       offers = [];
       foreach (c in candidates) if (OpexRailPaxTierTownsFree(c, held)) offers.append(c);
     }
-    OpexPublishBeforeReserve(owner, s, generated, unit, offers, stats);
+    OpexAsyncPublishRailBandBeforeReserve(owner, s, generated, unit, offers, stats);
     if (!("tier" in unit)) {
       // La publication a ticks partages refait ses groupes sans RecountGroups.
       if (generated.projects.len() > before) OpexReserveChanged(owner._projects);
@@ -736,7 +736,7 @@ if (RAIL_PAX_BIG_MAP & 8) {
     if (RAIL_PAX_RESERVE == null || RAIL_PAX_RESERVE.generated != generated) {
       OpexReserveStop();
       // Ne pas retenir les generateurs ni rejouer les couches du catalogue du lot.
-      local band = { eb14Published = s.eb14Published, snapshot = null, layers = [] };
+      local band = { publishedRailPairs = s.publishedRailPairs, snapshot = null, layers = [] };
       ::RAIL_PAX_RESERVE = { owner = owner, work = null, mark = 0, job = band, generated = generated,
           stats = stats, spare = [], live = [], issued = [], unit = unit, tiers = {}, early = null,
           kit = OpexReserveKit(s.catalog) };
@@ -762,7 +762,7 @@ if (RAIL_PAX_BIG_MAP & 8) {
       local kept = [];
       foreach (c in pool.spare) {
         local key = OpexProjectPairKey(c.kind, c.cargo, c.src, c.dst);
-        if (key in revised || key in s.eb14Published) delete pool.tiers[c];
+        if (key in revised || key in s.publishedRailPairs) delete pool.tiers[c];
         else kept.append(c);
       }
       pool.spare = kept;
@@ -840,16 +840,16 @@ if (RAIL_PAX_BIG_MAP & 8) {
     return false;
   }
 
-  function OpexReserveRevision(layer, isEvent = false)
+  function OpexBumpLayerRevisionReserve(layer, isEvent = false)
   {
-    this._reserveBaseRevision(layer, isEvent);
+    this._bumpLayerRevisionBeforeReserve(layer, isEvent);
     if (layer == "lines" && RAIL_PAX_RESERVE != null && RAIL_PAX_RESERVE.owner == this)
       OpexReserveChanged(this._projects);
   }
 
-  function OpexReserveLayer(owner, fresh)
+  function OpexCatalogEarlyLayerReserve(owner, fresh)
   {
-    local moved = OpexLayerBeforeReserve(owner, fresh);
+    local moved = OpexCatalogEarlyLayerBeforeReserve(owner, fresh);
     // Le catalogue anticipe peut etre installe sans recompter les offres.
     if (moved && fresh.layer == null && RAIL_PAX_RESERVE != null && RAIL_PAX_RESERVE.owner == owner)
       OpexReserveChanged(owner._projects);
@@ -875,7 +875,7 @@ if (RAIL_PAX_BIG_MAP & 8) {
     if (!added) return;
     local kept = [];
     foreach (c in pool.spare) {
-      if (OpexProjectPairKey(c.kind, c.cargo, c.src, c.dst) in pool.job.eb14Published)
+      if (OpexProjectPairKey(c.kind, c.cargo, c.src, c.dst) in pool.job.publishedRailPairs)
         delete pool.tiers[c];
       else kept.append(c);
     }
@@ -893,9 +893,9 @@ if (RAIL_PAX_BIG_MAP & 8) {
     if ("held" in unit && pool != null && pool.generated == generated) OpexReserveAdopt(pool);
   }
 
-  function OpexReserveAcknowledge(owner, s)
+  function OpexAsyncRegenAcknowledgeReserve(owner, s)
   {
-    OpexAckBeforeReserve(owner, s);
+    OpexAsyncRegenAcknowledgeBeforeReserve(owner, s);
     // La fusion installe le materiel apres le dernier recompte.
     if (RAIL_PAX_RESERVE != null && RAIL_PAX_RESERVE.owner == owner)
       OpexReserveChanged(owner._projects);
@@ -903,15 +903,15 @@ if (RAIL_PAX_BIG_MAP & 8) {
 
   if (RAIL_PAX_BIG_MAP & 128) {
     if (RAIL_LOT_FRESH & 16) {
-      OpexLotBeforeReserve <- OpexLotPublishBase;
-      OpexLotPublishBase = OpexReserveLotPublish;
+      OpexLotBeforeReserve <- OpexLotRevisitPublishBeforeByTier;
+      OpexLotRevisitPublishBeforeByTier = OpexReserveLotPublish;
     }
-    OpexAckBeforeReserve <- OpexAsyncRegenAcknowledge;
-    OpexAsyncRegenAcknowledge = OpexReserveAcknowledge;
-    OpexLayerBeforeReserve <- OpexCatalogEarlyLayer;
-    OpexCatalogEarlyLayer = OpexReserveLayer;
-    OpexAI._reserveBaseRevision <- OpexAI._bumpLayerRevision;
-    OpexAI._bumpLayerRevision <- OpexReserveRevision;
+    OpexAsyncRegenAcknowledgeBeforeReserve <- OpexAsyncRegenAcknowledge;
+    OpexAsyncRegenAcknowledge = OpexAsyncRegenAcknowledgeReserve;
+    OpexCatalogEarlyLayerBeforeReserve <- OpexCatalogEarlyLayer;
+    OpexCatalogEarlyLayer = OpexCatalogEarlyLayerReserve;
+    OpexAI._bumpLayerRevisionBeforeReserve <- OpexAI._bumpLayerRevision;
+    OpexAI._bumpLayerRevision <- OpexBumpLayerRevisionReserve;
   }
 
   // Bit 128. Materiel de voyageurs change depuis la derniere coupe : tous les devis de la reserve ont vieilli.
@@ -941,62 +941,62 @@ if (RAIL_PAX_BIG_MAP & 8) {
     pool.work = OpexReserveDrain(pool);
     if (RAIL_PAX_BIG_MAP & 128) OpexReserveBoundary(pool);
     pool.mark = AIController.GetTick();
-    ::OpexStepBeforeReserve <- OpexAsyncRegenStep;
-    ::OpexDueBeforeReserve <- OpexAsyncHasDeferredModeDue;
-    ::OpexAsyncRegenStep = OpexReserveStep;
-    ::OpexAsyncHasDeferredModeDue = OpexReserveDue;
+    ::OpexAsyncRegenStepBeforeReserve <- OpexAsyncRegenStep;
+    ::OpexAsyncHasDeferredModeDueBeforeReserve <- OpexAsyncHasDeferredModeDue;
+    ::OpexAsyncRegenStep = OpexAsyncRegenStepReserve;
+    ::OpexAsyncHasDeferredModeDue = OpexAsyncHasDeferredModeDueReserve;
   }
 
-  function OpexReserveRecount(projects)
+  function OpexProjectsRecountGroupsReserve(projects)
   {
-    OpexRecountBeforeReserve(projects);
+    OpexProjectsRecountGroupsBeforeReserve(projects);
     OpexReserveChanged(projects);
   }
 
   // The synchronous rebuild can replace every group after the band job
   // has closed. Check the installed portfolio after band retention.
-  function OpexReserveRebuild(fleetPlan, airOverride = null, advanceStage = true)
+  function OpexRebuildProjectsReserve(fleetPlan, airOverride = null, advanceStage = true)
   {
-    this._reserveBaseRebuild(fleetPlan, airOverride, advanceStage);
+    this._rebuildProjectsBeforeReserve(fleetPlan, airOverride, advanceStage);
     OpexReserveChanged(this._projects);
   }
 
-  function OpexReserveUpdate(projects, catalog, budget, lines, capitalBudget, fleetPlan = null,
+  function OpexIncrementalUpdateProjectsReserve(projects, catalog, budget, lines, capitalBudget, fleetPlan = null,
       abandonedPairs = null, airTouchedTowns = null, railReadyStock = null)
   {
-    local result = OpexUpdateBeforeReserve(projects, catalog, budget, lines, capitalBudget,
+    local result = OpexIncrementalUpdateProjectsPreReserve(projects, catalog, budget, lines, capitalBudget,
         fleetPlan, abandonedPairs, airTouchedTowns, railReadyStock);
     OpexReserveChanged(result);
     return result;
   }
 
-  function OpexReserveDue() { return true; }
+  function OpexAsyncHasDeferredModeDueReserve() { return true; }
 
   function OpexReserveStop()
   {
     if (RAIL_PAX_RESERVE == null || RAIL_PAX_RESERVE.work == null) return;
-    ::OpexAsyncRegenStep = OpexStepBeforeReserve;
-    ::OpexAsyncHasDeferredModeDue = OpexDueBeforeReserve;
+    ::OpexAsyncRegenStep = OpexAsyncRegenStepBeforeReserve;
+    ::OpexAsyncHasDeferredModeDue = OpexAsyncHasDeferredModeDueBeforeReserve;
     RAIL_PAX_RESERVE.work = null;
   }
 
   /* La boucle passe ici une centaine de fois par an des 1935 : une tranche par passage tiendrait tout
    * le catalogue de rail arrete des mois. La coupe prend au plus autant de tours que le reste de la
    * boucle, a la derniere tranche pres. Reporter son depassement sur les passages suivants. */
-  function OpexReserveStep(owner)
+  function OpexAsyncRegenStepReserve(owner)
   {
     local pool = RAIL_PAX_RESERVE;
     local tick = AIController.GetTick();
     local share = tick - pool.mark;
     if (share > 0) pool.mark = tick;
     // Let the annual guard wait, or the ordinary step cancel a stale job.
-    if (owner._portfolioInvalidated || owner._c76ForceReloadRegen) {
-      local moved = OpexStepBeforeReserve(owner);
+    if (owner._portfolioInvalidated || owner._regenerateAfterLoad) {
+      local moved = OpexAsyncRegenStepBeforeReserve(owner);
       return moved;
     }
     if (owner._activeWorker != null && owner._activeWorker.kind == "regen_candidates") return false;
-    if (share < 0 || tick == owner._po01cLastTick || OpexAsyncPoolHoldWaiting(owner, pool)) return false;
-    owner._po01cLastTick = tick;
+    if (share < 0 || tick == owner._lastAsyncGenerationTick || OpexAsyncPoolHoldWaiting(owner, pool)) return false;
+    owner._lastAsyncGenerationTick = tick;
     do {
       ::ASYNC_REGEN_WORK_MARK = OpexOpsMeasureBegin();
       resume pool.work;
@@ -1012,13 +1012,13 @@ if (RAIL_PAX_BIG_MAP & 8) {
     return true;
   }
 
-  function OpexReserveLoad(version, data)
+  function OpexLoadReserve(version, data)
   {
     OpexReserveStop();
     ::RAIL_PAX_RESERVE = null;
     // En VM reutilisee, Start relit les reglages apres consommation du premier appel.
     ::OPEX_AIR_RAIL_ARBITRAGE_MANUAL = false;
-    ::OpexRailPaxMailEnabled = OpexRailPaxBigMapMailQuery;
+    ::OpexRailPaxMailEnabled = OpexRailPaxMailEnabledBigMap;
     if (RAIL_PAX_TIER_TRACK != null) ::RAIL_PAX_TIER_TRACK = [];
     this._loadBeforeReserve(version, data);
   }
@@ -1099,7 +1099,7 @@ if (RAIL_PAX_BIG_MAP & 8) {
       local p = OpexProjectFromCandidate(c);
       if (p == null || !OpexCandidateStillValidIndexed(p, lines, owner._abandonedPairs, ctx)) continue;
       local key = OpexProjectKeyFor(p);
-      if (key in seen || key in pool.job.eb14Published) continue;
+      if (key in seen || key in pool.job.publishedRailPairs) continue;
       seen.rawset(key, true);
       if (!OpexRailPaxTierTownsFree(c, taken)) { busy++; continue; }
       free.append(c);
@@ -1177,7 +1177,7 @@ if (RAIL_PAX_BIG_MAP & 8) {
     local before = generated.projects.len();
     delete unit.paxTierContext;
     if (ready.len() > 0) {
-      OpexPublishBeforeReserve(owner, pool.job, generated, unit, ready, pool.stats);
+      OpexAsyncPublishRailBandBeforeReserve(owner, pool.job, generated, unit, ready, pool.stats);
       for (local i = before; i < generated.projects.len(); i++) {
         local p = generated.projects[i];
         local entry = { project = p, key = OpexProjectKeyFor(p) };
@@ -1205,13 +1205,13 @@ if (RAIL_PAX_BIG_MAP & 8) {
   }
 
   OpexAI._loadBeforeReserve <- OpexAI.Load;
-  OpexAI._reserveBaseRebuild <- OpexAI._rebuildProjects;
-  OpexAI._rebuildProjects <- OpexReserveRebuild;
-  OpexAI.Load <- OpexReserveLoad;
-  OpexRecountBeforeReserve <- OpexProjectsRecountGroups;
-  OpexProjectsRecountGroups = OpexReserveRecount;
-  OpexUpdateBeforeReserve <- OpexIncrementalUpdateProjects;
-  OpexIncrementalUpdateProjects = OpexReserveUpdate;
-  OpexPublishBeforeReserve <- OpexAsyncPublishRailBand;
-  OpexAsyncPublishRailBand = OpexRailPaxReservePublish;
+  OpexAI._rebuildProjectsBeforeReserve <- OpexAI._rebuildProjects;
+  OpexAI._rebuildProjects <- OpexRebuildProjectsReserve;
+  OpexAI.Load <- OpexLoadReserve;
+  OpexProjectsRecountGroupsBeforeReserve <- OpexProjectsRecountGroups;
+  OpexProjectsRecountGroups = OpexProjectsRecountGroupsReserve;
+  OpexIncrementalUpdateProjectsPreReserve <- OpexIncrementalUpdateProjects;
+  OpexIncrementalUpdateProjects = OpexIncrementalUpdateProjectsReserve;
+  OpexAsyncPublishRailBandBeforeReserve <- OpexAsyncPublishRailBand;
+  OpexAsyncPublishRailBand = OpexAsyncPublishRailBandReserve;
 }

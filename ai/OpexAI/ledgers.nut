@@ -1,16 +1,16 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 jrdoublet
-/* C65 : deplace depuis main.nut (passe 1, deplacement pur, aucun corps retouche). */
+/* Methodes de la tache, chargees apres la declaration de la classe OpexAI. */
 /* Publie au mois suivant : la tranche A* mesuree revient a la continuation, le reste a la tache.
  * Sans mesure de tranche, notamment pour l'extension seule, l'attribution groupee reste historique. */
 function OpexAI::_logMonthlyBusyLedger()
 {
-  if (!LEDGER_MONTHLY_BUSY_ENABLED || this._c41MonthlyBusyLedger == null) return;
+  if (!LEDGER_MONTHLY_BUSY_ENABLED || this._monthlyTaskLoadLedger == null) return;
   // AIDate.GetMonth compte de 1 a 12, y compris dans la cle de la file.
-  local index = this._c41MonthlyBusyMonth - 1;
+  local index = this._taskLoadMonth - 1;
   local year = index / 12;
   local month = index % 12 + 1;
-  foreach (task, entry in this._c41MonthlyBusyLedger) {
+  foreach (task, entry in this._monthlyTaskLoadLedger) {
     OpexLogSchedulerProbe("C41_MONTH_BUSY", "year=" + year + " month=" + month + " task=" + task
                         + " calls=" + entry.calls + " ran=" + entry.ran + " ops=" + entry.ops);
   }
@@ -19,18 +19,18 @@ function OpexAI::_logMonthlyBusyLedger()
  * Reset apres publication afin que chaque ligne decrive une fenetre comparable. */
 function OpexAI::_logAnnualSlackLedger(year)
 {
-  if (!LEDGER_SLACK_ENABLED || this._c41SlackLedger == null) return;
-  foreach (task, entry in this._c41SlackLedger) {
+  if (!LEDGER_SLACK_ENABLED || this._taskSlackLedger == null) return;
+  foreach (task, entry in this._taskSlackLedger) {
     OpexLogSchedulerProbe("C41_SLACK_LEDGER", "year=" + year + " task=" + task
                         + " calls=" + entry.calls + " ran=" + entry.ran + " ops=" + entry.ops
                         + " slack_ops_available=" + entry.slackAvailable
                         + " slack_ops_used=" + entry.slackUsed
                         + " slack_ops_left=" + entry.slackLeft);
   }
-  this._c41SlackLedger = {};
+  this._taskSlackLedger = {};
 }
-/* C41.13 : photographie sans cout de carte ni de catalogue. Les dates sont posees seulement par
- * C41.0 au premier evenement d'une rafale ; une couche sans date ne produit donc pas de faux
+/* photographie sans cout de carte ni de catalogue. Les dates sont posees seulement par
+ * de la couche au premier evenement d'une rafale ; une couche sans date ne produit donc pas de faux
  * point de fraicheur. */
 function OpexAI::_recordStaleLayerOpportunity(slackLeft)
 {
@@ -40,109 +40,109 @@ function OpexAI::_recordStaleLayerOpportunity(slackLeft)
     local since = this._staleness.dirtySince.catalog[layer];
     if (since < 0) continue;
     local key = "catalog." + layer;
-    if (LEDGER_OPPORTUNITY_ENABLED && this._c41OpportunityLedger != null) {
-      local entry = (key in this._c41OpportunityLedger) ? this._c41OpportunityLedger[key]
+    if (LEDGER_OPPORTUNITY_ENABLED && this._layerOpportunityLedger != null) {
+      local entry = (key in this._layerOpportunityLedger) ? this._layerOpportunityLedger[key]
           : { observations = 0, staleDays = 0, maxStaleDays = 0, slackLeft = 0 };
       local age = now - since;
       entry.observations++;
       entry.staleDays += age;
       if (age > entry.maxStaleDays) entry.maxStaleDays = age;
       entry.slackLeft += slackLeft;
-      this._c41OpportunityLedger.rawset(key, entry);
+      this._layerOpportunityLedger.rawset(key, entry);
     }
     local hint = OpexGetMicrotaskOpsHint(key);
-    if (LEDGER_ADMISSION_ENABLED && hint > 0 && this._c41AdmissionLedger != null) {
-      local admission = (key in this._c41AdmissionLedger) ? this._c41AdmissionLedger[key]
+    if (LEDGER_ADMISSION_ENABLED && hint > 0 && this._taskAdmissionLedger != null) {
+      local admission = (key in this._taskAdmissionLedger) ? this._taskAdmissionLedger[key]
           : { checks = 0, fits = 0, maxSlackLeft = 0, targetOps = hint };
       admission.checks++;
       if (slackLeft >= hint) admission.fits++;
       if (slackLeft > admission.maxSlackLeft) admission.maxSlackLeft = slackLeft;
-      this._c41AdmissionLedger.rawset(key, admission);
+      this._taskAdmissionLedger.rawset(key, admission);
     }
   }
   foreach (layer in ["rail", "road", "air", "water"]) {
     local since = this._staleness.dirtySince.candidates[layer];
     if (since < 0) continue;
     local key = "candidates." + layer;
-    local entry = (key in this._c41OpportunityLedger) ? this._c41OpportunityLedger[key]
+    local entry = (key in this._layerOpportunityLedger) ? this._layerOpportunityLedger[key]
         : { observations = 0, staleDays = 0, maxStaleDays = 0, slackLeft = 0 };
     local age = now - since;
     entry.observations++;
     entry.staleDays += age;
     if (age > entry.maxStaleDays) entry.maxStaleDays = age;
     entry.slackLeft += slackLeft;
-    this._c41OpportunityLedger.rawset(key, entry);
+    this._layerOpportunityLedger.rawset(key, entry);
   }
   foreach (layer in ["portfolio", "selection"]) {
     local since = this._staleness.dirtySince[layer];
     if (since < 0) continue;
-    local entry = (layer in this._c41OpportunityLedger) ? this._c41OpportunityLedger[layer]
+    local entry = (layer in this._layerOpportunityLedger) ? this._layerOpportunityLedger[layer]
         : { observations = 0, staleDays = 0, maxStaleDays = 0, slackLeft = 0 };
     local age = now - since;
     entry.observations++;
     entry.staleDays += age;
     if (age > entry.maxStaleDays) entry.maxStaleDays = age;
     entry.slackLeft += slackLeft;
-    this._c41OpportunityLedger.rawset(layer, entry);
+    this._layerOpportunityLedger.rawset(layer, entry);
   }
 }
 function OpexAI::_logTaskAdmissionLedger(year)
 {
-  if (!LEDGER_ADMISSION_ENABLED || this._c41AdmissionLedger == null) return;
-  foreach (layer, entry in this._c41AdmissionLedger) {
+  if (!LEDGER_ADMISSION_ENABLED || this._taskAdmissionLedger == null) return;
+  foreach (layer, entry in this._taskAdmissionLedger) {
     OpexLogSchedulerProbe("C41_ADMISSION_LEDGER", "year=" + year + " layer=" + layer
                         + " target_ops=" + entry.targetOps + " checks=" + entry.checks
                         + " fits=" + entry.fits + " max_slack_ops_left=" + entry.maxSlackLeft);
   }
-  this._c41AdmissionLedger = {};
+  this._taskAdmissionLedger = {};
 }
 function OpexAI::_logLayerOpportunityLedger(year)
 {
-  if (!LEDGER_OPPORTUNITY_ENABLED || this._c41OpportunityLedger == null) return;
-  foreach (layer, entry in this._c41OpportunityLedger) {
+  if (!LEDGER_OPPORTUNITY_ENABLED || this._layerOpportunityLedger == null) return;
+  foreach (layer, entry in this._layerOpportunityLedger) {
     OpexLogSchedulerProbe("C41_OPPORTUNITY_LEDGER", "year=" + year + " layer=" + layer
                         + " observations=" + entry.observations + " stale_days_sum=" + entry.staleDays
                         + " max_stale_days=" + entry.maxStaleDays + " slack_ops_left=" + entry.slackLeft);
   }
-  this._c41OpportunityLedger = {};
+  this._layerOpportunityLedger = {};
 }
-/* C41.46 : accumulateur UNIQUE (pas par categorie, contrairement aux autres ledgers C41) -- il
+/* accumulateur UNIQUE (pas par categorie, contrairement aux autres registres de taches) -- il
  * n'existe qu'un seul canal de recherche rail a la fois (this._railSearch), donc rien a ventiler. */
 function OpexAI::_recordRailSliceOpsLedger(netOps, taskOps, iterDelta, done)
 {
-  if (this._c41RailSliceLedger == null) {
-    this._c41RailSliceLedger = { calls = 0, notDoneCalls = 0, netOps = 0, taskOps = 0, iterDelta = 0 };
+  if (this._railSliceCostLedger == null) {
+    this._railSliceCostLedger = { calls = 0, notDoneCalls = 0, netOps = 0, taskOps = 0, iterDelta = 0 };
   }
-  local entry = this._c41RailSliceLedger;
+  local entry = this._railSliceCostLedger;
   entry.calls++;
   if (!done) entry.notDoneCalls++;
   entry.netOps += netOps;
   entry.taskOps += taskOps;
   entry.iterDelta += iterDelta;
 }
-/* Publication annuelle, comme C41.11. `not_done_calls` = tranches qui n'ont PAS atteint
+/* Publication annuelle, comme pour les taches. `not_done_calls` = tranches qui n'ont PAS atteint
  * slice.done (recherche toujours en "search" apres l'appel) ; calls - not_done_calls = tranches
  * qui ont termine leur recherche (transition vers phase "build") cette annee. */
 function OpexAI::_logRailSliceOpsLedger(year)
 {
-  if (!LEDGER_RAIL_SLICE_ENABLED || this._c41RailSliceLedger == null
-      || this._c41RailSliceLedger.calls == 0) {
-    this._c41RailSliceLedger = null;
+  if (!LEDGER_RAIL_SLICE_ENABLED || this._railSliceCostLedger == null
+      || this._railSliceCostLedger.calls == 0) {
+    this._railSliceCostLedger = null;
     return;
   }
-  local entry = this._c41RailSliceLedger;
+  local entry = this._railSliceCostLedger;
   OpexLogRailSliceProbe("year=" + year + " calls=" + entry.calls
                       + " not_done_calls=" + entry.notDoneCalls
                       + " net_ops=" + entry.netOps + " task_ops=" + entry.taskOps
                       + " iter_delta=" + entry.iterDelta);
-  this._c41RailSliceLedger = null;
+  this._railSliceCostLedger = null;
 }
-/* C39.6 : accumulateur PAR CLE (contrairement a C41.46, canal rail unique) -- la cle croise le
+/* accumulateur PAR CLE (contrairement a au canal rail unique) -- la cle croise le
  * nom de tache de file et la presence d'une tranche A* dans la meme passe. */
 function OpexAI::_recordPassClockLedger(key, days, ticks, ops, sliceDays, sliceTicks, sliceOps)
 {
-  if (this._c39PassClockLedger == null) this._c39PassClockLedger = {};
-  local entry = (key in this._c39PassClockLedger) ? this._c39PassClockLedger[key]
+  if (this._passDurationLedger == null) this._passDurationLedger = {};
+  local entry = (key in this._passDurationLedger) ? this._passDurationLedger[key]
       : { passes = 0, days = 0, ticks = 0, ops = 0, sliceDays = 0, sliceTicks = 0, sliceOps = 0 };
   entry.passes++;
   entry.days += days;
@@ -151,34 +151,34 @@ function OpexAI::_recordPassClockLedger(key, days, ticks, ops, sliceDays, sliceT
   entry.sliceDays += sliceDays;
   entry.sliceTicks += sliceTicks;
   entry.sliceOps += sliceOps;
-  this._c39PassClockLedger.rawset(key, entry);
+  this._passDurationLedger.rawset(key, entry);
 }
 
-/* Publication annuelle, comme les autres ledgers C39/C41 : une ligne par cle, reset apres
+/* Publication annuelle, comme les autres registres annuels : une ligne par cle, reset apres
  * publication pour que chaque ligne decrive une fenetre comparable (meme motif que
- * _logC41SlackLedger / _logC41RailSliceLedger). */
+ * _logAnnualSlackLedger / _logRailSliceOpsLedger). */
 function OpexAI::_logPassClockLedger(year)
 {
   if (!LEDGER_PASS_CLOCK_ENABLED) return;
-  if (this._c39PassClockLedger != null) {
-    foreach (key, entry in this._c39PassClockLedger) {
+  if (this._passDurationLedger != null) {
+    foreach (key, entry in this._passDurationLedger) {
       OpexLogPassClockProbe("phase=annual year=" + year + " key=" + key
                           + " passes=" + entry.passes + " days=" + entry.days
                           + " ticks=" + entry.ticks + " ops=" + entry.ops
                           + " slice_days=" + entry.sliceDays + " slice_ticks=" + entry.sliceTicks
                           + " slice_ops=" + entry.sliceOps);
     }
-    this._c39PassClockLedger = {};
+    this._passDurationLedger = {};
   }
 
 }
 
-/* V95 item 1 -- tours de file selectionnes vs no-op. Piggyback sur
+/* Tours de file selectionnes vs no-op. Piggyback sur
  * _runNextTaskWithSlackLedger (probes bit 10 ou groupe 8) : opcodes/jours/ticks
- * sont ceux deja mesures par C39.6, sans begin/end supplementaire.
+ * sont ceux deja mesures par le chronometrage de passe, sans begin/end supplementaire.
  *
  * Definition de did_work par dispatcher (Issues 2-4) :
- *   catalog: reselection / regeneration / tranche AIR C78 (ran == true).
+ *   catalog: reselection / regeneration / tranche AIR (ran == true).
  *   report: publication annuelle (this._lastReportYear != year).
  *   repay: pret effectivement baisse (curLoan < preLoan).
  *   scrap: vehicule vendu ou ligne retiree (curVehs < preVehs || curLines < preLines).
@@ -189,11 +189,11 @@ function OpexAI::_logPassClockLedger(year)
  *     - projects_examined_no_effect : vivier examine, aucun effet (cls=after).
  *     - projects_useful : vrai travail (cls=work) -> construction lancee/achevee (built),
  *       A* rail demarre (rail_search_started), A* rail consomme (rail_search_consumed),
- *       reactif C83 consomme (c83_reactive), abandon traite (abandon_handled).
+ *       reactif des creneaux consomme (c83_reactive), abandon traite (abandon_handled).
  *       Seul projects_useful compte comme passage utile.
  *   expand: 2e train / wagon ajoute ou recherche/expansion demarree (curVehs > preVehs || railExp || railSearch).
  *   refleet: vehicule ajoute (curVehs > preVehs).
- *   taches desactivees (c41_water, c41_road, etc.): task_disabled (cls=pred).
+ *   taches desactivees (reserved_water, reserved_road, etc.): task_disabled (cls=pred).
  *
  * Invariant : pour chaque tache, did_work + noop == selected.
  * cls=pred : garde pre-dispatch identifiee avant execution bloquant la tache.
@@ -204,19 +204,19 @@ function OpexAI::_schedIdleEnsure()
   if (!LEDGER_SCHED_IDLE_ENABLED) return;
   if (this._schedIdleLastWorkDate == null) this._schedIdleLastWorkDate = {};
   if (this._schedIdleLastWorkTick == null) this._schedIdleLastWorkTick = {};
-  if (this._p2PendingBuilds == null) this._p2PendingBuilds = [];
-  if (this._p2TasksSinceProjects == null) this._p2TasksSinceProjects = [];
-  if (this._p2ProjectsSeq == null) this._p2ProjectsSeq = 0;
-  if (this._p2LastProjectsPostBest == null) this._p2LastProjectsPostBest = -1;
-  if (this._p2LastProjectsPostCap == null) this._p2LastProjectsPostCap = -1;
-  if (this._p5EpisodeActive == null) this._p5EpisodeActive = false;
-  if (this._p5EpisodeId == null) this._p5EpisodeId = -1;
-  if (this._p5EpisodeUnusedOps == null) this._p5EpisodeUnusedOps = 0;
-  if (this._p5EpisodeUsedOps == null) this._p5EpisodeUsedOps = 0;
-  if (this._p5EpisodeDispatches == null) this._p5EpisodeDispatches = 0;
-  if (this._p5RailSearchSeq == null) this._p5RailSearchSeq = 0;
-  if (this._p5ActiveRailSearch == null) this._p5ActiveRailSearch = null;
-  if (this._p5LastTrackedRailSearch == null) this._p5LastTrackedRailSearch = null;
+  if (this._buildsAwaitingRefill == null) this._buildsAwaitingRefill = [];
+  if (this._tasksSinceProjectPass == null) this._tasksSinceProjectPass = [];
+  if (this._projectPassSequence == null) this._projectPassSequence = 0;
+  if (this._lastFundedProjectCount == null) this._lastFundedProjectCount = -1;
+  if (this._lastProjectCapitalPounds == null) this._lastProjectCapitalPounds = -1;
+  if (this._refillTraceActive == null) this._refillTraceActive = false;
+  if (this._refillTraceBuildId == null) this._refillTraceBuildId = -1;
+  if (this._refillUnusedOps == null) this._refillUnusedOps = 0;
+  if (this._refillUsedOps == null) this._refillUsedOps = 0;
+  if (this._refillDispatchCount == null) this._refillDispatchCount = 0;
+  if (this._railSearchTraceSequence == null) this._railSearchTraceSequence = 0;
+  if (this._activeRailSearchTrace == null) this._activeRailSearchTrace = null;
+  if (this._lastTrackedRailSearch == null) this._lastTrackedRailSearch = null;
   if (this._schedIdlePreMarkLeft == null) this._schedIdlePreMarkLeft = OPS_PER_TICK;
 }
 
@@ -253,7 +253,7 @@ function OpexAI::_schedIdlePreDispatch()
   if (task == null) return;
 
   local taskName = task.name;
-  this._schedIdlePeekTask = taskName;
+  this._schedIdlePeekTask = OpexTaskExternalName(task);
   /* Observer le vivier courant, meme si sa selection est differee. Seul le
    * dispatcher decide de la materialiser ; report peut sortir sans le faire. */
 
@@ -270,10 +270,10 @@ function OpexAI::_schedIdlePreDispatch()
   this._schedIdlePreProjects = this._projects;
   this._schedIdlePreBestLen = (this._projects != null && ("best" in this._projects) && this._projects.best != null) ? this._projects.best.len() : 0;
   this._schedIdlePreHadAbandons = this._hadAbandonsThisPass;
-  this._schedIdlePreC78Rebuild = (("c78AirRebuild" in task) && task.c78AirRebuild != null) ? task.c78AirRebuild : null;
-  this._p2PreCapital = OpexAvailableCapital();
-  this._p2PreCandidateGroupsLen = (this._projects != null && ("candidateGroups" in this._projects) && this._projects.candidateGroups != null) ? this._projects.candidateGroups.len() : 0;
-  this._p2CatalogPreReason = null;
+  this._airRebuildBeforeDispatch = (("c78AirRebuild" in task) && task.c78AirRebuild != null) ? task.c78AirRebuild : null;
+  this._capitalBeforeDispatchPounds = OpexAvailableCapital();
+  this._candidateGroupsBeforeDispatch = (this._projects != null && ("candidateGroups" in this._projects) && this._projects.candidateGroups != null) ? this._projects.candidateGroups.len() : 0;
+  this._catalogReasonBeforeDispatch = null;
 
   local curYear = AIDate.GetYear(date);
   local curMonth = AIDate.GetMonth(date);
@@ -312,7 +312,7 @@ function OpexAI::_schedIdlePreDispatch()
         this._schedIdlePredReason = "catalog_c78_slice_incomplete";
         this._schedIdlePredClass = "pred";
       }
-      this._p2CatalogPreReason = "c78_air";
+      this._catalogReasonBeforeDispatch = "c78_air";
     } else {
       local stale = false;
       if (this._projects != null) {
@@ -324,26 +324,26 @@ function OpexAI::_schedIdlePreDispatch()
       }
       local isFresh = false;
       {
-        local c76LayerChanged = this._anyLayerChanged();
-        local c76PeriodicDue = (this._c76LastRegenQuarter < 0 || curYear > this._c76LastRegenQuarter);
-        local c76ReloadDue = this._c76ForceReloadRegen;
+        local hasLayerChanges = this._anyLayerChanged();
+        local annualRegenDue = (this._lastFullRegenYear < 0 || curYear > this._lastFullRegenYear);
+        local reloadRegenDue = this._regenerateAfterLoad;
         if (this._lastCatalogMonth == curYm && this._projects != null && !stale &&
-            !this._portfolioInvalidated && !c76LayerChanged && !c76PeriodicDue && !c76ReloadDue) {
+            !this._portfolioInvalidated && !hasLayerChanges && !annualRegenDue && !reloadRegenDue) {
           this._schedIdlePredReason = "catalog_fresh";
           this._schedIdlePredClass = "pred";
           isFresh = true;
         }
       }
       if (isFresh) {
-        this._p2CatalogPreReason = "catalog_fresh";
+        this._catalogReasonBeforeDispatch = "catalog_fresh";
       } else if (this._portfolioInvalidated) {
-        this._p2CatalogPreReason = "invalidation";
+        this._catalogReasonBeforeDispatch = "invalidation";
       } else if (stale) {
-        this._p2CatalogPreReason = "capital";
+        this._catalogReasonBeforeDispatch = "capital";
       } else if (this._lastCatalogMonth != curYm) {
-        this._p2CatalogPreReason = "month";
+        this._catalogReasonBeforeDispatch = "month";
       } else {
-        this._p2CatalogPreReason = "catalog_other";
+        this._catalogReasonBeforeDispatch = "catalog_other";
       }
     }
   } else if (taskName == "projects") {
@@ -351,14 +351,14 @@ function OpexAI::_schedIdlePreDispatch()
       this._schedIdlePredReason = "projects_invalidated";
       this._schedIdlePredClass = "pred";
     }
-  } else if (taskName == "c41_water" || taskName == "c41_road" ||
-             taskName == "c41_rail_signals" || taskName == "c41_rail_junction") {
+  } else if (taskName == "reserved_water" || taskName == "reserved_road" ||
+             taskName == "repair_rail_signals" || taskName == "repair_rail_junction") {
     this._schedIdlePredReason = "task_disabled";
     this._schedIdlePredClass = "pred";
   }
 }
 
-/* P5 : observatoire de scan du vivier de candidats (probes bit 10 ou groupe 8). */
+/* observatoire de scan du vivier de candidats (probes bit 10 ou groupe 8). */
 function OpexAI::_probeScanCandidatePool(projects, availableCapital)
 {
   local res = {
@@ -490,12 +490,12 @@ function OpexAI::_probeOnRailSearchStart(kind, cand, budget)
 {
   if (!LEDGER_SCHED_IDLE_ENABLED) return;
   this._schedIdleEnsure();
-  if (this._p5ActiveRailSearch != null) {
+  if (this._activeRailSearchTrace != null) {
     this._probeOnRailSearchEnd(null, "cancelled", "none");
   }
-  this._p5RailSearchSeq++;
-  this._p5ActiveRailSearch = {
-    id = this._p5RailSearchSeq,
+  this._railSearchTraceSequence++;
+  this._activeRailSearchTrace = {
+    id = this._railSearchTraceSequence,
     kind = kind,
     src = (cand != null && ("src" in cand)) ? cand.src : -1,
     dst = (cand != null && ("dst" in cand)) ? cand.dst : -1,
@@ -511,28 +511,28 @@ function OpexAI::_probeOnRailSearchStart(kind, cand, budget)
 function OpexAI::_probeOnRailSearchEnd(state, outcome, result)
 {
   if (!LEDGER_SCHED_IDLE_ENABLED) return;
-  if (this._p5ActiveRailSearch == null) return;
+  if (this._activeRailSearchTrace == null) return;
 
   local curDate = AIDate.GetCurrentDate();
   local curTick = AIController.GetTick();
-  local sDays = curDate - this._p5ActiveRailSearch.startDate;
-  local sTicks = curTick - this._p5ActiveRailSearch.startTick;
+  local sDays = curDate - this._activeRailSearchTrace.startDate;
+  local sTicks = curTick - this._activeRailSearchTrace.startTick;
 
-  local finalIters = this._p5ActiveRailSearch.iters;
+  local finalIters = this._activeRailSearchTrace.iters;
   if (state != null && ("spent" in state) && state.spent > finalIters) {
     finalIters = state.spent;
   }
 
-  OpexSchedIdleLog("P5_RAIL_SEARCH", "id=" + this._p5ActiveRailSearch.id
-      + " kind=" + this._p5ActiveRailSearch.kind
-      + " src=" + this._p5ActiveRailSearch.src + " dst=" + this._p5ActiveRailSearch.dst
-      + " iters=" + finalIters + " ops=" + this._p5ActiveRailSearch.ops
-      + " slices=" + this._p5ActiveRailSearch.slices
+  OpexSchedIdleLog("P5_RAIL_SEARCH", "id=" + this._activeRailSearchTrace.id
+      + " kind=" + this._activeRailSearchTrace.kind
+      + " src=" + this._activeRailSearchTrace.src + " dst=" + this._activeRailSearchTrace.dst
+      + " iters=" + finalIters + " ops=" + this._activeRailSearchTrace.ops
+      + " slices=" + this._activeRailSearchTrace.slices
       + " days=" + sDays + " ticks=" + sTicks
       + " outcome=" + outcome + " result=" + result
-      + " budget=" + this._p5ActiveRailSearch.budget);
+      + " budget=" + this._activeRailSearchTrace.budget);
 
-  this._p5ActiveRailSearch = null;
+  this._activeRailSearchTrace = null;
 }
 
 function OpexAI::_schedIdlePostDispatch(taskName, ran, ops, days, ticks)
@@ -542,18 +542,18 @@ function OpexAI::_schedIdlePostDispatch(taskName, ran, ops, days, ticks)
   this._schedIdleEnsure();
   if (this._schedIdlePeekTask != taskName) this._schedIdlePredReason = null;
 
-  /* P5 : comptabilite opcodes et reliquat d'attente */
+  /* comptabilite opcodes et reliquat d'attente */
   local markLeft = (this._schedIdlePreMarkLeft != null) ? this._schedIdlePreMarkLeft : OPS_PER_TICK;
   local unused = (ticks <= 0) ? (ops < markLeft ? markLeft - ops : 0) : ((markLeft + ticks * OPS_PER_TICK) - ops);
   if (unused < 0) unused = 0;
-  if (this._p5EpisodeActive) {
-    this._p5EpisodeUnusedOps += unused;
-    this._p5EpisodeUsedOps += ops;
-    this._p5EpisodeDispatches++;
+  if (this._refillTraceActive) {
+    this._refillUnusedOps += unused;
+    this._refillUsedOps += ops;
+    this._refillDispatchCount++;
   }
 
-  /* P5 : detecter le demarrage d'une recherche rail */
-  if (this._railSearch != null && this._p5ActiveRailSearch == null) {
+  /* detecter le demarrage d'une recherche rail */
+  if (this._railSearch != null && this._activeRailSearchTrace == null) {
     local rs = this._railSearch;
     local kind = ("kind" in rs) ? rs.kind : "primary";
     local cand = ("candidate" in rs) ? rs.candidate : (("line" in rs) ? rs.line : null);
@@ -561,15 +561,15 @@ function OpexAI::_schedIdlePostDispatch(taskName, ran, ops, days, ticks)
     this._probeOnRailSearchStart(kind, cand, budget);
   }
 
-  /* P5 : cumuler les opcodes et iterations de la tranche executee dans ce tick */
-  if (this._p5ActiveRailSearch != null && this._c41RailSliceLastOps >= 0) {
-    this._p5ActiveRailSearch.ops += this._c41RailSliceLastOps;
-    this._p5ActiveRailSearch.iters += this._c41RailSliceLastIterDelta;
-    this._p5ActiveRailSearch.slices++;
+  /* cumuler les opcodes et iterations de la tranche executee dans ce tick */
+  if (this._activeRailSearchTrace != null && this._lastRailSliceOps >= 0) {
+    this._activeRailSearchTrace.ops += this._lastRailSliceOps;
+    this._activeRailSearchTrace.iters += this._lastRailSliceIterations;
+    this._activeRailSearchTrace.slices++;
   }
 
-  /* P5 : detecter la fin d'une recherche rail */
-  if (this._p5ActiveRailSearch != null && (this._railSearch == null || this._railSearch.phase != "search")) {
+  /* detecter la fin d'une recherche rail */
+  if (this._activeRailSearchTrace != null && (this._railSearch == null || this._railSearch.phase != "search")) {
     if (this._railSearch == null) {
       this._probeOnRailSearchEnd(null, "cancelled", "none");
     } else {
@@ -664,8 +664,8 @@ function OpexAI::_schedIdlePostDispatch(taskName, ran, ops, days, ticks)
       if (ran) {
         didWork = true; reason = "catalog_refresh"; skipClass = "work";
       } else {
-        local c78Now = (("c78AirRebuild" in this._taskQueue[0]) && this._taskQueue[0].c78AirRebuild != null);
-        if (c78Now && this._schedIdlePreC78Rebuild == null) {
+        local airRebuildInProgress = (("c78AirRebuild" in this._taskQueue[0]) && this._taskQueue[0].c78AirRebuild != null);
+        if (airRebuildInProgress && this._airRebuildBeforeDispatch == null) {
           didWork = false; reason = "catalog_c78_started"; skipClass = "after";
         } else {
           didWork = false; reason = "catalog_mismatch"; skipClass = "after";
@@ -777,14 +777,14 @@ function OpexAI::_schedIdlePostDispatch(taskName, ran, ops, days, ticks)
 
   if (taskName != "projects") {
     local taskDesc = taskName + ":" + reason + ":" + (didWork ? "1" : "0");
-    if (this._p2TasksSinceProjects == null) this._p2TasksSinceProjects = [];
-    this._p2TasksSinceProjects.append(taskDesc);
+    if (this._tasksSinceProjectPass == null) this._tasksSinceProjectPass = [];
+    this._tasksSinceProjectPass.append(taskDesc);
   }
 
-  /* P2 : observatoire du cycle de vie du portefeuille post-build */
+  /* observatoire du cycle de vie du portefeuille post-build */
   if (taskName == "projects" && (builtLine || builtVeh)) {
-    this._p2BuildSeq++;
-    local buildId = this._p2BuildSeq;
+    this._buildTraceSequence++;
+    local buildId = this._buildTraceSequence;
     local curDate = AIDate.GetCurrentDate();
     local curTick = AIController.GetTick();
     local nBuiltLines = curLines - this._schedIdlePreLinesCount;
@@ -811,8 +811,8 @@ function OpexAI::_schedIdlePostDispatch(taskName, ran, ops, days, ticks)
     local bStop = (nBuilt > 0) ? "list_end" : "none";
 
     OpexSchedIdleLog("P2_BUILD", "id=" + buildId + " mode=" + builtMode + " n_built=" + nBuilt
-        + " cap_before=" + this._p2PreCapital + " cap_after=" + postCap
-        + " cg_before=" + this._p2PreCandidateGroupsLen + " cg_after=" + postCgLen
+        + " cap_before=" + this._capitalBeforeDispatchPounds + " cap_after=" + postCap
+        + " cg_before=" + this._candidateGroupsBeforeDispatch + " cg_after=" + postCgLen
         + " scanned=" + scanned + " retained=" + retained + " abandon=" + abandon
         + " alts=" + alts + " funded=" + funded + " cause=" + cause + " next_k=" + nextCap
         + " stop=" + bStop);
@@ -837,11 +837,11 @@ function OpexAI::_schedIdlePostDispatch(taskName, ran, ops, days, ticks)
           + " funded=" + postBestLen + " cause=none");
     } else {
       local scan = this._probeScanCandidatePool(this._projects, postCap);
-      this._p5EpisodeActive = true;
-      this._p5EpisodeId = buildId;
-      this._p5EpisodeUnusedOps = 0;
-      this._p5EpisodeUsedOps = 0;
-      this._p5EpisodeDispatches = 0;
+      this._refillTraceActive = true;
+      this._refillTraceBuildId = buildId;
+      this._refillUnusedOps = 0;
+      this._refillUsedOps = 0;
+      this._refillDispatchCount = 0;
 
       local curDateStr = AIDate.GetYear(curDate) + "-" + AIDate.GetMonth(curDate) + "-" + AIDate.GetDayOfMonth(curDate);
       local extraRail = "";
@@ -872,8 +872,8 @@ function OpexAI::_schedIdlePostDispatch(taskName, ran, ops, days, ticks)
           + " n_rail=" + scan.nRail + " n_air=" + scan.nAir + " n_road=" + scan.nRoad + " n_fleet=" + scan.nFleet
           + extraRail);
 
-      if (this._p2PendingBuilds == null) this._p2PendingBuilds = [];
-      this._p2PendingBuilds.append({
+      if (this._buildsAwaitingRefill == null) this._buildsAwaitingRefill = [];
+      this._buildsAwaitingRefill.append({
         id = buildId,
         buildDate = curDate,
         buildTick = curTick,
@@ -882,14 +882,14 @@ function OpexAI::_schedIdlePostDispatch(taskName, ran, ops, days, ticks)
     }
   }
 
-  /* P2 bis : observatoire de reconciliation des passages projects */
+  /* observatoire de reconciliation des passages projects */
   if (taskName == "projects") {
-    this._p2ProjectsSeq++;
-    local passId = this._p2ProjectsSeq;
+    this._projectPassSequence++;
+    local passId = this._projectPassSequence;
     local curDate = AIDate.GetCurrentDate();
     local curTick = AIController.GetTick();
     local inBest = this._schedIdlePreBestLen;
-    local inCap = this._p2PreCapital;
+    local inCap = this._capitalBeforeDispatchPounds;
     local postBest = (this._projects != null && ("best" in this._projects) && this._projects.best != null) ? this._projects.best.len() : 0;
     local postCap = OpexAvailableCapital();
     local nBuiltLines = curLines - this._schedIdlePreLinesCount;
@@ -906,8 +906,8 @@ function OpexAI::_schedIdlePostDispatch(taskName, ran, ops, days, ticks)
         : (inBest == 0 ? "empty_pool" : (nBuilt > 0 ? "list_end" : "no_candidate_built"));
 
     local tasksSince = "";
-    if (this._p2TasksSinceProjects != null && this._p2TasksSinceProjects.len() > 0) {
-      foreach (idx, item in this._p2TasksSinceProjects) {
+    if (this._tasksSinceProjectPass != null && this._tasksSinceProjectPass.len() > 0) {
+      foreach (idx, item in this._tasksSinceProjectPass) {
         if (idx > 0) tasksSince += ";";
         tasksSince += item;
       }
@@ -915,8 +915,8 @@ function OpexAI::_schedIdlePostDispatch(taskName, ran, ops, days, ticks)
       tasksSince = "none";
     }
 
-    local dCap = (this._p2LastProjectsPostCap >= 0) ? (inCap - this._p2LastProjectsPostCap) : 0;
-    local dBest = (this._p2LastProjectsPostBest >= 0) ? (inBest - this._p2LastProjectsPostBest) : 0;
+    local dCap = (this._lastProjectCapitalPounds >= 0) ? (inCap - this._lastProjectCapitalPounds) : 0;
+    local dBest = (this._lastFundedProjectCount >= 0) ? (inBest - this._lastFundedProjectCount) : 0;
 
     OpexSchedIdleLog("P2_PASS", "pass=" + passId
         + " date=" + AIDate.GetYear(curDate) + "-" + AIDate.GetMonth(curDate) + "-" + AIDate.GetDayOfMonth(curDate)
@@ -939,9 +939,9 @@ function OpexAI::_schedIdlePostDispatch(taskName, ran, ops, days, ticks)
     }
     local nRailBuilt = (passBuiltMode == "rail" ? nBuilt : 0);
     local passDateStr = AIDate.GetYear(curDate) + "-" + AIDate.GetMonth(curDate) + "-" + AIDate.GetDayOfMonth(curDate);
-    local p5PassExtra = "";
+    local railPassLogFields = "";
     if (passScan.nRail > 0) {
-      p5PassExtra = " best_rail_def=" + passScan.bestRailDeficit
+      railPassLogFields = " best_rail_def=" + passScan.bestRailDeficit
           + " best_rail_cap=" + passScan.bestRailFinanceCap
           + " best_rail_prof=" + passScan.bestRailProfit
           + " best_rail_score=" + passScan.bestRailScore
@@ -951,32 +951,32 @@ function OpexAI::_schedIdlePostDispatch(taskName, ran, ops, days, ticks)
           + " best_rail_kind=" + passScan.bestRailKind
           + " best_rail_rank=" + passScan.bestRailRank;
     } else {
-      p5PassExtra = " best_rail_rank=-1";
+      railPassLogFields = " best_rail_rank=-1";
     }
     OpexSchedIdleLog("P5_RAIL_PASS", "pass=" + passId + " date=" + passDateStr + " in_cap=" + inCap
         + " alts=" + passScan.nAlts + " rail_alts=" + passScan.nRail
         + " rail_aff=" + (passScan.bestRailDeficit == 0 && passScan.nRail > 0 ? 1 : 0)
         + " rail_in_best=" + nRailInBest + " nonrail_in_best=" + nNonRailInBest
         + " rail_built=" + nRailBuilt + " stop=" + passStop
-        + p5PassExtra
+        + railPassLogFields
         + " best_nonrail_mode=" + passScan.bestNonRailMode
         + " best_nonrail_score=" + passScan.bestNonRailScore
         + " best_nonrail_cap=" + passScan.bestNonRailCap);
 
-    this._p2TasksSinceProjects = [];
-    this._p2LastProjectsPostBest = postBest;
-    this._p2LastProjectsPostCap = postCap;
+    this._tasksSinceProjectPass = [];
+    this._lastFundedProjectCount = postBest;
+    this._lastProjectCapitalPounds = postCap;
   }
 
-  if (this._p2PendingBuilds != null && this._p2PendingBuilds.len() > 0) {
+  if (this._buildsAwaitingRefill != null && this._buildsAwaitingRefill.len() > 0) {
     local curBestLen = (this._projects != null && ("best" in this._projects) && this._projects.best != null) ? this._projects.best.len() : 0;
     if (curBestLen > 0) {
       local curDate = AIDate.GetCurrentDate();
       local curTick = AIController.GetTick();
       local retReason = "other";
       if (taskName == "catalog") {
-        if (this._p2CatalogPreReason != null && this._p2CatalogPreReason != "catalog_fresh") {
-          retReason = this._p2CatalogPreReason;
+        if (this._catalogReasonBeforeDispatch != null && this._catalogReasonBeforeDispatch != "catalog_fresh") {
+          retReason = this._catalogReasonBeforeDispatch;
         } else {
           retReason = "catalog_other";
         }
@@ -990,25 +990,25 @@ function OpexAI::_schedIdlePostDispatch(taskName, ran, ops, days, ticks)
       local curSt = (this._projects != null && ("stats" in this._projects)) ? this._projects.stats : null;
       local curCause = (curSt != null && ("emptyCause" in curSt) && curSt.emptyCause != null && curSt.emptyCause != "") ? curSt.emptyCause : "none";
       local retDateStr = AIDate.GetYear(curDate) + "-" + AIDate.GetMonth(curDate) + "-" + AIDate.GetDayOfMonth(curDate);
-      foreach (item in this._p2PendingBuilds) {
+      foreach (item in this._buildsAwaitingRefill) {
         local pDays = curDate - item.buildDate;
         local pTicks = curTick - item.buildTick;
         OpexSchedIdleLog("P2_RESOLVE", "id=" + item.id + " days=" + pDays + " ticks=" + pTicks
             + " ret_reason=" + retReason + " ret_task=" + taskName + " ret_date=" + retDateStr
             + " funded=" + curBestLen + " cause=" + curCause);
         OpexSchedIdleLog("P5_WAIT_END", "id=" + item.id + " days=" + pDays + " ticks=" + pTicks
-            + " dispatches=" + this._p5EpisodeDispatches
-            + " unused_ops=" + this._p5EpisodeUnusedOps
-            + " used_ops=" + this._p5EpisodeUsedOps
+            + " dispatches=" + this._refillDispatchCount
+            + " unused_ops=" + this._refillUnusedOps
+            + " used_ops=" + this._refillUsedOps
             + " ret_reason=" + retReason + " ret_task=" + taskName + " funded=" + curBestLen);
       }
-      this._p2PendingBuilds = [];
-      this._p5EpisodeActive = false;
+      this._buildsAwaitingRefill = [];
+      this._refillTraceActive = false;
     }
   }
 }
 
-/* C49 : une seule cause, pour le premier rang non bati de LA passe. La tresorerie est lue ici,
+/* une seule cause, pour le premier rang non bati de LA passe. La tresorerie est lue ici,
  * a la fin : la question est MARGINALE -- " given what we just did, what blocked the next one? ".
  * Une construction qui a consomme du cash rend donc correctement le rang suivant bloque par
  * TRESORERIE. Un projet non tente ne peut pas etre teste sur la carte sans changer la decision
@@ -1016,10 +1016,10 @@ function OpexAI::_schedIdlePostDispatch(taskName, ran, ops, days, ticks)
  * absorbe ces echecs carte non observes. C'est une limite acceptee, pas une omission. */
 function OpexAI::_recordCapitalScarcityPass(best, builtRanks, attemptedRanks, passDiscards)
 {
-  if (!LEDGER_SCARCITY_ENABLED || this._c49ScarcityLedger == null) return;
-  this._c49ScarcityLedger.passes++;
+  if (!LEDGER_SCARCITY_ENABLED || this._resourceScarcityLedger == null) return;
+  this._resourceScarcityLedger.passes++;
   if (best == null || best.len() == 0) {
-    this._c49ScarcityLedger.none++;
+    this._resourceScarcityLedger.none++;
     return;
   }
 
@@ -1031,18 +1031,18 @@ function OpexAI::_recordCapitalScarcityPass(best, builtRanks, attemptedRanks, pa
     }
   }
   if (targetRank < 0) {
-    this._c49ScarcityLedger.none++;
+    this._resourceScarcityLedger.none++;
     return;
   }
 
   local project = best[targetRank];
   if (project == null) {
-    this._c49ScarcityLedger.none++;
+    this._resourceScarcityLedger.none++;
     return;
   }
   local available = OpexAvailableCapital();
   if (project.capital > available) {
-    this._c49ScarcityLedger.cash++;
+    this._resourceScarcityLedger.cash++;
     return;
   }
 
@@ -1053,25 +1053,25 @@ function OpexAI::_recordCapitalScarcityPass(best, builtRanks, attemptedRanks, pa
     local planned = OpexTensionProjectVehicleCount(project);
     local cap = AIGameSettings.GetValue(setting);
     if (AIGroup.GetNumVehicles(AIGroup.GROUP_ALL, vehicleType) + planned > cap) {
-      this._c49ScarcityLedger.vehicles++;
+      this._resourceScarcityLedger.vehicles++;
       return;
     }
   }
 
   if (OpexScarcityIsMapFailure(passDiscards, targetRank)) {
-    this._c49ScarcityLedger.site++;
+    this._resourceScarcityLedger.site++;
     return;
   }
-  if (targetRank in attemptedRanks) this._c49ScarcityLedger.decision_attempted++;
-  else this._c49ScarcityLedger.decision_unattempted++;
+  if (targetRank in attemptedRanks) this._resourceScarcityLedger.decision_attempted++;
+  else this._resourceScarcityLedger.decision_unattempted++;
 }
 /* La tache report publie au premier passage de l'annee suivante : year=1971 decrit donc 1970,
  * et la derniere annee de partie n'est jamais publiee (~82 % de couverture sur six ans). */
 function OpexAI::_logCapitalScarcityLedger(year)
 {
-  if (!LEDGER_SCARCITY_ENABLED || this._c49ScarcityLedger == null) return;
-  local entry = this._c49ScarcityLedger;
-  local regime = this._c49ScarcityRegime;
+  if (!LEDGER_SCARCITY_ENABLED || this._resourceScarcityLedger == null) return;
+  local entry = this._resourceScarcityLedger;
+  local regime = this._resourceScarcityRegime;
   local best = entry.cash;
   local decision = entry.decision_attempted + entry.decision_unattempted;
   foreach (resource in ["vehicles", "site"]) {
@@ -1093,32 +1093,32 @@ function OpexAI::_logCapitalScarcityLedger(year)
     if (decision == best) regime = "decision";
   }
   /* Egalite : ne pas remplacer le regime precedent, hysteresis sans constante. */
-  this._c49ScarcityRegime = regime;
+  this._resourceScarcityRegime = regime;
   OpexLogCapitalScarcityProbe("phase=annual year=" + year + " passes=" + entry.passes
       + " cash=" + entry.cash + " vehicles=" + entry.vehicles + " site=" + entry.site
       + " decision_attempted=" + entry.decision_attempted
       + " decision_unattempted=" + entry.decision_unattempted
       + " none=" + entry.none + " regime=" + regime);
-  this._c49ScarcityLedger = { passes = 0, cash = 0, vehicles = 0, site = 0,
+  this._resourceScarcityLedger = { passes = 0, cash = 0, vehicles = 0, site = 0,
       decision_attempted = 0, decision_unattempted = 0, none = 0,
       stop_k_pass = 0, stop_cash = 0, stop_rail_search = 0, stop_list_end = 0, stop_other = 0 };
 }
-/* C50 : suivi mensuel de la tresorerie. 12 lignes par an, leger et sans allocation inutile. */
+/* suivi mensuel de la tresorerie. 12 lignes par an, leger et sans allocation inutile. */
 function OpexAI::_checkMonthlyTreasuryProbe(year)
 {
   if (!PROBE_CHRONOLOGY_ENABLED) return;
-  local c50Date = AIDate.GetCurrentDate();
-  local c50Ym = AIDate.GetYear(c50Date) * 12 + AIDate.GetMonth(c50Date);
-  if (this._c50LastTreasuryMonth == c50Ym) return;
-  this._c50LastTreasuryMonth = c50Ym;
+  local treasurySampleDate = AIDate.GetCurrentDate();
+  local treasurySampleMonth = AIDate.GetYear(treasurySampleDate) * 12 + AIDate.GetMonth(treasurySampleDate);
+  if (this._lastTreasurySampleMonth == treasurySampleMonth) return;
+  this._lastTreasurySampleMonth = treasurySampleMonth;
 
   local bank = AICompany.GetBankBalance(AICompany.COMPANY_SELF);
   local loan = AICompany.GetLoanAmount();
   local available = OpexAvailableCapital();
-  OpexLogChronologyProbe("phase=treasury_monthly year=" + AIDate.GetYear(c50Date) + " month=" + AIDate.GetMonth(c50Date)
+  OpexLogChronologyProbe("phase=treasury_monthly year=" + AIDate.GetYear(treasurySampleDate) + " month=" + AIDate.GetMonth(treasurySampleDate)
       + " cash=" + bank + " loan=" + loan + " available=" + available);
 }
-/* C50 : synthese annuelle de tresorerie au tour de report. */
+/* synthese annuelle de tresorerie au tour de report. */
 function OpexAI::_logAnnualTreasuryReport(year)
 {
   if (!PROBE_CHRONOLOGY_ENABLED) return;
@@ -1126,14 +1126,14 @@ function OpexAI::_logAnnualTreasuryReport(year)
   local loan = AICompany.GetLoanAmount();
   local maxLoan = AICompany.GetMaxLoanAmount();
   local available = OpexAvailableCapital();
-  /* M1 : GetCompanyValue a disparu de l'API NoAI. Le canal annuel doit publier
+  /* GetCompanyValue a disparu de l'API NoAI. Le canal annuel doit publier
    * la valeur observee du trimestre courant, pas un zero sentinelle. */
   local val = AICompany.GetQuarterlyCompanyValue(
       AICompany.COMPANY_SELF, AICompany.CURRENT_QUARTER);
   OpexLogChronologyProbe("phase=treasury_annual year=" + year + " cash=" + bank
       + " loan=" + loan + " max_loan=" + maxLoan + " available=" + available
       + " company_value=" + val + " lines=" + this._lines.len());
-  this._c50RefuseCache = {};
+  this._treasuryRefusalCache = {};
   CHRONO_REFUSE_DEDUP_CACHE.clear();
 
   if (CHRONO_NON_EXPANSION_LEDGER != null) {
@@ -1223,12 +1223,12 @@ function OpexAI::_logAnnualTreasuryReport(year)
     OpexResetNonExpansionLedger();
   }
 }
-/* C50 : enregistrement deduplique des refus de tresorerie (au plus un log par mois calendaire et par candidat). */
+/* enregistrement deduplique des refus de tresorerie (au plus un log par mois calendaire et par candidat). */
 function OpexAI::_logDedupedCashRefusal(mode, rank, cost, profit, roi, src, dst, need, money)
 {
   OpexLogChronoCashRefusal(mode, rank, cost, profit, roi, src, dst, need, money);
 }
-/* C55 : le report de debut d'annee publie l'annee ecoulee. La ligne summary est cumulative ;
+/* le report de debut d'annee publie l'annee ecoulee. La ligne summary est cumulative ;
  * la derniere ligne du log est donc aussi la synthese de fin de partie lisible sans jointure. */
 function OpexAI::_logRoadOriginRelaxLedger(year)
 {
@@ -1261,7 +1261,7 @@ function OpexAI::_logRoadOriginRelaxLedger(year)
     total_duplicate_exact = entry.total_duplicate_exact,
   };
 }
-/* C55 : sonde de tracabilite causale PAX routier. */
+/* sonde de tracabilite causale PAX routier. */
 function OpexAI::_logRoadPaxTraceLedger(year)
 {
   if (!PROBE_ROAD_PAX_TRACE || LEDGER_ROAD_PAX_TRACE == null) return;
@@ -1283,7 +1283,7 @@ function OpexAI::_logRoadPaxTraceLedger(year)
     total_origin_blocked = entry.total_origin_blocked,
   };
 }
-/* C60 : Le rapport annuel publie le bilan d'exposition aux notes municipales. */
+/* Le rapport annuel publie le bilan d'exposition aux notes municipales. */
 function OpexAI::_logTownRatingExposureLedger(year)
 {
   if (!PROBE_TOWN_RATING_EXPOSURE || LEDGER_TOWN_RATING_EXPOSURE == null) return;
@@ -1301,7 +1301,7 @@ function OpexAI::_logTownRatingExposureLedger(year)
       + " air_checks=" + entry.by_mode.air.checks
       + " air_refused=" + entry.by_mode.air.refused);
 }
-/* C52 : le report de debut d'annee publie l'annee ecoulee et conserve un resume cumulatif. */
+/* le report de debut d'annee publie l'annee ecoulee et conserve un resume cumulatif. */
 function OpexAI::_logAutoreplaceEventLedger(year)
 {
   if (!PROBE_AUTOREPLACE_ENABLED || AUTOREPLACE_EVENT_LEDGER == null) return;
@@ -1350,7 +1350,7 @@ function OpexFormatEventExposureFields(fields, values)
   foreach (field in fields) text += " " + field + "=" + values[field];
   return text;
 }
-/* C52 : le report de debut d'annee publie la fenetre ecoulee, puis conserve son cumul. */
+/* le report de debut d'annee publie la fenetre ecoulee, puis conserve son cumul. */
 function OpexAI::_logEventExposureLedger(year)
 {
   if (!PROBE_EVENT_EXPOSURE || EVENT_EXPOSURE_LEDGER == null) return;
@@ -1373,7 +1373,7 @@ function OpexAI::_logEventExposureLedger(year)
 }
 /* La tache "report" publie au premier passage de l'annee suivante : year=1971 decrit donc
  * l'annee de jeu 1970, et la derniere annee de la partie n'est jamais publiee. Tous les appels
- * API couteux sont apres ce garde C54, afin que le defaut false n'atteigne aucune API ajoutee. */
+ * API couteux sont apres ce garde, afin que le defaut false n'atteigne aucune API ajoutee. */
 function OpexAI::_logAnnualVehicleOrders(year)
 {
   if (!PROBE_VEHICLE_ORDERS) return;
@@ -1405,7 +1405,7 @@ function OpexAI::_logAnnualVehicleOrders(year)
         + " line=" + lineId);
   }
 }
-/* C69 etape 1 : enregistrement et publication a chaque passe qui construit */
+/* enregistrement et publication a chaque passe qui construit */
 function OpexAI::_recordDiscountBuildPass(year, projects, builtProjects)
 {
 
@@ -1431,14 +1431,14 @@ function OpexAI::_recordDiscountBuildPass(year, projects, builtProjects)
   local activeFollowups = [];
   foreach (item in BOTTLENECK_PENDING_FOLLOWUPS) {
     item.passesWaited++;
-    if (item.c69Key in builtKeys) {
+    if (item.topAffordableProjectKey in builtKeys) {
       item.builtNext = 1;
       item.resolved = true;
-      OpexLogBottleneckProbe("phase=c3_check pass=" + item.passId + " built_next=1 passes_waited=" + item.passesWaited + " target=" + item.c69Key);
+      OpexLogBottleneckProbe("phase=c3_check pass=" + item.passId + " built_next=1 passes_waited=" + item.passesWaited + " target=" + item.topAffordableProjectKey);
     } else if (item.passesWaited >= item.maxPasses) {
       item.builtNext = 0;
       item.resolved = true;
-      OpexLogBottleneckProbe("phase=c3_check pass=" + item.passId + " built_next=0 passes_waited=" + item.passesWaited + " target=" + item.c69Key);
+      OpexLogBottleneckProbe("phase=c3_check pass=" + item.passId + " built_next=0 passes_waited=" + item.passesWaited + " target=" + item.topAffordableProjectKey);
     } else {
       activeFollowups.append(item);
     }
@@ -1451,44 +1451,44 @@ function OpexAI::_recordDiscountBuildPass(year, projects, builtProjects)
   }
 
   local actualTop = projects.best[0];
-  local c69Top = (("c69Best" in projects) && projects.c69Best != null && projects.c69Best.len() > 0)
-      ? projects.c69Best[0] : actualTop;
+  local topAffordableProject = (("bestAffordableProjects" in projects) && projects.bestAffordableProjects != null && projects.bestAffordableProjects.len() > 0)
+      ? projects.bestAffordableProjects[0] : actualTop;
 
-  local c69RankInActual = -1;
-  local c69Key = OpexCandidateOrProjectKey(c69Top);
+  local topAffordableRankInSelection = -1;
+  local topAffordableProjectKey = OpexCandidateOrProjectKey(topAffordableProject);
   for (local r = 0; r < projects.best.len(); r++) {
-    if (OpexCandidateOrProjectKey(projects.best[r]) == c69Key) {
-      c69RankInActual = r;
+    if (OpexCandidateOrProjectKey(projects.best[r]) == topAffordableProjectKey) {
+      topAffordableRankInSelection = r;
       break;
     }
   }
 
-  local kData = (("c69KDecData" in projects) && projects.c69KDecData != null)
-      ? projects.c69KDecData : OpexComputeDiscountFactor();
+  local kData = (("capitalDiscountInputs" in projects) && projects.capitalDiscountInputs != null)
+      ? projects.capitalDiscountInputs : OpexComputeDiscountFactor();
   local fVeh = OpexSumCompanyFleetLastProfit();
 
   DISCOUNT_BUILD_PASS_COUNT++;
   local passId = DISCOUNT_BUILD_PASS_COUNT;
   local actualCap = OpexProjectFinanceCapital(actualTop);
-  local c69Cap = OpexProjectFinanceCapital(c69Top);
-  local diff = (c69RankInActual != 0) ? 1 : 0;
+  local topProjectCapitalGBP = OpexProjectFinanceCapital(topAffordableProject);
+  local diff = (topAffordableRankInSelection != 0) ? 1 : 0;
 
   OpexLogBottleneckProbe("phase=build pass=" + passId + " year=" + year
       + " F=" + kData.F + " F_veh=" + fVeh + " tau=" + kData.tau + " K_dec=" + kData.K_dec
       + " actual_mode=" + actualTop.mode + " actual_P=" + actualTop.profitAnnual
       + " actual_C=" + actualCap
-      + " c69_mode=" + c69Top.mode + " c69_P=" + c69Top.profitAnnual
-      + " c69_C=" + c69Cap
-      + " c69_rank_in_actual=" + c69RankInActual
+      + " c69_mode=" + topAffordableProject.mode + " c69_P=" + topAffordableProject.profitAnnual
+      + " c69_C=" + topProjectCapitalGBP
+      + " c69_rank_in_actual=" + topAffordableRankInSelection
       + " diff=" + diff);
 
   if (diff == 1) {
-    if (c69Key in builtKeys) {
-      OpexLogBottleneckProbe("phase=c3_check pass=" + passId + " built_next=1 passes_waited=0 target=" + c69Key);
+    if (topAffordableProjectKey in builtKeys) {
+      OpexLogBottleneckProbe("phase=c3_check pass=" + passId + " built_next=1 passes_waited=0 target=" + topAffordableProjectKey);
     } else {
       BOTTLENECK_PENDING_FOLLOWUPS.append({
         passId = passId,
-        c69Key = c69Key,
+        topAffordableProjectKey = topAffordableProjectKey,
         passesWaited = 0,
         maxPasses = 2,
         resolved = false,
@@ -1498,7 +1498,7 @@ function OpexAI::_recordDiscountBuildPass(year, projects, builtProjects)
   }
 }
 
-/* EB-7 phase 2 : comptabilite fine et passive des depenses reelles AIR et ROUTE */
+/* comptabilite fine et passive des depenses reelles AIR et ROUTE */
 function OpexRecordCapexSpend(mode, category, amount)
 {
   if (amount <= 0) return;

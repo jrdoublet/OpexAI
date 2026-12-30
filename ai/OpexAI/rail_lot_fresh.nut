@@ -5,14 +5,14 @@
 // Compare the owner with its original table until it publishes a replacement.
 function OpexRailLotChanged(s, current, field)
 {
-  if (current[field] == s.eb14Catalog[field]) return false;
+  if (current[field] == s.railScanCatalog[field]) return false;
   return !(field in s.initial) || current[field] != s.initial[field];
 }
 
 // The owner may have changed during the scan or after rail finished.
 // Both writers compare individual fields: suppress the entire older layer
 // so even a scalar still equal to its initial value cannot be overwritten.
-// All layer readers have finished by the first EB14 publication.
+// All layer readers have finished by the first rail band publication.
 function OpexRailLotProtect(owner, s)
 {
   for (local i = s.layers.len() - 1; i >= 0; i--) {
@@ -35,7 +35,7 @@ function OpexRailLotPublishBand(owner, s, generated, unit, candidates, stats)
 
 function OpexRailLotPublish(owner, s)
 {
-  if ("eb14Catalog" in s) OpexRailLotProtect(owner, s);
+  if ("railScanCatalog" in s) OpexRailLotProtect(owner, s);
   OpexRailLotBasePublish(owner, s);
 }
 
@@ -45,7 +45,7 @@ function OpexRailLotPublish(owner, s)
 // in place for rail_next and insert each new cargo's opening band first.
 function OpexRailLotAddCargo(s, units, index)
 {
-  local cat = s.eb14Catalog;
+  local cat = s.railScanCatalog;
   local known = {};
   local model = [];
   local goods = false;
@@ -77,7 +77,7 @@ function OpexRailLotAddCargo(s, units, index)
   if (!goods && "lotGoods" in s && s.lotGoods >= 0 && s.lotGoods in cat.producers)
     units.append({ kind = "v233", cargo = s.lotGoods, low = LONG_GOODS_DISTANCE_MIN,
         high = LONG_GOODS_DISTANCE_MAX, examined = -1, inBand = -1, evaluated = -1, produced = 0 });
-  s.eb14BandsTotal = units.len();
+  s.railBandCount = units.len();
   return added.len() > 0;
 }
 
@@ -99,14 +99,14 @@ function OpexRailLotWindows(units, index)
   }
 }
 
-// Lines are normally mutated in place. Their C76 revision is independent
+// Lines are normally mutated in place. Their layer revision is independent
 // of the abandonment table: ASYNC_ABANDON_SKIP_BUMP allows a removal and
 // a new refusal in the same table, at the same size and revision.
 function OpexRailLotLines(owner, s)
 {
-  while (!("lotLines" in s) || s.lotLines.revision != owner._c76Revisions.lines
+  while (!("lotLines" in s) || s.lotLines.revision != owner._layerRevisions.lines
       || s.lotLines.source != owner._lines) {
-    local revision = owner._c76Revisions.lines;
+    local revision = owner._layerRevisions.lines;
     local source = owner._lines;
     local lines = [], buckets = {};
     local radius = ORIGIN_SEPARATION - 1;
@@ -114,7 +114,7 @@ function OpexRailLotLines(owner, s)
     foreach (line in source) {
       if (ASYNC_REGEN_WORK_MARK != null && OpexOpsMeasureEnd(ASYNC_REGEN_WORK_MARK) >= ASYNC_REGEN_WORK_OPS) {
         yield null;
-        if (revision != owner._c76Revisions.lines || source != owner._lines) break;
+        if (revision != owner._layerRevisions.lines || source != owner._lines) break;
       }
       local copy = OpexAsyncSnapshotLines([line])[0];
       lines.append(copy);
@@ -133,7 +133,7 @@ function OpexRailLotLines(owner, s)
         first = x;
       }
     }
-    if (revision != owner._c76Revisions.lines || source != owner._lines) continue;
+    if (revision != owner._layerRevisions.lines || source != owner._lines) continue;
     s.lotLines <- { revision = revision, source = source.weakref() };
     s.lines = lines;
     if (!("railBatch" in s)) s.railBatch <- { speeds = {} };
@@ -165,11 +165,11 @@ function OpexLotSame(a, b)
 }
 
 // Only this rail view follows the owner. The other modes, lineState and
-// C76 acknowledgements still refer to the snapshot at batch opening.
+// Layer acknowledgements still refer to the snapshot at batch opening.
 function OpexRailLotFresh(owner, s, units, index)
 {
   local current = owner._catalog;
-  local cat = s.eb14Catalog;
+  local cat = s.railScanCatalog;
   local trains = (RAIL_LOT_FRESH & 1) && OpexRailLotChanged(s, current, "railLocos");
   local sites = (RAIL_LOT_FRESH & 2) && OpexRailLotChanged(s, current, "industries");
   local towns = (RAIL_LOT_FRESH & 2) && OpexRailLotChanged(s, current, "townAcceptors");
@@ -234,9 +234,9 @@ function OpexRailLotFresh(owner, s, units, index)
   }
 }
 
-// Bind only the EB14 generator. The inner scan has already chosen its
+// Bind only the rail band generator. The inner scan has already chosen its
 // inputs when it yields. Neither the catch-up slices nor the reserve nor
-// the independent V276 reader can re-enter this boundary.
+// the independent sliced reader can re-enter this boundary.
 function OpexRailLotUnits(catalog)
 {
   this.units = ::OpexAsyncBuildRailUnits.bindenv(this)(catalog);
@@ -244,7 +244,7 @@ function OpexRailLotUnits(catalog)
 }
 
 // Remember the lookup already made by OpexAsyncBuildRailUnits even when
-// no goods producer existed and the original queue has no V233 unit.
+// no goods producer existed and the original queue has no long-haul goods unit.
 function OpexRailLotGoodsId()
 {
   this.job.lotGoods <- ::OpexLongGoodsFindCargoId();
@@ -261,7 +261,7 @@ function OpexRailLotScan(s, unit, out, stats)
   // For sparse cargos the ordinary reader checks fewer distances across
   // all remaining bands than the lean plan would initialise in one pass.
   if ((RAIL_LOT_FRESH & 2) && "leanWindow" in unit) {
-    local cat = s.eb14Catalog, cargo = unit.cargo;
+    local cat = s.railScanCatalog, cargo = unit.cargo;
     local sources = cargo in cat.producers ? cat.producers[cargo].len() : 0;
     local sinks = cargo in cat.acceptors ? cat.acceptors[cargo].len() : 0;
     if (cargo in cat.townAcceptors) sinks += cat.townAcceptors[cargo].len();
@@ -283,12 +283,12 @@ function OpexRailLotScan(s, unit, out, stats)
   }
 }
 
-// The dedicated V233 reader uses the ordinary distance limit, not EB14's
+// The dedicated long-haul goods reader uses the ordinary distance limit, not the rail scan's
 // map span. Both the logged and the ordinary generator call it directly.
 function OpexRailLotGoodsView(scope)
 {
   local s = scope.job;
-  local catalog = clone s.eb14Catalog;
+  local catalog = clone s.railScanCatalog;
   catalog.bounds = clone catalog.bounds;
   catalog.bounds.railMax = s.catalog.bounds.railMax;
   return catalog;
@@ -339,7 +339,7 @@ function OpexRailLotGenerate(owner, s)
     resume child;
     if (child.getstatus() != "dead") yield null;
   }
-  // PO01C generates its modes sequentially. Leave the other consumers
+  // The asynchronous generator builds its modes sequentially. Leave the other consumers
   // their original snapshots even when rail ran first.
   s.lines = lines;
   s.abandoned = abandoned;
@@ -347,9 +347,9 @@ function OpexRailLotGenerate(owner, s)
 
 // rail_list_first can replace both generators. The annual guard selects
 // the logged one later in Start.
-function OpexRailLotInstall()
+function OpexLoadRailListFirstFresh()
 {
-  OpexRailLotLoadList();
+  OpexLoadRailListFirstBeforeFresh();
   ::OpexRailLotBase <- OpexAsyncGenerateRail;
   ::OpexRailLotBaseLogged <- OpexRailBandsLogged;
   ::OpexRailLotBasePublish <- OpexAsyncRegenPublish;
@@ -358,5 +358,5 @@ function OpexRailLotInstall()
   ::OpexRailBandsLogged = OpexRailLotGenerate;
 }
 
-::OpexRailLotLoadList <- OpexLoadRailListFirst;
-::OpexLoadRailListFirst = OpexRailLotInstall;
+::OpexLoadRailListFirstBeforeFresh <- OpexLoadRailListFirst;
+::OpexLoadRailListFirst = OpexLoadRailListFirstFresh;

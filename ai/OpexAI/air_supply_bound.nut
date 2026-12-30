@@ -6,8 +6,8 @@
  * Meme valeur qu'OpexAirSupplyDistanceExhaustive (candidates.nut) : le minimum, sur les n villes
  * du vivier aerien, de d_K(v), K-ieme plus grande distance de Manhattan de v aux autres villes.
  * L'origine trie toutes les villes du catalogue par insertion, puis calcule les n * (n - 1)
- * distances : 6,5 M d'opcodes sur une carte de 2048 cases de cote, 1,65 M sur une carte de 1024
- * (span catalog.refresh.bounds de #515 et #496), a chaque annee du catalogue.
+ * distances. Ce cout quadratique revient a chaque mise a jour annuelle.
+ * Les bornes ci-dessous permettent d'ecarter des distances sans changer le minimum.
  *
  * Vivier. Les n villes gardees sont celles d'OpexAirSortedTowns : population decroissante, et
  * ordre de la liste a egalite (ses deux variantes inserent apres les villes aussi peuplees). La

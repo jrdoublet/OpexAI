@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 jrdoublet
-/* V233L : sorties GOOD longues, independantes des anciennes greffes V233.
- * Toujours actif (ancien v233_long_good, fige a 1 le 20/12). Fenetres de
+/* Trajets longs de biens, calcules separement des paires ordinaires.
+ * Toujours actif. Fenetres de
  * six mois CLOS observes sur sept mois au plus ; aucun mois absent impute.
  * Ni stock transforme en debit, ni croissance promise.
  * Budget cooperatif : une unite native/economique peut depasser le plafond. */
 /* Fenetres 6/3 mois et quotas 64 usines, 8 villes, 8 lignes par observation :
- * bornes historiques, sans derivation mesuree citee en revue du 07/12,
+ * bornes historiques, sans calibration documentee,
  * etape 31 P3-3. Les quotas de cache/lots ci-dessous sont egalement fixes. */
 const LONG_GOODS_OBS_WINDOW = 6;
 const LONG_GOODS_OBS_MAX_AGE = 3;
@@ -17,10 +17,10 @@ const LONG_GOODS_TOWNS_PER_PASS = 8;
  * gardes : toute preuve physique est recalculee avant admission/construction. */
 LONG_GOODS_SITE_CACHE <- {};
 LONG_GOODS_JOIN_CURSOR <- {};
-/* v233l_foreign_platform bit 1 : geometrie (ancre:longueur:axe:sortie:cote) deja
+/* geometrie (ancre:longueur:axe:sortie:cote) deja
  * refusee a la sonde parce qu'un quai prolonge une piece a nous. Valeur = { end,
  * dx, dy, direction } du quai fautif. Pas de duree : la memoire vaut tant que
- * OpexV233LForeignBack le constate encore sur la meme case, et tombe des que la
+ * OpexLongGoodsCheckForeignBack le constate encore sur la meme case, et tombe des que la
  * piece a nous n'y est plus (retrait, rachat). Non sauvegardee. */
 LONG_GOODS_FOREIGN_MEMO <- {};
 const LONG_GOODS_SITE_CACHE_MAX = 128;
@@ -35,9 +35,9 @@ function OpexIsLongGoodsCandidate(candidate)
       && ("v233LongGood" in candidate) && candidate.v233LongGood;
 }
 
-/* v233l_dest_shared : candidat V233L dont la ville de destination peut deja etre
+/* candidat de biens longue distance dont la ville de destination peut deja etre
  * desservie par le rail. La gare B n'est pas posee sur candidate.dst (centre de la
- * ville) mais sur le site retenu par l'entonnoir V233L. Accepte le candidat ou le
+ * ville) mais sur le site retenu par l'entonnoir de biens longue distance. Accepte le candidat ou le
  * projet qui l'enveloppe (payload). */
 function OpexLongGoodsSharedDest(p)
 {
@@ -51,7 +51,7 @@ function OpexLongGoodsLog(event, fields)
   if (DECISION_LOG) OpexDecide("V233L_" + event, fields);
 }
 
-/* v233l_loop_depot : sur une boucle V233L, la voie 1 est a sens unique A->B
+/* sur une boucle de biens longue distance, la voie 1 est a sens unique A->B
  * et la voie 2 B->A. Le depot de voie 1 ne rejoint A qu'a contresens ; le
  * depot de voie 2 garde toujours son lien cote A, donc dans le sens de la
  * voie. Rend le depot ou faire naitre un train dont le premier ordre est A :
@@ -68,13 +68,13 @@ function OpexLongGoodsLoopDepot(line)
   return -1;
 }
 
-/* v233l_loop_depot, renouvellement V257 (porte B integ7_gateB_rail_50x10_p2_20261202,
+/* Renouvellement de locomotive sur une boucle (cas observe,
  * 10 trains perdus sur 20) : la rame neuve nee au depot de voie 2 part vers la gare
  * en aval de cette voie (B->A, donc A), pas sur l'ordre courant de l'ancienne rame
  * (souvent B). L'ordre est rendu par OpexRailLoopDownstreamOrder (builder_rail.nut). */
 
-/* v233l_loop_service : boucle V181 a double voie (voie 1 A->B, voie 2 B->A, signaux
- * PBS a sens unique). Memes criteres que OpexV233LLoopDepot. */
+/* boucle ferroviaire a double voie (voie 1 A->B, voie 2 B->A, signaux
+ * PBS a sens unique). Memes criteres que OpexLongGoodsLoopDepot. */
 function OpexLongGoodsIsLoopLine(line)
 {
   return line != null && ("v181Loop" in line) && line.v181Loop
@@ -92,16 +92,16 @@ function OpexLongGoodsIsLoopDepot(line, depot)
       || (("depot2" in line) && line.depot2 != null && depot == line.depot2);
 }
 
-/* v233l_loop_service bit 2 (porte B integ7_gateB_rail_50x10_p2_20261202, classe B,
+/* Entretien des rames en boucle (incident observe,
  * 7 trains perdus) : sans ordre de depot, OpenTTD envoie un train a l'entretien
  * automatique au depot le plus proche (Vehicle::NeedsAutomaticServicing, desactive
  * des que la liste contient un ordre de depot). Un train charge vers B trouve ainsi,
- * par l'aiguillage de gorge, un depot pose sur la voie 2 (126 graine 999533, 103
- * graine 512) dont la seule sortie praticable part vers A : il est perdu. Chaque
+ * par l'aiguillage de gorge, un depot pose sur la voie 2
+ * dont la seule sortie praticable part vers A. Il est alors perdu. Chaque
  * groupe d'ordres de la boucle recoit en fin de liste un ordre d'entretien si besoin
  * au depot de voie 2 : [A, B, D2]. A et B gardent leurs indices ; les ordres sont
  * cherches par gare ailleurs. Depuis le bit 4 (fige le 20/12 avec le masque 7), le depot
- * vise doit avoir son double raccord : voir OpexV233LLoopServiceReach, qui fait la pose.
+ * vise doit avoir son double raccord : voir OpexLongGoodsAdjustServiceDepotOrders, qui fait la pose.
  * Rend le nombre d'ordres ajoutes. */
 function OpexLongGoodsUpdateLoopServiceOrders(line)
 {
@@ -110,9 +110,9 @@ function OpexLongGoodsUpdateLoopServiceOrders(line)
   return OpexLongGoodsAdjustServiceDepotOrders(line);
 }
 
-/* v233l_loop_service bit 4 (partie 34 de buildprompt_gateB_rail_50x10_p2_20261202,
- * graine 123456 : depot de voie 2 (1,181) a un seul raccord, 49 releves de trains
- * perdus en route vers lui ; l'achat de 887 puis de 1135 n'a pas ete bloque).
+/* Acces au depot dans les deux sens. Un depot de voie 2 a un seul raccord
+ * peut accepter l'achat de nouvelles rames alors que les trains deja en ligne
+ * ne peuvent plus l'atteindre pour l'entretien.
  *
  * Sens des voies, lu dans le code :
  * - tiles1 et tiles2 vont toutes deux de A vers B (OpexTraceTrackTiles(stationA, ...,
@@ -166,8 +166,8 @@ function OpexLongGoodsDepotTwoWay(depot)
   return OpexLongGoodsDepotLinks(depot) == 2;
 }
 
-/* v233l_loop_service bit 4 (avec le bit 2) : l'ordre d'entretien si besoin ne vise
- * qu'un depot de la boucle qui passe OpexV233LLoopDepotTwoWay : depot de voie 2, sinon
+/* l'ordre d'entretien si besoin ne vise
+ * qu'un depot de la boucle qui passe OpexLongGoodsDepotTwoWay : depot de voie 2, sinon
  * depot de voie 1, sinon aucun ordre de depot. Un ordre d'entretien de la boucle deja
  * present (dernier ordre, OF_SERVICE_IF_NEEDED sans OF_GOTO_NEAREST_DEPOT, vers
  * line.depot ou line.depot2) qui vise un depot ne passant pas le test est remplace
@@ -440,7 +440,7 @@ function OpexLongGoodsEvalSource(source, cargo, lines)
     reasons = reasons, reason = "" };
 }
 
-/* retained (v233l_reemit) : un couple retenu n'est pas une visite du curseur de
+/* retained : un couple retenu n'est pas une visite du curseur de
  * villes ; seul le curseur avance townCursor. Au defaut, retained est faux. */
 function OpexLongGoodsAdmitPair(context, source, town, retained = false)
 {
@@ -448,7 +448,7 @@ function OpexLongGoodsAdmitPair(context, source, town, retained = false)
   if (!retained) context.visits++;
   if (!context.ready) { context.reason = "not_ready"; context.ops += OpexOpsMeasureEnd(mark); return false; }
   local distance = AIMap.DistanceManhattan(source.tile, town.tile);
-  /* PO01C peut suspendre entre Source et Admit : dater l'offre figee, pas
+  /* Le generateur asynchrone peut suspendre entre Source et Admit : dater l'offre figee, pas
    * une observation plus neuve arrivee entre-temps dans context.row. */
   local reason = !OpexLongGoodsSampleFresh(context.sampleMonth, OpexLongGoodsCurrentMonth()) ? "stale" :
       (distance < LONG_GOODS_DISTANCE_MIN || distance > LONG_GOODS_DISTANCE_MAX ? "distance" : "OK");
@@ -467,12 +467,12 @@ function OpexLongGoodsFinishSource(context, source)
       + " budget=" + LONG_GOODS_SLICE_OPS);
 }
 
-/* v233l_reemit : couples V233L admis (CANDIDATE emis), reproposes a chaque passe du
+/* couples de biens longue distance admis (CANDIDATE emis), reproposes a chaque passe du
  * generateur tant qu'ils n'ont ete ni tentes ni abandonnes et qu'ils restent
  * admissibles. Le curseur de villes n'emet un couple qu'une fois ; si le vivier est
  * remplace pendant que le creneau rail est pris (search_in_progress) ou pendant un
- * differe EB14, le couple disparaissait sans avoir ete tente.
- * Cle = cle d'abandon OpexAbandonedPairKey d'un candidat V233L
+ * differe par bandes, le couple disparaissait sans avoir ete tente.
+ * Cle = cle d'abandon OpexAbandonedPairKey d'un candidat de biens longue distance
  * ("freight|cargo|industrie|tVille") : _markPairAbandoned et la tentative de
  * _tryBuildRailProject retirent le couple avec la cle qu'ils calculent deja.
  * Valeur : { src, town, cargo, last } ; last = rang de la derniere evaluation, pour
@@ -481,7 +481,7 @@ function OpexLongGoodsFinishSource(context, source)
  * OpexMakeCandidate (production et economie du moment) et le preflight de site.
  * Non sauvegardee, volontairement : apres rechargement la table est vide, le
  * generateur ne visite plus que les villes du curseur, exactement comme
- * v233l_reemit=0, jusqu'a la prochaine admission. */
+ * sans reemission, jusqu'a la prochaine admission. */
 LONG_GOODS_REEMIT_PAIRS <- {};
 LONG_GOODS_REEMIT_SEQ <- 0;
 
@@ -516,10 +516,10 @@ function OpexLongGoodsCompareReemit(a, b)
 }
 
 /* Debut de passe pour une source : couples retenus de cette source, les moins
- * recemment evalues d'abord, et part de la tranche V233L_SLICE_OPS qui leur
+ * recemment evalues d'abord, et part de la tranche de biens longue distance_SLICE_OPS qui leur
  * revient. Chaque couple retenu et chaque ville du curseur coutent une evaluation
  * de paire par le meme chemin (Admit, service, economie, preflight) ; la part des
- * retenus est donc proportionnelle a leur nombre n parmi les n + V233L_TOWNS
+ * retenus est donc proportionnelle a leur nombre n parmi les n + de biens longue distance_TOWNS
  * evaluations demandees a la passe. Le cout de cette preparation compte dans
  * context.ops, donc dans la meme tranche. */
 function OpexLongGoodsBeginReemit(context, source, cargo, townSinks)
@@ -562,7 +562,7 @@ function OpexLongGoodsNextReemit(reemit, context, index)
 
 /* Classement des causes de rejet d'un couple retenu, en un seul endroit.
  * Passageres : la production d'une usine de biens arrive par a-coups (c'est ce que
- * mesurent OpexV233LDurable et OpexV233LFresh) ; fenetre, fraicheur, residu,
+ * mesurent OpexLongGoodsSourceDurable et OpexLongGoodsSampleFresh) ; fenetre, fraicheur, residu,
  * intrant du mois et economie du moment basculent d'un mois a l'autre, et un
  * inventaire de lignes interrompu (budget) ne prouve rien. Le couple reste et la
  * rotation par `last` le reevalue aux passes suivantes.
@@ -601,7 +601,7 @@ function OpexLongGoodsRejectReemit(context, retained, cause)
         + " retained=" + LONG_GOODS_REEMIT_PAIRS.len());
 }
 
-/* Candidat V233L emis : un couple retenu est journalise comme reemis, un couple
+/* Candidat de biens longue distance emis : un couple retenu est journalise comme reemis, un couple
  * nouveau entre dans la table. */
 function OpexLongGoodsEmitCandidate(source, town, cargo, retained, candidate)
 {
@@ -630,7 +630,7 @@ function OpexLongGoodsPlatformPlans(catalog, candidate, phase = "build")
   local plansA = scanA.plans;
   foreach (p in plansA) {
       if (!OpexLongGoodsPlatformTouches(p, industry, true, catalog.railCoverage)) continue;
-      local station = candidate.v233InputStation;
+      local station = candidate.goodsInputStation;
       /* Meme captage, StationID partage si le moteur l'autorise. Une note GOOD
        * deja active est relevee au recalcul, pas la note du cargo entrant. */
       local shared = false;
@@ -712,7 +712,7 @@ function OpexLongGoodsPlatformPlans(catalog, candidate, phase = "build")
  * seul sens de quai traversant ; a contexte nul il reste inchange. */
 function OpexLongGoodsMatchesPrimaryEnd(plan, original)
 {
-  if (("v233OtherEnd" in plan) && plan.v233OtherEnd == 1) return true;
+  if (("usesOppositeEnd" in plan) && plan.usesOppositeEnd == 1) return true;
   return OpexSameStationEnd(plan, original);
 }
 
@@ -750,7 +750,7 @@ function OpexLongGoodsDetachReturnEnd(plan)
   if (!("parallels" in plan) || plan.parallels == null) return;
   local kept = [];
   foreach (p in plan.parallels) {
-    if (("v233OtherEnd" in p) && p.v233OtherEnd == 1) continue;
+    if (("usesOppositeEnd" in p) && p.usesOppositeEnd == 1) continue;
     kept.append(p);
   }
   plan.parallels = kept;
@@ -771,7 +771,7 @@ function OpexLongGoodsSamePlatformOther(p)
   local otherLead = OpexRailOffsetTileChecked(otherExit, -dx, -dy);
   if (otherLead == null || otherLead == p.lead || otherLead == p.station_exit || otherLead == otherExit) return null;
   return { anchor = p.anchor, step = p.step, length = p.length, direction = p.direction,
-    station_exit = otherExit, lead = otherLead, v233OtherEnd = 1 };
+    station_exit = otherExit, lead = otherLead, usesOppositeEnd = 1 };
 }
 
 /* Lenient = rail sur lead et front. Strict = rail aussi sur after, via beyond.
@@ -851,7 +851,7 @@ function OpexLongGoodsInstallReturnEnd(plan)
 
 /* Une seule paire en construction : aucun quai/lead secondaire ne doit etre
  * consomme par la voie primaire. Meme reservation pour A* direct, reprenable
- * et preplanification, y compris la sonde inverse V294f.
+ * et preplanification, y compris la recherche en sens inverse.
  * Le supplement de voie 1 est le premier axe lenient (deux BuildRail), comme
  * avant TRACK4. Un axe strict ferme n'ajoute pas de lateral ni l'autre bout
  * a cet interdit. En conflit avec le depart primaire, on lache after puis
@@ -956,7 +956,7 @@ function OpexLongGoodsBuildDoubleEnds(candidate, plansA, plansB, clearance)
   return ignored;
 }
 
-/* Diagnostic exact du filtre V190, avant toute recherche de voie 2. */
+/* Diagnostic exact du filtre de voie parallele, avant toute recherche de voie 2. */
 function OpexLongGoodsLogDoublePlatform(candidate, platform, side, forbidden)
 {
   foreach (p in platform.parallels) {
@@ -969,7 +969,7 @@ function OpexLongGoodsLogDoublePlatform(candidate, platform, side, forbidden)
         if (t in forbidden) { reason = "PRIMARY_HITS_PLATFORM"; tile = t; break; }
       }
     }
-    if (reason == "OK" && ("v233OtherEnd" in p) && p.v233OtherEnd == 1) reason = "OTHER_END";
+    if (reason == "OK" && ("usesOppositeEnd" in p) && p.usesOppositeEnd == 1) reason = "OTHER_END";
     OpexLongGoodsLog("DOUBLE", "src=" + candidate.src + " dst=" + candidate.dst
         + " phase=platform side=" + side + " reason=" + reason + " tile=" + tile
         + " anchor=" + platform.anchor + " parallel=" + p.anchor + " lead=" + p.lead);
@@ -980,7 +980,7 @@ function OpexRailPlanLongDoubleTrack(catalog, candidate, planA, planB, tiles, it
 {
   local cross = OpexRailCollectBridgeCrossingTiles(tiles);
   ::RAIL_BRIDGE_CROSS_TILES = cross;
-  if ("v233Enclosed" in candidate) candidate.v233Enclosed = null;
+  if ("enclosedLeads" in candidate) candidate.enclosedLeads = null;
   local routeLength = 0;
   for (local i = 1; i < tiles.len(); i++) routeLength += AIMap.DistanceManhattan(tiles[i - 1], tiles[i]);
   local supplied = iterations;
@@ -1023,7 +1023,7 @@ function OpexRailPlanLongDoubleTrack(catalog, candidate, planA, planB, tiles, it
 
 /* Budget de voie 2 independant du reliquat de voie 1. 64 iterations par case,
  * bornees a 8000..24000 : formule experimentale historique, sans mesure de
- * calibration citee en revue 31 P3-2 ; deadline commune inchangee. */
+ * calibration citee ; deadline commune inchangee. */
 function OpexLongGoodsReturnTrackBudget(routeLength)
 {
   return min(24000, max(8000, routeLength * 64));
@@ -1056,7 +1056,7 @@ function OpexLongGoodsLogExitProbe(candidate, p, side, forbidden)
 
 /* Meme longueur et selection que OpexBuildTrack : le type le plus rapide de
  * AIBridgeList_Length(manhattan + 1), celui que la pose utilisera. L'erreur
- * 260 du smoke est AIError.ERR_AREA_NOT_CLEAR (pas 261, pas une longueur, une
+ * 260 indique AIError.ERR_AREA_NOT_CLEAR (pas 261, pas une longueur, une
  * pente ou un type absent : la liste n'etait pas vide). Un autre type de la
  * meme portee est journalise mais pas retenu : le constructeur partage ne
  * consomme pas un type par ouvrage et rejoue Begin(). Capturer l'erreur AVANT
@@ -1268,8 +1268,8 @@ function OpexLongGoodsSlideBridgeAxial(candidate, trace, index, forbidden)
   udx = udx > 0 ? 1 : (udx < 0 ? -1 : 0);
   udy = udy > 0 ? 1 : (udy < 0 ? -1 : 0);
   if (cur - prev != (next - cur) / dist || after - next != (next - cur) / dist) return null;
-  /* Decalages enumeres historiquement ; aucune derivation mesuree citee
-   * en revue du 07/12, etape 31 P3-3. */
+  /* Decalages enumeres historiquement ; aucune mesure ne permet
+   * de deduire ces decalages. */
   local nudges = [
     [1, 1], [-1, -1], [2, 2], [-2, -2], [3, 3], [-3, -3], [4, 4], [-4, -4],
     [1, 0], [2, 0], [3, 0], [-1, 0], [-2, 0],
@@ -1371,7 +1371,7 @@ function OpexLongGoodsIsAboveBridge(tile)
     local head = null;
     local ux = axis[0];
     local uy = axis[1];
-    /* Borne diagnostique historique de 32, pas max_bridge_length (revue 31 P3-3). */
+    /* Borne diagnostique historique de 32, pas max_bridge_length. */
     for (local step = 1; step <= 32; step++) {
       local t = OpexRailOffsetTileChecked(tile, ux * step, uy * step);
       if (t == null) break;
@@ -1447,7 +1447,7 @@ function OpexLongGoodsOffsetBridgeSide(candidate, trace, index, forbidden)
   local perps = [[-udy, udx], [udy, -udx]];
   /* Indice de perpendiculaire, amplitude laterale, glissement de la tete
    * lointaine. La tete proche reste en face de cur : un seul coude suffit.
-   * Liste historique sans calibration citee (revue 31 P3-3). */
+   * Liste historique sans calibration citee. */
   local specs = [
     [0, 1, 0], [1, 1, 0],
     [0, 2, 0], [1, 2, 0],
@@ -1468,7 +1468,7 @@ function OpexLongGoodsOffsetBridgeSide(candidate, trace, index, forbidden)
     local lateral = spec[1];
     local endSlide = spec[2];
     local gap = dist + endSlide;
-    /* 20 recopie la borne historique V294_RAIL_BRIDGE_LEN, sans lecture ici. */
+    /* 20 recopie la borne historique RAIL_MAX_BRIDGE_TUNNEL_LEN, sans lecture ici. */
     if (gap < 2 || gap + 1 > 20) continue;
     local newStart = OpexRailOffsetTileChecked(cur, px * lateral, py * lateral);
     local newEnd = OpexRailOffsetTileChecked(next, px * lateral + udx * endSlide, py * lateral + udy * endSlide);
@@ -1653,7 +1653,7 @@ function OpexLongGoodsFenceParallelWindow(tiles, left, right, margin, ignored)
 function OpexLongGoodsPairedPlatformAnchor(primary, parallel)
 {
   if (primary == null || parallel == null) return -1;
-  if (("v233OtherEnd" in parallel) && parallel.v233OtherEnd == 1) return -1;
+  if (("usesOppositeEnd" in parallel) && parallel.usesOppositeEnd == 1) return -1;
   if (primary.step != parallel.step || primary.length != parallel.length
       || primary.direction != parallel.direction) return -1;
   local sideways = primary.step == 1 ? AIMap.GetMapSizeX() : 1;
@@ -1687,7 +1687,7 @@ function OpexLongGoodsLogPoseFailure(candidate, step, anchor, err)
 }
 
 /* 1 = paire posee, 0 = pas adjacente, -1 = la commande a echoue.
- * v233Pair n'est ecrit qu'apres succes, pour le rollback. */
+ * parallelRollbackPlan n'est ecrit qu'apres succes, pour le rollback. */
 function OpexLongGoodsBuildAdjacentPair(candidate, primary, parallel, stepName, stnErrors = null)
 {
   local first = OpexLongGoodsPairedPlatformAnchor(primary, parallel);
@@ -1703,8 +1703,8 @@ function OpexLongGoodsBuildAdjacentPair(candidate, primary, parallel, stepName, 
     OpexLongGoodsLogPoseFailure(candidate, stepName, first, err);
     return -1;
   }
-  if ("v233Pair" in primary) primary.v233Pair = parallel;
-  else primary.v233Pair <- parallel;
+  if ("parallelRollbackPlan" in primary) primary.parallelRollbackPlan = parallel;
+  else primary.parallelRollbackPlan <- parallel;
   if (DECISION_LOG) OpexLongGoodsLog("DOUBLE", "src=" + candidate.src + " dst=" + candidate.dst
       + " phase=build step=" + stepName + " reason=PAIRED anchor=" + first
       + " length=" + primary.length + " station=" + station);
@@ -1735,8 +1735,8 @@ function OpexLongGoodsBuildSinglePlatform(candidate, platform, stationId, stepNa
 
 function OpexLongGoodsRollbackBuiltPair(plan)
 {
-  if (plan == null || !("v233Pair" in plan) || plan.v233Pair == null) return;
-  local extra = plan.v233Pair;
+  if (plan == null || !("parallelRollbackPlan" in plan) || plan.parallelRollbackPlan == null) return;
+  local extra = plan.parallelRollbackPlan;
   for (local i = 0; i < extra.length; i++) {
     local t = extra.anchor + extra.step * i;
     if (AIRail.IsRailStationTile(t)) OpexRailRollbackStationTile(t, "v233l_rb_pair");
@@ -1747,11 +1747,11 @@ function OpexLongGoodsRollbackBuiltPair(plan)
 function OpexLongGoodsMarkEnclosedExit(candidate, lead)
 {
   if (candidate == null || lead == null) return;
-  if (!("v233Enclosed" in candidate) || candidate.v233Enclosed == null) {
-    if ("v233Enclosed" in candidate) candidate.v233Enclosed = {};
-    else candidate.v233Enclosed <- {};
+  if (!("enclosedLeads" in candidate) || candidate.enclosedLeads == null) {
+    if ("enclosedLeads" in candidate) candidate.enclosedLeads = {};
+    else candidate.enclosedLeads <- {};
   }
-  if (!(lead in candidate.v233Enclosed)) candidate.v233Enclosed[lead] <- true;
+  if (!(lead in candidate.enclosedLeads)) candidate.enclosedLeads[lead] <- true;
 }
 
 /* Marche droite dans l'axe de sortie. Le premier obstacle est nomme
@@ -1886,11 +1886,11 @@ function OpexLongGoodsProbeCandidateHeads(candidate, plansA, plansB, forbidden, 
  * Si toutes sont suspectes, l'A* doit les essayer toutes. */
 function OpexLongGoodsPreferOpenExits(plans, candidate)
 {
-  if (plans == null || candidate == null || !("v233Enclosed" in candidate)
-      || candidate.v233Enclosed == null) return plans;
+  if (plans == null || candidate == null || !("enclosedLeads" in candidate)
+      || candidate.enclosedLeads == null) return plans;
   local alternatives = 0;
   foreach (p in plans)
-    if (!("lead" in p) || !(p.lead in candidate.v233Enclosed)) alternatives++;
+    if (!("lead" in p) || !(p.lead in candidate.enclosedLeads)) alternatives++;
   if (alternatives == 0 || plans.len() <= 1) {
     if (DECISION_LOG) OpexLongGoodsLog("DOUBLE", "src=" + candidate.src + " dst=" + candidate.dst
         + " phase=search reason=KEEP_UNCERTAIN heads=" + plans.len());
@@ -1898,7 +1898,7 @@ function OpexLongGoodsPreferOpenExits(plans, candidate)
   }
   local kept = [];
   foreach (p in plans) {
-    if (("lead" in p) && (p.lead in candidate.v233Enclosed)) {
+    if (("lead" in p) && (p.lead in candidate.enclosedLeads)) {
       if (DECISION_LOG) OpexLongGoodsLog("DOUBLE", "src=" + candidate.src + " dst=" + candidate.dst
           + " phase=search reason=DROP_ENCLOSED lead=" + p.lead);
       continue;
@@ -1910,7 +1910,7 @@ function OpexLongGoodsPreferOpenExits(plans, candidate)
 
 /* Heuristiques de reparation : jusqu'a 7 examens (repairs=0..6), rayons
  * 4/8/16, marge 20 et budget span^2*48 borne a 1000..8000. Aucune mesure
- * de dimensionnement citee en revue du 07/12, etape 31 P3-3. */
+ * de dimensionnement documentee. */
 function OpexLongGoodsRepairParallelTrack(candidate, trace, forbidden, planA, planB, budget, deadline)
 {
   local result = { trace = null, iterations = 0, enclosedLead = null };
@@ -1974,7 +1974,7 @@ function OpexLongGoodsRepairParallelTrack(candidate, trace, forbidden, planA, pl
       foreach (t, unused in blocked) ignored.append(t);
       for (local i = 0; i < tiles.len(); i++)
         if (i < left || i > right) ignored.append(tiles[i]);
-      /* Marge libre 20. L'epaisseur du cadre est V294_RAIL_BRIDGE_LEN. */
+      /* Marge libre 20. L'epaisseur du cadre est RAIL_MAX_BRIDGE_TUNNEL_LEN. */
       OpexLongGoodsFenceParallelWindow(tiles, left, right, 20, ignored);
       local cap = min(budget - result.iterations, min(8000, max(1000, span * span * 48)));
       if (cap <= 0 || AIController.GetTick() >= deadline) return result;
@@ -2107,7 +2107,7 @@ function OpexLongGoodsRailTripletRefused(prev, cur, next)
 /* Dernier index de la zone bloquee. Un saut natif compte ses deux tetes.
  * Un sol libre dont le triplet suivant est quand meme refuse (260 sur le
  * voisin, ou tablier classe a tort) reste dans la zone. Plafond historique
- * de 24 examens, sans derivation mesuree citee en revue 31 P3-3. */
+ * de 24 examens, sans derivation mesuree citee. */
 function OpexLongGoodsFindBlockedSpan(tiles, index)
 {
   local last = index;
@@ -2135,7 +2135,7 @@ function OpexLongGoodsFindBlockedSpan(tiles, index)
 
 /* Interface adjacente avant l'echec, au moins 4 tuiles en arriere quand
  * c'est possible, jamais au milieu d'un ouvrage. -1 si aucune. Le recul
- * maximal de 16 est historique, sans calibration citee en revue 31 P3-3. */
+ * maximal de 16 est historique, sans calibration citee. */
 function OpexLongGoodsFindRepairAnchor(tiles, index)
 {
   local left = -1;
@@ -2252,7 +2252,7 @@ function OpexLongGoodsCollectBlockedSet(ctx)
 
 /* Une fenetre, le budget local span^2*48, la meme greffe que SPLICED.
  * Rien n'est pose. null si le detour ne se raccorde pas. La cloture de
- * 20 cases est une marge historique (revue du 07/12, etape 32 P3-7). */
+ * 20 cases est une marge historique. */
 function OpexLongGoodsSearchBypassTrace(candidate, tiles, structures, blocked, left, right, index, zone, cap, deadline)
 {
   if (left < 0 || right <= left + 1 || right >= tiles.len()) return null;
@@ -2289,7 +2289,8 @@ function OpexLongGoodsSearchBypassTrace(candidate, tiles, structures, blocked, l
   local joined = OpexLongGoodsSpliceParallelPath(tiles, tail, left, right, ban);
   if (joined == null) return { search = search, joined = null };
   if (!OpexLongGoodsValidTurnGeometry(candidate, joined)) return { search = search, joined = null };
-  if (!OpexJoinPathIsDedicated(joined) || !OpexJoinPathIsDedicated(tail))
+  if (!(RAIL_GOODS_BYPASS ? OpexGoodsBypassDedicated(tiles, joined, left, blocked)
+                          : OpexJoinPathIsDedicated(joined)) || !OpexJoinPathIsDedicated(tail))
     return { search = search, joined = null };
   local kept = [];
   if (structures != null) {
@@ -2312,7 +2313,7 @@ function OpexLongGoodsSearchBypassTrace(candidate, tiles, structures, blocked, l
  * au rollback actuel. tiles : reprendre la pose a restart. null : pas un
  * obstacle local, le constructeur continue comme avant. Trois greffes,
  * span^2*48 borne a 1000..8000 et cap/3 ticks IA sont des heuristiques
- * historiques, sans conversion mesuree iterations/ticks (revue 32 P3-7). */
+ * historiques, sans conversion mesuree iterations/ticks. */
 function OpexLongGoodsRepairPoseFailure(ctx, tiles, structures, index, failedTile, error)
 {
   if (ctx == null || tiles == null || !OpexLongGoodsIsLocalBuildError(error, failedTile)) return null;
@@ -2428,16 +2429,16 @@ function OpexLongGoodsIsFlatBuildable(tile)
   return AIMap.IsValidTile(tile) && AITile.IsBuildable(tile) && AITile.GetSlope(tile) == AITile.SLOPE_FLAT;
 }
 
-/* v233l_reserve_fix : sortie de l'A* rail (rail_path.nut, _Probe) ouverte si la tuile
+/* sortie de l'A* rail (rail_path.nut, _Probe) ouverte si la tuile
  * est constructible ou route ; classe 0 sinon. Bord de carte (-1) : fermee. */
 function OpexLongGoodsIsExitTileOpen(tile)
 {
   return tile >= 0 && (AITile.IsBuildable(tile) || AIRoad.IsRoadTile(tile));
 }
 
-/* v233l_reserve_fix : depuis un lead, l'A* n'avance que tout droit ou sur un lateral
+/* depuis un lead, l'A* n'avance que tout droit ou sur un lateral
  * (ni retour ni virage a 90 degres). Le lateral vers l'amorce soeur est reserve par
- * V190 (voie 2) ou porte la voie 1 : chaque amorce doit sortir par le pas droit
+ * la voie 2 ou porte la voie 1 : chaque amorce doit sortir par le pas droit
  * (fx, fy) ou par son lateral exterieur (ox, oy), sinon la file se vide (NOPA). */
 function OpexLongGoodsLeadHasClearExit(lead, fx, fy, ox, oy)
 {
@@ -2445,7 +2446,7 @@ function OpexLongGoodsLeadHasClearExit(lead, fx, fy, ox, oy)
       || OpexLongGoodsIsExitTileOpen(OpexLongGoodsOffsetTile(lead, ox, oy));
 }
 
-/* v233l_foreign_platform : nature de ce qui, a nous, touche l'arriere d'un quai
+/* nature de ce qui, a nous, touche l'arriere d'un quai
  * neuf dans son axe (null si rien). end = case extreme du quai cote arriere,
  * (dx, dy) = pas unitaire de end vers la case arriere. Une gare de meme axe,
  * une voie dont une piece touche le bord commun, un depot ouvert sur end ou une
@@ -2481,8 +2482,8 @@ function OpexLongGoodsCheckForeignBack(end, dx, dy, direction)
   return (AIRail.GetRailTracks(back) & mask) != 0 ? "rail" : null;
 }
 
-/* v233l_foreign_platform bit 2 : meme regle pour un quai simple d'une case de
- * large (OpexJoinPlatformPlans, OpexV264TrySpreadAnchor, OpexEB6Single).
+/* meme regle pour un quai simple d'une case de
+ * large (OpexJoinPlatformPlans, OpexRailTrySpreadJoinAnchor, OpexEB6Single).
  * anchor = premiere case, direction = axe du quai (NE_SW = axe X, script_rail.cpp),
  * leadFar = l'amorce est apres la derniere case (station_exit = derniere case).
  * Seul le bout oppose a l'amorce est regarde : l'amorce elle-meme est exigee
@@ -2509,7 +2510,7 @@ function OpexLongGoodsProbePlatformSite(anchor, length, axis, sign, side, cargo,
   local ux = axis == 0 ? 1 : 0, uy = axis == 0 ? 0 : 1;
   local step = axis == 0 ? 1 : AIMap.GetMapSizeX();
   local direction = axis == 0 ? AIRail.RAILTRACK_NE_SW : AIRail.RAILTRACK_NW_SE;
-  /* v233l_foreign_platform bit 1 : geometrie deja refusee pour un quai etranger.
+  /* geometrie deja refusee pour un quai etranger.
    * Si la meme piece a nous touche encore l'arriere du meme quai, la sonde
    * complete refuserait aussi (tous ses tests sont des refus) : on saute les
    * lectures de terrain. Sinon la memoire tombe et la sonde rejoue. La memoire
@@ -2542,7 +2543,7 @@ function OpexLongGoodsProbePlatformSite(anchor, length, axis, sign, side, cargo,
   local lead2 = OpexLongGoodsOffsetTile(anchor2, ux * leadIndex, uy * leadIndex);
   if (!OpexLongGoodsIsFlatBuildable(lead)) { stats.terrain++; return null; }
   if (!OpexLongGoodsIsFlatBuildable(lead2)) { stats.parallel++; return null; }
-  /* v233l_reserve_fix : amorce en poche (seule sortie = l'amorce soeur). L'amorce
+  /* amorce en poche (seule sortie = l'amorce soeur). L'amorce
    * soeur est decalee de (uy, ux) * side ; le pas droit vaut (ux, uy) * sign. */
   if (!OpexLongGoodsLeadHasClearExit(lead, ux * sign, uy * sign, -uy * side, -ux * side)
       || !OpexLongGoodsLeadHasClearExit(lead2, ux * sign, uy * sign, uy * side, ux * side)) {
@@ -2554,7 +2555,7 @@ function OpexLongGoodsProbePlatformSite(anchor, length, axis, sign, side, cargo,
     if (!OpexLongGoodsIsFlatBuildable(OpexLongGoodsOffsetTile(anchor, ux * i, uy * i))) { stats.terrain++; return null; }
     if (!OpexLongGoodsIsFlatBuildable(OpexLongGoodsOffsetTile(anchor2, ux * i, uy * i))) { stats.parallel++; return null; }
   }
-  /* v233l_foreign_platform : l'arriere de chaque quai (index -1 ou length, oppose
+  /* l'arriere de chaque quai (index -1 ou length, oppose
    * a l'amorce) ne doit prolonger rien qui soit a nous dans l'axe. */
   {
     local backIndex = sign > 0 ? 0 : length - 1;
@@ -2602,7 +2603,7 @@ function OpexLongGoodsProbePlatformSite(anchor, length, axis, sign, side, cargo,
   p.parallel <- { anchor = anchor2, step = step, length = length, direction = direction,
     station_exit = anchor2 + exitIndex * step, lead = lead2 };
   p.parallels <- [p.parallel];
-  if (host != null) { p.stationId <- host.station; p.v233Airport <- host.station; }
+  if (host != null) { p.stationId <- host.station; p.hostAirportStationId <- host.station; }
   return p;
 }
 
@@ -2630,7 +2631,7 @@ function OpexLongGoodsSearchSiteRings(center, length, cargo, coverage, producing
     /* Jamais de TTL sur une recherche en attente ni sur un indice positif.
      * Un plafond total reste censure, avec delai de 180 jours avant nouvel essai.
      * TTL 30/180 jours : choix historiques, sans calibration de peremption
-     * citee en revue du 07/12, etape 32 P3-7. */
+     * documentee. */
     if (now < old.used || (old.done && old.hints.len() == 0
         && now - old.date > (old.limited ? 180 : 30))) delete LONG_GOODS_SITE_CACHE[key];
     else action = old.done ? "cached" : "continue";
@@ -2684,7 +2685,7 @@ function OpexLongGoodsSearchSiteRings(center, length, cargo, coverage, producing
     }
     local anchor = OpexLongGoodsOffsetTile(center, dx, dy);
     local clear = anchor >= 0 && OpexLongGoodsIsFlatBuildable(anchor);
-    /* Fenetre rapide spread x spread centree sur l'aeroport (12x12 au banc).
+    /* Fenetre rapide spread x spread centree sur l'aeroport (12x12 dans le cas mesure).
      * Le coin negatif de l'anneau pair est exclu pour ne pas scanner 13x13. */
     if (host != null && (dx < -((host.spread - 1) / 2) || dy < -((host.spread - 1) / 2))) clear = false;
     /* Un centre occupe refuse les huit geometries d'un coup. */
@@ -2762,7 +2763,7 @@ function OpexLongGoodsAdvanceSrcSite(candidate, site, coverage)
 
 /* Rayon du carre urbain : 12 jusqu'a 3000 hab., puis +2 par millier au-dela,
  * plafond 18. Heuristique historique de population, non derivee des zones
- * du jeu ni d'une mesure citee (revue du 07/12, etape 32 P3-7). */
+ * du jeu ni d'une mesure citee. */
 function OpexLongGoodsFunnelTownRadius(population)
 {
   if (population <= 3000) return 12;
@@ -2862,7 +2863,7 @@ function OpexLongGoodsFunnelThroatBuildable(anchor, length, axis, sign)
   return OpexLongGoodsIsFlatBuildable(OpexLongGoodsOffsetTile(lead, -px, -py));
 }
 
-/* AITestMode reste dans OpexV233LSiteProbe. Un quai qui n'est plus plat
+/* AITestMode reste dans OpexLongGoodsProbePlatformSite. Un quai qui n'est plus plat
  * invalide l'ancre ; une tete refusee depend de la source et reste en cache. */
 function OpexLongGoodsFunnelProbeTile(anchor, length, axis, source, cargo, coverage, stats, verdict)
 {
@@ -3227,7 +3228,7 @@ function OpexLongGoodsFunnelValidateSavedEntry(scan)
     if (!(field in scan) || typeof scan[field] != "bool") return false;
   if (!("centerReject" in scan)) scan.centerReject <- false;
   else if (typeof scan.centerReject != "bool") return false;
-  /* 18 reproduit la borne du rayon heuristique d'OpexV233LFunnelRadius. */
+  /* 18 reproduit la borne du rayon heuristique d'OpexLongGoodsFunnelTownRadius. */
   if (scan.town < 0 || (scan.axis != 0 && scan.axis != 1) || scan.radius < 0 || scan.radius > 18
       || scan.length < 1 || scan.length > 64 || scan.cargo < 0 || scan.coverage < 0
       || scan.coverage > 64 || scan.cursor < 0 || scan.cursor > 4096 || scan.total < 0
@@ -3290,7 +3291,7 @@ function OpexLongGoodsStepSiteCache()
 }
 
 /* NoAI 15.3 n'expose pas GetCargoAcceptance sur AIStation. La liste de
- * couverture est le masque moteur (union dedupliquee, arrets C33.2 inclus).
+ * couverture est le masque moteur (union dedupliquee, arrets routiers inclus).
  * radius=0 n'est respecte par AITile qu'avec modified_catchment actif. */
 function OpexLongGoodsJoinHostBounds(station, town, cargo)
 {
@@ -3385,12 +3386,12 @@ function OpexLongGoodsTariffTile(platform)
 }
 
 /* Avant devis/depense : la station a pu s'etendre pendant A*. Proteger ses
- * tuiles et les routes de desserte dans sa boite (+1), y compris C33.2.
+ * tuiles et les routes de desserte dans sa boite (+1), y compris les arrets routiers.
  * Le rollback commun retire des tuiles rail, jamais la station composite. */
 function OpexLongGoodsJoinRouteClear(candidate, plan)
 {
-  if (!("v233Airport" in plan.planB)) return true;
-  local host = OpexLongGoodsJoinHostBounds(plan.planB.v233Airport, candidate.dstTown, candidate.cargo);
+  if (!("hostAirportStationId" in plan.planB)) return true;
+  local host = OpexLongGoodsJoinHostBounds(plan.planB.hostAirportStationId, candidate.dstTown, candidate.cargo);
   local reason = host.reason;
   local parts = AITileList_StationType(host.station, AIStation.STATION_ANY);
   if (reason == "OK") {
@@ -3492,7 +3493,7 @@ function OpexLongGoodsRecheckBeforeBuild(candidate, plan, supplyOnly = false)
   if (supplyOnly) return true;
   local coverage = AIStation.GetCoverageRadius(AIStation.STATION_TRAIN);
   if (!OpexLongGoodsPlatformTouches(plan.planA, industry, true, coverage)) return OpexLongGoodsLogRecheckFail(candidate, plan, "touch");
-  if ("v233Airport" in plan.planB) {
+  if ("hostAirportStationId" in plan.planB) {
     if (!OpexLongGoodsJoinRouteClear(candidate, plan)) return OpexLongGoodsLogRecheckFail(candidate, plan, "join");
   } else if (OpexLongGoodsPlatformCargo(plan.planB.anchor, plan.planB.step, plan.planB.length,
       candidate.cargo, coverage, false) < 8) return OpexLongGoodsLogRecheckFail(candidate, plan, "accept");
@@ -3531,7 +3532,7 @@ function OpexLongGoodsObserveBacklog(line, month)
   local growth = LONG_GOODS_STATE.growth;
   if (!(line.lineId in growth)) {
     /* Plafond historique de lignes suivies, egalement valide au Load ;
-     * aucune derivation citee en revue du 07/12, etape 32 P3-7. */
+     * aucune derivation documentee. */
     if (growth.len() >= 128) return;
     growth.rawset(line.lineId, { month = -1, waiting = [], nextMonth = -1 });
   }
@@ -3551,10 +3552,10 @@ function OpexLongGoodsHasSustainedBacklog(line, waiting, required)
       && row.waiting.len() == 3 && waiting >= required && OpexLongGoodsMinValue(row.waiting) >= required;
 }
 
-/* Capacite mensuelle et tarif issus de la physique C41 et de l'API du jeu.
+/* Capacite mensuelle et tarif issus de la physique du train et de l'API du jeu.
  * Le stock confirme l'exposition, il n'est jamais annualise. Les 30 jours
  * par mois sont une approximation ; le repli d'amortissement a 20 ans est
- * historique, sans age moteur lu dans ce repli (revue 32 P3-7). */
+ * historique, sans age moteur lu dans ce repli. */
 function OpexLongGoodsEvalGrowthMargin(line, vehicle, added, newLoco, newWagons, extraCost = 0)
 {
   local industry = AIIndustry.GetIndustryID(line.originA);
@@ -3611,7 +3612,7 @@ function OpexLongGoodsSelectGrowthLine(owner, year)
     local exportGood = OpexIsLongGoodsCandidate(line);
     local input = !exportGood && OpexLongGoodsCheckInputTarget(line);
     /* 14 trains : plafond historique fixe, pas une capacite de cantons
-     * ni vehicle.max_trains (revue du 07/12, etape 32 P3-7). */
+     * ni vehicle.max_trains. */
     if ((!exportGood && !input) || line.vehicles.len() < 2 || line.vehicles.len() >= 14
         || !("v181Loop" in line) || !line.v181Loop || line.doubleTrack != 1
         || (("scrapping" in line) && line.scrapping) || OpexRailSecondaryWagons(line) > 0) continue;
@@ -3701,7 +3702,7 @@ function OpexLongGoodsStepGrowth(owner)
     if (margin == null || !AIEngine.IsBuildable(loco.id)) { LONG_GOODS_STATE.pending = null; return; }
     local vehicles = AIVehicleList();
     /* 2048 : garde-fou historique de parcours de flotte ; aucune borne
-     * par le reglage courant du jeu (revue du 07/12, etape 32 P3-7). */
+     * par le reglage courant du jeu. */
     if (vehicles.Count() > 2048) { LONG_GOODS_STATE.pending = null; return; }
     pending.before = [];
     for (local v = vehicles.Begin(); !vehicles.IsEnd(); v = vehicles.Next())
@@ -3842,7 +3843,37 @@ function OpexLongGoodsReconcileGrowth(owner)
 {
   if (LONG_GOODS_STATE == null || LONG_GOODS_STATE.pending == null) return;
   local pending = LONG_GOODS_STATE.pending;
-  if (pending.phase == "building") pending.phase = "rollback";
+  if (pending.phase == "building") {
+    /* CloneVehicle peut avoir abouti avant le retour de son numero.
+     * OpexIdentityRepair a deja rattache le train par ses deux gares.
+     * Ne reprendre que le clone unique, jamais un voisin du depot. */
+    local line = owner._findLineById(pending.lineId);
+    local model = pending.vehicle;
+    local found = -1;
+    if (line != null && ("vehicles" in line) && line.vehicles != null && ("cargo" in line)
+        && ("trains" in line) && line.trains >= 0 && line.trains < line.vehicles.len()
+        && !("scrapping" in line && line.scrapping)
+        && AIVehicle.IsValidVehicle(model) && OpexWaterContains(line.vehicles, model)
+        && OpexIdentityMatches(line, model)) {
+      // La reparation ajoute ses rames apres celles deja comptees avant Save.
+      local added = line.vehicles.slice(line.trains);
+      local count = AIVehicle.GetNumWagons(model);
+      foreach (v, unused in AIVehicleList_SharedOrders(model)) {
+        if (v == model || (pending.newVehicle >= 0 && pending.newVehicle != v)
+            || !AIVehicle.IsStoppedInDepot(v) || AIVehicle.GetLocation(v) != pending.depot
+            || OpexWaterContains(pending.before, v) || !OpexWaterContains(added, v)
+            || AIVehicle.GetNumWagons(v) != count
+            || AIVehicle.GetCapacity(v, line.cargo) != AIVehicle.GetCapacity(model, line.cargo)) continue;
+        local i = 0;
+        while (i < count && AIVehicle.GetWagonEngineType(v, i) == AIVehicle.GetWagonEngineType(model, i)) i++;
+        if (i != count) continue;
+        if (found >= 0) return; // Plusieurs candidats : garder la transaction en attente.
+        found = v;
+      }
+    }
+    pending.newVehicle = found;
+    pending.phase = found >= 0 ? "starting" : "rollback";
+  }
   /* starting est repris par identite : un train deja parti n'est pas recree. */
 }
 
@@ -3896,7 +3927,7 @@ function OpexLongGoodsScanSwitchWindow(tilesFrom, tilesTo, atEnd, outbound, limi
 
 /* Index de signal sur le trace reel. Le raccord brut peut etre hors trace :
  * le signal reste sur la voie, juste avant le bout concerne. Fenetre de 12
- * historique, sans derivation geometrique citee en revue 32 P3-7. */
+ * historique, sans derivation geometrique citee. */
 function OpexLongGoodsNearestTraceEndIndex(tiles, atEnd, tile)
 {
   if (tiles == null || tiles.len() < 4) return -1;
@@ -4049,7 +4080,7 @@ function OpexLongGoodsRecoverEndSwitch(line, tiles1, tiles2, atEnd)
 
 /* Apres la fenetre de 6. D'abord 24 tuiles sur les traces, puis le lead
  * parallele du bout effectivement atteint, y compris l'autre extremite.
- * 24 est une extension historique, sans calibration citee en revue 32 P3-7. */
+ * 24 est une extension historique, sans calibration citee. */
 function OpexLongGoodsRecoverSwitches(line, tiles1, tiles2, outA, inA, outB, inB)
 {
   if (outA == null) outA = OpexLongGoodsScanSwitchWindow(tiles2, tiles1, false, true, 24, -1, -1);
@@ -4082,7 +4113,7 @@ function OpexLongGoodsRecoverSwitches(line, tiles1, tiles2, outA, inA, outB, inB
 }
 
 /* Pose reelle. Un raccord brut n'est pas indexe sur le trace : ses quatre
- * tuiles ont ete choisies sur les leads. Sinon, memes arguments que V181. */
+ * tuiles ont ete choisies sur les leads. Sinon, memes arguments que pour la boucle. */
 function OpexLongGoodsBuildSwitchLink(sw, tilesFrom, tilesTo, atEnd, outbound, placed)
 {
   if (sw == null || !("fromIdx" in sw) || !("toIdx" in sw)) return false;

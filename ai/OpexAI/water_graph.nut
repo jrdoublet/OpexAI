@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 jrdoublet
-/* C67.5: water component graph over S=5 blocks and a bounded connectivity oracle
- * (docs/c67_cartographie_contrat.md section 16). Loaded by main.nut; the current
- * consumer is the C67.6 water-exposure probe, not an economic decision path.
+/* Group connected water tiles into blocks of five tiles per side.
+ * The reachability check bounds the search through the block graph.
+ * Only the water coverage probe uses the result.
  * Requires terrain_map.nut (OpexTerrainIds) and budget.nut.
  *
  * Predicate identical to OpexWaterFindConnection: a navigable tile is IsWaterTile; an edge
@@ -161,13 +161,13 @@ class OpexWaterGraph {
       if (j.water[i]) {
         local lx = i % j.w, ly = i / j.w;
         local x = j.b.x0 + lx, y = j.b.y0 + ly;
-        if (lx + 1 < j.w && j.water[i + 1] && src.Connected(x, y, x + 1, y)) {
+        if (lx + 1 < j.w && j.water[i + 1]) {
           this._stats.api_reads++;
-          j.uf[this._find(j.uf, i)] = this._find(j.uf, i + 1);
+          if (src.Connected(x, y, x + 1, y)) j.uf[this._find(j.uf, i)] = this._find(j.uf, i + 1);
         }
-        if (ly + 1 < j.h && j.water[i + j.w] && src.Connected(x, y, x, y + 1)) {
+        if (ly + 1 < j.h && j.water[i + j.w]) {
           this._stats.api_reads++;
-          j.uf[this._find(j.uf, i)] = this._find(j.uf, i + j.w);
+          if (src.Connected(x, y, x, y + 1)) j.uf[this._find(j.uf, i)] = this._find(j.uf, i + j.w);
         }
       }
       if (j.cursor == j.n) { j.phase = 2; j.cursor = 0; }
@@ -177,16 +177,22 @@ class OpexWaterGraph {
       local k = j.cursor++;
       if (k < j.h) {
         local x = j.b.x1 - 1, y = j.b.y0 + k;
-        if (j.b.x1 < this._width && j.water[k * j.w + j.w - 1] && src.IsWater(x + 1, y)) {
+        if (j.b.x1 < this._width && j.water[k * j.w + j.w - 1]) {
           this._stats.api_reads++;
-          j.crossE[k] = src.Connected(x, y, x + 1, y);
+          if (src.IsWater(x + 1, y)) {
+            this._stats.api_reads++;
+            j.crossE[k] = src.Connected(x, y, x + 1, y);
+          }
         }
       } else {
         local c = k - j.h;
         local x = j.b.x0 + c, y = j.b.y1 - 1;
-        if (j.b.y1 < this._height && j.water[(j.h - 1) * j.w + c] && src.IsWater(x, y + 1)) {
+        if (j.b.y1 < this._height && j.water[(j.h - 1) * j.w + c]) {
           this._stats.api_reads++;
-          j.crossS[c] = src.Connected(x, y, x, y + 1);
+          if (src.IsWater(x, y + 1)) {
+            this._stats.api_reads++;
+            j.crossS[c] = src.Connected(x, y, x, y + 1);
+          }
         }
       }
       if (j.cursor == j.h + j.w) this._publishJob();

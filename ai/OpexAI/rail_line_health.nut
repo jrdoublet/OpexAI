@@ -165,6 +165,7 @@ function OpexLineHealthOnIndustryClose(owner, industryId)
     if (!OpexLineHealthIsRailFreight(line)) continue;
     if (OpexLineHealthSourceId(line) != industryId) continue;
     OpexLineHealthSet(line, "lhSrcClosed", true);
+    OpexSaveProjectionDrop(owner, line);
     OpexLineHealthLog("src_closed", line, OpexLineStationId(line, "A"), " industry=" + industryId);
   }
 }
@@ -436,10 +437,14 @@ function OpexRailLineHealthStep(owner, year)
         /* Une ligne saine ne porte aucun champ lh* hormis l'empreinte de source : rien n'est
          * ecrit tant que l'acceptation tient, et les champs d'une perte passee sont supprimes
          * (cout de Save(), voir OPEX_SAVE_LINE_SKIP dans persist.nut). */
-        if (lost >= 0) OpexLineHealthClearAcceptState(line);
+        if (lost >= 0) {
+          OpexLineHealthClearAcceptState(line);
+          OpexSaveProjectionDrop(owner, line);
+        }
       } else if (lost < 0) {
         OpexLineHealthSet(line, "lhAcceptLost", now);
         OpexLineHealthSet(line, "lhRemedyDue", true);
+        OpexSaveProjectionDrop(owner, line);
         OpexLineHealthLog("accept_lost", line, stationId, " tile=" + line.stationB
             + " accept_before=1 accept_after=0 cost=0");
       } else if (fix != null) {
@@ -455,6 +460,7 @@ function OpexRailLineHealthStep(owner, year)
           OpexLineHealthSet(line, "lhTried", tried);
           OpexLineHealthSet(line, "lhFix", null);
           OpexLineHealthSet(line, "lhRemedyDue", true);
+          OpexSaveProjectionDrop(owner, line);
           OpexLineHealthLog("accept_fix_failed", line, stationId, " tile=" + fix.tile
               + " piece=" + fix.kind + " tile_accept=" + fix.accept
               + " accept_before=0 accept_after=0 cost=" + fix.cost
@@ -480,6 +486,8 @@ function OpexRailLineHealthStep(owner, year)
     if (remedyDone || !OpexLineHealthGet(line, "lhRemedyDue", false)) continue;
     if (OpexLineHealthGet(line, "lhRemedyMonth", -1) == ym) continue;
     OpexLineHealthSet(line, "lhRemedyMonth", ym);
+    // La pose peut suspendre le script, garder la ligne vivante pendant le remede.
+    OpexSaveProjectionDrop(owner, line);
     remedyDone = true;
     local res = OpexLineHealthRemedy(owner, line, stationId);
     if (res == "built") {
@@ -493,6 +501,7 @@ function OpexRailLineHealthStep(owner, year)
       OpexLineHealthLog("accept_retry_cash", line, stationId, " tile=" + line.stationB
           + " accept_before=0 accept_after=0 cost=0");
     }
+    OpexSaveProjectionDrop(owner, line);
   }
 }
 

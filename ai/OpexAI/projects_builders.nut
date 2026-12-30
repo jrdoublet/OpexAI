@@ -47,7 +47,7 @@ function OpexProjectVehicleCount(project)
 function OpexFloorScan(lines, project)
 {
   if (project == null) return false;
-  /* Revue 07/12 P0-1 (ancien profit_floor_fix, bit 2) : le test du profit calibre passe avant
+  /* le test du profit calibre passe avant
    * celui des lignes matures. Calcule une fois : la fonction est pure. */
   local calibProfit = OpexCalibratedProfit(project);
   if (calibProfit <= 0) return true;
@@ -145,7 +145,7 @@ function OpexProjectFromCandidate(candidate)
      * RAIL) n'a aucun sens dimensionnel. Le commentaire d'en-tete de ce fichier dit d'ailleurs que
      * la partie plan est deja mesuree pendant la generation et que les constantes ne couvrent que
      * les commandes transactionnelles restantes : ce terme double-comptait donc une planification
-     * deja payee, en la facturant au tarif d'un autre mode (docs/taches.md S0 septies).
+     * deja payee, en la facturant au tarif d'un autre mode.
      * Consequence : opcodeScore route sous-estime, donc la route defavorisee au second tri. */
     expectedOps = PROJECT_ROAD_TRANSACTION_OPS;
   } else {
@@ -213,14 +213,14 @@ function OpexProjectFromFleet(entry)
   local line = entry.line;
   local have = ("vehCount" in line && line.vehCount > 0) ? line.vehCount
              : (("vehicles" in line) ? line.vehicles.len() : 0);
-  if (have < 1 || !("v161BaseVehicles" in entry) || entry.v161BaseVehicles != have
-      || !("v161Profit" in entry) || !("v161DeltaR" in entry)
-      || !("v161DeltaE" in entry) || !("v161DeltaA" in entry)
-      || !("v161Engine" in entry) || !("v161Source" in entry)
-      || entry.v161Profit != entry.v161DeltaR - entry.v161DeltaE - entry.v161DeltaA
-      || entry.v161Profit <= 0 || entry.v161DeltaR <= 0) return null;
-  local profit = entry.v161Profit;
-  local revenue = entry.v161DeltaR;
+  if (have < 1 || !("marginalFleetSize" in entry) || entry.marginalFleetSize != have
+      || !("marginalAirProfit" in entry) || !("marginalRevenueGain" in entry)
+      || !("marginalRunningCost" in entry) || !("marginalAmortization" in entry)
+      || !("marginalAircraftEngine" in entry) || !("marginalAirSource" in entry)
+      || entry.marginalAirProfit != entry.marginalRevenueGain - entry.marginalRunningCost - entry.marginalAmortization
+      || entry.marginalAirProfit <= 0 || entry.marginalRevenueGain <= 0) return null;
+  local profit = entry.marginalAirProfit;
+  local revenue = entry.marginalRevenueGain;
 
   local capital = entry.planePrice * entry.want;
   /* Un achat d'avion ne coute aucune planification : ni pathfinder, ni sondage de site. Seules
@@ -243,12 +243,12 @@ function OpexProjectFromFleet(entry)
     /* B6/06.11 diagnostic-only: horodate l'economie mise en cache. */
     economicsDate = AIDate.GetCurrentDate(),
   };
-  project.v161Source <- entry.v161Source;
-  project.v161ModelPerPlane <- profit;
-  project.v161NetMarginalModeled <- true;
+  project.marginalAirSource <- entry.marginalAirSource;
+  project.modeledProfitPerPlane <- profit;
+  project.hasModeledNetMargin <- true;
   project.deltaR <- revenue;
-  project.deltaE <- entry.v161DeltaE;
-  project.deltaA <- entry.v161DeltaA;
+  project.deltaE <- entry.marginalRunningCost;
+  project.deltaA <- entry.marginalAmortization;
   project.deltaC <- capital;
   project.deltaP <- profit;
   return project;
@@ -264,9 +264,9 @@ function OpexEstimFleetStepCurrent(entry)
   local line = entry.line;
   local have = ("vehCount" in line) ? line.vehCount
       : (("vehicles" in line) && line.vehicles != null ? line.vehicles.len() : 0);
-  return have > 0 && entry.want == 1 && ("v161BaseVehicles" in entry)
-      && entry.v161BaseVehicles == have && ("v161Profit" in entry)
-      && ("v161Source" in entry) && entry.v161Source == "c121"
+  return have > 0 && entry.want == 1 && ("marginalFleetSize" in entry)
+      && entry.marginalFleetSize == have && ("marginalAirProfit" in entry)
+      && ("marginalAirSource" in entry) && entry.marginalAirSource == "c121"
       && ("estimMarginalRawRevenue" in line)
       && ("estimMarginalBaseVehicles" in line) && line.estimMarginalBaseVehicles == have;
 }
@@ -286,9 +286,9 @@ function OpexEstimProjectFromFleet(entry)
    * changent a chaque achat. Le prochain palier sera reevalue apres l'achat. */
   local tranche = clone entry;
   tranche.want = 1;
-  local dR = entry.v161DeltaR;
-  local dE = entry.v161DeltaE;
-  local dA = entry.v161DeltaA;
+  local dR = entry.marginalRevenueGain;
+  local dE = entry.marginalRunningCost;
+  local dA = entry.marginalAmortization;
   local dC = entry.planePrice;
   local dP = dR - dE - dA;
   if (dR <= 0 || dP <= 0 || dC <= 0) return null;
@@ -298,8 +298,8 @@ function OpexEstimProjectFromFleet(entry)
     payload = tranche, distance = 0, capital = dC, budgetCapital = dC,
     deltaR = dR, deltaE = dE, deltaA = dA, deltaC = dC, deltaP = dP,
     revenueAnnual = dR, profitAnnual = dP, estimMarginalModeled = true,
-    v161NetMarginalModeled = true, v161Source = entry.v161Source,
-    v161ModelPerPlane = dP,
+    hasModeledNetMargin = true, marginalAirSource = entry.marginalAirSource,
+    modeledProfitPerPlane = dP,
     roi = (dP * 1000) / dC, expectedOpcodes = PROJECT_ROAD_TRANSACTION_OPS,
     budgetScore = OpexProjectScore(dR, dC),
     opcodeScore = OpexProjectScore(dR, PROJECT_ROAD_TRANSACTION_OPS),
@@ -378,7 +378,7 @@ function OpexProjectFromWater(catalog, plan, planningOps)
 }
 
 /* portfolio_v2 : garde TOUTES les alternatives modales d'un couple origine/destination au lieu
- * d'en elire une avant le test de capital. Motif (docs/taches.md S0 septies, soupcon 1 confirme) :
+ * d'en elire une avant le test de capital. Une bonne rentabilite ne garantit pas l'achat.
  * OpexProjectModeBetter classe sur `roi`, un RATIO -- une ligne rail a 900 kGBP (roi 180) bat une
  * route a 45 kGBP (roi 170) sur le meme couple, puis echoue au test de capital, et le couple ne
  * rapporte alors RIEN alors qu'une alternative financable existait. */

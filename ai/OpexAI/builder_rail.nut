@@ -1781,8 +1781,11 @@ function OpexAdvanceSegmentedSearch(state, sliceIters, deadlineTick)
     local previous = state.prefix[state.prefix.len() - 2];
     local choices = OpexLocalStructureChoices(front, previous, state.destinationCenter, state);
     local nonLoopChoices = [];
+    /* L'arrivee de l'ouvrage devient la source du segment suivant, que l'A* exempte de la liste
+     * interdite : l'ecarter ici. Le survol d'une case interdite reste permis. */
     foreach (choice in choices) {
-      if (!OpexSegmentPrefixContains(state.prefix, choice.to)) nonLoopChoices.push(choice);
+      if (!OpexSegmentPrefixContains(state.prefix, choice.to)
+          && !OpexSegmentPrefixContains(state.ignoredTiles, choice.to)) nonLoopChoices.push(choice);
     }
     if (nonLoopChoices.len() > 0) {
       for (local i = nonLoopChoices.len() - 1; i >= 1; i--) {
@@ -5605,11 +5608,8 @@ function OpexPlanRailRoute(catalog, budget, candidate, alternativeRatio, hardCap
 }
 
 /* Devis reel par AITestMode + AIAccounting avant engagement (docs/taches.md S0 tervicies point 8 & C7).
- * Simule les commandes sans modifier la carte et collecte leurs couts,
- * avec la limite de validation de voie 2 decrite ci-dessous. */
-/* R23 : un echec controle de voie 1 rend null, pas un devis utilisable.
- * Limite actuelle : la simulation de voie 2 ne controle pas tous les retours API
- * et peut donc rendre un cout partiel (revue 07/12, etape 25 P3-4).
+ * Simule les commandes sans modifier la carte et collecte leurs couts. */
+/* R23 : un echec controle, voie 1 ou voie 2, rend null, pas un devis utilisable.
  * Capturer le premier motif avant toute autre commande. L'argument diagnostic
  * est optionnel pour conserver les appelants qui ne demandent que le cout. */
 function OpexRailQuoteFailure(failure, reason, tile, error)
@@ -5620,6 +5620,65 @@ function OpexRailQuoteFailure(failure, reason, tile, error)
     failure.error <- error;
   }
   return null;
+}
+
+/* Voie 2 du devis, sous le mode test de l'appelant : les controles de la voie 1 et le refus des
+ * croisements de la pose. Faux au premier refus ; index2 le situe pour OpexQuoteSecondTrackDetour. */
+function OpexQuoteSecondTrack(tiles, structures, failure)
+{
+  for (local i = 1; i < tiles.len() - 1; i++) {
+    local prev = tiles[i - 1];
+    local cur = tiles[i];
+    local next = tiles[i + 1];
+    if (prev == next || AIMap.DistanceManhattan(prev, cur) > 1) continue;
+    local ok = false;
+    local asked = true;                            // faux : refus sans commande, donc sans erreur du jeu
+    if (AIMap.DistanceManhattan(cur, next) > 1) {
+      local plannedKind = OpexPlannedStructureKind(structures, cur, next);
+      if (plannedKind == "tunnel" || (plannedKind == null && AITunnel.GetOtherTunnelEnd(cur) == next)) {
+        ok = AITunnel.BuildTunnel(AIVehicle.VT_RAIL, cur);
+      } else {
+        local bridges = AIBridgeList_Length(AIMap.DistanceManhattan(cur, next) + 1);
+        OpexBridgeSortBySpeed(bridges);
+        asked = !bridges.IsEmpty();
+        ok = asked && AIBridge.BuildBridge(AIVehicle.VT_RAIL, bridges.Begin(), cur, next);
+      }
+    } else if (OpexRailCrossGuardBlocks(tiles, i)) {
+      OpexRailCrossGuardLog("quote2", tiles, i);
+      asked = false;
+    } else {
+      ok = AIRail.BuildRail(prev, cur, next);
+    }
+    if (ok) continue;
+    local error = asked ? AIError.GetLastError() : AIError.ERR_PRECONDITION_FAILED;
+    if (error == AIError.ERR_ALREADY_BUILT && AIMap.DistanceManhattan(cur, next) == 1 && AIRail.IsRailTile(cur)
+        && AITile.GetOwner(cur) == AICompany.ResolveCompanyID(AICompany.COMPANY_SELF)
+        && AIRail.GetRailType(cur) == AIRail.GetCurrentRailType()
+        && AIRail.AreTilesConnected(prev, cur, next)) continue;
+    if (failure != null) failure.index2 <- i;
+    OpexRailQuoteFailure(failure, "TRKFAIL", cur, error);
+    return false;
+  }
+  return true;
+}
+
+/* Refus sur la voie 2 du devis : le detour local que la pose essaierait, dans les memes limites, mais
+ * avant de payer la voie 1. Le trace repare remplace celui du plan ; sans detour, pas de devis. */
+function OpexQuoteSecondTrackDetour(candidate, plan, failure)
+{
+  local ctx = { candidate = candidate, primary = plan.tiles, planA = plan.planA, planB = plan.planB,
+                depot = null, repairs = 0, iterations = 0 };
+  local infra = null;
+  while (infra == null && ("index2" in failure)) {
+    local repaired = OpexLongGoodsRepairPoseFailure(ctx, plan.tiles2, plan.structures2, delete failure.index2,
+                                                    failure.tile, failure.error);
+    if (repaired == null || !("tiles" in repaired)) return null;
+    plan.tiles2 = repaired.tiles;
+    plan.structures2 = repaired.structures;
+    plan.doubleTiles = repaired.tiles.len();
+    infra = OpexSimulateRailInfraCost(plan, failure);
+  }
+  return infra;
 }
 
 function OpexSimulateRailInfraCost(plan, failure = null)
@@ -5710,31 +5769,12 @@ function OpexSimulateRailInfraCost(plan, failure = null)
         if (!AIStation.IsValidStation(testIdA)) testIdA = AIStation.STATION_NEW;
         if (!AIStation.IsValidStation(testIdB)) testIdB = AIStation.STATION_NEW;
       }
-      AIRail.BuildRailStation(pA2.anchor, pA2.direction, 1, pA2.length, testIdA);
-      AIRail.BuildRailStation(pB2.anchor, pB2.direction, 1, pB2.length, testIdB);
-
-      local t2 = plan.tiles2;
-      for (local i = 1; i < t2.len() - 1; i++) {
-        local prev = t2[i - 1];
-        local cur = t2[i];
-        local next = t2[i + 1];
-        if (prev == next || AIMap.DistanceManhattan(prev, cur) > 1) continue;
-        if (AIMap.DistanceManhattan(cur, next) > 1) {
-          local plannedKind = OpexPlannedStructureKind(
-              (("structures2" in plan) ? plan.structures2 : null), cur, next);
-          if (plannedKind == "tunnel" || (plannedKind == null && AITunnel.GetOtherTunnelEnd(cur) == next)) {
-            AITunnel.BuildTunnel(AIVehicle.VT_RAIL, cur);
-          } else {
-            local bridges = AIBridgeList_Length(AIMap.DistanceManhattan(cur, next) + 1);
-            OpexBridgeSortBySpeed(bridges);
-            if (!bridges.IsEmpty()) {
-              AIBridge.BuildBridge(AIVehicle.VT_RAIL, bridges.Begin(), cur, next);
-            }
-          }
-        } else {
-          AIRail.BuildRail(prev, cur, next);
-        }
-      }
+      /* Un quai de la voie 2 refuse a la pose fait demolir la ligne entiere : pas de devis non plus. */
+      if (!AIRail.BuildRailStation(pA2.anchor, pA2.direction, 1, pA2.length, testIdA))
+        return OpexRailQuoteFailure(failure, "TRKFAIL", pA2.anchor, AIError.GetLastError());
+      if (!AIRail.BuildRailStation(pB2.anchor, pB2.direction, 1, pB2.length, testIdB))
+        return OpexRailQuoteFailure(failure, "TRKFAIL", pB2.anchor, AIError.GetLastError());
+      if (!OpexQuoteSecondTrack(plan.tiles2, (("structures2" in plan) ? plan.structures2 : null), failure)) return null;
     }
     simulatedInfra = accounting.GetCosts();
   }
@@ -5745,7 +5785,10 @@ function OpexSimulateRailInfraCost(plan, failure = null)
 function OpexQuoteRailCapital(catalog, candidate, plan, failure = null)
 {
   local realInfra = OpexSimulateRailInfraCost(plan, failure);
-  if (realInfra == null) return null;
+  if (realInfra == null) {
+    if (failure != null && ("index2" in failure)) realInfra = OpexQuoteSecondTrackDetour(candidate, plan, failure);
+    if (realInfra == null) return null;
+  }
   if (realInfra <= 0) return 0;
   local depotCost = catalog.costRailDepot + 2 * catalog.costTrackPerTile;
   if (OpexIsLongGoodsCandidate(candidate) && ("doubleTrack" in plan) && plan.doubleTrack == 1) {
@@ -6593,20 +6636,11 @@ function OpexRailRollbackDoubleTrack(tiles1, planA1, planB1, depot1, tiles2, pla
     }
   }
 
-  if (tiles2 != null && tiles2.len() >= 3) {
-    /* rail_track_guard bit 1 : les quais de la transaction comme avant, la voie par le registre. */
-    local rec = OpexRailTrackGuardRec(tiles2);
-    for (local i = 1; i < tiles2.len() - 1; i++) {
-      local t = tiles2[i];
-      if (t in protectedPrimary) continue;
-      if (!AIMap.IsValidTile(t)) continue;
-      if (AITile.GetOwner(t) != selfCompany) continue;
-      if (AIRail.IsRailStationTile(t)) {
-        if (rec != null && !(t in rec.pre)) OpexRailRollbackStationTile(t, "v190_rb_path2");
-      }
-    }
+  /* Les quais du chantier sont ceux de planA2 et planB2, retires ci-dessus : OpexBuildTrack n'en
+   * pose aucun. Un autre quai sur le chemin est celui d'une ligne en service, meme si la pose
+   * s'est arretee avant de l'atteindre et ne l'a donc pas note : la voie seule, par le registre. */
+  if (tiles2 != null && tiles2.len() >= 3)
     OpexRailTrackGuardUndo(tiles2, "v190_rb_path2", protectedPrimary);
-  }
 
   if (tiles1 != null && tiles1.len() >= 3) {
     local last1 = tiles1.len() - 1;
@@ -8344,6 +8378,12 @@ function OpexRailDiagnoseLoopSwitchGap(tiles1, tiles2, step, out = null)
   return "gap=" + best + " refusal=" + (why == "" ? "pair_taken" : why);
 }
 
+/* Signal a sens unique d'une boucle. Seule une pose confirmee est notee. */
+function OpexRailPlaceLoopSignal(placed, tile, front)
+{
+  if (OpexRailBuildOneWaySignal(tile, front) == 1) placed.append({ tile = tile, front = front });
+}
+
 /* V181 : Conversion en boucle a sens unique d'une ligne ferroviaire deja doublee.
  * Pose les aiguillages de croisement devant la gare A et la gare B,
  * pose les signaux a sens unique le long des deux voies et aux entrees de gare,
@@ -8532,26 +8572,21 @@ function OpexConvertDoubleTrackToLoop(line, diag = null)
   local endIdx2 = minB2 - 1;
 
   if (endIdx1 >= startIdx1) {
-    OpexRailBuildOneWaySignal(tiles1[endIdx1], tiles1[endIdx1 - 1]);
-    placedSignals.append({ tile = tiles1[endIdx1], front = tiles1[endIdx1 - 1] });
-    for (local k = startIdx1; k < endIdx1; k += 7) {
-      OpexRailBuildOneWaySignal(tiles1[k], tiles1[k - 1]);
-      placedSignals.append({ tile = tiles1[k], front = tiles1[k - 1] });
-    }
+    OpexRailPlaceLoopSignal(placedSignals, tiles1[endIdx1], tiles1[endIdx1 - 1]);
+    for (local k = startIdx1; k < endIdx1; k += 7) OpexRailPlaceLoopSignal(placedSignals, tiles1[k], tiles1[k - 1]);
   }
+  local signals1 = placedSignals.len();
 
   if (endIdx2 >= startIdx2) {
-    OpexRailBuildOneWaySignal(tiles2[startIdx2], tiles2[startIdx2 + 1]);
-    placedSignals.append({ tile = tiles2[startIdx2], front = tiles2[startIdx2 + 1] });
-    for (local k = endIdx2; k > startIdx2; k -= 7) {
-      OpexRailBuildOneWaySignal(tiles2[k], tiles2[k + 1]);
-      placedSignals.append({ tile = tiles2[k], front = tiles2[k + 1] });
-    }
+    OpexRailPlaceLoopSignal(placedSignals, tiles2[startIdx2], tiles2[startIdx2 + 1]);
+    for (local k = endIdx2; k > startIdx2; k -= 7) OpexRailPlaceLoopSignal(placedSignals, tiles2[k], tiles2[k + 1]);
   }
+  /* Une voie sans aucun signal pose n'a ni sens unique ni canton : les deux rames s'y feraient face.
+   * Refuse comme un aiguillage manquant. */
+  local failStep = (signals1 == 0 || placedSignals.len() == signals1) ? "SIGNALS" : null;
 
   // 4. Unification des ordres partages pour tous les trains existants
-  local ordersOk = true;
-  if (("vehicles" in line) && line.vehicles != null && line.vehicles.len() > 0) {
+  if (failStep == null && ("vehicles" in line) && line.vehicles != null && line.vehicles.len() > 0) {
     local firstTrain = line.vehicles[0];
   if (AIVehicle.IsValidVehicle(firstTrain)) {
     for (local vIdx = 1; vIdx < line.vehicles.len(); vIdx++) {
@@ -8564,7 +8599,7 @@ function OpexConvertDoubleTrackToLoop(line, diag = null)
           }
           sharedOk = AIOrder.ShareOrders(otherTrain, firstTrain);
           if (!sharedOk) {
-            ordersOk = false;
+            failStep = "SHARE_ORDERS";
             break;
           }
         }
@@ -8573,8 +8608,8 @@ function OpexConvertDoubleTrackToLoop(line, diag = null)
   }
   }
 
-  if (!ordersOk) {
-    if (loopDiag != null) loopDiag.step <- "SHARE_ORDERS";
+  if (failStep != null) {
+    if (loopDiag != null) loopDiag.step <- failStep;
     foreach (sig in placedSignals) {
       AIRail.RemoveSignal(sig.tile, sig.front);
     }

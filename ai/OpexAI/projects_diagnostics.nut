@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 jrdoublet
-/* Extrait de projects.nut (R14) : Sondes passives B6 (causalite, fraicheur, reprix fret). Requis depuis projects.nut. */
+/* Extrait de projects.nut : Sondes passives du portefeuille (causalite, fraicheur, reprix fret). Requis depuis projects.nut. */
 
-/* B6 passive portfolio causality probe. It never changes sorting or admission. */
+/* Passive portfolio causality probe. It never changes sorting or admission. */
 function OpexLogPoolSelectionCausality(path, alternatives, funded, snapshotBudget, snapshotDate,
                                     recycledKeys = null)
 {
@@ -18,19 +18,19 @@ function OpexLogPoolSelectionCausality(path, alternatives, funded, snapshotBudge
     local copied = clone p;
     liveAlternatives.push(copied);
     /* projects_selection.nut : lastScore est ecrit meme avec realSelection=false.
-     * Le catalogue est partage avec le classement des villes C121 ; conserver
+     * Le catalogue est partage avec le classement des villes du modele aerien ; conserver
      * aussi l'absence du champ. Plusieurs variantes peuvent partager l'entree. */
     if (p.mode == "air" && ("payload" in p) && p.payload != null
-        && ("c121CatalogKey" in p.payload) && p.payload.c121CatalogKey in OPEX_AIR_CATALOG_CACHE) {
-      local entry = OPEX_AIR_CATALOG_CACHE[p.payload.c121CatalogKey];
+        && ("airRouteCatalogKey" in p.payload) && p.payload.airRouteCatalogKey in OPEX_AIR_CATALOG_CACHE) {
+      local entry = OPEX_AIR_CATALOG_CACHE[p.payload.airRouteCatalogKey];
       local hadScore = "lastScore" in entry;
       savedCatalogScores.append({ entry = entry, hadScore = hadScore,
         score = hadScore ? entry.lastScore : null });
     }
   }
-  local savedC69 = PROBE_BOTTLENECK_ENABLED;
+  local savedBottleneckProbeEnabled = PROBE_BOTTLENECK_ENABLED;
   /* Autres ecritures comportementales du rejeu : stamp de bissection, purge
-   * C69_BUILD_DATES et cumul/cloture annuels C121. Les champs projet restent
+   * DISCOUNT_BUILD_DATES et cumul/cloture annuels du modele aerien. Les champs projet restent
    * sur les clones ; FitFleetToBudget clone aussi le payload qu'il reduit.
    * Isoler le cumul ET sa table towns avant l'appel pour garder leurs alias. */
   local savedSelection = {
@@ -45,7 +45,7 @@ function OpexLogPoolSelectionCausality(path, alternatives, funded, snapshotBudge
     replayPressure.towns = clone savedSelection.pressureAccum.towns;
   }
   /* Le rejeu observe le choix, pas une deuxieme selection journalisee. Les
-   * gardes de traces sont independantes ; C122 conserve son mode de classement,
+   * gardes de traces sont independantes ; le regime conserve son propre classement,
    * seul son emetteur est remplace jusqu'au retour (ou a l'exception). */
   local savedTrace = {
     decisionLog = DECISION_LOG, reject = PROBE_SELECT_REJECT,
@@ -76,7 +76,7 @@ function OpexLogPoolSelectionCausality(path, alternatives, funded, snapshotBudge
   ::PROBE_SPAN_TRACE = savedTrace.spans;
   ::PROBE_AIR_SLOT_INTERCEPT = savedTrace.slotIntercept;
   ::OpexAirTraceRegimeShadow = savedTrace.shadowLog;
-  ::PROBE_BOTTLENECK_ENABLED = savedC69;
+  ::PROBE_BOTTLENECK_ENABLED = savedBottleneckProbeEnabled;
   ::SELECT_BISECT_STAMP = savedSelection.stamp;
   ::DISCOUNT_BUILD_DATES = savedSelection.buildDates;
   ::OPEX_AIR_PRESSURE_ACCUM = savedSelection.pressureAccum;
@@ -160,7 +160,7 @@ function OpexLogPoolSelectionCausality(path, alternatives, funded, snapshotBudge
       + " pool_recycled=" + poolRecycled);
 }
 
-/* B6/06.11 -- oracle passif "cache vs generation fraiche".
+/* Oracle passif "cache vs generation fraiche".
  *
  * Ne jamais recalculer ici une economie a la main : les familles speciales
  * (subvention, extension, joins) ont des constructeurs differents et le
@@ -192,7 +192,7 @@ function OpexGroupProjectsByMode(groups, recycledOnly = false)
     local list = (typeof entry == "array") ? entry : [entry];
     foreach (p in list) {
       if (p == null) continue;
-      if (recycledOnly && (!("b6RecycledSinceFresh" in p) || !p.b6RecycledSinceFresh)) continue;
+      if (recycledOnly && (!("recycledSinceGeneration" in p) || !p.recycledSinceGeneration)) continue;
       local key = OpexProjectAttemptKey(p);
       if (!(key in buckets)) buckets.rawset(key, []);
       buckets[key].append(p);

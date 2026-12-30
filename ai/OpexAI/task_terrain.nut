@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 jrdoublet
-/* C67 : crochet du reliquat de tick. La carte par blocs c67_terrain_map a ete retiree
- * (PUB-25, 04/12/2026) ; reste la sonde passive d'exposition eau (C67.6). */
+/* crochet du reliquat de tick. La carte par blocs a ete retiree
+ * le 04/12/2026 ; reste la sonde passive d'exposition eau. */
 
-/* Bornes historiques de sonde, sans derivation mesuree citee en revue du 07/12,
+/* Bornes historiques de sonde, sans calibration documentee,
  * etape 21 P3-2. Le plancher 4000 n'est pas une preuve du cout d'une tranche. */
 WATER_EXPOSURE_SLACK_MIN <- 4000;     // plancher de reliquat avant une tranche.
 WATER_EXPOSURE_LINE_MARGIN <- 8;      // tuiles autour de la boite englobante d'une nouvelle ligne.
@@ -19,9 +19,9 @@ function OpexWaterExposureLineRect(line)
            x1 = max(xa, xb) + WATER_EXPOSURE_LINE_MARGIN + 1, y1 = max(ya, yb) + WATER_EXPOSURE_LINE_MARGIN + 1 };
 }
 
-/* ---- C67.6 : sonde d'exposition eau (probes : bit 4194304 ou groupe 64, defaut 0). ----
+/* ---- Sonde d'exposition eau (probes : bit 4194304 ou groupe 64, defaut 0). ----
  * Chaque paire de quais que le BFS borne d'OpexWaterPlans rejette (no_connection) est mise en
- * file ; l'oracle C67.5 la reevalue ensuite UNIQUEMENT dans le reliquat de tick. Aucune decision
+ * file ; le graphe d'eau la reevalue ensuite UNIQUEMENT dans le reliquat de tick. Aucune decision
  * n'est modifiee. Etat non sauvegarde : apres chargement, la sonde repart vide. */
 
 WATER_EXPOSURE_QUEUE_MAX <- 64;
@@ -52,14 +52,14 @@ function OpexWaterExposureNotePair(siteA, siteB, navigable, tariff, order, pax)
 function OpexAI::_stepWaterExposureSlack()
 {
   /* Controle AVANT tout travail : sous le seuil, le crochet ne doit rien consommer, sinon il
-   * peut franchir le tick et decaler le Sleep(1) (divergence observee en C67.6). */
+   * peut franchir le tick et decaler le Sleep(1) (divergence observee pendant la mesure). */
   if (AIController.GetOpsTillSuspend() < WATER_EXPOSURE_SLACK_MIN) return;
   if (WATER_EXPOSURE_PROBE) this._stepWaterExposure();
 }
 
 function OpexAI::_logWaterExposureYear()
 {
-  local w = this._c67Water;
+  local w = this._waterExposureState;
   local year = AIDate.GetYear(AIDate.GetCurrentDate());
   if (year == w.year) return;
   local s = WATER_EXPOSURE_STATE;
@@ -79,7 +79,7 @@ function OpexAI::_logWaterExposureYear()
  * fermee deja enumeree ; null quand toutes le sont. */
 function OpexAI::_nextWaterExposureQuery(job)
 {
-  local g = this._c67Water.graph;
+  local g = this._waterExposureState.graph;
   while (job.ia < job.item.a.len()) {
     local ta = job.item.a[job.ia];
     while (job.ib < job.item.b.len()) {
@@ -102,7 +102,7 @@ function OpexAI::_nextWaterExposureQuery(job)
 
 function OpexAI::_finishWaterExposureQuery(job, result, reason, cdist)
 {
-  local w = this._c67Water;
+  local w = this._waterExposureState;
   local item = job.item;
   local profit = "-", roi = "-";
   w.evaluated++;
@@ -125,16 +125,16 @@ function OpexAI::_finishWaterExposureQuery(job, result, reason, cdist)
 
 function OpexAI::_stepWaterExposure()
 {
-  if (this._c67Water == null) {
+  if (this._waterExposureState == null) {
     if (AIController.GetOpsTillSuspend() < WATER_EXPOSURE_SLACK_MIN) return;
-    this._c67Water = { graph = OpexWaterGraph(), job = null, evaluated = 0, connected = 0,
+    this._waterExposureState = { graph = OpexWaterGraph(), job = null, evaluated = 0, connected = 0,
                        disconnected = 0, unknown = 0, profitable = 0,
                        linesSeen = this._lines == null ? 0 : this._lines.len(),
                        year = AIDate.GetYear(AIDate.GetCurrentDate()) };
     return;
   }
   this._logWaterExposureYear();
-  local w = this._c67Water;
+  local w = this._waterExposureState;
   local g = w.graph;
   /* Nos nouvelles lignes (quais, depots) modifient l'eau observee : invalider leur emprise. */
   local n = this._lines.len();

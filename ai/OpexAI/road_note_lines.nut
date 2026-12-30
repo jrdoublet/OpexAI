@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 jrdoublet
-// Genere par python3 sweeps/road_note_generate.py depuis OpexRoad1yRefleetSaved.
+// Verifier les quais disponibles avant de reconstituer la flotte routiere.
 function OpexAI::_roadNoteLines(year, saved)
 {
 
@@ -267,13 +267,15 @@ function OpexAI::_roadNoteLines(year, saved)
     // Dimensionnement dynamique intelligent base sur les flux physiques
     local stationA = AIStation.GetStationID(line.stationA);
     local stationB = AIStation.GetStationID(line.stationB);
-    local waitingA = AIStation.IsValidStation(stationA) ? AIStation.GetCargoWaiting(stationA, line.cargo) : 0;
-    local waitingB = AIStation.IsValidStation(stationB) ? AIStation.GetCargoWaiting(stationB, line.cargo) : 0;
+    local validA = AIStation.IsValidStation(stationA);
+    local waitingA = validA ? AIStation.GetCargoWaiting(stationA, line.cargo) : 0;
+    local validB = AIStation.IsValidStation(stationB);
+    local waitingB = validB ? AIStation.GetCargoWaiting(stationB, line.cargo) : 0;
     local freightNote = ("kind" in line) && line.kind == "freight";
     local minRating = 0;
     if (!freightNote) {
-      local ratingA = AIStation.IsValidStation(stationA) ? AIStation.GetCargoRating(stationA, line.cargo) : 100;
-      local ratingB = AIStation.IsValidStation(stationB) ? AIStation.GetCargoRating(stationB, line.cargo) : 100;
+      local ratingA = validA ? AIStation.GetCargoRating(stationA, line.cargo) : 100;
+      local ratingB = validB ? AIStation.GetCargoRating(stationB, line.cargo) : 100;
       minRating = (ratingA < ratingB) ? ratingA : ratingB;
     }
     local totalWaiting = waitingA + waitingB;
@@ -291,8 +293,8 @@ function OpexAI::_roadNoteLines(year, saved)
 
     local ym = year * 12 + AIDate.GetMonth(AIDate.GetCurrentDate());
     local dedupRoad = false;
-    if (!("c50_road_ym" in line) || line.c50_road_ym != ym) {
-      line.c50_road_ym <- ym;
+    if (!("roadReviewCountedMonth" in line) || line.roadReviewCountedMonth != ym) {
+      line.roadReviewCountedMonth <- ym;
       dedupRoad = true;
     }
 
@@ -348,14 +350,13 @@ function OpexAI::_roadNoteLines(year, saved)
       if (extraNeeded > 3) extraNeeded = 3;
     }
     // 2. Si la note de station s'effondre faute de frequence (distance longue)
-    else if (have < physicalCap && !isAnyWaiting
-        && (freightNote ? OpexRoadFreightRatingNeedsTruck(line, stationA, vehicles, have, physicalCap, money)
-                        : minRating < 65 && money > 35000)) {
-      extraNeeded = 1;
-    }
-    // 3. Si la ligne est tres rentable (> 1000 GBP) et qu'on a du cash
-    else if (("lastProfit" in line) && line.lastProfit > 1000 && have < physicalCap && money > 60000 && !isAnyWaiting) {
-      extraNeeded = 1;
+    else if (have < physicalCap && !isAnyWaiting) {
+      local need = freightNote ? validA && OpexRoadFreightRatingNeedsTruck(line, stationA, vehicles, have, physicalCap, money)
+                              : minRating < 65 && money > 35000;
+      // 3. Ce que le prochain camion peut charger au depart.
+      if (need || ((GAME_DATA_RULES & 4096) && freightNote && !ROAD_ONLY
+          ? OpexRoadTruckLoad(line, waitingA, vehicles, money, physicalCap)
+          : ("lastProfit" in line) && line.lastProfit > 1000 && money > 60000)) extraNeeded = 1;
     }
     /* La politique d'attente reste soumise a la caisse et au plafond
      * temporel et n'ajoute jamais plus de deux bus par mois. */

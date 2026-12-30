@@ -19,7 +19,7 @@ function OpexCatalogRefuse(reason)
 function OpexAsyncScanRailBandTickShared(s, unit, out, stats)
 {
   local child = OpexAsyncScanRailBandBeforeTickShared(s, unit, out, stats);
-  if (!("eb14Published" in s)) return child;
+  if (!("publishedRailPairs" in s)) return child;
   return OpexCatalogScanProgress(s, child);
 }
 
@@ -43,7 +43,7 @@ function OpexAsyncRegenStepTickShared(owner)
   local mark = OpexOpsMeasureBegin();
   local clock = CATALOG_CLOCK;
   // persist.nut discards the iterator on Load, including in the same VM.
-  if (owner._po01cLastTick < 0 || mark.tick < clock.last) {
+  if (owner._lastAsyncGenerationTick < 0 || mark.tick < clock.last) {
     clock.last = -1;
     clock.debt = 0;
   }
