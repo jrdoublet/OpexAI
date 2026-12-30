@@ -19,6 +19,26 @@ OpexAI built at most one ship per game, and only on some maps.
 Each transport mode can be switched off in the AI settings. See the
 [user guide](docs/user/README.md) for details.
 
+## Rail networks
+
+Both maps below show the same 512x512 map (start 1970, no competitor) after 20 years.
+They are drawn from the savegames; roads and aircraft are not shown.
+
+**Released version** (OpexAI 1.0.4, default level Medium, all transport types, no
+cargodist): 167 trains on 152 routes, mostly separate lines. Colors are reused, so two
+lines with the same color are not always connected.
+
+![Rail lines built by OpexAI 1.0.4 after 20 years](docs/images/rail_medium_20_years.png)
+
+**Experiment, not in the released version** (an older development build, trains and road
+vehicles only, with cargodist): OpexAI first plans one shared double-track network, then
+builds it line by line. Here: 326 trains on 144 routes. It may become a separate level later.
+
+![Planned shared rail network after 20 years, experimental](docs/images/rail_planned_network_20_years.png)
+
+The two games differ in version, transport types and cargo distribution. They show two
+building styles, not a performance comparison.
+
 ## Requirements
 
 - OpenTTD 15 or later (AI API version 15). OpexAI was developed and tested with
