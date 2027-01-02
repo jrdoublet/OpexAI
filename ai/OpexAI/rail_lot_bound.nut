@@ -4,7 +4,7 @@
 
 // Upper envelope for ranking only, never for pruning. For a table of
 // consists, relax acceleration and take independent extrema: fastest
-// cruise, longest legal consist and least running cost. As in EB14's
+// cruise, longest legal consist and least running cost. As in the rail band's
 // tariff probe this assumes an ordinary time-decaying cargo tariff.
 function OpexLotProfile(cat, cargo, choices, best)
 {

@@ -38,6 +38,8 @@ function OpexAirportFeederRegisterBuilt(owner, plan, r, year, createdSource = fa
           && plan.newDepotStubBuilt,
       depotFront = ("depotFront" in plan) ? plan.depotFront : -1 };
   if (city) {
+    // Publish the type with the line. Save can interrupt before the caller marks it.
+    if ("centre" in plan && plan.centre) activeLine.centre <- true;
     activeLine.cityDemand <- plan.production;
     activeLine.cityParentMode <- plan.parentMode;
     activeLine.cityParentProfitBefore <- OpexCityFeederParentProfit(owner._lines, r.parentLine);
@@ -71,8 +73,8 @@ function OpexAirportFeederRegisterBuilt(owner, plan, r, year, createdSource = fa
       owner._lines.append(activeLine);
     }
   } else {
-    owner._lines.append(activeLine);
     owner._nextLineId++;
+    owner._lines.append(activeLine);
   }
   OpexSaveProjectionDrop(owner, activeLine);
   owner._bumpLayerRevision("lines", false);

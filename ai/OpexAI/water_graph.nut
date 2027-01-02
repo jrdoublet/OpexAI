@@ -40,7 +40,7 @@ class OpexWaterGraph {
   _job = null;     // block analysis in progress
   _query = null;   // at most one oracle query
   _stats = null;
-  /* Opcodes kept in the tick before any unit: above the measured unit peak (3 578, C67.5). */
+  /* Opcodes to leave in the tick before each unit, above the measured peak of 3 578 per unit. */
   _reserve = 4000;
 
   constructor(capacity = 4096, source = null) {

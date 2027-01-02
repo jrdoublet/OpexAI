@@ -48,7 +48,7 @@ function OpexHubStationIssue(station, p, cargo)
 
 /* AITown counts units supplied to ALL stations last month. Debiting the
  * whole amount is conservative if another company or mode shares the town.
- * Do this before the V207 share and only on the served end. A real zero
+ * Do this before dividing the catchment share and only on the served end. A real zero
  * remainder must never trigger the population fallback. */
 function OpexHubProduction(town, cargo, service, correctRival, rate, pax)
 {
@@ -110,10 +110,10 @@ function OpexHubContext(diagnostics)
       own = cover.own, adv = clone cover.adv, cache = clone cover.cache } };
 }
 
-/* A single optional producer for synchronous and progressive EB14
- * scans. Keep the original economics (including the PO01C child and its
- * private V216 cache), distance bands, abandoned pairs and target filters.
- * The synchronous caller drains the iterator without PO01C checkpoints. */
+/* A single optional producer for synchronous and progressive rail band
+ * scans. Keep the original economics (including the asynchronous child and its
+ * private station coverage cache), distance bands, abandoned pairs and target filters.
+ * The synchronous caller drains the iterator without asynchronous checkpoints. */
 function OpexHubScan(catalog, lines, out, stats, abandoned, profile, candidateProfile, cruiseCache,
                      band, targetKind, targetId, diagnostics, unit, batch = null)
 {
@@ -133,7 +133,7 @@ function OpexHubScan(catalog, lines, out, stats, abandoned, profile, candidatePr
     local nearby = batch == null ? lines : OpexRailBatchLines(batch, lines, town.tile);
     local service = OpexOriginService(nearby, town.tile);
     served.append(service);
-    // EB14 shares its stats across bands and never counts towns per band.
+    // Rail batches share their stats across bands and never count towns per band.
     if (unit == null) {
       if (service != null) stats.townsServed++; else stats.townsUnserved++;
     }
@@ -168,7 +168,7 @@ function OpexHubScan(catalog, lines, out, stats, abandoned, profile, candidatePr
           OpexObserveTownRatingExposure("rail", "candidate_gen", tb);
         }
       }
-      // EB14 counts served pairs before checking the abandonment key.
+      // Rail batches count served pairs before checking the abandonment key.
       local skip = abandoned != null && ("pax|" + cargo + "|" + (ta < tb ? ta : tb)
           + "|" + (ta < tb ? tb : ta)) in abandoned;
       if (unit == null && skip) continue;
@@ -273,7 +273,7 @@ function OpexRailPlatformPlansHub(catalog, c)
   return OpexRailPlatformPlansBeforeHub(catalog, view);
 }
 
-/* Only the joined endpoint is exempt. Reuse the V264 test with the free
+/* Only the joined endpoint is exempt. Reuse the station spread test with the free
  * endpoint in A, including against BOTH ends of the original line. Never
  * set joinLineId, which would skip that entire line. */
 function OpexTooCloseHub(c)
@@ -293,7 +293,7 @@ function OpexTooCloseHub(c)
   return close;
 }
 
-/* Stock C121 is keyed by town pair, not by station. The old plan may
+/* Air stock is keyed by town pair. The old station plan may
  * predate the hub. Check the actual command again after a resumable A*
  * and after any site repair, before the first demolition or payment. */
 function OpexExecuteRailPlanHub(catalog, budget, c, plan)
@@ -338,7 +338,7 @@ function OpexRecordRailAttemptHub(c, result, posPacked, year, railPlan = null)
   return built;
 }
 
-/* Bind to the running instance before EB6 and V275 capture the executor.
+/* Bind to the running instance before site repair and air-rail arbitration capture the executor.
  * The line array itself may be replaced during reconciliation. */
 function OpexLoadSettingsHub()
 {

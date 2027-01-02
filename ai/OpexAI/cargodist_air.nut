@@ -57,9 +57,9 @@ function OpexCargodistGroup(planes, cargos)
   }
 }
 
-/* Ancienne conversion : si la pose des ordres a echoue, FinishRefit a pu
- * rattacher le postal a une liste voyageurs. Une liste commune ne peut avoir
- * qu'une decision, sur toutes les marchandises de ses avions. */
+/* Avant la purge, le numero d'un avion postal disparu peut designer un
+ * avion qui partage les ordres des voyageurs. Prendre une seule decision
+ * de dechargement pour tous les avions de cette liste. */
 function OpexCargodistPostal(line, cargos, mail)
 {
   local separate = [];
@@ -96,8 +96,8 @@ function OpexCargodistPending(planes, pax, mail)
   return false;
 }
 
-/* En manuel : un passage apres un chargement ou apres un mois reparti retire les ordres laisses, puis plus rien
- * que deux lectures par mois. */
+/* Revenu en manuel : un passage apres un mois reparti retire les ordres laisses, puis plus rien que deux lectures
+ * par mois. */
 function OpexCargodistAirOrders(lines, pax, mail)
 {
   local st = OPEX_CARGODIST_AIR;
@@ -131,11 +131,35 @@ function OpexCargodistAirOrders(lines, pax, mail)
   }
 }
 
-/* Avant la revue mensuelle du courrier : a cet instant aucune vente ni conversion n'est en cours. */
+/* Avant la revue mensuelle du courrier : a cet instant aucune vente n'est en cours. */
 function OpexAirMailReviewCargodist(owner, catalog, mail, now)
 {
   OpexCargodistAirOrders(owner._lines, catalog.paxCargo, mail);
   OpexAirMailReviewBeforeCargodist(owner, catalog, mail, now);
 }
 ::OpexAirMailReviewBeforeCargodist <- OpexAirMailReview;
-::OpexAirMailReview = OpexAirMailReviewCargodist;
+
+/* Installe la revue ci-dessus des que le jeu repartit les voyageurs ou le courrier. Appelee au chargement du
+ * script puis a chaque sauvegarde : le jeu ne prend aucun de ces deux moments sur le calcul de Start. Tant que
+ * rien n'est reparti, la partie est donc la meme que sans ce module, operation pour operation. */
+function OpexCargodistWatch()
+{
+  if (OpexAirMailReview == OpexAirMailReviewCargodist) return;
+  foreach (cargo, _ in AICargoList()) {
+    if (!AICargo.HasCargoClass(cargo, AICargo.CC_PASSENGERS)
+        && !AICargo.HasCargoClass(cargo, AICargo.CC_MAIL)) continue;
+    if (AICargo.GetDistributionType(cargo) == AICargo.DT_MANUAL) continue;
+    ::OpexAirMailReview = OpexAirMailReviewCargodist;
+    return;
+  }
+}
+// Apres la sauvegarde elle-meme, qui garde une reserve de calcul (SAVE_OPS_RESERVE) : son contenu ne change pas.
+function OpexCargodistSave()
+{
+  local saved = this._saveBeforeCargodist();
+  OpexCargodistWatch();
+  return saved;
+}
+OpexAI._saveBeforeCargodist <- OpexAI.Save;
+OpexAI.Save <- OpexCargodistSave;
+OpexCargodistWatch();

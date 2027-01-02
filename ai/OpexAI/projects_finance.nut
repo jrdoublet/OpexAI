@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 jrdoublet
-/* Extrait de projects.nut (R14) : Contraintes financieres : capital financable. Requis depuis projects.nut. */
+/* projects.nut charge ce module pour determiner le capital financable. */
 
-/* P1 : cout a comparer a la tresorerie mobilisable. budgetCapital reste le
+/* Cout a comparer a la tresorerie mobilisable. budgetCapital reste le
  * cout economique utilise par les scores historiques ; il ne faut pas y injecter
  * un multiplicateur global. Le repli de financabilite applique rail 1,0x et route
  * 1,21x pour tenir compte de l'incertitude sur le cout des travaux.
  * Si le trace a deja fourni un devis reel, capitalIsActual fait utiliser
  * ce montant. Les marges et le capital immobilise restent inchanges. */
-/* ESTIM-1 M5 : cout de decaissement commun au choix et au chantier, aux facteurs
+/* Cout de decaissement commun au choix et au chantier, aux facteurs
  * de financement qualifies du chemin historique. Un devis realise (AITestMode ou plan reel) n'est jamais multiplie de nouveau.
  * OpexAvailableCapital represente la caisse mobilisable sans reserve. */
 function OpexEstimFinanceCapital(mode, capital, distance, capitalIsActual = false, immobilise = 0)

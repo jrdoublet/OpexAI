@@ -53,7 +53,7 @@ function OpexRealizationRecomputeAll(lines)
   }
   foreach (m, acc in sums) {
     MODE_REALIZATION_FACTOR[m] = (acc[0] + 1.0) / (acc[1] + 1).tofloat();
-    OpexLogBottleneckProbe("phase=c70_reload mode=" + m + " lines=" + acc[1] + " k=" + MODE_REALIZATION_FACTOR[m]);
+    OpexLogBottleneckProbe("phase=realization_reload mode=" + m + " lines=" + acc[1] + " k=" + MODE_REALIZATION_FACTOR[m]);
   }
 }
 
@@ -167,7 +167,7 @@ function OpexRealizationAdjustedProfit(project)
   return project.profitAnnual * OpexRealizationModeFactor(project);
 }
 
-/* ESTIM-1 : multiplier le profil fixe de distance par le niveau rail
+/* Multiplier le profil fixe de distance par le niveau ferroviaire
  * appris (rapport de sommes retreci vers le prior 0.92). Valeur 0.92 au centre
  * de la population de calibration ; aucun apprentissage d'une pente sur quelques lignes. */
 function OpexEstimRailRevenueFactor(distance)
@@ -183,7 +183,7 @@ function OpexEstimRailRevenueFactor(distance)
   return ESTIM_K_R.rail * profile / 0.92; /* Le profil DUEL est centre sur 0.92 (ESTIM_RAIL_KR_PROFILE_CENTER), meme si le prior experimental change. */
 }
 
-/* ESTIM-1 : corriger le capital RAIL pour le seul classement des
+/* Corriger le capital ferroviaire pour le seul classement des
  * candidats non traces. Un devis physique issu d'A* reste facteur 1.
  * Le cout estime ne doit jamais modifier la garde de financement. */
 function OpexEstimRailScoreCapital(project, decisionFinanceCapital)
@@ -205,7 +205,7 @@ function OpexEstimRailScoreCapital(project, decisionFinanceCapital)
   return (project.capital.tofloat() * factor + 0.5).tointeger() + extra;
 }
 
-/* ESTIM-1 : P = P_modele - (1 - k_R) * R. Le facteur corrige la recette, jamais le
+/* P = P_modele - (1 - k_R) * R. Le facteur corrige la recette, jamais le
  * profit : un projet a faible marge peut devenir negatif. AIR porte deja k_R dans son
  * economie (OpexAirRealizationArmFactor). La flotte et les observations gardent leur calcul. */
 function OpexEstimProfit(project)
@@ -226,7 +226,7 @@ function OpexEstimProfit(project)
   return (project.profitAnnual - (1.0 - kR) * project.revenueAnnual).tointeger();
 }
 
-/* ESTIM-1 : cumul par ligne, annees pleines (age >= 2) a flotte de construction, sans
+/* Cumul par ligne sur les annees pleines (age >= 2), avec la flotte de construction, sans
  * normalisation par la flotte. Recette predite brute : AIR = recette aerienne avant facteur. */
 function OpexEstimAccumulateLine(line, year, vehCount, currentRevenue, sums)
 {

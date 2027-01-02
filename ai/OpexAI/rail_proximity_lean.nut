@@ -21,32 +21,36 @@ function OpexRailCloseByDistance(c)
   local a = -1;
   local b = -1;
   local ends = ["A", "B"];
+  local origins = ["originA", "originB"];
+  // Only the script can change membership, mode or lineId. Keep references
+  // in input order for this call, and read stations only in the second pass.
+  local rails = [];
   local map = AIMap;
+  local separation = ORIGIN_SEPARATION;
   foreach (line in this._lines) {
     if (("mode" in line) && line.mode != "rail") continue;
     if (join >= 0 && ("lineId" in line) && line.lineId == join) continue;
+    rails.append(line);
     local checkA = !goods || !OpexLongGoodsAllowSrcNeighbour(c, line, "A");
-    foreach (side in ends) {
-      local t = side == "A" ? line.originA : line.originB;
+    foreach (key in origins) {
+      local t = line[key];
       if (checkA) {
         local d = map.DistanceManhattan(src, t);
-        if (d < ORIGIN_SEPARATION && (a < 0 || d < a)) a = d;
+        if (d < separation && (a < 0 || d < a)) a = d;
       }
       if (checkB) {
         local d = map.DistanceManhattan(dst, t);
-        if (d < ORIGIN_SEPARATION && (b < 0 || d < b)) b = d;
+        if (d < separation && (b < 0 || d < b)) b = d;
       }
     }
   }
   if (a >= 0 && b >= 0) return { hard = a < b ? a : b, blocking = -1 };
   local best = a >= 0 ? a : b;
-  foreach (line in this._lines) {
-    if (("mode" in line) && line.mode != "rail") continue;
-    if (join >= 0 && ("lineId" in line) && line.lineId == join) continue;
+  local limit = best >= 0 && best < MIN_SEPARATION ? best : MIN_SEPARATION;
+  foreach (line in rails) {
     local checkA = !goods || !OpexLongGoodsAllowSrcNeighbour(c, line, "A");
     foreach (side in ends) {
       local t = side == "A" ? line.stationA : line.stationB;
-      local limit = best >= 0 && best < MIN_SEPARATION ? best : MIN_SEPARATION;
       local da = checkA ? map.DistanceManhattan(src, t) : limit;
       local db = checkB ? map.DistanceManhattan(dst, t) : limit;
       if (da >= limit && db >= limit) continue;
@@ -55,6 +59,9 @@ function OpexRailCloseByDistance(c)
       if (da < limit && !OpexTooCloseOtherTraffic(c, line, side, src)) best = da;
       if (db < limit && (best < 0 || db < best)
           && !OpexTooCloseOtherTraffic(c, line, side, dst)) best = db;
+      // DistanceManhattan returns -1 for an invalid endpoint. In that case
+      // the next station must use the full separation distance again.
+      limit = best >= 0 && best < MIN_SEPARATION ? best : MIN_SEPARATION;
     }
   }
   return { hard = -1, blocking = best };

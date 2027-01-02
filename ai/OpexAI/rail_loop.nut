@@ -12,15 +12,15 @@
  * partages existants (chargement complet amont, dechargement aval).
  *
  * Ce que ce module evite volontairement (causes des echecs du 3 novembre) :
- *  - aucun aiguillage de gorge ni quai parallele (V190-FIX2 : virages 90 deg,
+ *  - aucun aiguillage de gorge ni quai parallele (virages a 90 degres,
  *    DIRECTIONAL_NO_SAFE_SWITCH_PAIR, NOPLATFORM ; DOUBLE-GROW :
  *    NO_PARALLEL_BAND, NO_NATIVE_STATION_SITES) ;
  *  - aucun embranchement de depot neuf (RDS : 26 rames perdues) : le depot
  *    primaire est garde, on lui ajoute au plus la courbe de sortie aval ;
- *  - aucune occupation du slot _railSearch (V190 : search_in_progress) : la
+ *  - la recherche de voie laisse _railSearch libre (motif search_in_progress). La
  *    recherche A* a son etat propre, avance d'une tranche bornee par passe
  *    de l'ordonnanceur et ne preempte ni ne bloque aucun projet ;
- *  - aucun refus de caisse bloquant (DOUBLE-GROW v2 : 356 skip_cash sur la
+ *  - aucun refus de caisse bloquant (meme apres des refus repetes sur la
  *    meme ligne) : une ligne trop chere est reportee, le balayage continue.
  *
  * Etat transitoire owner._railLoopState (non sauvegarde). Les champs de
@@ -282,7 +282,7 @@ function OpexRailLoopBegin(owner, line, route, waiting, capacity)
       /* Les deux sorties arriere sont source et but : ne pas les fermer. */
       if (tile != srcBack.station_exit && tile != goalBack.station_exit) ignored.append(tile);
     }
-    finder = OpexCreateRailPathfinder([srcBack], [goalBack], ignored,
+    finder = OpexCreateRailLoopFinder([srcBack], [goalBack], ignored,
                                       OpexRailAstarWeight(line.distance));
     if (finder == null) reject = "pathfinder";
   }
@@ -309,7 +309,7 @@ function OpexRailLoopBegin(owner, line, route, waiting, capacity)
 }
 
 /* Echec : jamais de demolition ici. Avant son raccordement, la voie 2 a deja
- * ete retiree par OpexRailLoopBuildTrack2 ; apres, une rame peut y rouler
+ * ete retiree par OpexRailLoopBuildSecondTrack. Ensuite, une rame peut y rouler
  * (sens unique correct) et la demolir l'isolerait. Une voie 2 conservee sans
  * armement reste une voie de retour a sens unique, sure pour une rame. */
 function OpexRailLoopFail(owner, line, reason, keptTrack2)
@@ -556,6 +556,7 @@ function OpexRailLoopClone(owner, line)
   local model = live[0];
   local price = OpexRailLoopTrainPrice(model);
   if (price < 0 || OpexAvailableCapital() < price) return null;
+  if (!MODE_RAIL || !OpexModeAllowedByGame("rail")) return null;
   local train = AIVehicle.CloneVehicle(line.depot, model, true);
   if (!AIVehicle.IsValidVehicle(train)) return null;
   if (!AIVehicle.StartStopVehicle(train)) {
@@ -668,7 +669,7 @@ function OpexRailLoopSelect(owner, year)
   for (local i = 0; i < scan; i++) {
     local line = owner._lines[(RAIL_LOOP_CURSOR + i) % count];
     if (!OpexRailLoopEligible(line, now)) continue;
-    /* RAIL-GROW : jamais de boucle sur la ligne dont V284 remplace la rame (la recherche
+    /* Ne pas creer de boucle sur la ligne dont on remplace la rame (la recherche
      * echouerait en primary_changed) ; mode 2 : ni sur une rame qui n'occupe pas son quai. */
     if (OpexRailGrowBusy(owner) && owner._trainGrowthState.pending.lineId == line.lineId) continue;
     local station = AIStation.GetStationID(line.stationA);
@@ -824,7 +825,7 @@ function OpexRailLoopStep(owner)
 
 /* --- RAIL-PLATFORM-EXTEND (etape A : mesure a blanc) -------------------------
  * Le plafond de wagons d'une ligne vient de la longueur du quai
- * (OpexRailNominalMaxWagons(OpexV284Limit(line)) = 2 x longueur - 1) et
+ * (OpexRailNominalMaxWagons(OpexRailGrowMaxTrainLength(line)) = 2 x longueur - 1) et
  * line.platformLength n'est ecrit qu'a la construction. Mesure, sans rien
  * poser, de combien chaque quai pourrait s'allonger :
  * - vers l'avant, sur la voie d'acces : case de rail a nous, une seule piece
@@ -834,11 +835,11 @@ function OpexRailLoopStep(owner)
  *   AITestMode (terrain, pente et proprietaire juges par le jeu).
  * Une rame dans la case (ERR_VEHICLE_IN_THE_WAY) ne borne pas la geometrie :
  * la case compte, le journal le signale (veh=). Bornes du jeu seulement :
- * vehicle.max_train_length (meme borne que OpexV284Limit) et
+ * vehicle.max_train_length (meme borne que OpexRailGrowMaxTrainLength) et
  * station.station_spread, verifie par la commande elle-meme (union de la
- * gare, station_cmd.cpp CanExpandRailStation, cf. OpexV264SpreadWindow) et
+ * gare, station_cmd.cpp CanExpandRailStation, voir OpexRailStationSpreadWindow) et
  * rappele au journal avec l'etendue de la gare dans l'axe du quai
- * (OpexV264StationRailBox). */
+ * (OpexRailStationTileBox). */
 
 /* Annee de la derniere mesure par ligne : au plus une par ligne et par an.
  * Non sauvegarde : apres un chargement, une mesure de plus au pire. */
@@ -1070,7 +1071,7 @@ function OpexRailPlatformExtendMeasure(owner, line, route, reject)
  * du trace et raccourcit la gorge du depot : il ne sert que pour le reste. */
 
 /* Motif de non-pose, "" si la ligne peut etre allongee. Memes exclusions que
- * RAIL-GROW (task_v284) : une seule rame, wagons homogenes, ni tandem ni
+ * Condition d'ajout de wagons au train de fret existant, une seule rame, wagons homogenes, ni tandem ni
  * double voie, ligne non reservee. Le refus RAIL-LOOP doit venir apres la
  * verification du trace et l'exclusivite des quais : "" (recherche de voie 2
  * lancee, qui s'appuie sur les sorties arriere), primary_route et
@@ -1087,7 +1088,7 @@ function OpexRailPlatformExtendSkip(owner, line, route, reject)
   if (("doubleTrack" in line) && line.doubleTrack != 0) return "double_track";
   if (("railLoopTrack2" in line) && line.railLoopTrack2 != null) return "track2";
   if (OpexIsRailGrowLineReserved(line)) return "reserved";
-  if (OpexRailGrowBusy(owner) && owner._trainGrowthState.pending.lineId == line.lineId) return "v284_busy";
+  if (OpexRailGrowBusy(owner) && owner._trainGrowthState.pending.lineId == line.lineId) return "train_growth_busy";
   if (!("depot" in line) || line.depot == null || !AIRail.IsRailDepotTile(line.depot)) return "depot";
   return "";
 }
@@ -1176,7 +1177,7 @@ function OpexRailPlatformExtendInPlan(platform, stationId)
 /* Etape C : allonger si RAIL-GROW ajoutera des wagons.
  * Memes juges : la demande (OpexRailGrowWants, sinon why=no_want),
  * la taille visee (OpexRailFillTarget, bornee par le plafond de la nouvelle
- * longueur) et la traction (OpexRailGrowEquipment de RAIL-GROW : V284 a +1,
+ * longueur) et la traction (OpexRailGrowEquipment pour un wagon de plus,
  * OpexRailFillPlan au-dela). On garde la plus grande rame utile et le plus
  * petit allongement qui la porte ; aucune rame utile : why=traction.
  * Rend { gain, why, fields } ; why == "" si l'allongement sert. */
@@ -1200,7 +1201,7 @@ function OpexRailPlatformExtendUseful(line, gain)
   local waiting = AIStation.GetCargoWaiting(station, line.cargo);
   local capacity = AIVehicle.GetCapacity(vehicle, line.cargo);
   /* Etape D : la demande est la memoire de RAIL-GROW (railGrowWant, note par
-   * OpexRailGrowNoteWant a chaque balayage V284) si elle date de moins que la
+   * OpexRailGrowNoteWant a chaque examen de la rame) si elle date de moins que la
    * reprise de l'allongement (RAIL_LOOP_RETRY_DAYS), sinon le juge instantane. */
   local now = AIDate.GetCurrentDate();
   local noted = ("railGrowWant" in line) && now - line.railGrowWant < RAIL_LOOP_RETRY_DAYS;

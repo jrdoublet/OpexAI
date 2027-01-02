@@ -184,7 +184,7 @@ function OpexTerrainProbeRunSurvey()
         + " t_town=" + truth.town + " t_build=" + truth.build
         + " t_road=" + truth.road + " t_obst=" + truth.obst
         + " t_relief=" + truth.relief
-        + OpexTerrainProbeFormatArm("v307", referenceTerrainSample) + OpexTerrainProbeFormatArm("full6", full6)
+        + OpexTerrainProbeFormatArm("reference", referenceTerrainSample) + OpexTerrainProbeFormatArm("full6", full6)
         + OpexTerrainProbeFormatArm("short6", short6) + OpexTerrainProbeFormatArm("parity6", parity6)
         + OpexTerrainProbeFormatArm("flatdry6", flatdry6));
   }

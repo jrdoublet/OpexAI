@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 jrdoublet
 
-// V217 only asks whether either end blocks. An exact rail pickup of the
+// The proximity filter only asks whether either end blocks. An exact rail pickup of the
 // same cargo at A gives distance zero, cannot be released by
 // OpexOriginCargoExempt and survives the subsequent station minimum.
 // Never suppress a quote: that line may disappear before the next month.
@@ -17,7 +17,7 @@ function OpexLotBlockedSources(lines)
 }
 
 // The spatial shortcut calls _tooClose with a private subset of lines.
-// Keep that path intact, and also the exact distances outside V217.
+// Keep that path intact and preserve exact distances outside the proximity filter.
 function OpexTooCloseBlocked(c)
 {
   if (::LOT_BLOCKED_OWNER == this && !REUSE_HUB_REGEN_NO_PAX && "originCargoKeep" in c

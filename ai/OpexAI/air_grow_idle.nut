@@ -20,7 +20,7 @@ function OpexGrowWaiting(line, pax, year, date, work)
       || !("year" in line) || year - line.year < AIR_GROW_REPORTS
       || !("lastProfit" in line) || line.lastProfit <= 0
       || ("deadStreak" in line && line.deadStreak >= AIR_GROW_DEAD_STREAK)
-      || ("scrapping" in line && line.scrapping) || ("needsRefleet" in line && line.needsRefleet)
+      || ("scrapping" in line && line.scrapping)
       || ("airCrash" in line && line.airCrash.missing > 0)
       || ("airMailAction" in line && line.airMailAction.kind != "") || (work != null && work.lineId == line.lineId)) return false;
   local last = ("lastAirFleetDate" in line) ? line.lastAirFleetDate : (("buildDate" in line) ? line.buildDate : 0);

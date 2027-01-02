@@ -22,9 +22,9 @@
  *   deboisement de l'empreinte d'une gare a l'execution, avant les arrets joints), planter
  *   sur ses tuiles nues du bord de l'autorite vers le centre jusqu'a ce qu'elle accepte.
  * Garder l'erreur de la commande de gare qui echoue (journal des deux executeurs).
- * Valider l'industrie du centre pour le filtre rival et V307S_PLANS.
+ * Valider l'industrie du centre pour le filtre rival et la sonde de plans de gare.
  * Liberer le marqueur de ville meme si la recherche leve une erreur.
- * Meme autorite pour les sites de reparation EB6.
+ * Meme autorite pour les sites de reparation ferroviaire.
  */
 
 /* town.h:217 : TOWN_COUNCIL_PERMISSIVE. Sous cette attitude, CheckIfAuthorityAllowsNewStation
@@ -34,7 +34,7 @@ const RAIL_PASSENGER_SITE_COUNCIL_PERMISSIVE = 3;
 RAIL_PASSENGER_SITE_TOWN <- null;   // ville servie pendant une recherche voyageurs filtree, sinon null
 RAIL_PASSENGER_SITE_OUTSIDE <- 0;   // rectangles ecartes hors de son autorite pendant cette recherche (journal)
 
-/* Une seule valeur err=, priorite a A si les deux poses echouent. V190 peut tenter
+/* Une seule valeur err=, priorite a A si les deux poses echouent. La double voie peut tenter
  * les paires avant les poses simples. Un refus de garde n'a lance aucune commande de gare. */
 function OpexRailPassengerSiteStationError(errors, okA)
 {
@@ -127,10 +127,10 @@ function OpexRailPassengerSitePlant(town)
 }
 
 /* Ramener la mairie juste au-dessus du refus (echelon > VERY_POOR). */
-function OpexRailPassengerSiteRestore(town, where)
+function OpexRailPassengerSiteRestore(town, where, reserve = null)
 {
   local before = AITown.GetRating(town, AICompany.COMPANY_SELF);
-  local planted = OpexRailPassengerSitePlant(town);
+  local planted = reserve == null ? OpexRailPassengerSitePlant(town) : OpexRailPassengerSitePlantRows(town, reserve);
   if (DECISION_LOG)
     OpexDecide("RAIL_PAX_SITE", "phase=restore where=" + where + " town=" + town + " before=" + before
         + " after=" + AITown.GetRating(town, AICompany.COMPANY_SELF) + " planted=" + planted);
@@ -184,10 +184,59 @@ function OpexStationPlans(center, otherCenter, radius, length, maxPlans, cargo, 
   }
 }
 
+// NoAI reports both town and unowned roads as COMPANY_INVALID. A council
+// refusing stations also refuses clearing its own roads (road_cmd.cpp:264).
+function OpexStopRoadForTrees(tile, town)
+{
+  if (AITile.GetTownAuthority(tile) != town || AIRail.IsLevelCrossingTile(tile)) return false;
+  local owner = AITile.GetOwner(tile);
+  if (owner != AICompany.COMPANY_INVALID)
+    return AICompany.IsMine(owner) || AIGameSettings.GetValue("construction.road_stop_on_competitor_road") != 0;
+  local shield = AIAccounting();
+  local test = AITestMode();
+  local clear = AITile.DemolishTile(tile);
+  return clear;
+}
+
+// Same spread, coverage and production filters as OpexPlaceJoinedStops.
+function OpexRailStopForTrees(platform, town, cargo)
+{
+  if (platform == null) return false;
+  local a = platform.anchor;
+  local b = "length" in platform && "step" in platform ? a + (platform.length - 1) * platform.step : a;
+  if (b < a) { local tmp = a; a = b; b = tmp; }
+  local spread = AIGameSettings.GetValue("station.station_spread");
+  local radius = AIStation.GetCoverageRadius(AIStation.STATION_BUS_STOP);
+  local rail = AIStation.GetCoverageRadius(AIStation.STATION_TRAIN);
+  local x0 = AIMap.GetTileX(a), x1 = AIMap.GetTileX(b);
+  local y0 = AIMap.GetTileY(a), y1 = AIMap.GetTileY(b);
+  local width = AIMap.GetMapSizeX(), height = AIMap.GetMapSizeY();
+  for (local y = y1 - spread + 1; y < y0 + spread; y++) {
+    if (y < 1 || y >= height - 1) continue;
+    for (local x = x1 - spread + 1; x < x0 + spread; x++) {
+      if (x < 1 || x >= width - 1) continue;
+      local t = AIMap.GetTileIndex(x, y);
+      if (!AIRoad.IsRoadTile(t) || AITile.IsStationTile(t)) continue;
+      local dx = x < x0 ? x0 - x : (x > x1 ? x - x1 : 0);
+      local dy = y < y0 ? y0 - y : (y > y1 ? y - y1 : 0);
+      if (dx + dy <= rail || AITile.GetCargoProduction(t, cargo, 1, 1, radius) <= 0) continue;
+      foreach (step in [1, -1, width, -width])
+        if (AIRoad.IsRoadTile(t + step) && AIRoad.AreRoadTilesConnected(t, t + step)) {
+          if (OpexStopRoadForTrees(t, town)) return true;
+          break;
+        }
+    }
+  }
+  return false;
+}
+
 /* Avant les arrets joints d'une gare voyageurs, la mairie doit accepter ; leur test en
  * mode test devance le recours OpexBoostTownRating, jamais atteint. Meme arite (5). */
 function OpexArbitrageDirectJoinedStops(platform, stationId, townId, paxCargo, maxStops)
 {
-  if (maxStops > 0 && AITown.IsValidTown(townId) && OpexRailPassengerSiteRefuses(townId)) OpexRailPassengerSiteRestore(townId, "stops");
+  if (maxStops > 0 && AITown.IsValidTown(townId) && OpexRailPassengerSiteRefuses(townId)
+      && (AIGameSettings.GetValue("construction.road_stop_on_town_road") != 0
+          || OpexRailStopForTrees(platform, townId, paxCargo)))
+    OpexRailPassengerSiteRestore(townId, "stops");
   return OpexPlaceJoinedStops(platform, stationId, townId, paxCargo, maxStops);
 }

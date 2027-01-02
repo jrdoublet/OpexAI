@@ -139,7 +139,7 @@ function OpexRailLineHealthStepReviewed(owner, year)
             local detail = " tile=" + line.stationB + " lost_date=" + lost + " no_fix_date=" + noFix
                 + " rotation_days=" + rotation + " accept_before=0 accept_after=0 cost=0";
             /* _triggerScrapLine pose toujours scrapping (plus de ligne protegee
-             * depuis PUB-25 lot 3b). */
+             * en cas de perte d'acceptation). */
             owner._triggerScrapLine(line, "accept_lost");
             OpexLineHealthLog("accept_scrap", line, stationId, detail);
             continue;

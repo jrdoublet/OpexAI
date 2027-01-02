@@ -43,7 +43,7 @@ function OpexLotAdvance(scope, factory)
   if (pos >= units.len()) return;
   local front = units[pos];
   local replay = "lotReplay" in front;
-  if (!factory && !replay && front.kind != "v233") return;
+  if (!factory && !replay && front.kind != "long_goods") return;
   local missing = OpexLotMissing(scope.owner);
   local next = missing.pax ? OpexLotUnread(scope, "pax") : -1;
   if (next < 0 && replay && missing.freight) next = OpexLotUnread(scope, "freight");

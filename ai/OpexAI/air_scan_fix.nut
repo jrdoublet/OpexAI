@@ -114,7 +114,7 @@ function OpexScanStationsChanged(scan)
  * cette tranche. */
 function OpexAirContinueRebuildScanned(owner, task, year)
 {
-  local s = ("c78AirRebuild" in task) ? task.c78AirRebuild : null;
+  local s = ("airRebuildState" in task) ? task.airRebuildState : null;
   if (s == null || typeof s != "table" || year <= owner._startYear)
     return OpexAirContinueRebuildBeforeScanned(owner, task, year);
   if (!("scanFix" in s.cursor)) OpexScanBegin(owner, task, s, year);
@@ -211,7 +211,7 @@ function OpexScanSleep(owner, s, scan)
 function OpexAirCatalogCanContinueScanned(owner, continuationTick)
 {
   local task = owner._taskQueue[0];
-  local s = ("c78AirRebuild" in task) ? task.c78AirRebuild : null;
+  local s = ("airRebuildState" in task) ? task.airRebuildState : null;
   if (s != null && ("scanFix" in s.cursor) && s.cursor.scanFix.asleep != null
       && OpexAirPhaseCurrent(s) == "air_cat_scan") return false;
   return OpexAirCatalogCanContinueBeforeScanned(owner, continuationTick);

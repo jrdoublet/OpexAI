@@ -151,8 +151,9 @@ function OpexDispatchAirFleetRenewRefresh(task, year)
     return true;
   }
 
+  if (!MODE_AIR || !OpexModeAllowedByGame("air")) return true;
   local cargo = ("cargo" in bestLine) ? bestLine.cargo : this._catalog.paxCargo;
-  /* AIR-FLOTTE-1 : cette trace recoit le profit historique de l'ancien appareil.
+  /* Le journal de flotte enregistre les profits passes de l'ancien appareil.
    * Il est distinct du delta marginal evalue dans bestProject. */
   local fleetShadowEvent = OPEX_AIR_FLEET_SHADOW_PROBE
       ? OpexAirFleetShadowBefore(this, "renewal", bestLine.lineId, price,

@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 jrdoublet
 
-// Reuse V233 observations for goods without changing its route planner.
-// Observe newer inputs first. V233 restarts at the oldest line every month.
-// The steel samples and quotes are transient, like the EB14 iterator.
+// Reuse long-distance goods observations without changing the route planner.
+// Observe newer inputs first. Goods planning restarts at the oldest line every month.
+// The steel samples and quotes are transient, like the rail band iterator.
 OpexAI._factory <- null;
 
 function OpexFactoryCargo(label)
@@ -296,7 +296,7 @@ function OpexFactoryStep(owner, s, generated)
 function OpexFactoryRecord(owner, s, generated, unit, candidates, stats)
 {
   OpexFactoryRecordBase(owner, s, generated, unit, candidates, stats);
-  if (unit.kind != "v233" && !("lotReplay" in unit)) s.factoryPending <- generated;
+  if (unit.kind != "long_goods" && !("lotReplay" in unit)) s.factoryPending <- generated;
 }
 
 function OpexFactoryGenerate(owner, s)

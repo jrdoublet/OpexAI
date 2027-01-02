@@ -43,7 +43,7 @@ class OpexReactiveQueue
       local existing = this._items[key];
       existing.count++;
       /* Une nouvelle notification coalescee ne repousse pas l'echeance du premier report. */
-      if ((existing.kind == "c77_build" || existing.kind == "c77_subsidy")
+      if ((existing.kind == "build_after_refresh" || existing.kind == "evaluate_subsidy")
           && existing.payload != null && ("firstDeferralDate" in existing.payload) && payload != null) {
         payload = clone payload;
         payload.firstDeferralDate <- existing.payload.firstDeferralDate;
@@ -357,23 +357,23 @@ function OpexFinishRegenEntity(owner, s)
 {
   if (("buildAfter" in s) && s.buildAfter) {
     local reason = ("reason" in s) ? s.reason : "event";
-    local key = "c77|build|" + reason;
+    local key = "reactive|build|" + reason;
     if (("targeted" in s) && s.targeted && ("entityKind" in s) && ("entityId" in s)
         && s.entityKind != null && s.entityId >= 0) {
-      key = "c77|build|" + s.entityKind + "|" + s.entityId + "|" + reason;
+      key = "reactive|build|" + s.entityKind + "|" + s.entityId + "|" + reason;
     } else if (("subsidyId" in s) && s.subsidyId >= 0) {
-      key = "c77|build|subsidy|" + s.subsidyId + "|" + reason;
+      key = "reactive|build|subsidy|" + s.subsidyId + "|" + reason;
     }
     local payload = { reason = reason };
     if ("entityKind" in s) payload.entityKind <- s.entityKind;
     if ("entityId" in s) payload.entityId <- s.entityId;
     if ("subsidyId" in s) payload.subsidyId <- s.subsidyId;
-    owner._enqueueReactive(key, "c77_build", payload);
+    owner._enqueueReactive(key, "build_after_refresh", payload);
   }
 }
 
 /* Shadow strictement structurel des regenerations rail ciblees sur une industrie.
- * Le catalogue vient d'etre rafraichi par _c77RefreshModeCatalog("rail") : on peut donc savoir,
+ * Le catalogue vient d'etre rafraichi par _refreshModeCatalogNow("rail"). On peut donc savoir,
  * sans aucune nouvelle lecture API, si l'industrie apparait dans au moins un cartesien fret que
  * le generateur rail pourrait examiner. Le test est volontairement permissif : il ne cherche pas
  * a predire les filtres service/economie, seulement a prouver les passes sans aucune paire cible. */
@@ -492,7 +492,7 @@ function OpexWorkerRegenCandidatesStep(worker, opsBudget, deadlineTick)
       local airSlice = OpexRegenerateAirProjectsSlice(owner._projects, owner._catalog, owner._budget,
           owner._lines, owner._abandonedPairs, s.airState, opsBudget, deadlineTick,
           entityKind, entityId,
-          targeted && entityKind == "town" && ("reason" in s) && s.reason == "c83_slot_race");
+          targeted && entityKind == "town" && ("reason" in s) && s.reason == "air_slot_race");
       if (spRegen != null && !airSlice.done) OpexSpanEnd(spRegen);
       if (!airSlice.done) return "running";
       owner._projects = airSlice.projects;
@@ -545,8 +545,8 @@ function OpexWorkerRegenCandidatesCatalogStep(worker, opsBudget, deadlineTick)
     if (owner._projects == null) s.waitingForInitialCatalog <- true;
     if (("waitingForInitialCatalog" in s) && s.waitingForInitialCatalog) {
       local catalog = owner._taskQueue[0];
-      if (owner._projects == null || (("c78AirRebuild" in catalog)
-          && catalog.c78AirRebuild != null)) {
+      if (owner._projects == null || (("airRebuildState" in catalog)
+          && catalog.airRebuildState != null)) {
         owner._runBackgroundQueue();
         return "running";
       }
@@ -627,8 +627,8 @@ function OpexAI::_dispatchReactiveIntention(intention)
 {
   if (intention == null) return false;
   local sp = null;
-  if (intention.key == "v259_bridge" || intention.kind == "v259_bridge") {
-    sp = PROBE_SPAN_TRACE ? OpexSpanBegin("loop.orch.reactive.v259_bridge") : null;
+  if (intention.key == "renew_bridge" || intention.kind == "renew_bridge") {
+    sp = PROBE_SPAN_TRACE ? OpexSpanBegin("loop.orch.reactive.renew_bridge") : null;
     local res = this._bridgeRenewStepQueue();
     if (sp != null) OpexSpanEnd(sp);
     return res;
@@ -648,7 +648,7 @@ function OpexAI::_dispatchReactiveIntention(intention)
       if (modes == null) {
         /* seule la reconstruction COMPLETE est decoupee ; une regen par mode reste
          * synchrone comme au defaut (elle est courte). Demande coalescee, jamais empilee. */
-        if (ASYNC_REGEN_ENABLED && this._projects != null) this._po01cPending = true;
+        if (ASYNC_REGEN_ENABLED && this._projects != null) this._asyncGenerationPending = true;
         else this._doFullLayerRegen("reactive", year);
       } else if (modes.len() > 0) {
         this._doTargetedModeRegen(modes, "reactive", year);
@@ -665,28 +665,28 @@ function OpexAI::_dispatchReactiveIntention(intention)
    * marge au timeout nominal du stock rail (180 jours, hors preparation rail de premiere annee).
    * Une seule date entiere, conservee au Save/Load et quand la raison du blocage change.
    * false rend la main au worker/fond dans CE tour ; aucun Sleep ni boucle de depilage. */
-  if (intention.kind == "c77_build" || intention.kind == "c77_subsidy") {
+  if (intention.kind == "build_after_refresh" || intention.kind == "evaluate_subsidy") {
     local deferPayload = intention.payload != null ? clone intention.payload : {};
     local deferDate = AIDate.GetCurrentDate();
     local blocked = this._projects == null || this._activeWorker != null;
     /* conserver l'offre pendant l'annee AIR, sans prolonger sa vie.
      * AISubsidy.GetExpireDate est le dernier jour valide de l'offre non attribuee.
      * Ne plus reenfiler des ce jour : aucun chantier ne peut alors finir a temps.
-     * Verifier aussi c77_build si l'offre expire apres son injection. */
+     * Verifier aussi l'intention de construction si l'offre expire apres son injection. */
     /* une intention de construction peut utiliser un projet deja
      * publie et revalide pendant que le scan RAIL finit les autres bandes.
      * L'absence de portefeuille / un autre worker restent bloquants, ainsi
      * que les subventions dont les contraintes temporelles sont distinctes. */
     if (ASYNC_REGEN_ENABLED
-        && (this._po01cJob != null || this._po01cPending)
-        && !(intention.kind == "c77_build"
+        && (this._asyncGenerationJob != null || this._asyncGenerationPending)
+        && !(intention.kind == "build_after_refresh"
             && this._projects != null && this._activeWorker == null))
       blocked = true;
     if (("subsidyId" in deferPayload) && deferPayload.subsidyId >= 0) {
       local deferSubId = deferPayload.subsidyId;
       if (!AISubsidy.IsValidSubsidy(deferSubId) || AISubsidy.IsAwarded(deferSubId)
           || deferDate >= AISubsidy.GetExpireDate(deferSubId)) return false;
-      if (intention.kind == "c77_subsidy" && MODE_AIR && OPEX_AIR_CAT_FIRST_YEAR_ACTIVE)
+      if (intention.kind == "evaluate_subsidy" && MODE_AIR && OPEX_AIR_CAT_FIRST_YEAR_ACTIVE)
         blocked = true;
     }
     /* Fin de la gestion des subventions differees. */
@@ -714,11 +714,11 @@ function OpexAI::_dispatchReactiveIntention(intention)
       if (sp != null) OpexSpanEnd(sp);
       return false;
     }
-    if (intention.kind == "c77_entity") {
+    if (intention.kind == "refresh_entity") {
       /* Si le travailleur actif est rail_search, executer la
        * regeneration ciblee de l'entite de facon synchrone au lieu d'attendre. */
       if (this._activeWorker.kind == "rail_search") {
-        sp = PROBE_SPAN_TRACE ? OpexSpanBegin("loop.orch.reactive.c77_entity") : null;
+        sp = PROBE_SPAN_TRACE ? OpexSpanBegin("loop.orch.reactive.refresh_entity") : null;
         OpexRegenEntitySync(this, intention.payload);
         if (sp != null) OpexSpanEnd(sp);
         return true;
@@ -729,17 +729,17 @@ function OpexAI::_dispatchReactiveIntention(intention)
       return false;
     }
   }
-  if (intention.kind == "c77_entity") {
-    sp = PROBE_SPAN_TRACE ? OpexSpanBegin("loop.orch.reactive.c77_entity") : null;
+  if (intention.kind == "refresh_entity") {
+    sp = PROBE_SPAN_TRACE ? OpexSpanBegin("loop.orch.reactive.refresh_entity") : null;
     this._activeWorker = { kind = "regen_candidates", state = intention.payload, ai = this };
     if (sp != null) OpexSpanEnd(sp);
     return true;
   }
-  if (intention.kind == "c77_subsidy") {
-    sp = PROBE_SPAN_TRACE ? OpexSpanBegin("loop.orch.reactive.c77_subsidy") : null;
+  if (intention.kind == "evaluate_subsidy") {
+    sp = PROBE_SPAN_TRACE ? OpexSpanBegin("loop.orch.reactive.evaluate_subsidy") : null;
     if (intention.payload != null && ("subsidyId" in intention.payload)) {
       local injected = this._injectSubsidyCandidate(intention.payload.subsidyId);
-      /* Au rechargement, une intention c77_subsidy echoue si
+      /* Au rechargement, l'injection d'une subvention echoue si
        * this._projects == null. Re-enfiler au lieu de la perdre, avec un compteur de reports
        * (N=3 reports max pour laisser le temps au vivier d'etre reconstruit par la file de fond
        * sans risquer une boucle infinie de re-enfilage si le vivier tarde). */
@@ -757,9 +757,9 @@ function OpexAI::_dispatchReactiveIntention(intention)
     if (sp != null) OpexSpanEnd(sp);
     return true;
   }
-  if (intention.kind == "c77_build") {
-    sp = PROBE_SPAN_TRACE ? OpexSpanBegin("loop.orch.reactive.c77_build") : null;
-    /* Au rechargement, une intention c77_build est perdue si
+  if (intention.kind == "build_after_refresh") {
+    sp = PROBE_SPAN_TRACE ? OpexSpanBegin("loop.orch.reactive.build_after_refresh") : null;
+    /* Au rechargement, une intention de construction se perd si
      * this._projects == null. Re-enfiler l'intention jusqu'a 3 fois (N=3) pour laisser la file
      * de fond reinitialiser le vivier, puis abandonner si le vivier n'est toujours pas disponible. */
     if (this._projects == null) {
@@ -819,7 +819,7 @@ function OpexAI::_enqueueEntityRefresh(modes, entityKind = null, entityId = -1, 
   if (modes == null) return false;
   local targeted = entityKind != null && entityId >= 0;
   local validModes = [];
-  local key = targeted ? ("c77|" + entityKind + "|" + entityId) : ("c77|" + reason);
+  local key = targeted ? ("reactive|" + entityKind + "|" + entityId) : ("reactive|" + reason);
   foreach (mode in modes) {
     if (mode != "rail" && mode != "road" && mode != "air" && mode != "water") continue;
     validModes.append(mode);
@@ -832,7 +832,7 @@ function OpexAI::_enqueueEntityRefresh(modes, entityKind = null, entityId = -1, 
     buildAfter = buildAfter,
     reason = reason,
   };
-  this._enqueueReactive(key, "c77_entity", payload);
+  this._enqueueReactive(key, "refresh_entity", payload);
   return true;
 }
 
@@ -962,7 +962,7 @@ function OpexAI::_refillRailFromAirHubs()
         && this._projects.rail.candidates != null) ? this._projects.rail.candidates.len() : -1;
     local cargo = (("freightCargo" in this._projects) && this._projects.freightCargo != null)
         ? AICargo.GetCargoLabel(this._projects.freightCargo) : "all";
-    local lateRelaxLogSuffix = (RAIL_LATE_RELAX_YEARS > 0) ? (" v269=" + (lateRailRelaxed ? 1 : 0)) : "";
+    local lateRelaxLogSuffix = (RAIL_LATE_RELAX_YEARS > 0) ? (" late_rail_relax=" + (lateRailRelaxed ? 1 : 0)) : "";
     OpexDecide("V217_RAIL_REFILL", "month=" + ym + " cash=" + cash + " startable=" + startable
         + " cargo=" + cargo + " candidates=" + n + " ops=" + ops + lateRelaxLogSuffix);
   }
@@ -1053,7 +1053,7 @@ function OpexAI::_injectSubsidyCandidate(subId)
   buildPayload.subsidyId <- subId;
   buildPayload.entityKind <- "subsidy";
   buildPayload.entityId <- subId;
-  this._enqueueReactive("c77|build|subsidy|" + subId, "c77_build", buildPayload);
+  this._enqueueReactive("reactive|build|subsidy|" + subId, "build_after_refresh", buildPayload);
   return true;
 }
 
@@ -1085,7 +1085,7 @@ function OpexAI::_runOrchestratorTick()
       if (DECISION_LOG) OpexDecide("EB14_START", "mode=rail reason=skip_existing_pool");
     } else {
       this._bumpLayerRevision("rail");
-      this._po01cPending = true;
+      this._asyncGenerationPending = true;
       if ((RAIL_BAND_GATE_MASK & (4 | 8)) != 0) {
         this._waitingForRailPublication = true;
         this._railRepublishStartDate = AIDate.GetCurrentDate();
@@ -1096,16 +1096,12 @@ function OpexAI::_runOrchestratorTick()
   OpexLongGoodsTick(this);
   /* Shared by normal and profiled loops; once per tick, before other workers
    * consume the remaining opcodes. No queue entry and no work while idle. */
-  if (ASYNC_REGEN_ENABLED && (this._po01cPending || this._po01cJob != null || OpexAsyncHasDeferredModeDue())) OpexAsyncRegenStep(this);
+  if (ASYNC_REGEN_ENABLED && (this._asyncGenerationPending || this._asyncGenerationJob != null || OpexAsyncHasDeferredModeDue())) OpexAsyncRegenStep(this);
   this._railWorkerSteppedThisTick = false;
 
-  /* RAIL-LONG v2 : terminer une transaction de quais meme si le reglage a
-   * ete desactive apres Load. Hors pending, chemin OFF et mode 1 identiques. */
-  if (this._railLongV2Pending != null) OpexRailLongStep(this);
-
-  /* Une revision de locomotive par passage, hors transaction d'extension ou RAIL-LONG. */
+  /* Une revision de locomotive par passage, hors croissance de rame. */
   OpexRailGrowTick(this);
-  if (this._railLongV2Pending == null && !OpexRailGrowBusy(this)) this._locoReplaceReactiveStep();
+  if (!OpexRailGrowBusy(this)) this._locoReplaceReactiveStep();
 
   // (b) Intention reactive
   if (this._hasReactiveIntentions()) {
@@ -1130,8 +1126,6 @@ function OpexAI::_runOrchestratorTick()
   // (c) Tranche du travailleur actif s'il y en a un
   if (this._activeWorker != null) {
     if (this._activeWorker.kind == "rail_search") {
-      /* Ordre d'aujourd'hui (_runNextTask) : l'extension rail avance AVANT la tranche A*. */
-      if (this._railExpansion != null) this._continueRailExpansion();
       this._railWorkerSteppedThisTick = true;
       local opsBudget = AIController.GetOpsTillSuspend();
       local deadlineTick = OPEX_TICK_NEVER;
@@ -1140,13 +1134,12 @@ function OpexAI::_runOrchestratorTick()
         this._activeWorker = null;
       }
       /* la tranche rail_search est deja reinjectee via _railWorkerSteppedThisTick et
-       * _lastRailSliceOps / _c39PassClockSlice* dans scheduler.nut ; ne pas enregistrer
+       * _lastRailSliceOps et _passRailSliceOps dans scheduler.nut. Ne pas enregistrer
        * worker|rail_search pour eviter la double imputation. */
       // ORDRE PRESERVE :
       // Apres la tranche du travailleur rail, on enchaine avec la file de fond
       // dans le MEME tick (pas de return true ici).
     } else if (this._activeWorker.kind == "rail_stock") {
-      if (this._railExpansion != null) this._continueRailExpansion();
       this._railWorkerSteppedThisTick = true;
       local opsBudget = AIController.GetOpsTillSuspend();
       local deadlineTick = OPEX_TICK_NEVER;
@@ -1172,7 +1165,7 @@ function OpexAI::_runOrchestratorTick()
         this._activeWorker = null;
         /* Pas d'enchainement ici : _startRailStockSearch est synchrone
          * (OpexPrepareRailRoute) et cette etape precede la file projects.
-         * Le candidat suivant part dans _c121RailPrepAfterProjectsPass,
+         * Le candidat suivant part dans _airYearPrepAfterPass,
          * apres que l'AIR a eu la passe. */
       }
     } else {
@@ -1209,7 +1202,7 @@ function OpexAI::_runOrchestratorTick()
  * 4. Revisions reelles et regeneration ciblee
  * ============================================================================ */
 
-function OpexAI::_bumpLayerRevision(layer, isEvent = false)
+function OpexAI::_bumpLayerRevision(layer, isEvent = false, stationsChanged = true)
 {
   if (this._layerRevisions == null) return;
   if (layer == "towns") {
@@ -1237,7 +1230,8 @@ function OpexAI::_bumpLayerRevision(layer, isEvent = false)
       cache.rev = this._layerRevisions.lines;
       cache.bumping = false;
     }
-    OpexAirCatalogRefreshStations(this._lines);
+    // Selling a bus changes the fleet, never the set of airport pairs.
+    if (stationsChanged) OpexAirCatalogRefreshStations(this._lines);
   } else if (layer == "engines.rail" || layer == "rail") {
     this._layerRevisions.engines.rail++;
     // Seule la demande initiale utilise cet alias. Ne jamais combler
@@ -1387,7 +1381,7 @@ function OpexCaptureLayerRevisions(owner)
 }
 
 /* Versions des couches couvertes au DEBUT du scan, pas a la publication.
- * La version v2 garde ce selecteur ; ne pas importer la table v3 rejetee. */
+ * Garder ce selecteur pour lire la revision dans la copie des couches. */
 function OpexGetSnapshotLayerRev(snapshot, layer)
 {
   if (layer == "towns") return snapshot.towns;
@@ -1473,7 +1467,7 @@ function OpexAI::_doFullLayerRegen(reason, year)
     local measuredRegenOps = OpexOpsMeasureEnd(invalidationCostMark);
     /* Conversion historique de sonde : 186000 opcodes par jour et arrondi a la moitie
      * (93000), non recales sur le budget moteur ou les ticks IA par jour courants.
-     * Meme approximation dans _c80DoModeRegen. */
+     * Meme approximation dans _doTargetedModeRegen. */
     local estimatedRegenDays = (measuredRegenOps + 93000) / 186000;
     this._recordLayerRegenMetric("full", measuredRegenOps, estimatedRegenDays, year, reason);
   }
@@ -1540,7 +1534,7 @@ function OpexAI::_modeRegenTargets()
 }
 
 /* Regenere les seuls modes donnes, puis acquitte les couches qu'ils consomment : industries et
- * moteurs rail/route/eau (aucun autre mode n'en depend, `_c76GetModeDeps`). Ne touche ni au filet
+ * moteurs rail, route et eau (voir _getModeLayerDeps). Ne touche ni au filet
  * annuel ni a la rotation du cargo fret, qui restent portes par la regeneration complete. */
 function OpexAI::_doTargetedModeRegen(modes, reason, year)
 {
@@ -1625,7 +1619,7 @@ function OpexAI::_saveLayerRevisions()
 
     modeConsumed = consumedCopy,
     modeConsumedRev = consumedRevCopy,
-    lastRegenQuarter = this._lastFullRegenYear
+    lastFullRegenYear = this._lastFullRegenYear
   };
 }
 
@@ -1663,7 +1657,7 @@ function OpexAI::_loadLayerRevisions(data)
       this._revisionSumByMode.rawset(mode, rev);
     }
   }
-  if ("lastRegenQuarter" in data) this._lastFullRegenYear = data.lastRegenQuarter;
+  if ("lastFullRegenYear" in data) this._lastFullRegenYear = data.lastFullRegenYear;
 
   // Point 4 : forcer la regeneration au chargement
   this._regenerateAfterLoad = true;

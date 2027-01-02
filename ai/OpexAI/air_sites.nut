@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 jrdoublet
-/* Module AIR extrait de builder_air.nut (R11) : emprises et recherche de sites (C36/C96/V94). */
+/* Module AIR extrait de builder_air.nut. Emprises des aeroports et recherche de sites. */
 
 function OpexAirFootprintEnd(anchor, airport)
 {
@@ -86,7 +86,7 @@ function OpexAirBLevelTerrainSnapshot(anchor, airport)
 function OpexAirLevelFootprint(anchor, airport, townId = -1, shadow = null)
 {
   local end = OpexAirFootprintEnd(anchor, airport);
-  /* R18 : ne pas relire une erreur moteur apres une autre commande (boost,
+  /* Ne pas relire une erreur moteur apres une autre commande (boost,
    * aeroport, invalidation ou rollback). Les echecs geometriques sont explicites. */
   if (!AIMap.IsValidTile(end)) {
     if (shadow != null) shadow.phase <- "invalid_end";
@@ -227,7 +227,7 @@ function OpexAirFindSiteRing(town, airport, requiredSlotTownId, townX, townY, r,
 
 /* Sans cargo passagers, retenir le premier site constructible par anneaux.
  * Le mode check (useSiteCache faux) ne reecrit pas AIR_SITE_CACHE. */
-function OpexAirFindSiteListed(town, airport, probes, requiredSlotTownId, key, useSiteCache, saw771 = false)
+function OpexAirFindSiteListed(town, airport, probes, requiredSlotTownId, key, useSiteCache, sawTownStationLimit = false)
 {
   local townsLeft = probes.townsLeft > 0 ? probes.townsLeft : 1;
   local allowance = (probes.left + townsLeft - 1) / townsLeft;
@@ -263,7 +263,7 @@ function OpexAirFindSiteListed(town, airport, probes, requiredSlotTownId, key, u
       if (OpexAirAnchorSlotLimited(probes, town, anchor)) {
         used++;
         probes.left--;
-        saw771 = true;
+        sawTownStationLimit = true;
         continue;
       }
 
@@ -276,10 +276,10 @@ function OpexAirFindSiteListed(town, airport, probes, requiredSlotTownId, key, u
         if (!ok) {
           local err = AIError.GetLastError();
           if (OpexAirRememberTownStationLimit(probes, town, err, anchor)) {
-            saw771 = true;
-            return { site = null, saw771 = saw771, used = used, execLevels = execLevels, allowance = allowance };
+            sawTownStationLimit = true;
+            return { site = null, sawTownStationLimit = sawTownStationLimit, used = used, execLevels = execLevels, allowance = allowance };
           } else if (err == AIStation.ERR_STATION_TOO_MANY_STATIONS_IN_TOWN) {
-            saw771 = true;
+            sawTownStationLimit = true;
           } else if (err == AIError.ERR_LOCAL_AUTHORITY_REFUSES &&
               OpexAirFootprintIsFlat(anchor, airport)) {
             ok = true;
@@ -305,24 +305,24 @@ function OpexAirFindSiteListed(town, airport, probes, requiredSlotTownId, key, u
       }
     }
   }
-  if (useSiteCache && (used >= allowance || probes.left > 0) && !saw771) {
+  if (useSiteCache && (used >= allowance || probes.left > 0) && !sawTownStationLimit) {
     AIR_SITE_CACHE[key] <- null;
   }
-  return { site = null, saw771 = saw771, used = used, execLevels = execLevels, allowance = allowance };
+  return { site = null, sawTownStationLimit = sawTownStationLimit, used = used, execLevels = execLevels, allowance = allowance };
 }
 
-/* C96 : score relatif de placement uniquement. GetCargoProduction est utilise
+/* Score relatif de placement uniquement. GetCargoProduction est utilise
  * ici comme compte de tuiles productrices dans le catchment physique ; ce
- * score ne devient jamais une demande mensuelle et n'entre pas dans C68. */
+ * score ne devient jamais une demande mensuelle et n'entre pas dans le calcul de rentabilite. */
 function OpexAirSiteCatchmentScore(anchor, airport, paxCargo)
 {
   if (paxCargo < 0) return 0;
   return OpexAirAirportCatchmentProduction(anchor, airport.type, paxCargo);
 }
 
-/* V125 : un aeroport dont le catchment ne produit ni n'accepte de passagers ne
+/* Un aeroport dont le bassin ne produit ni n'accepte de passagers ne
  * transporte rien (vu en jeu le 06/10 : " Accepte : Rien "). Seuil d'acceptation
- * OpenTTD = 8. Production comptee en tuiles, comme C96. */
+ * OpenTTD = 8. Production comptee en tuiles, comme pour le classement des sites. */
 function OpexAirSiteHasCatchment(anchor, airport, paxCargo)
 {
   if (paxCargo < 0) return true;
@@ -334,7 +334,7 @@ function OpexAirSiteHasCatchment(anchor, airport, paxCargo)
 function OpexAirLogSiteChoice(town, airport, firstAnchor, firstScore, best, bestScore,
                             valid, firstValidRing, bestRing, used)
 {
-  /* Distances et population ne nourrissent que C96_SITE. probes=0 (masque nul)
+  /* Distances et population servent uniquement au journal des sites. probes=0 (masque nul)
    * sort avant l'API ; le texte reste emis des qu'un bit de probes est actif. */
   if (best == null || !OpexProbeText()) return;
   local firstDist = OpexAirDistanceToRect(town.tile, firstAnchor, airport.width, airport.height);
@@ -372,7 +372,7 @@ function OpexAirSearchSite(town, airport, probes, requiredSlotTownId = -1)
     OpexObserveTownRatingExposure("air", "find_site", town.id);
   }
   local key = town.id + "_" + airport.type;
-  /* C83 cible : le cache historique est indexe par ville commerciale/type.
+  /* Pour une recherche ciblee, le cache utilise la ville commerciale et le type d'aeroport.
    * Une course au slot exige en plus ClosestTown(anchor)==ville cible ; ne pas
    * reutiliser ni ecrire ce cache dans ce chemin rare. */
   local useSiteCache = AIR_SITE_CACHE_ENABLED && requiredSlotTownId < 0;
@@ -382,7 +382,7 @@ function OpexAirSearchSite(town, airport, probes, requiredSlotTownId = -1)
     delete OPEX_AIR_SLOT_WAIT_TOWNS[retryKey];
   }
   probes.rawset("retrySlotTowns", {});
-  local saw771 = false;
+  local sawTownStationLimit = false;
   if (useSiteCache && (key in AIR_SITE_CACHE)) {
     local cachedAnchor = AIR_SITE_CACHE[key];
     if (cachedAnchor == null) {
@@ -400,7 +400,7 @@ function OpexAirSearchSite(town, airport, probes, requiredSlotTownId = -1)
           && !AITile.IsCoastTile(oppositeAirportCorner) && AIAirport.GetNearestTown(cachedAnchor, airport.type) == town.id && (OpexAirFootprintCheapOk(cachedAnchor, airport))
           && (OpexAirSiteHasCatchment(cachedAnchor, airport, OpexAirDemandPaxCargo()))) {
         if (OpexAirAnchorSlotLimited(probes, town, cachedAnchor)) {
-          saw771 = true;
+          sawTownStationLimit = true;
         } else {
           local ok = false;
           {
@@ -410,7 +410,7 @@ function OpexAirSearchSite(town, airport, probes, requiredSlotTownId = -1)
             }
             if (!ok) {
               local err = AIError.GetLastError();
-              saw771 = err == AIStation.ERR_STATION_TOO_MANY_STATIONS_IN_TOWN;
+              sawTownStationLimit = err == AIStation.ERR_STATION_TOO_MANY_STATIONS_IN_TOWN;
               if (OpexAirRememberTownStationLimit(probes, town, err, cachedAnchor)) {
                 if (probes.left > 0) OPEX_AIR_SLOT_WAIT_TOWNS[retryKey] <- probes.retrySlotTowns;
                 return null;
@@ -420,7 +420,7 @@ function OpexAirSearchSite(town, airport, probes, requiredSlotTownId = -1)
               } else if ((err == AIError.ERR_LOCAL_AUTHORITY_REFUSES ||
                           err == AIError.ERR_FLAT_LAND_REQUIRED) &&
                          OpexAirCanLevelFootprint(cachedAnchor, airport, town.id)) {
-                /* G7S2 : test-mode seulement ; le terrassement reel est fait par le constructeur. */
+                /* Simuler seulement le nivellement. Le constructeur se charge du terrassement reel. */
                 ok = true;
               }
             }
@@ -436,8 +436,8 @@ function OpexAirSearchSite(town, airport, probes, requiredSlotTownId = -1)
 
   // Cache replay is free. Count only the slot refusals/skips in this search.
   probes.rawset("slotProbes", 0);
-  local result = OpexAirRankedListed(town, airport, probes, requiredSlotTownId, key, useSiteCache, saw771);
-  if (result.site == null && result.saw771 && probes.retrySlotTowns.len() > 0) {
+  local result = OpexAirRankedListed(town, airport, probes, requiredSlotTownId, key, useSiteCache, sawTownStationLimit);
+  if (result.site == null && result.sawTownStationLimit && probes.retrySlotTowns.len() > 0) {
     local budgetRemaining = probes.left > 0 && result.used < result.allowance;
     // At the budget limit, a blocked neighbour alone cannot speak for this town.
     if (budgetRemaining || (town.id in probes.retrySlotTowns
@@ -449,7 +449,7 @@ function OpexAirSearchSite(town, airport, probes, requiredSlotTownId = -1)
   return result.site;
 }
 
-/* C78.2 : revalidation legere d'un site deja trouve. Le scan complet peut
+/* Revalidation legere d'un site deja trouve. Le scan complet peut
  * suspendre pendant que la carte evolue ; ce predicat est donc rejoue juste
  * avant le classement, puis par le portefeuille avant sa propre selection. */
 function OpexAirSiteStillBuildable(site, airport, plane, reuse, stationLimitedTowns = null)

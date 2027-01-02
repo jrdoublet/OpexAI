@@ -358,6 +358,7 @@ function OpexRenewCapacityBatches(ym, previous, cache, stats)
       if (available < (served ? batch.price : total) + threshold) continue;
       local age = logVisit ? AIVehicle.GetAge(v) : null;
       cache.tick = null;
+      if (!MODE_AIR || !OpexModeAllowedByGame("air")) return true;
       if (!AIGroup.MoveVehicle(group, v)) continue;
       // Service leaves the plane running. A depot entry can finish during MoveVehicle.
       local sent = AIVehicle.IsValidVehicle(v) && AIVehicle.GetGroupID(v) == group

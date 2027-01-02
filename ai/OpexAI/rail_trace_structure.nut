@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 jrdoublet
-/* TRACEUR-OUVRAGES (19/12) : le traceur de la voie existante (OpexV284Trace)
+/* Le traceur de la voie existante (OpexRailGrowTraceTrack)
  * franchit deux ouvrages colles et un ouvrage dont les deux tetes sont voisines.
  *
  * Quand le traceur s'arrete sur un pont ou un tunnel, la ligne reste
@@ -24,8 +24,8 @@
  * n'est ni du rail ni un ouvrage (structure_exit).
  *
  * Reglage rail_trace_structure (defaut 0) : a 0 ce fichier n'est pas charge et
- * OpexV284Trace reste la fonction d'origine (task_v284.nut). Tous les appelants du
- * traceur en profitent : evitement V284, extension voyageurs, relance RSR,
+ * OpexRailGrowTraceTrack reste la fonction d'origine (task_rail_freight_grow.nut). Tous les appelants du
+ * traceur en profitent, dont l'evitement de fret, l'extension voyageurs, la relance de service,
  * geometrie des evitements et des paires.
  */
 
@@ -49,7 +49,7 @@ function OpexTraceStructureNext(previous, current)
   return { next = other, issue = "" };
 }
 
-/* Copie de OpexV284Trace (task_v284.nut) ; seule la lecture d'une tete d'ouvrage
+/* Copie de OpexRailGrowTraceTrack (task_rail_freight_grow.nut). Seule la lecture d'une tete d'ouvrage
  * change (OpexTraceStructureNext). */
 function OpexRailGrowTraceTrackThroughStructures(line, mainAtSwitch = false)
 {

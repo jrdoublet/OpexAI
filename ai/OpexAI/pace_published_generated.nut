@@ -10,6 +10,8 @@ function OpexRunNextTaskPublished()
     build.mark = tick;
     return this._runNextTaskBeforePaced();
   }
+  // Une seconde voie se cherche hors des passes : la prendre des le tour suivant.
+  if (build.track == null && (SCALE_FIX & 131072)) build.track = OpexPaceTrack(this);
   local track = build.track;
   if (track != null) {
     while (track == this._railSearch && track.phase == "search"

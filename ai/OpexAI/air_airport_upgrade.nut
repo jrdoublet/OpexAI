@@ -11,7 +11,7 @@
  * laisse partir ses avions et n'en recoit plus. L'ancien est donc ferme jusqu'a ce qu'il soit vide,
  * tout est prouve avant la demolition, dans la meme passe, et la construction suit aussitot.
  *
- * Une fois par an, un devis C121 par ligne a nombre d'avions egal, ramene a sa recette reelle.
+ * Une fois par an, chiffrer chaque ligne a flotte constante et ajuster la prevision a sa recette reelle.
  * Une fois par mois, la meilleure ligne que paie la caisse laissee par les projets
  * (idle_cash.nut) est traitee en entier : terrain, un aeroport a la fois, puis les avions.
  * L'emprunt n'est lu nulle part. Charge une fois, avant l'instanciation. */
@@ -266,7 +266,7 @@ function OpexAirUpgradeStopsAccept(station, pax)
 }
 
 /* Valeur de chaque ancre : maisons de la ville que l'aeroport ajoute a celles des arrets joints, comme
- * les compte OpexAirB9TownUnionMonthly. Une maison sert un rectangle d'ancres : quatre coins dans un
+ * les compte OpexAirTownUnionMonthly. Une maison sert un rectangle d'ancres, soit quatre coins dans un
  * tableau de differences, puis une seule somme cumulee. */
 function OpexAirUpgradeWeigh(station, airport, tiles, pax)
 {
@@ -418,7 +418,10 @@ function OpexAirUpgradeLevelCost(tile, airport, z)
 function OpexAirUpgradeShape(tile, airport, z)
 {
   local corners = OpexAirUpgradeCorners(tile, airport, z);
-  for (local i = 0; corners != null && i < corners.len(); i++) OpexAirUpgradeMove(corners[i]);
+  for (local i = 0; corners != null && i < corners.len(); i++) {
+    if (!OpexAirUpgradeCanJoin()) return false;
+    OpexAirUpgradeMove(corners[i]);
+  }
   return OpexAirRankedFlat(tile, airport);
 }
 
@@ -864,9 +867,9 @@ function OpexAirUpgradeOthers(owner, line)
   return out;
 }
 
-/* Etat C121 de la ligne entre deux bouts, en place ou proposes. PrepareEngineStatic lit le type
+/* Etat de la ligne entre deux aeroports existants ou proposes. PrepareEngineStatic lit le type
  * pose a l'ancre : celui d'un emplacement propose est donc corrige ici. Le trafic des autres
- * lignes de la gare ne depend pas de notre devis : il garde sa valeur d'aujourd'hui. C121 ne borne
+ * lignes de la gare ne depend pas de notre devis et reste celui d'aujourd'hui. Le modele ne borne
  * que la piste du grand aeroport : un type sans borne garde celle d'aujourd'hui, sinon la place
  * gagnee serait comptee comme recette sans demande supplementaire. */
 function OpexAirUpgradePlan(ctx, a, b)
@@ -962,9 +965,9 @@ function OpexAirUpgradeBest(ctx, plan, a, b, works)
 }
 
 /* Le plus fort de la flotte d'une ligne reequipee ici, vitesse, places et courrier, et la date de son plus vieux
- * modele : un echange de flotte interrompu reprend. V252 ne renouvelle plus cette ligne, son airMonthlyPax est nul
+ * modele, car un echange interrompu reprend. Le renouvellement normal ignore cette ligne dont airMonthlyPax est nul
  * (OpexAirUpgradeRefresh) : c'est le devis qui la modernise, sans jamais lui rendre un avion plus lent ou plus
- * petit. null : ligne laissee a V252. */
+ * petit. null laisse la ligne au renouvellement normal. */
 function OpexAirUpgradeFloor(line, catalog)
 {
   if ((("airMonthlyPax" in line) && line.airMonthlyPax > 0) || !OpexAirUpgradeGrown(line)) return null;
@@ -987,7 +990,7 @@ function OpexAirUpgradeFloor(line, catalog)
 }
 
 /* Gros avion au moins aussi rapide et aussi grand que ce plancher ; newer : et plus recent que le plus vieux
- * modele. Le courrier d'un modele jamais achete est estime, comme dans C121. */
+ * modele. Comme pour une ouverture, on estime la soute postale d'un modele jamais achete. */
 function OpexAirUpgradeFits(plane, floor, newer)
 {
   if (!plane.isBig || plane.speed < floor.speed || plane.capacity < floor.capacity
@@ -1010,7 +1013,7 @@ function OpexAirUpgradeNewer(floor, since)
 
 /* Meilleur echange de la ligne, meme perdant, ou null s'il n'y en a aucun. Le modele est ramene a la
  * recette reelle de l'an dernier, jamais au-dessus de lui-meme ; line.airMonthlyPax, fige a la
- * construction, n'est pas lu. Le renouvellement sur place reste a V252, ou au plancher de la ligne : seul
+ * construction, n'est pas lu. Le renouvellement sur place ou le plancher de la ligne servent de reference. Seul
  * compte le gain au-dela de lui. */
 function OpexAirUpgradeQuote(owner, line, recA, recB)
 {
@@ -1107,7 +1110,7 @@ function OpexAirUpgradeGrown(line)
 }
 
 /* Une gare agrandie ici a laisse a la ligne ses avions lents : elle passe d'un coup aux gros. Entre deux
- * aeroports deja grands, le choix du modele reste sinon a V252. */
+ * aeroports deja grands, le renouvellement normal choisit sinon le modele. */
 function OpexAirUpgradeWaitsFleet(line)
 {
   if (!OpexAirUpgradeGrown(line)) return false;
@@ -1365,12 +1368,24 @@ function OpexAirUpgradeReopen()
   AIR_UPGRADE.closed = -1;
 }
 
+// CmdBuildAirport checks every explicit station ID, even on the old site.
+function OpexAirUpgradeCanJoin()
+{
+  return AIGameSettings.GetValue("station.distant_join_stations") != 0;
+}
+
 function OpexAirUpgradeWork(owner)
 {
   local work = AIR_UPGRADE.work;
   local line = owner._findLineById(work.lineId);
   if (!OpexAirUpgradeEligible(line)) {
     OpexAirUpgradeDrop(owner, "line");
+    return;
+  }
+  // Un devis anterieur a la vente peut encore viser le hangar de retour.
+  if (AIR_CAP_TURNOVER && OpexAirTurnoverLanding(owner)) {
+    OpexAirUpgradeReopen();
+    OpexAirUpgradeDrop(owner, "turnover");
     return;
   }
   // A depot order may still replace a plane between two work steps.
@@ -1437,7 +1452,7 @@ function OpexAirUpgradeSwapStep(owner, line, side)
     if (i == side) station = record;
   }
   if (clear == null) {
-    OpexAirUpgradeClose(station.sid);
+    if (OpexAirUpgradeCanJoin()) OpexAirUpgradeClose(station.sid);
     return;
   }
   if (work.to[side].bare) clear = OpexAirUpgradeClearCost(station.anchor, station.leave);
@@ -1500,8 +1515,8 @@ function OpexAirUpgradeSwap(owner, station, to)
   local costs = AIAccounting();
   local bared = true;
   for (local i = 0; to.bare && bared && i < station.leave.len(); i++)
-    bared = AIRoad.RemoveRoadStation(station.leave[i]);
-  if (bared) AIAirport.RemoveAirport(station.anchor);
+    bared = OpexAirUpgradeCanJoin() && AIRoad.RemoveRoadStation(station.leave[i]);
+  if (bared && OpexAirUpgradeCanJoin()) AIAirport.RemoveAirport(station.anchor);
   if (AIAirport.IsAirportTile(station.anchor)) { // un avion vient de se poser, ou un vehicule occupe un arret
     OpexIdleSpent(costs.GetCosts()); // arrets deja retires
     OpexAirUpgradeStops(owner, station);
@@ -1535,7 +1550,7 @@ function OpexAirUpgradeSwap(owner, station, to)
 function OpexAirUpgradeBuild(sid, tile, type)
 {
   local ticket = AIR_UPGRADE.ticket;
-  if ("remove" in ticket || AIAirport.IsAirportTile(tile)) return false;
+  if (!OpexAirUpgradeCanJoin() || "remove" in ticket || AIAirport.IsAirportTile(tile)) return false;
   // Save peut intervenir pendant la commande, avant la lecture de la gare.
   ticket.placing <- tile;
   local built = AIAirport.BuildAirport(tile, type, sid);
@@ -1577,13 +1592,14 @@ function OpexAirUpgradeUndo(ticket)
  * le choix des arrets les essaie d'abord, et une mairie qui refuse l'essai n'en laisserait aucun. */
 function OpexAirUpgradeStops(owner, station)
 {
-  if (AIR_UPGRADE.ticket.bare == 0) return;
+  if (AIR_UPGRADE.ticket.bare == 0 || !OpexAirUpgradeCanJoin()) return;
   local costs = AIAccounting();
   local rating = AITown.GetRating(station.town.id, AICompany.COMPANY_SELF);
   if (rating == AITown.TOWN_RATING_APPALLING || rating == AITown.TOWN_RATING_VERY_POOR)
     OpexBoostTownRating(station.town.id, AIR_UPGRADE_TREE_TARGET, AIR_UPGRADE_TREE_BUDGET);
+  local catalog = owner._catalog;
   OpexAirBuildJoinedStops(station.anchor, station.sid, station, station.town,
-      owner._catalog != null ? owner._catalog.paxCargo : OpexAirDemandPaxCargo());
+      catalog.paxCargo >= 0 ? catalog.paxCargo : OpexAirDemandPaxCargo());
   if ("_idleBaseOutcome" in OpexAI) OpexIdleSpent(costs.GetCosts());
 }
 
@@ -1694,6 +1710,8 @@ function OpexAirUpgradeRescue(owner, lines, loading)
     return;
   }
   if (station.anchor < 0) {
+    // A switch after demolition also rules out the fallback sites.
+    if (!OpexAirUpgradeCanJoin()) { ticket.triedDay <- day; return; }
     // Une autre construction a pu occuper le creneau pendant la panne.
     local airports = AIStationList(AIStation.STATION_AIRPORT);
     for (local sid = airports.Begin(); !airports.IsEnd(); sid = airports.Next()) {
@@ -1727,7 +1745,8 @@ function OpexAirUpgradeRescue(owner, lines, loading)
 
 function OpexAirUpgradeAnywhere(owner, station, ticket, month)
 {
-  local pax = owner._catalog != null ? owner._catalog.paxCargo : OpexAirDemandPaxCargo();
+  local catalog = owner._catalog;
+  local pax = catalog.paxCargo >= 0 ? catalog.paxCargo : OpexAirDemandPaxCargo();
   // Cache reconstructible, hors sauvegarde. Ne pas rescanner la ville pour
   // detecter les changements de terrain. Les deux poses directes restent quotidiennes.
   local spread = AIGameSettings.GetValue("station.station_spread");
@@ -1869,7 +1888,7 @@ function OpexAirUpgradeBuy(owner, line)
 }
 
 /* La ligne a change d'avion, d'aeroports et de distance : la chiffrer comme une ligne neuve, sinon
- * V252 et les renforts la jugent sur l'ancien avion. L'annee de l'echange, entamee, n'est pas
+ * Le renouvellement et les renforts la jugent sur l'ancien avion. L'annee de l'echange, entamee, n'est pas
  * apprise : year et trains0 sont ceux d'une ligne construite aujourd'hui. */
 function OpexAirUpgradeRefresh(owner, line, planes, twin, plane)
 {
@@ -1909,11 +1928,11 @@ function OpexAirUpgradeRefresh(owner, line, planes, twin, plane)
   line.predTrains <- n;
   line.planeCapacity <- plane.capacity;
   line.planeId <- plane.id;
-  /* Demande inconnue : V252 garde alors le modele, et OpexAirUpgradeFloor prend la suite. Son trafic par ligne,
+  /* En l'absence de demande connue, le renouvellement garde le modele. OpexAirUpgradeFloor prend la suite. Son trafic par ligne,
    * le bassin divise par les lignes de la gare, lui faisait racheter un avion de 30 places lent a la place d'un
    * rapide de 200 lors du renouvellement annuel. */
   line.airMonthlyPax <- 0;
-  line.targetAirPlanes <- ("c121TargetPlanes" in line) ? line.c121TargetPlanes : n;
+  line.targetAirPlanes <- ("plannedAirPlanes" in line) ? line.plannedAirPlanes : n;
   line.year <- AIDate.GetYear(AIDate.GetCurrentDate());
   line.trains0 <- n;
   line.trains <- n;
@@ -1962,12 +1981,20 @@ function OpexAirUpgradeStep(owner)
     return AIR_UPGRADE_WORK;
   }
   if (st.work != null) {
+    // Both ends are checked on each pass. Finish a fleet already on new airports.
+    if (!OpexAirUpgradeCanJoin() && OpexAirUpgradeNextEnd(st.work) >= 0) {
+      OpexAirUpgradeReopen();
+      OpexAirUpgradeDrop(owner, "join");
+      return AIR_UPGRADE_IDLE;
+    }
     OpexAirUpgradeWork(owner);
     return AIR_UPGRADE_WORK;
   }
   OpexAirUpgradeReopen(); // chantier fini, abandonne ou en panne
   if (st.closed >= 0) return AIR_UPGRADE_IDLE; // conserver la gare a rouvrir avant un autre chantier
   local year = AIDate.GetYear(AIDate.GetCurrentDate());
+  if (year == st.year && st.queue.len() == 0 && !st.choose) return AIR_UPGRADE_IDLE;
+  if (!OpexAirUpgradeCanJoin()) return AIR_UPGRADE_IDLE;
   if (year != st.year) OpexAirUpgradeOpenYear(owner, year);
   // Ne pas depiler les autres devis perimes pendant la relecture du meilleur.
   else if (st.queue.len() > 0 && !(st.early && st.choose && st.quotes.len() > 0
@@ -2023,7 +2050,7 @@ function OpexSaveAirUpgrade()
   // Le gain et les etudes de demande contiennent des flottants. Ne garder
   // que les commandes a prouver de nouveau et la provision correspondante.
   local work = AIR_UPGRADE.work;
-  if (work != null && OpexAirUpgradeNextEnd(work) >= 0) {
+  if (work != null && (OpexAirUpgradeNextEnd(work) >= 0 || "inPlace" in work)) {
     local ends = [];
     foreach (end in work.to) {
       ends.append(end == null || end.done ? null : {
@@ -2033,6 +2060,8 @@ function OpexSaveAirUpgrade()
     }
     data.airAirportWork <- { lineId = work.lineId, month = work.month, side = work.side,
       plane = work.plane, planes = work.planes, to = ends };
+    // Only the identities let us detect a broken order after Load.
+    if ("inPlace" in work) data.airAirportWork.inPlace <- work.inPlace;
   }
   local t = AIR_UPGRADE.ticket;
   if (t != null) data.airAirportUpgrade <- clone t;
@@ -2045,13 +2074,25 @@ function OpexLoadAirUpgrade(version, data)
 {
   this._loadBeforeAirUpgrade(version, data);
   OpexAirUpgradeRead(data);
+  // Apres Load, seul le secours passe avant la premiere lecture des voyageurs.
+  if ("step" in AIR_UPGRADE) return;
+  AIR_UPGRADE.step <- OpexAirUpgradeStep;
+  ::OpexAirUpgradeStep = function(owner) {
+    local step = AIR_UPGRADE.step;
+    if (owner._catalog.paxCargo >= 0) {
+      ::OpexAirUpgradeStep = step;
+      delete AIR_UPGRADE.step;
+    } else if (AIR_UPGRADE.ticket == null) return AIR_UPGRADE_IDLE;
+    return step(owner);
+  };
 }
 
 function OpexAirUpgradeRead(data)
 {
   AIR_UPGRADE.ticket = OpexAirUpgradeTicket(data);
   if (AIR_AIRPORT_UPGRADE && typeof data == "table" && "airAirportWork" in data
-      && typeof data.airAirportWork == "table") AIR_UPGRADE.work = data.airAirportWork;
+      && typeof data.airAirportWork == "table"
+      && (!("inPlace" in data.airAirportWork) || "resumeInPlace" in AIR_UPGRADE)) AIR_UPGRADE.work = data.airAirportWork;
   if (typeof data == "table" && ("airAirportClosed" in data) && typeof data.airAirportClosed == "integer")
     AIR_UPGRADE.closed = data.airAirportClosed;
   if (typeof data == "table" && ("airAirportGrown" in data) && typeof data.airAirportGrown == "table")
@@ -2358,7 +2399,7 @@ function OpexAirFollowPlan(owner, station, airport, tile)
         || !("stationA" in line) || !("stationB" in line)) continue;
     if (line.stationA in sources) return null;
     if (!(line.stationB in sources)) continue;
-    if (line.mode != "road" || ("road100TourStops" in line)
+    if (line.mode != "road" || ("busTourStops" in line)
         || !AIRoad.IsRoadStationTile(line.stationA)) return null;
     sources[line.stationB].append(line.stationA);
   }
@@ -2477,11 +2518,12 @@ function OpexAirFollowRelink(owner, lines, ticket)
 
 function OpexAirFollowMove(owner, ticket, move)
 {
+  if (!OpexAirUpgradeCanJoin()) return false;
   ticket.oldStop <- move.old;
   ticket.newStop <- move.stop;
   if (!("placed" in ticket) && !AIRoad.BuildDriveThroughRoadStation(move.stop, move.front, move.kind, ticket.sid)) return false;
   local back = move.stop + (move.stop - move.front);
-  local linked = AIStation.GetStationID(move.stop) == ticket.sid
+  local linked = OpexAirUpgradeCanJoin() && AIStation.GetStationID(move.stop) == ticket.sid
       && AIRoad.AreRoadTilesConnected(move.stop, move.front) && AIRoad.AreRoadTilesConnected(move.front, move.stop)
       && AIRoad.AreRoadTilesConnected(move.stop, back) && AIRoad.AreRoadTilesConnected(back, move.stop);
   if (!linked || !AIRoad.RemoveRoadStation(move.old)) {
@@ -2502,7 +2544,7 @@ function OpexAirFollowWait(owner, ticket, loading)
   local work = st.work;
   local move = null;
   local target = null;
-  if ("offer" in st && work != null && OpexAirUpgradeMonth() <= work.month + 1) {
+  if ("offer" in st && work != null && OpexAirUpgradeCanJoin() && OpexAirUpgradeMonth() <= work.month + 1) {
     foreach (end in work.to) if (end != null && "moves" in end)
       foreach (item in end.moves) if (item.old == ticket.oldStop && item.stop == ticket.newStop) { move = item; target = end; }
   }

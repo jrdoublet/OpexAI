@@ -1,18 +1,18 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 jrdoublet
 
-/* GRANDES-CARTES (reglage scale_fix, masque, defaut 2023 depuis le 28/12 ; a 0, module non charge).
+/* GRANDES-CARTES (reglage scale_fix, masque, defaut 133095 depuis le 31/12 ; a 0, module non charge).
  *
  * Les recherches de sites et le calcul des projets peuvent occuper la boucle
  * pendant des mois sur une grande carte. Leur cout augmente avec le nombre
  * de villes et d'industries. Les decouper laisse du temps a la construction.
- *   bit 1 : le balayage AIR cible (reaction c83_slot_race) n'occupe plus _activeWorker, qui
+ *   bit 1. Le balayage aerien apres une alerte de creneau libere _activeWorker, qui
  *           suspendait taches de fond, chantiers et catalogue jusqu'a sa fin ;
- *   bit 2 : le vivier rail de la preparation C121 se calcule par tranches, et sa liste est
+ *   bit 2. La preparation des projets ferroviaires se fait par tranches, et sa liste est
  *           datee de sa fin et non du mois de son debut ;
  *   bit 4 : la priorite des feeders de ville compare le rang avant de revalider le projet ;
  *   bit 8 : sans bus en vente, l'horizon routier vient du meilleur camion ;
- *   bit 16 : sans emprunt, le plancher marginal C80 ne demande qu'un profit positif.
+ *   bit 16. Sans emprunt, le plancher marginal ne demande qu'un profit positif.
  *
  * Partage du temps, bits 1 et 2. Une tranche dure au plus autant de ticks que le reste de la
  * boucle en a pris depuis la tranche precedente. Le travail avance donc aussi vite que la
@@ -26,7 +26,7 @@
 SCALE_SCAN <- null;
 SCALE_QUEUE <- null; // balayages cibles en attente, repris par la file au chargement
 /* Travail rail et datation de la derniere liste complete. Transitoires, comme le stock et
- * la liste de rail_prep_c121.nut : Load les recalcule. */
+ * la liste de rail_air_year_prep.nut. Load les recalcule. */
 SCALE_RAIL <- null;
 SCALE_RAIL_DONE <- null;
 
@@ -57,7 +57,7 @@ function OpexScaleScanTake(ai, key, payload)
  * chacun serait repris et remis a chaque tour devant les chantiers. */
 function OpexDispatchReactiveIntentionScaled(intention)
 {
-  if (intention == null || intention.kind != "c77_entity" || !OpexScaleAirOnly(intention.payload))
+  if (intention == null || intention.kind != "refresh_entity" || !OpexScaleAirOnly(intention.payload))
     return this._dispatchReactiveIntentionBeforeScaled(intention);
   if (SCALE_QUEUE == null) SCALE_QUEUE = OpexReactiveQueue();
   SCALE_QUEUE.enqueue(intention.key, intention.kind, intention.payload);
@@ -72,7 +72,7 @@ function OpexScaleScanStep(ai)
   if (ai._projects == null) scan.wait = true;
   if (scan.wait) {
     local catalog = ai._taskQueue[0];
-    if (ai._projects == null || (("c78AirRebuild" in catalog) && catalog.c78AirRebuild != null)) {
+    if (ai._projects == null || (("airRebuildState" in catalog) && catalog.airRebuildState != null)) {
       scan.mark = tick;
       return;
     }
@@ -120,7 +120,7 @@ function OpexSaveReactiveQueueScaled(queue)
   local out = [];
   if (SCALE_SCAN != null) {
     local saved = OpexSaveActiveWorker(SCALE_SCAN.worker);
-    if (saved != null) out.append({ key = SCALE_SCAN.key, kind = "c77_entity",
+    if (saved != null) out.append({ key = SCALE_SCAN.key, kind = "refresh_entity",
         payload = saved.state, enqueuedDate = SCALE_SCAN.date, count = 1 });
   }
   out.extend(OpexSaveReactiveQueueBeforeScaled(queue));
@@ -131,7 +131,7 @@ function OpexSaveReactiveQueueScaled(queue)
 /* ------------------------------------------------------------------ bit 2 */
 
 /* Memes paires et memes estimateurs que OpexBuildCandidates : le balayage reprenable du
- * vivier rail (po01c_regen.nut), borne a railMax comme la version d'un seul bloc, sur une
+ * vivier rail (async_regen.nut), borne a railMax comme la version d'un seul bloc, sur une
  * copie du catalogue et des lignes. */
 function OpexScaleRailStart(ai)
 {
@@ -139,7 +139,7 @@ function OpexScaleRailStart(ai)
   catalog.bounds = OpexCatalogBounds(ai._catalog);
   local far = catalog.bounds.railMax, units = [];
   foreach (unit in OpexAsyncBuildRailUnits(ai._catalog)) {
-    if (unit.kind == "v233" || unit.low > far) continue;
+    if (unit.kind == "long_goods" || unit.low > far) continue;
     if (unit.high > far) unit.high = far;
     units.append(unit);
   }
@@ -205,7 +205,7 @@ function OpexScaleRailStep(ai)
       + " slices=" + job.slices);
 }
 
-/* Remplace _c121RailPrepMaybeCatalog. Une liste vaut jusqu'a la fin du mois ou elle s'acheve,
+/* Remplace _airYearPrepMaybeCatalog. Une liste vaut jusqu'a la fin du mois ou elle s'acheve,
  * et au moins le temps qu'elle a pris ; la precedente sert pendant que la suivante se fait. */
 function OpexAirYearPrepMaybeCatalogScaled()
 {
@@ -243,7 +243,7 @@ function OpexRunOrchestratorTickScaled()
     if (worker != null && SCALE_SCAN == null && worker.kind == "regen_candidates"
         && OpexScaleAirOnly(worker.state)) {
       this._activeWorker = null;
-      OpexScaleScanTake(this, "c77|save", worker.state);
+      OpexScaleScanTake(this, "reactive|save", worker.state);
     }
     if (SCALE_SCAN == null && SCALE_QUEUE != null) {
       local next = SCALE_QUEUE.pop();
@@ -292,7 +292,7 @@ function OpexRefreshEpochBoundsScaled(catalog)
 
 /* ----------------------------------------------------------------- bit 16 */
 
-/* C80 refuse un projet dont le profit par vehicule est sous la moyenne realisee du mode : le
+/* Le filtre ecarte les projets dont le profit par vehicule est sous la moyenne du mode, le
  * prix d'une place de vehicule, ou de l'argent, quand l'un des deux manque. Sans emprunt, rien
  * n'attend cet argent (l'ordre du portefeuille a deja classe les projets) et les places libres
  * sont verifiees a la selection : seul un profit prevu positif compte. */
@@ -304,7 +304,7 @@ function OpexFloorScanScaled(lines, project)
 
 /* -------------------------------------------------------------- installation */
 
-/* Apres city_feeder.nut et v275_auto.nut, avant la creation de l'instance. */
+/* Apres city_feeder.nut et air_rail_arbitrage.nut, avant la creation de l'instance. */
 function OpexScaleInstall()
 {
   if (SCALE_FIX & 3) {

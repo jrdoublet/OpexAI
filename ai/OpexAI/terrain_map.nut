@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 jrdoublet
-/* C67.2: isolated, reconstructible terrain summaries. C67.4: loaded by OpexAI, but only
- * its block ids are shared with water_graph (c67_terrain_map retired, PUB-25 04/12).
+/* Terrain summaries are isolated and reconstructible. OpexAI loads them but only
+ * shares their block identifiers with water_graph.
  * budget.nut must be loaded first.
  * No economic consumer and no connectivity claim. */
 
@@ -70,7 +70,7 @@ class OpexTerrainMap {
   _active = null;
   _serial = 0;
   _stats = null;
-  /* C67.4: lazy invalidation. At most _rectLimit dated rectangles, never a scan of residents. */
+  /* Lazy invalidation. Keep at most _rectLimit dated rectangles and never scan residents. */
   _rects = null;
   _rectLimit = 32;
 
@@ -170,7 +170,7 @@ class OpexTerrainMap {
       this._lru.Push(id);
       return "ready";
     }
-    /* C67.4: background work never evicts; leave room for the pending requests too. */
+    /* Background work never evicts entries. Leave room for pending requests too. */
     if (priority == 0 && !(id in this._cache)
         && this._cache.len() + this._requests.len() >= this._capacity) {
       this._stats.bg_refused++;
@@ -260,7 +260,7 @@ class OpexTerrainMap {
     local mark = this._source.Mark();
     this._stats.steps++;
     /* One accumulator only: discard/requeue background partial work for urgent demand.
-     * C67.4 may improve this policy; never occupy the game's worker registry here. */
+     * Keep the game's worker registry free for other tasks. */
     if (this._active != null && this._urgent.head != null
         && this._requests[this._active.id].priority == 0) {
       this._background.Push(this._active.id);
@@ -297,7 +297,7 @@ class OpexTerrainMap {
     if (x0 >= x1 || y0 >= y1) return;
     /* O(_rectLimit), never bounded by residents or map area. Merging the two oldest
      * rectangles over-invalidates, which only costs recomputation.
-     * No topology exists yet: C67.5 must also invalidate incident graph edges. */
+     * When topology is available, also invalidate the incident graph edges. */
     this._stats.invalidations++;
     this._rects.append({ x0 = x0, y0 = y0, x1 = x1, y1 = y1, serial = ++this._serial });
     if (this._rects.len() > this._rectLimit) {
@@ -317,7 +317,7 @@ class OpexTerrainMap {
     }
   }
 
-  /* C67.4: withdraw one request, including the block being computed. */
+  /* Withdraw one request, including the block being computed. */
   function Cancel(id) {
     if (!(id in this._requests)) return false;
     if (this._active != null && this._active.id == id) this._active = null;

@@ -11,16 +11,16 @@ function OpexBuildAirRouteFirstLoad(catalog, budget, plan)
                    joinedMonthlyPaxA = 0, joinedMonthlyPaxB = 0,
                    joinedRawMonthlyPax = 0, joinedRawMonthlyPaxA = 0, joinedRawMonthlyPaxB = 0,
                    joinedStopCost = 0, recoveryTraceId = "", orphanRetained = false };
-  /* R19 : un retry ne doit pas dupliquer le service ni reutiliser un aeroport
+  /* Un nouvel essai ne doit pas dupliquer le service ni reutiliser un aeroport
    * promis a la demolition pendant la liquidation du chantier precedent. */
   if (OpexAirRecoveryBlocksPlan(plan)) {
     result.reason = "RECOVERY";
     return result;
   }
 
-  /* V262 T12 : reverifier le plafond avions juste avant la premiere depense. */
+  /* Reverifier le plafond d'avions juste avant la premiere depense. */
   local plannedAir = (("planes" in plan) && plan.planes > 0) ? plan.planes : 1;
-  if (!OpexVehicleSlotAvailable(AIVehicle.VT_AIR, plannedAir)) {
+  if (!MODE_AIR || !OpexVehicleSlotAvailable(AIVehicle.VT_AIR, plannedAir)) {
     result.reason = "NOSLOT";
     OpexDecide("VEHICLE_SLOT", "mode=air planned=" + plannedAir + " reason=NOSLOT");
     return result;
@@ -248,16 +248,19 @@ function OpexBuildAirRouteFirstLoad(catalog, budget, plan)
 
   budget.begin();
   spBuild = PROBE_SPAN_TRACE ? OpexSpanBegin("build.air.plane") : null;
-  plane = AIVehicle.BuildVehicleWithRefit(hangar, planeChoice.id, catalog.paxCargo);
-  if (!AIVehicle.IsValidVehicle(plane)) {
+  local allowed = OpexModeAllowedByGame("air");
+  if (allowed) plane = AIVehicle.BuildVehicleWithRefit(hangar, planeChoice.id, catalog.paxCargo);
+  if (!allowed || !AIVehicle.IsValidVehicle(plane)) {
     if (spBuild != null) OpexSpanEnd(spBuild);
-    result.error = AIError.GetLastError();
-    result.errorText = AIError.GetLastErrorString();
+    if (allowed) {
+      result.error = AIError.GetLastError();
+      result.errorText = AIError.GetLastErrorString();
+    }
     result.opcodes += budget.end("build_aircraft");
     result.recoveryTraceId = OpexAirRollback(reuseA ? null : airportA, reuseB ? null : airportB, []);
     result.actualCost = costs != null ? costs.GetCosts() : 0;
     if (brk != null) OpexAirCostBreakdownMark(costs, brk, "planes");
-    result.reason = "PLANE";
+    result.reason = allowed ? "PLANE" : "MODE";
     return result;
   }
   if (spBuild != null) OpexSpanEnd(spBuild);
@@ -292,10 +295,12 @@ function OpexBuildAirRouteFirstLoad(catalog, budget, plan)
   for (local i = 1; i < wanted; i++) {
     local fromB = (i % 2 == 1) && hangarB != null && AIMap.IsValidTile(hangarB)
         && AIAirport.IsHangarTile(hangarB);
+    if (!OpexModeAllowedByGame("air")) break;
     local extra = AIVehicle.CloneVehicle(fromB ? hangarB : hangar, plane, true);
     if (fromB && AIVehicle.IsValidVehicle(extra)) AIOrder.SkipToOrder(extra, 1);
     if (!AIVehicle.IsValidVehicle(extra)) {
       local engine = AIVehicle.GetEngineType(plane);
+      if (!OpexModeAllowedByGame("air")) break;
       extra = AIVehicle.BuildVehicleWithRefit(hangar, engine, catalog.paxCargo);
       if (AIVehicle.IsValidVehicle(extra) && !AIOrder.ShareOrders(extra, plane)) {
         if (spBuild != null) OpexSpanEnd(spBuild);
@@ -339,7 +344,8 @@ function OpexBuildAirRouteFirstLoad(catalog, budget, plan)
     spBuild = PROBE_SPAN_TRACE ? OpexSpanBegin("build.air.joined") : null;
     local beforeStops = costs != null ? costs.GetCosts() : 0;
     if (!reuseA) {
-      local joinedA = OpexAirBuildJoinedStops(airportA, stationA, airport, plan.siteA.town, catalog.paxCargo);
+      local joinedA = OpexAirBuildJoinedStops(airportA, stationA, airport, plan.siteA.town, catalog.paxCargo,
+          reuseB ? null : stationB);
       result.joinedStopsA = joinedA.count;
       result.joinedRawMonthlyPaxA = joinedA.monthlyPax;
       result.joinedRawMonthlyPax += joinedA.monthlyPax;

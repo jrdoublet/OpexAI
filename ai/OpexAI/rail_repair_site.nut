@@ -76,7 +76,7 @@ function OpexRailSiteRepairTrySingle(c, anchor, axis, sign, length, coverage, so
   {
     local foreign = OpexForeignPlatformBack(anchor, length, p.direction, sign > 0);
     if (foreign != null) {
-      if (DECISION_LOG) OpexDecide("FOREIGN_PLATFORM", "where=eb6 anchor=" + anchor
+      if (DECISION_LOG) OpexDecide("FOREIGN_PLATFORM", "where=repair_site anchor=" + anchor
           + " src=" + c.src + " dst=" + c.dst + " back=" + foreign.back + " kind=" + foreign.kind);
       return null;
     }
@@ -254,7 +254,7 @@ function OpexRailSiteRepairOffer(catalog, c, reason, phase, old = null, failure 
     local distance = AIMap.DistanceManhattan(OpexLongGoodsTariffTile(a), OpexLongGoodsTariffTile(b));
     ok = distance >= LONG_GOODS_DISTANCE_MIN && distance <= LONG_GOODS_DISTANCE_MAX;
   }
-  local offer = ok ? {plansA = [a], plansB = [b], length = length, reason = "OK", eb6Reason = reason,
+  local offer = ok ? {plansA = [a], plansB = [b], length = length, reason = "OK", siteRepairReason = reason,
       statsA = OpexLongGoodsInitSiteStats(), statsB = OpexLongGoodsInitSiteStats(), slopeRelaxed = 0, pending = false} : null;
   if (ok) RAIL_SITE_REPAIR_CACHE[key] <- offer;
   if (DECISION_LOG || (RAIL_BUILD_OPTIONS_MASK & 2) == 0) OpexRailSiteRepairLog(c, "quote", "reason=" + reason + " phase=" + phase + " length=" + length
@@ -297,7 +297,7 @@ function OpexRailSiteRepairValidate(catalog, c, offer)
       && OpexRailSiteRepairStillValid(catalog, c, offer.plansA[0], true)
       && OpexRailSiteRepairStillValid(catalog, c, offer.plansB[0], false)) return offer;
   delete RAIL_SITE_REPAIR_CACHE[OpexRailSiteRepairKey(c)];
-  OpexRailSiteRepairLog(c, "expired", "reason=" + offer.eb6Reason);
+  OpexRailSiteRepairLog(c, "expired", "reason=" + offer.siteRepairReason);
   return null;
 }
 
@@ -306,7 +306,7 @@ function OpexRailSiteRepairValidate(catalog, c, offer)
 function OpexRailSiteRepairSites(catalog, c, phase)
 {
   local key = OpexRailSiteRepairKey(c);
-  if ((key in RAIL_SITE_REPAIR_CACHE) && RAIL_SITE_REPAIR_CACHE[key] != null && RAIL_SITE_REPAIR_CACHE[key].eb6Reason == "STNFAIL") {
+  if ((key in RAIL_SITE_REPAIR_CACHE) && RAIL_SITE_REPAIR_CACHE[key] != null && RAIL_SITE_REPAIR_CACHE[key].siteRepairReason == "STNFAIL") {
     local queued = OpexRailSiteRepairValidate(catalog, c, RAIL_SITE_REPAIR_CACHE[key]);
     if (queued != null) return queued;
   }
@@ -319,23 +319,23 @@ function OpexRailSiteRepairSites(catalog, c, phase)
 
 function OpexRailSiteRepairApply(c, plan, offer)
 {
-  plan.eb6Reason <- offer.eb6Reason;
+  plan.siteRepairReason <- offer.siteRepairReason;
   RAIL_SITE_REPAIR_CACHE[OpexRailSiteRepairKey(c)] = null;
-  OpexRailSiteRepairLog(c, "search", "reason=" + offer.eb6Reason + " a=" + plan.plansA[0].anchor
+  OpexRailSiteRepairLog(c, "search", "reason=" + offer.siteRepairReason + " a=" + plan.plansA[0].anchor
       + " b=" + plan.plansB[0].anchor + " length=" + plan.length);
 }
 
 function OpexRailSiteRepairAfterExec(catalog, c, plan, result)
 {
-  if ("eb6Reason" in plan) {
+  if ("siteRepairReason" in plan) {
     if (result.ok) result.railSiteRepaired <- true;
-    OpexRailSiteRepairLog(c, result.ok ? "built" : "failed", "reason=" + plan.eb6Reason
+    OpexRailSiteRepairLog(c, result.ok ? "built" : "failed", "reason=" + plan.siteRepairReason
         + " outcome=" + result.reason + " iters=" + result.iterations + " ops=" + result.opcodes
         + " paid=" + result.actualCost + " station_a=" + (result.ok ? AIStation.GetStationID(result.stationA) : -1)
         + " station_b=" + (result.ok ? AIStation.GetStationID(result.stationB) : -1));
   } else if (result.reason == "STNFAIL" || (result.reason == "REPLAN_GEOM"
       && ("quoteFailure" in result) && result.quoteFailure.reason == "STNFAIL")) {
-    local failed = ("eb6FailedEnd" in result) ? result.eb6FailedEnd : null;
+    local failed = ("failedStationEnd" in result) ? result.failedStationEnd : null;
     if (("quoteFailure" in result) && ("tile" in result.quoteFailure)) {
       local tile = result.quoteFailure.tile;
       if (OpexRailPlanContainsTile(plan.planA, tile)) failed = "A";

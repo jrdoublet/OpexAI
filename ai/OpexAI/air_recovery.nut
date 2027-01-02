@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 jrdoublet
-/* R19 : liquidations de chantiers AIR inacheves. Seulement entiers/chaines/tableaux
+/* Liquider les chantiers aeriens inacheves. Seulement entiers/chaines/tableaux
  * pour Save, y compris le format court. Aucun reglage experimental ne desarme
  * la recuperation d'avions deja achetes. Un refus ne vaut jamais vente/retrait. */
 OPEX_AIR_ROLLBACKS <- [];
@@ -155,10 +155,6 @@ function OpexLoadAirRollbacks(data)
     if (!valid) continue;
     local restored = { version = 1, vehicles = clone ticket.vehicles,
         airports = clone ticket.airports, pairKey = ticket.pairKey, nextDate = ticket.nextDate };
-    local oldTrace = "v126TraceId";
-    local oldNet = "v126RecoveryNet";
-    if (!("rollbackTraceId" in ticket) && oldTrace in ticket) ticket.rollbackTraceId <- ticket[oldTrace];
-    if (!("rollbackNetCost" in ticket) && oldNet in ticket) ticket.rollbackNetCost <- ticket[oldNet];
     if (("rollbackTraceId" in ticket) && typeof ticket.rollbackTraceId == "string")
       restored.rollbackTraceId <- ticket.rollbackTraceId;
     if (("rollbackNetCost" in ticket) && typeof ticket.rollbackNetCost == "integer")

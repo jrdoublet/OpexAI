@@ -102,10 +102,10 @@ function OpexIdleSee()
 }
 
 /* End of a completed project pass. */
-function OpexFinalizeChainBuildPassIdleCash(year, builtCount, c75KPassData, chainStopReason, discardedInPass)
+function OpexFinalizeChainBuildPassIdleCash(year, builtCount, chainBuildFactor, chainStopReason, discardedInPass)
 {
   OpexIdleSee();
-  return this._idleBaseOutcome(year, builtCount, c75KPassData, chainStopReason, discardedInPass);
+  return this._idleBaseOutcome(year, builtCount, chainBuildFactor, chainStopReason, discardedInPass);
 }
 
 /* Roll before both observations and requests, whichever comes first. */

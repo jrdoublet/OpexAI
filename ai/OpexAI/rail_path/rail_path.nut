@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 jrdoublet
-/* PUB-05b : A* ferroviaire d'OpexAI, ecrit de zero pour la publication sous GPL v3.
+/* A* ferroviaire d'OpexAI, ecrit de zero pour la publication sous GPL v3.
  *
  * Conception independante, a partir des appelants d'OpexAI (builder_rail.nut, task_rail.nut,
  * rail_loop.nut et rail_long_goods.nut), des contrats des tests et de
@@ -10,7 +10,7 @@
  * INTERFACE (utilisee par les appelants)
  *   local pf = OpexNewRailPathfinder();
  *   pf.cost.<champ> = valeur;            table simple, champs listes dans le constructeur
- *   pf._v214RouteDist = d;               facultatif : distance du trajet complet (recherche
+ *   pf._fullRouteDistance = d;               facultatif : distance du trajet complet (recherche
  *                                        segmentee) pour la regle du coude serre
  *   pf.SetGuide(table);                  facultatif : couloir prefere pour guider la recherche
  *   pf._sourceStructs = false;           facultatif : aucun ouvrage ne part d'un lead source
@@ -173,7 +173,7 @@ class OpexRailPathNode
 class OpexRailPath
 {
   cost = null;
-  _v214RouteDist = -1;
+  _fullRouteDistance = -1;
   _guide = null;
   _sourceStructs = true;
 
@@ -306,8 +306,8 @@ class OpexRailPath
     /* Couts de virage lus une fois par recherche, avant tout cout. */
     this._singleTurnCost = RAIL_PATH_TURN_COST;
     this._tightTurnCost = RAIL_PATH_TIGHT_TURN_COST;
-    if (this._v214RouteDist < 0) this._v214RouteDist = this._RouteDistance(sources, goals);
-    if (this._v214RouteDist >= 0 && this._v214RouteDist < 40 && this._tightTurnCost > 100) this._tightTurnCost = 100;
+    if (this._fullRouteDistance < 0) this._fullRouteDistance = this._RouteDistance(sources, goals);
+    if (this._fullRouteDistance >= 0 && this._fullRouteDistance < 40 && this._tightTurnCost > 100) this._tightTurnCost = 100;
     this._Prepare();
     local tab = this._tab;
     local mx = this._mx;
@@ -1281,7 +1281,7 @@ function OpexRailAbndProbeNew(sources, goals)
   return probe;
 }
 
-/* Fabrique unique des appelants (builder_rail.nut, probe_v307.nut). */
+/* Fabrique commune a builder_rail.nut et probe_rail_abandon_autopsy.nut. */
 RAIL_BRIDGE_CROSS_TILES <- null;
 function OpexNewRailPathfinder()
 {

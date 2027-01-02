@@ -13,7 +13,7 @@ function OpexAirDedupPublishedBlockShort(airBlock)
 
 // L'index de cette tranche est deja complet. Le relire une fois par
 // restauration, sans en garder une reference entre deux appels. Les
-// orphelins conservent leurs routes jusqu'au controle AC04.
+// orphelins conservent leurs routes jusqu'au controle des correspondances.
 function OpexAirRefreshHubRoutesIndexed(ctx, orphan)
 {
   local hubs = ctx.hubs;

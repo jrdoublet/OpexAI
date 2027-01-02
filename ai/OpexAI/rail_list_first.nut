@@ -38,7 +38,7 @@ function OpexRailListPass(year)
       && OpexRailVehicleSlotAvailable()) {
     local available = OpexAvailableCapital();
     local gate = OpexAsyncRepublishActive(this) && OpexAsyncRailJobAlive(this);
-    local job = this._po01cJob;
+    local job = this._asyncGenerationJob;
     local keys = gate && job != null && ("publishedRailPairs" in job) ? job.publishedRailPairs : null;
     foreach (p in this._projects.best) {
       if (p == null || p.mode != "rail" || p.payload == null
@@ -118,7 +118,7 @@ function OpexRailListRest(owner, snapshot)
   if (!OpexRailListFull(owner) || owner._regenerateAfterLoad) return false;
   // A new batch may have taken ownership since the last pass. Before
   // its first eligible publication the rail scan can hold the entire build queue.
-  local job = owner._po01cJob;
+  local job = owner._asyncGenerationJob;
   if (OpexAsyncRepublishActive(owner) && OpexAsyncRailJobAlive(owner)
       && (job == null || !("publishedRailPairs" in job) || job.publishedRailPairs == null
           || job.publishedRailPairs.len() == 0)) return false;
@@ -136,7 +136,7 @@ function OpexRailListRest(owner, snapshot)
 
 function OpexRailListStep(owner)
 {
-  local job = owner._po01cJob;
+  local job = owner._asyncGenerationJob;
   if (job != null && ("listWaiting" in job)) {
     if (OpexRailListRest(owner, job.snapshot)) return false;
     delete job.listWaiting;

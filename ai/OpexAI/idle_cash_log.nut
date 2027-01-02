@@ -337,7 +337,7 @@ function OpexLoggedMarginal(line, catalog, have, neighbours, detail)
     local dP = dR - dE - dA;
     if (dP <= 0 || dR <= 0 || dE < 0 || dA < 0) return OpexIdleRefusal(line, detail, "marginal", "cached_margin");
     return { revenue = dR, running = dE, amort = dA, profit = dP,
-             price = price, engine = engineId, baseVehicles = have, source = "c121" };
+             price = price, engine = engineId, baseVehicles = have, source = "air_trip_model" };
   }
   if (neighbours > 0) return OpexIdleRefusal(line, detail, "marginal", "neighbours");
   local monthlyPax = ("airMonthlyPax" in line && line.airMonthlyPax > 0)
@@ -388,7 +388,7 @@ function OpexLoggedGrowWaiting(line, pax, year, date, work)
       || ((!("year" in line)) && OpexGrowReject("age")) || ((year - line.year < AIR_GROW_REPORTS) && OpexGrowReject("age"))
       || ((!("lastProfit" in line)) && OpexGrowReject("profit")) || ((line.lastProfit <= 0) && OpexGrowReject("profit"))
       || ((("deadStreak" in line && line.deadStreak >= AIR_GROW_DEAD_STREAK)) && OpexGrowReject("dead"))
-      || ((("scrapping" in line && line.scrapping)) && OpexGrowReject("scrap")) || ((("needsRefleet" in line && line.needsRefleet)) && OpexGrowReject("refleet"))
+      || ((("scrapping" in line && line.scrapping)) && OpexGrowReject("scrap"))
       || ((("airCrash" in line && line.airCrash.missing > 0)) && OpexGrowReject("crash"))
       || ((("airMailAction" in line && line.airMailAction.kind != "")) && OpexGrowReject("mail")) || (((work != null && work.lineId == line.lineId)) && OpexGrowReject("works"))) return false;
   local last = ("lastAirFleetDate" in line) ? line.lastAirFleetDate : (("buildDate" in line) ? line.buildDate : 0);

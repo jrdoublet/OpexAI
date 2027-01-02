@@ -7,7 +7,7 @@ function OpexLotRevisitMatch(p, unit)
 {
   return p != null && p.mode == "rail" && p.kind == "freight" && p.cargo == unit.cargo
       && !OpexProjectIsPersistentSpecial(p) && p.distance >= unit.low && p.distance <= unit.high
-      && !("v233LongGood" in p.payload && p.payload.v233LongGood);
+      && !("longGoodsRoute" in p.payload && p.payload.longGoodsRoute);
 }
 
 // The same key may belong to a newer sliced portfolio and the unfinished

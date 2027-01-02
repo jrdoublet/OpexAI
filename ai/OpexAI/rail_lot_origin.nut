@@ -96,7 +96,7 @@ function OpexLotOriginGoods(s, units, pos)
     if (row.tile != site.tile || !OpexLongGoodsSampleFresh(row.month, state.month)
         || !OpexLongGoodsSourceDurable(row) || OpexLongGoodsMeanValue(row.residual) <= 0) continue;
     for (local i = pos; i < units.len(); i++) {
-      if (units[i].kind != "v233") continue;
+      if (units[i].kind != "long_goods") continue;
       s.lotGoodsMoved <- true;
       if (i > pos) {
         local goods = units.remove(i);
@@ -111,7 +111,7 @@ function OpexLotOriginGoods(s, units, pos)
 function OpexLotOriginRecord(owner, s, generated, unit, candidates, stats)
 {
   OpexLotOriginRecordBase(owner, s, generated, unit, candidates, stats);
-  if (unit.kind == "v233") s.lotGoodsMoved <- true;
+  if (unit.kind == "long_goods") s.lotGoodsMoved <- true;
   else OpexLotOriginGoods(s, this.units, this.index);
 }
 

@@ -5,10 +5,10 @@
  * par aeroport) : faire travailler l'infrastructure deja posee.
  *
  * Un seul selecteur decide, par ligne et au plus une fois par cycle de rame,
- * du nombre de rames : RAIL-LOOP n'admet plus ni ne clone seul, V284 garde la
+ * du nombre de rames. La boucle ne decide plus des admissions et clones. L'evitement garde la
  * croissance des wagons mais plus la seconde rame (rail_densify > 0).
  *  - bit 1 : boucle RAIL-LOOP (admission, puis clones jusqu'a railLoopCap) ;
- *  - bit 2 : repli evitement V284 (deux rames) quand la boucle est refusee.
+ *  - bit 2, repli sur un evitement pour deux rames quand la boucle est refusee.
  *
  * Critere de la rame N+1 (OpexRailDensifyEval) : offre REELLE de l'industrie
  * (production x note / gares, jamais le fret deja emporte), saturation
@@ -34,7 +34,7 @@
  * est un seul appel ; un clone orphelin d'un Save entre l'achat et l'ajout a
  * la ligne est repris une fois par VM (OpexRailDensifyReconcile). La boucle
  * et l'evitement reutilisent les transactions persistantes de RAIL-LOOP et
- * de V284. */
+ * du module d'agrandissement ferroviaire. */
 
 RAIL_DENSIFY_CURSOR <- 0;
 RAIL_DENSIFY_NEXT <- 0;            // date de la prochaine passe (transitoire)
@@ -56,7 +56,7 @@ RAIL_DENSIFY_PAYBACK_YEARS <- 3;
 RAIL_DENSIFY_COOLDOWN <- 60;       // jours minimum entre deux decisions sur une ligne
 RAIL_DENSIFY_BAN_DAYS <- 730;
 RAIL_DENSIFY_LOOP_RETURN <- 1.0;   // preliminary return; measure the native route before construction
-RAIL_DENSIFY_SIDING_TILES <- 16;   // devis d'un evitement V284 avant son plan
+RAIL_DENSIFY_SIDING_TILES <- 16;   // Longueur estimee de l'evitement en tuiles avant de tracer son plan.
 RAIL_DENSIFY_ORPHAN_AGE <- 60;     // jours : au-dela, une rame arretee n'est pas un clone interrompu
 
 function OpexRailDensifyLog(line, action, fields)
@@ -87,7 +87,7 @@ function OpexRailDensifySampleCash(now)
  * passent avant les rames en plus. */
 function OpexRailDensifyProtected(owner)
 {
-  /* V158 : la selection est paresseuse, la recalculer avant de lire best. */
+  /* La selection est differee. La recalculer avant de lire best. */
   OpexEnsureSelection(owner);
   if (owner._projects == null || !("best" in owner._projects) || owner._projects.best == null) return 0;
   local need = 0;
@@ -231,7 +231,7 @@ function OpexRailDensifyFields(ev)
 }
 
 /* Modele de la rame N+1. kind : "loop" (boucle certifiee, clone), "admit"
- * (premiere rame d'une boucle a construire), "siding" (evitement V284).
+ * (premiere rame d'une boucle a construire), "siding" (evitement pour deux rames).
  * Rend toujours une table ; reason == "" si la rame passe les portes de
  * debit et de marge (la caisse est jugee par le selecteur). */
 function OpexRailDensifyEval(line, live, kind, waiting, station, arrivals, returnRatio = null, nativeCost = null, peers = 0.0)
@@ -385,7 +385,7 @@ function OpexRailServiceRatingScreenDirect(owner, line, now, pax = false, minimu
   /* Une transaction en cours sur la ligne decide seule. */
   local busy = OpexRailGrowBusy(owner);
   if ((busy && owner._trainGrowthState.pending.lineId == line.lineId)
-      || (owner._v257Pending != null && owner._v257Pending.lineId == line.lineId)
+      || (owner._locoReplacePending != null && owner._locoReplacePending.lineId == line.lineId)
       || (("railLoop" in line) && line.railLoop == 1)) { out.reason = "pending"; return out; }
   out.live = OpexRailLoopLiveVehicles(line);
   local n = out.live.len();
@@ -474,7 +474,7 @@ function OpexRailDensifyCooldown(line, ev, now)
   line.rawset("railDensifyLockUntil", now + 31);
 }
 
-/* true seulement si de l'argent a ete engage (clone, ou transaction V284). */
+/* true seulement si des fonds sont engages pour un clone ou un evitement. */
 function OpexRailServiceRatingApplyDirect(owner, pick, surplus, now)
 {
   local line = pick.line;
@@ -521,7 +521,7 @@ function OpexRailServiceRatingApplyDirect(owner, pick, surplus, now)
    * prochain tour d'expansion (OpexRailDensifyPaxResume y reprend la ligne
    * avant tout autre choix), les autres taches tournent entre deux tranches. */
   if (why == "geometry_resume") RAIL_DENSIFY_PAX_NEXT = now;
-  if (why != "busy" && why != "v284_busy" && why != "geometry_resume") {
+  if (why != "busy" && why != "train_growth_busy" && why != "geometry_resume") {
     if (extend) line.rawset("railDensifyExtendTried", true);
     else line.rawset("railDensifySidingTried", true);
   }
@@ -557,14 +557,14 @@ function OpexRailDensifyReconcile(owner)
     known.rawset(owner._trainGrowthState.pending.vehicle, true);
     known.rawset(owner._trainGrowthState.pending.newVehicle, true);
   }
-  if (owner._v257Pending != null) {
-    if ("vehicle" in owner._v257Pending) known.rawset(owner._v257Pending.vehicle, true);
-    if ("newVehicle" in owner._v257Pending) known.rawset(owner._v257Pending.newVehicle, true);
+  if (owner._locoReplacePending != null) {
+    if ("vehicle" in owner._locoReplacePending) known.rawset(owner._locoReplacePending.vehicle, true);
+    if ("newVehicle" in owner._locoReplacePending) known.rawset(owner._locoReplacePending.newVehicle, true);
   }
   foreach (line in owner._lines) {
     if (line == null || !("mode" in line) || line.mode != "rail"
         || !(("railDensifyN" in line) || (("railLoop" in line) && line.railLoop == 2))) continue;
-    if ((owner._v257Pending != null && owner._v257Pending.lineId == line.lineId)
+    if ((owner._locoReplacePending != null && owner._locoReplacePending.lineId == line.lineId)
         || (OpexRailGrowBusy(owner) && owner._trainGrowthState.pending.lineId == line.lineId)
         || (("scrapping" in line) && line.scrapping)) continue;
     local live = OpexRailLoopLiveVehicles(line);
@@ -593,7 +593,7 @@ function OpexRailDensifyReconcile(owner)
 /* --- Point d'entree --------------------------------------------------------- */
 
 /* Appele par _expandRailLines apres RAIL-LOOP (reprise apres Load) et avant
- * V233L/V284. true si de l'argent a ete engage. */
+ * le traitement des biens longue distance et des evitements. true si des fonds ont ete engages. */
 function OpexRailDensifySelect(owner, year)
 {
   if (RAIL_DENSIFY <= 0 || !MODE_RAIL || owner == null || owner._lines == null
@@ -603,7 +603,7 @@ function OpexRailDensifySelect(owner, year)
   if (!lazy) OpexRailDensifySampleCash(now);
   if (!RAIL_DENSIFY_RECONCILED) OpexRailDensifyReconcile(owner);
   if (now < RAIL_DENSIFY_NEXT) return false;
-  /* Meme garde que V284 : une conversion de type de rail change les lignes. */
+  /* Suspendre les extensions pendant une conversion de voie qui modifie les lignes. */
   if (owner._railSearch != null && ("kind" in owner._railSearch) && owner._railSearch.kind == "upgrade") return false;
   RAIL_DENSIFY_NEXT = now + RAIL_DENSIFY_PERIOD;
   local surplus = lazy ? OpexRailDensifyLazySurplus(owner, now) : OpexRailDensifySurplus(owner);
@@ -806,8 +806,8 @@ function OpexRailDensifyPaxResume(owner, now, limit)
   return null;
 }
 
-/* Appele par _expandRailLines avant V284. Independant de rail_densify : le
- * fret garde son selecteur. true si une transaction V284 a ete ouverte. */
+/* Appele par _expandRailLines avant les evitements. Independant de rail_densify, le
+ * fret garde son selecteur. true si les travaux d'evitement ont commence. */
 function OpexPaxFirstScan(owner, year)
 {
   if (!MODE_RAIL || owner == null
@@ -815,7 +815,7 @@ function OpexPaxFirstScan(owner, year)
   local now = AIDate.GetCurrentDate();
   if (now < RAIL_DENSIFY_PAX_NEXT) return false;
   RAIL_DENSIFY_PAX_NEXT = now + RAIL_DENSIFY_PERIOD;
-  if (OpexRailGrowBusy(owner) || !SAVE_FULL_STATE || owner._v257Pending != null || owner._railExpansion != null
+  if (OpexRailGrowBusy(owner) || !SAVE_FULL_STATE || owner._locoReplacePending != null
       || (owner._railSearch != null && ("kind" in owner._railSearch) && owner._railSearch.kind == "upgrade"))
     return false;
   /* Plafond d'un acte : capital au-dessus de la reserve de flotte. */
@@ -880,7 +880,7 @@ function OpexPaxFirstScan(owner, year)
   return OpexRailDensifyApply(owner, best, surplus, now);
 }
 
-/* Fin d'une transaction V284 ouverte par RAIL-DENSIFY. Le journal distingue
+/* Fin d'un chantier d'evitement ouvert par le selecteur de rames. Le journal distingue
  * enfin l'evitement termine de l'evitement annule. rail_densify_opts bit 4 :
  * une cause passagere (rame jamais rentree au depot, caisse au depot) rend
  * l'evitement a nouveau eligible, au plus deux fois (90 puis 180 jours). */
@@ -1023,7 +1023,7 @@ function OpexRailDensifyBuildSecondTrack(owner, state, search)
 }
 
 /* Common adoption point, including a Load between launch and adoption.
- * Keep V284's own (possibly longer) selection cooldown in state.dates. */
+ * Keep the siding's own selection cooldown in state.dates even when it is longer. */
 function OpexRailDensifyGrowAdopt(owner, line, pending)
 {
   OpexRailGrowDirectAdopt(owner, line, pending);
@@ -1087,7 +1087,7 @@ function OpexRailDensifyBackPlan(platform)
 }
 
 
-/* Keep V284's persisted before-images and depot transaction. Trace the
+/* Keep the saved pre-construction state and the siding's depot transaction. Trace the
  * actual platform exits (stationA/B may be a joined station's order tile).
  * SIDINGS' native geometry permits bends between private, straight switches. */
 function OpexRailFindSidingForLength(owner, line, trainLength)
@@ -1214,7 +1214,7 @@ function OpexRailDensifyExtendNmax(R, cuts, oneWayDays, cycleDays)
 function OpexRailDensifyExtendPlan(owner, line, trainLength16, trains, oneWayDays, cycleDays, oldPlan)
 {
   local a = line.platformA, b = line.platformB;
-  /* issue / tile : cause d'arret du traceur (OpexV284TraceStop). */
+  /* Les champs issue et tile donnent la cause et le lieu de l'arret du traceur (OpexRailGrowTraceAbort). */
   local trace = { stationA = a.station_exit, stationB = b.station_exit,
       platformA = { station_exit = a.station_exit, lead = a.lead }, issue = "", tile = -1 };
   /* rail_siding_shape : pieces d'embranchement connues, pour garder la voie
@@ -1354,7 +1354,7 @@ function OpexRailDensifyExtendPlan(owner, line, trainLength16, trains, oneWayDay
   local plan = { pieces = pieces, signals = signals, quote = quote, started = false, ready = false, spans = spans,
                  nBefore = before.n, nAfter = after.n };
   plan.clearTiles <- ("clearTiles" in oldPlan) ? oldPlan.clearTiles : length;
-  /* shapeLog : journal seulement, retire du plan par OpexV284DensifyBegin. */
+  /* OpexRailDensifyBegin retire du plan le champ shapeLog reserve au journal. */
   plan.branches <- branches; plan.shapeLog <- "sidings=" + need + shapes;
   OpexRailDensifyLog(line, "extend_plan", "route=" + R + " thr=" + thr + " trains=" + trains
       + " sections=" + sections + " need=" + need + " wide=" + wide + " refused=" + refused

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 jrdoublet
-// L4. Mirror the reference consist of OpexLineEconomics, ordinary freight only.
-// The cruise table is private to one catalogue and cargo in an EB14 batch.
+// Mirror the reference consist of OpexLineEconomics for ordinary freight only.
+// Each rail batch keeps a private cruise table for each catalogue and cargo.
 // Cache physics, never fares or production (both can change between slices).
 function OpexFreightEnvelope(cat, cargo, d, cruise)
 {
@@ -43,7 +43,7 @@ function OpexFreightBelowFloor(cat, cargo, d, monthly, cruise)
       || cat.costTrackPerTile < 0 || RAIL_TERRAIN_FACTOR < 0 || INFRA_AMORT_PCT < 0) return false;
   local cap = null;
   if (cruise == null) {
-    // V276 evaluates one pair at a time, without an EB14 cache.
+    // Sliced generation evaluates one pair at a time without the rail batch cache.
     cap = OpexFreightEnvelope(cat, cargo, d, null);
   } else {
     if (!("freightBounds" in cruise)) cruise.freightBounds <- {};
@@ -76,7 +76,7 @@ function OpexMakeCandidateBounded(cat, kind, cargo, src, dst, monthly, served, s
 {
   if (kind == "freight" && monthly > 0 && profile == null
       && secondary == null && !longGood && !EQUIPMENT_ROI_PROBE && !ESTIMATOR_SCORES_PROBE) {
-    // V276 clears the site memo before every pair. Preserve the same
+    // Sliced generation clears the site memo before every pair. Preserve the same
     // first observation and rejection precedence even on a cold miss.
     local key = src * 64 + cargo;
     if ((!(key in ::OpexSitableCache) || ::OpexSitableCache[key])

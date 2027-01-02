@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 jrdoublet
-/* rail_band_keep. Tant que le lot PO01C vit, une cle de publishedRailPairs designe un projet rail
+/* Durant la regeneration par tranches, chaque cle de publishedRailPairs designe un projet rail
  * present au portefeuille, ou un projet qui n'est plus valide. Une bande ne republie jamais une
- * cle de cette table ; deux chemins remplacent pourtant tout le rail par le seul lot V276 :
- *   bit 1 : la publication V276 non ciblee du mode rail garde les projets des bandes ;
+ * cle de cette table. Deux chemins remplacent pourtant tout le rail par le seul lot de candidats.
+ *   Le bit 1 garde les projets des bandes lors d'une publication non ciblee du rail.
  *   bit 2 : la reconstruction synchrone du portefeuille les garde.
  * Charge seulement en tranches avec un bit allume (OpexLoadRailBandKeep, settings.nut). Rien n'est
  * sauvegarde : le lot ne l'est pas, sa table est vide apres Load et rien n'est garde.
@@ -13,7 +13,7 @@
 const BAND_KEEP_PUBLISH_BIT = 1;
 const BAND_KEEP_REBUILD_BIT = 2;
 
-BAND_KEEP_PENDING <- null;  // Collecte posee pendant une publication V276 non ciblee du rail.
+BAND_KEEP_PENDING <- null;  // Collecte temporaire pendant une publication non ciblee du rail.
 
 /* Conserver le test du mode pose dans Start et le cout des enveloppes qualifiees en tranches. */
 function OpexBandKeepActive()
@@ -41,7 +41,7 @@ function OpexBandKeepCargoTiles(catalog, table, cargo)
  * arrivee en ville n'est pas relue). Rien a tenir : null. */
 function OpexBandKeepCollect(owner)
 {
-  local job = owner._po01cJob;
+  local job = owner._asyncGenerationJob;
   if (job == null || !("publishedRailPairs" in job)) return null;
   local published = job.publishedRailPairs;
   if (published == null || published.len() == 0) return null;
@@ -114,8 +114,8 @@ function OpexBandKeepLog(site, pending, added, replaced)
       + " max_age=" + maxAge);
 }
 
-/* Bit 1, application du mode : les projets gardes dont la cle n'est pas dans le lot V276
- * rejoignent generated.projects ; a cle egale, la version V276 l'emporte. Une seule selection,
+/* Avec le bit 1, les projets conserves dont la cle manque au nouveau lot de candidats
+ * rejoignent generated.projects. A cle egale, la nouvelle version l'emporte. Une seule selection,
  * celle de la base. */
 function OpexBandKeepApply(projects, generated, abandonedPairs, mode, entityKind = null, entityId = -1, lines = null)
 {

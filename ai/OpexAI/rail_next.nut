@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 jrdoublet
-// rail_pax_big_map 64. The queue lives only as long as this EB14 pass.
+// rail_pax_big_map 64. The queue lives only as long as this rail band scan.
 // Load discards the generator and starts a fresh pass, just like the reserve.
 function OpexAsyncBuildRailUnitsQueued(catalog)
 {

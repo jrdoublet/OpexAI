@@ -2,7 +2,7 @@
 // Copyright (C) 2026 jrdoublet
 /* difficulty.nut -- Niveaux de difficulte et table centrale des capacites.
  *
- * 0 Easy, 1 Medium (defaut), 2 Hard. 3 reserve a CargoDist, hors menu.
+ * 0 Easy, 1 Medium (defaut), 2 Hard. 3 Custom (droits de Medium).
  * Seul Hard passe sans consulter la table. Pour les autres niveaux,
  * exiger une correspondance exacte : Custom ne doit pas heriter de Hard.
  */

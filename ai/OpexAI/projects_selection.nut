@@ -2,7 +2,7 @@
 // Copyright (C) 2026 jrdoublet
 /* Extrait de projects.nut : slots early/defensifs, modele aerien et regime de concurrence et selection financable. Requis depuis projects.nut. */
 
-/* Diagnostic R1/R3, jamais un reglage de politique. Le harnais active uniquement
+/* Diagnostic de selection sans effet sur la politique. Le harnais active uniquement
  * cette constante dans une COPIE test-only identifiee et hachee. Etat transitoire,
  * non persiste : les identites doivent etre namespacees par flux/phase au lecteur. */
 const SELECT_TRACE_TEST_ONLY = 0;
@@ -508,8 +508,8 @@ function OpexAirTraceRegimeShadow(winner, project, prior, projectDefenseTier, pr
       && ("arm" in prior.payload)) ? prior.payload.arm : "none";
   OpexDiagLog("C122_SHADOW regime=race reason=new_opex_slot_town winner=" + winner
       + " project_arm=" + projectArm + " prior_arm=" + priorArm
-      + " c77_project=" + projectDefenseTier + " c77_prior=" + priorDefenseTier
-      + " c122_project=" + projectRegimeTier + " c122_prior=" + priorRegimeTier
+      + " defense_project=" + projectDefenseTier + " defense_prior=" + priorDefenseTier
+      + " regime_project=" + projectRegimeTier + " regime_prior=" + priorRegimeTier
       + " project_new=" + (("defensiveNewTownClaims" in project) ? project.defensiveNewTownClaims : 0)
       + " prior_new=" + (("defensiveNewTownClaims" in prior) ? prior.defensiveNewTownClaims : 0)
       + " project_score=" + project[field] + " prior_score=" + prior[field]);
@@ -517,8 +517,8 @@ function OpexAirTraceRegimeShadow(winner, project, prior, projectDefenseTier, pr
 
 /* portfolio_v2 : la selection finale.
  *
- * Remplace le sac a dos 0/1 par " le meilleur projet financable ". Motif (S0 septies, trouvaille
- * B) : `maxBatch = 1` dans main.nut -- UN SEUL projet est construit, puis tout le portefeuille est
+ * Choisir le meilleur projet financable.
+ * `maxBatch = 1` dans main.nut -- UN SEUL projet est construit, puis tout le portefeuille est
  * regenere. Tout le sac a dos etait donc jete sauf un item, et cet item avait ete admis par un
  * empaquetage dont l'objectif etait le REVENU total. A 300 kGBP de budget, le solveur preferait
  * {3 x 100 kGBP / rev 20k} = 60k a {1 x 280 kGBP / rev 55k} = 55k : le meilleur projet etait
@@ -547,7 +547,7 @@ function OpexProjectFitFleetToBudget(project, capitalBudget)
 
   /* Une seule tranche par demande, jamais des +1 concurrents pour la meme ligne.
    * Ne pas modifier le vivier : une reelection avec davantage de capital doit
-   * encore voir la demande complete. R2 : conserver la provenance du profit. */
+   * encore voir la demande complete. Conserver la provenance du profit. */
   local fitted = clone project;
   local reduced = clone entry;
   reduced.want = quantity;
@@ -643,7 +643,7 @@ function OpexSelectRejectLogTopK(dropped, best, limit)
   OpexDecide("SELECT_REJECT", "pair=" + pairStr + " type=" + typeStr + " reason=topk rank=" + limit + " score=" + score + " top=" + topScore);
 }
 
-/* ROAD1Y freight : admission explicite et bornee du fret routier dans le
+/* Admission explicite et bornee du fret routier dans le
  * vivier de selection (limit = PROJECT_TOP_K). Remplace le doublement des
  * profits/ratios fret (biais d'admission qui faussait aussi classement et
  * ROI). `pool` tient les meilleurs projets fret routiers financables, classes
@@ -719,13 +719,11 @@ function OpexProjectSelectAffordable(alternatives, capitalBudget, limit, realSel
   local defensiveSlotState = OpexDefensiveSlotSelectionState(earlySlotState);
   local scoreKey = "fundScore";
 
-  local kDec = 0;
-  local kDecData = null;
+  local kDecData = OpexComputeDiscountFactor();
+  local kDec = kDecData.K_dec;
   local affordableProjectsByScore = null;
   {
-    kDecData = OpexComputeDiscountFactor();
-    kDec = kDecData.K_dec;
-    /* AIR-FLOTTE-1 : le K_dec exact n'est normalement pas conserve hors
+    /* Le montant exact K_dec n'est normalement pas conserve hors
      * sonde de capital. En shadow seulement, retenir la derniere vraie selection. */
     if (OPEX_AIR_FLEET_SHADOW_PROBE && realSelection) {
       ::OPEX_AIR_FLEET_SHADOW_KDEC = kDec;
@@ -736,7 +734,7 @@ function OpexProjectSelectAffordable(alternatives, capitalBudget, limit, realSel
   }
   if (spStates != null) OpexSpanEnd(spStates);
 
-  local road1yFreightPool = ROAD_ONLY ? [] : null;
+  local roadFreightPool = ROAD_ONLY ? [] : null;
   foreach (project in alternatives) {
     local fundMark = PROBE_SPAN_TRACE ? OpexOpsMeasureBegin() : null;
     local slotMark = null;
@@ -821,16 +819,16 @@ function OpexProjectSelectAffordable(alternatives, capitalBudget, limit, realSel
       OpexProjectInsertDefensive(affordableProjectsByScore, project, "affordabilityProbeScore", limit, true);
     }
     OpexProjectInsertDefensive(affordable, project, scoreKey, limit, true);
-    if (road1yFreightPool != null && project.mode == "road"
+    if (roadFreightPool != null && project.mode == "road"
         && ("kind" in project) && project.kind == "freight")
-      OpexProjectInsertDefensive(road1yFreightPool, project, scoreKey, limit / 4, true);
+      OpexProjectInsertDefensive(roadFreightPool, project, scoreKey, limit / 4, true);
     if (insertMark != null) {
       OpexSpanAgg("pub.select.score.insert", insertMark);
       insertMark = null;
     }
   }
-  if (road1yFreightPool != null)
-    OpexRoadFreightPoolAdmit(affordable, road1yFreightPool, scoreKey, limit, realSelection);
+  if (roadFreightPool != null)
+    OpexRoadFreightPoolAdmit(affordable, roadFreightPool, scoreKey, limit, realSelection);
   local spEpilogue = PROBE_SPAN_TRACE ? OpexSpanBegin("pub.select.score.epilogue") : null;
 
   if (PROBE_BOTTLENECK_ENABLED) {

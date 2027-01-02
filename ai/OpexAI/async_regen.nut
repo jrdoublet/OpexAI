@@ -33,7 +33,7 @@ function OpexAsyncRegenLogUnitEnd(mark, phase, unit, gen, site)
  * logged branch calls these wrappers; no extra yield or historical computation. */
 function OpexAsyncRegenSliceTopK(all, count, mode)
 {
-  if (DECISION_LOG) OpexAsyncRegenLogWhere("OpexPO01CGenerateMode", mode + ":OpexTopK", -1);
+  if (DECISION_LOG) OpexAsyncRegenLogWhere("OpexAsyncGenerateMode", mode + ":OpexTopK", -1);
   return OpexTopK(all, count);
 }
 
@@ -133,7 +133,7 @@ function OpexAsyncBuildRailUnits(catalog)
    * frozen 150..300 window, site preflight and source cursor. */
   local good = OpexLongGoodsFindCargoId();
   if (good >= 0 && good in catalog.producers)
-    units.append({ kind = "v233", cargo = good, low = LONG_GOODS_DISTANCE_MIN, high = LONG_GOODS_DISTANCE_MAX,
+    units.append({ kind = "long_goods", cargo = good, low = LONG_GOODS_DISTANCE_MIN, high = LONG_GOODS_DISTANCE_MAX,
         examined = -1, inBand = -1, evaluated = -1, produced = 0 });
   return units;
 }
@@ -197,7 +197,7 @@ function OpexAsyncScanRailBand(s, unit, out, stats)
       local monthly = AITown.GetLastMonthProduction(town.id, cargo);
       if (monthly <= 0 && town.pop > 0)
         monthly = paxRate != null ? (town.pop * paxRate).tointeger() : (town.pop * 22) / 100;
-      /* REVUE P0-2 (rival_fix_po01c, defaut 0) : meme correction rivale, meme test d'origine
+      /* Avec la correction de concurrence (0 par defaut), meme test d'origine
        * que OpexPaxCandidates (candidates.nut). A 0, la condition s'arrete au premier terme. */
       if (ASYNC_SUBTRACT_RIVAL_CARGO && !OpexOriginServed(lines, town.tile, true))
         monthly = OpexEstimRivalAvailableMonthly(monthly,
@@ -299,7 +299,7 @@ function OpexAsyncScanRailBand(s, unit, out, stats)
       if (originCargoWhy != null) ss = null;
     }
     if (originCargoShort && originCargoWhy == null) continue;
-    /* REVUE P0-2 (rival_fix_po01c, defaut 0) : meme correction rivale que OpexFreightCandidates
+    /* Meme correction de concurrence (0 par defaut) que dans OpexFreightCandidates
      * (candidates.nut), sur la source non servie apres liberation pour ce cargo. Une source
      * ramenee a 0 est rejetee par OpexMakeCandidate (noMonthly), comme dans l'original. */
     if (ASYNC_SUBTRACT_RIVAL_CARGO && ss == null)
@@ -356,7 +356,7 @@ function OpexAsyncScanRailBand(s, unit, out, stats)
         if (originCargoShort) {
           candidate.originCargoShort <- true;
           if (DECISION_LOG) OpexDecide("ORIGIN_CARGO_SHORT_GOOD", "src=" + source.tile + " town=" + town.id
-              + " dist=" + distance + " cargo=" + cargo + " profit=" + candidate.profitAnnual + " eb14=1");
+              + " dist=" + distance + " cargo=" + cargo + " profit=" + candidate.profitAnnual + " rail_band=1");
         }
         out.append(candidate);
         unit.produced++;
@@ -440,7 +440,7 @@ function OpexProjectsHasMode(projects, mode)
 function OpexAsyncRepublishActive(owner)
 {
   if ((RAIL_BAND_GATE_MASK & 8) == 0) return (RAIL_BAND_GATE_MASK & 4) != 0;
-  local job = owner._po01cJob;
+  local job = owner._asyncGenerationJob;
   return job != null && ("throttleRailBands" in job) && job.throttleRailBands;
 }
 
@@ -449,7 +449,7 @@ function OpexAsyncRepublishActive(owner)
 function OpexAsyncRailJobAlive(owner)
 {
   if (owner == null) return false;
-  local job = owner._po01cJob;
+  local job = owner._asyncGenerationJob;
   if (job == null) return owner._waitingForRailPublication;
   if (!("modes" in job) || !("modeCursor" in job) || job.modes == null) return false;
   local cursor = job.modeCursor;
@@ -466,7 +466,7 @@ function OpexAsyncDeferUnpublishedRail(owner, project)
 {
   if ((RAIL_BAND_GATE_MASK & (4 | 8)) == 0 || owner == null || project == null) return false;
   if (!("mode" in project) || project.mode != "rail") return false;
-  local job = owner._po01cJob;
+  local job = owner._asyncGenerationJob;
   if (!OpexAsyncRailJobAlive(owner) || !OpexAsyncRepublishActive(owner)) return false;
   local published = (job != null && ("publishedRailPairs" in job)) ? job.publishedRailPairs : null;
   local key = OpexProjectKeyFor(project);
@@ -486,7 +486,7 @@ function OpexAsyncDeferUnpublishedRail(owner, project)
 function OpexAsyncRepublishHoldsBuild(owner)
 {
   if ((RAIL_BAND_GATE_MASK & (4 | 8)) == 0 || owner == null || owner._railSearch != null) return false;
-  local job = owner._po01cJob;
+  local job = owner._asyncGenerationJob;
   if (!OpexAsyncRailJobAlive(owner) || !OpexAsyncRepublishActive(owner)) return false;
   if (job != null && ("yieldTickToBuild" in job) && job.yieldTickToBuild
       && owner._lastAsyncGenerationTick == AIController.GetTick()) return true;
@@ -538,7 +538,7 @@ function OpexAsyncPublishRailBand(owner, s, generated, unit, candidates, stats)
     if (key in s.publishedRailPairs) continue;
     /* Identifier la bande seulement pour le suivi des projets. En mode
      * normal par bandes (probes=2) : pas de deux allocations par candidat. */
-    if (unit.kind != "v233" && DECISION_LOG && DEBUG_SIGNS) {
+    if (unit.kind != "long_goods" && DECISION_LOG && DEBUG_SIGNS) {
       candidate.railBandMinTiles <- unit.low;
       candidate.railBandMaxTiles <- unit.high;
     }
@@ -561,7 +561,7 @@ function OpexAsyncPublishRailBand(owner, s, generated, unit, candidates, stats)
       + " admitted=" + newProjects.len() + " total=" + generated.projects.len()
       + (deferEnabled ? " eager=" + (eagerPublish ? 1 : 0) : ""));
   if (DECISION_LOG && DEBUG_SIGNS)
-    OpexAsyncLogBandTraceSign("E4|" + unit.cargo + "|" + (unit.kind == "pax" ? "P" : (unit.kind == "v233" ? "V" : "F"))
+    OpexAsyncLogBandTraceSign("E4|" + unit.cargo + "|" + (unit.kind == "pax" ? "P" : (unit.kind == "long_goods" ? "V" : "F"))
         + "|" + unit.low + "|" + unit.high + "|" + candidates.len()
         + "|" + newProjects.len());
   if (newProjects.len() == 0 || !eagerPublish) {
@@ -596,7 +596,7 @@ function OpexAsyncPublishRailBand(owner, s, generated, unit, candidates, stats)
   projects.rail = generated.rail;
   projects.freightCargo = generated.freightCargo;
   OpexProjectsRecountGroups(projects);
-  if (DECISION_LOG) OpexAsyncRegenLogWhere("OpexEB14RailPublish", "reselect", ASYNC_REGEN_WHERE_LOG.idx);
+  if (DECISION_LOG) OpexAsyncRegenLogWhere("OpexAsyncPublishRailBand", "reselect", ASYNC_REGEN_WHERE_LOG.idx);
   owner._projects = OpexReselectProjects(projects, OpexAvailableCapital(), abandoned, live);
   owner._ranked = owner._projects.rail;
   /* Bit 4 : la bande a republie. Le yield null qui suit rend la main ;
@@ -657,18 +657,18 @@ function OpexAsyncGenerateRail(owner, s)
   s.railBandsCompleted <- 0;
   s.throttleRailBands <- false;
   foreach (index, unit in units) {
-    if (DECISION_LOG) OpexAsyncRegenLogWhere("OpexEB14GenerateRail",
+    if (DECISION_LOG) OpexAsyncRegenLogWhere("OpexAsyncGenerateRail",
         "rail:" + unit.kind + ":" + unit.low + "-" + unit.high, index);
     local candidates = [];
-    if (unit.kind == "v233") {
+    if (unit.kind == "long_goods") {
       local child = OpexAsyncFreightCandidates(s.catalog, s.lines, candidates, stats,
           s.abandoned, null, null, unit.cargo);
       while (child.getstatus() != "dead") { resume child; yield null; }
     } else {
-      if (DECISION_LOG) OpexAsyncRegenLogWhere("OpexEB14RailScan", unit.kind, index);
+      if (DECISION_LOG) OpexAsyncRegenLogWhere("OpexAsyncScanRailBand", unit.kind, index);
       local child = OpexAsyncScanRailBand(s, unit, candidates, stats);
       while (child.getstatus() != "dead") {
-        if (DECISION_LOG) OpexAsyncRegenLogWhere("OpexEB14RailScan", unit.kind, index);
+        if (DECISION_LOG) OpexAsyncRegenLogWhere("OpexAsyncScanRailBand", unit.kind, index);
         resume child;
         yield null;
       }
@@ -684,7 +684,7 @@ function OpexAsyncGenerateRail(owner, s)
         while (OpexAsyncPoolHoldWaiting(owner, s)) yield null;
       s.poolHoldSearch <- null;
     }
-    if (DECISION_LOG) OpexAsyncRegenLogWhere("OpexEB14RailPublish", unit.kind, index);
+    if (DECISION_LOG) OpexAsyncRegenLogWhere("OpexAsyncPublishRailBand", unit.kind, index);
     OpexAsyncOpenRailGateBand(owner, s);
     OpexAsyncPublishRailBand(owner, s, generated, unit, candidates, stats);
     yield null;
@@ -715,7 +715,7 @@ function OpexAsyncGenerateMode(owner, s, mode)
     while (progressive.getstatus() != "dead") { resume progressive; yield null; }
     return;
   }
-  if (DECISION_LOG) OpexAsyncRegenLogWhere("OpexPO01CGenerateMode", "before_first_yield", -1);
+  if (DECISION_LOG) OpexAsyncRegenLogWhere("OpexAsyncGenerateMode", "before_first_yield", -1);
   local generated = OpexAsyncEmptyGeneratedPools(s.seed);
   local all = [];
   local stats = null;
@@ -727,7 +727,7 @@ function OpexAsyncGenerateMode(owner, s, mode)
         roadDistanceShort = 0, roadDistanceLong = 0 };
     if (s.catalog.roadType >= 0) {
       if (ROAD_FREIGHT_DIST_BANDS) {
-        /* ROAD1Y : meme ordre de bandes que la voie synchrone. La bande est
+        /* Meme ordre de bandes que la voie synchrone. La bande est
          * reposee a chaque reprise : un autre generateur peut tourner entre deux. */
         for (local band = 0; band < ROAD_FREIGHT_BAND_LIMITS.len(); band++) {
           local before = all.len();
@@ -751,7 +751,7 @@ function OpexAsyncGenerateMode(owner, s, mode)
       }
       /* Le MEME iterateur cote synchrone et asynchrone. Le cout
        * unitaire du preflight reste atomique ; yield entre couples. */
-      /* ROAD100-29: meme generateur passif que la voie synchrone.
+      /* Meme generateur passif que la voie synchrone.
        * Ne publie aucun candidat et rend la main entre paires/sources. */
     }
     generated.road = { all = all.len(), candidates = all,
@@ -769,14 +769,14 @@ function OpexAsyncGenerateMode(owner, s, mode)
   }
   foreach (candidateIndex, candidate in all) {
     yield null;
-    if (DECISION_LOG) OpexAsyncRegenLogWhere("OpexPO01CGenerateMode", mode + ":project_filter", candidateIndex);
+    if (DECISION_LOG) OpexAsyncRegenLogWhere("OpexAsyncGenerateMode", mode + ":project_filter", candidateIndex);
     if (OpexAbandonedPairKey(candidate) in s.abandoned) continue;
-    if (DECISION_LOG) OpexAsyncRegenLogWhere("OpexPO01CGenerateMode", mode + ":OpexProjectFromCandidate", candidateIndex);
+    if (DECISION_LOG) OpexAsyncRegenLogWhere("OpexAsyncGenerateMode", mode + ":OpexProjectFromCandidate", candidateIndex);
     local project = OpexProjectFromCandidate(candidate);
     if (project != null) generated.projects.append(project);
   }
   s.outputs.rawset(mode, generated);
-  if (DECISION_LOG) OpexAsyncRegenLogWhere("OpexPO01CGenerateMode", "after_last_yield", -1);
+  if (DECISION_LOG) OpexAsyncRegenLogWhere("OpexAsyncGenerateMode", "after_last_yield", -1);
 }
 
 /* AIR keeps its existing cursor protocol; nested generators only split the
@@ -797,7 +797,7 @@ function OpexAsyncGenerateAir(s)
       if ("airPlanCounters" in s.airCursor) OPEX_AIR_PLAN_PERF_STATS = s.airCursor.airPlanCounters;
       if ("airEndpointCache" in s.airCursor) OPEX_AIR_ENDPOINT_CACHE = s.airCursor.airEndpointCache;
       resume iterator;
-      yield null; // PO01C_CHECKPOINT
+      yield null; // ASYNC_CHECKPOINT
     }
     best = result.value;
   }
@@ -805,7 +805,7 @@ function OpexAsyncGenerateAir(s)
   generated.airPlans = s.airPlans;
   generated.airPlan = best;
   foreach (plan in s.airPlans) {
-    yield null; // PO01C_CHECKPOINT
+    yield null; // ASYNC_CHECKPOINT
     local project = OpexProjectFromAir(s.catalog, plan, 0);
     if (project != null) generated.projects.append(project);
   }
@@ -864,8 +864,8 @@ function OpexAsyncLinesAffectMode(owner, state, mode)
 function OpexAsyncAirCatalogPending(owner)
 {
   foreach (task in owner._taskQueue)
-    if (task.name == "catalog" && ("c78AirRebuild" in task)
-        && task.c78AirRebuild != null) return true;
+    if (task.name == "catalog" && ("airRebuildState" in task)
+        && task.airRebuildState != null) return true;
   return false;
 }
 
@@ -956,7 +956,7 @@ function OpexAsyncHasDeferredModeDue()
 
 /* True when the unacknowledged lines revision belongs solely to
  * actively deferred modes (not yet due), preventing spurious _dispatchCatalog
- * air or full rebuilds and _po01cPending stalls during the deferral window. */
+ * air or full rebuilds and _asyncGenerationPending stalls during the deferral window. */
 function OpexAsyncOnlyDeferredModesDirty(owner)
 {
   local now = AIDate.GetCurrentDate();
@@ -1174,7 +1174,7 @@ function OpexAsyncRegenPublish(owner, s)
       local fleet = [];
       local fleetMark = DECISION_LOG ? OpexOpsMeasureBegin() : null;
       owner._resizeAirFleets(AIDate.GetYear(AIDate.GetCurrentDate()), fleet);
-      if (DECISION_LOG) OpexAsyncRegenLogUnitEnd(fleetMark, "publish", "fleet", "OpexPO01CPublish", "resizeAirFleets");
+      if (DECISION_LOG) OpexAsyncRegenLogUnitEnd(fleetMark, "publish", "fleet", "OpexAsyncRegenPublish", "resizeAirFleets");
       local generated = { projects = [] };
       foreach (entry in fleet) {
         local project = OpexProjectFromFleet(entry);
@@ -1191,7 +1191,7 @@ function OpexAsyncRegenPublish(owner, s)
   }
   local selectionMark = DECISION_LOG ? OpexOpsMeasureBegin() : null;
   owner._projects = OpexReselectProjects(projects, OpexAvailableCapital(), owner._abandonedPairs, owner._lines);
-  if (DECISION_LOG) OpexAsyncRegenLogUnitEnd(selectionMark, "publish", "all", "OpexPO01CPublish", "OpexReselectProjects");
+  if (DECISION_LOG) OpexAsyncRegenLogUnitEnd(selectionMark, "publish", "all", "OpexAsyncRegenPublish", "OpexReselectProjects");
   owner._ranked = owner._projects.rail;
   foreach (layer in s.layers) {
     if (layer == "engines.air" && OpexAsyncAirCatalogPending(owner)) continue;
@@ -1319,7 +1319,7 @@ function OpexCatalogEarlyLayer(owner, fresh)
     }
     if (job == null) return false;
   }
-  owner._po01cPending = true;
+  owner._asyncGenerationPending = true;
   local mark = OpexOpsMeasureBegin();
   while (job.iterator.getstatus() != "dead" && OpexOpsMeasureEnd(mark) < ASYNC_REGEN_SLICE_OPS) {
     ASYNC_REGEN_WORK_MARK = OpexOpsMeasureBegin();
@@ -1352,9 +1352,9 @@ function OpexAsyncRegenStep(owner)
   /* Bit 4 : yield null apres la bande a rendu la main. Ce tick ne reprend
    * pas l'iterateur. _lastAsyncGenerationTick reste celui du pas precedent. Tant qu'une
    * recherche rail tourne, la main reste rendue : la passe attend le trace. */
-  if (owner._po01cJob != null && ("yieldTickToBuild" in owner._po01cJob)
-      && owner._po01cJob.yieldTickToBuild && owner._railSearch == null) {
-    owner._po01cJob.yieldTickToBuild = false;
+  if (owner._asyncGenerationJob != null && ("yieldTickToBuild" in owner._asyncGenerationJob)
+      && owner._asyncGenerationJob.yieldTickToBuild && owner._railSearch == null) {
+    owner._asyncGenerationJob.yieldTickToBuild = false;
     return false;
   }
   /* Plancher historique de reprise, sans preuve qu'une unite indivisible tient
@@ -1389,25 +1389,25 @@ function OpexAsyncRegenStep(owner)
   }
   owner._lastAsyncGenerationTick = tick;
   if (owner._regenerateAfterLoad || owner._portfolioInvalidated) {
-    if (owner._po01cJob != null) owner._po01cPending = true;
-    owner._po01cJob = null;
+    if (owner._asyncGenerationJob != null) owner._asyncGenerationPending = true;
+    owner._asyncGenerationJob = null;
     return false;
   }
   if (owner._projects == null || owner._catalog == null || owner._layerRevisions == null
       || owner._acknowledgedLayerRevisions == null) return false;
-  if (owner._po01cJob == null) {
+  if (owner._asyncGenerationJob == null) {
     local deferredModeDue = OpexAsyncHasDeferredModeDue();
-    if (!owner._po01cPending && !deferredModeDue) return false;
-    owner._po01cJob = OpexAsyncRegenStart(owner, early == null ? null : early.ack);
-    if (owner._po01cJob == null) {
-      owner._po01cPending = owner._anyLayerChanged();
+    if (!owner._asyncGenerationPending && !deferredModeDue) return false;
+    owner._asyncGenerationJob = OpexAsyncRegenStart(owner, early == null ? null : early.ack);
+    if (owner._asyncGenerationJob == null) {
+      owner._asyncGenerationPending = owner._anyLayerChanged();
       return false;
     }
-    owner._po01cPending = false;
-    OpexAsyncRegenLogBatch(owner, owner._po01cJob, "begin");
+    owner._asyncGenerationPending = false;
+    OpexAsyncRegenLogBatch(owner, owner._asyncGenerationJob, "begin");
     return true;
   }
-  local s = owner._po01cJob;
+  local s = owner._asyncGenerationJob;
   /* rail_search_pool_hold bit 1 : publication en attente, ni reprise ni
    * tranche comptee tant que la recherche attendue n'est pas posee. */
   if ((RAIL_SEARCH_POOL_HOLD & 1) != 0 && OpexAsyncPoolHoldWaiting(owner, s)) return false;
@@ -1446,7 +1446,7 @@ function OpexAsyncRegenStep(owner)
       if (OpexAsyncPoolHoldBegin(owner, s, "final_publish", -1)) return false;
     }
     OpexAsyncRegenPublish(owner, s);
-    if (DECISION_LOG) OpexAsyncRegenLogUnitEnd(mark, phase, "all", "OpexPO01CPublish", "whole_publish");
+    if (DECISION_LOG) OpexAsyncRegenLogUnitEnd(mark, phase, "all", "OpexAsyncRegenPublish", "whole_publish");
     if (owner._waitingForRailPublication && ("modes" in s)) {
       local passHadRail = ("publishedRailPairs" in s);
       if (!passHadRail) {
@@ -1454,8 +1454,8 @@ function OpexAsyncRegenStep(owner)
       }
       if (passHadRail) owner._waitingForRailPublication = false;
     }
-    owner._po01cJob = null;
-    if (owner._anyLayerChanged()) owner._po01cPending = true;
+    owner._asyncGenerationJob = null;
+    if (owner._anyLayerChanged()) owner._asyncGenerationPending = true;
   }
   if (s.iterator != null) {
     if (DECISION_LOG) {
@@ -1465,8 +1465,8 @@ function OpexAsyncRegenStep(owner)
         if ((RAIL_SEARCH_POOL_HOLD & 1) != 0 && OpexAsyncPoolHoldWaiting(owner, s)) break;
         /* Seed each unit: no stale rail site when another mode starts. Nested
          * generators overwrite this only after entering their own work. */
-        OpexAsyncRegenLogWhere(phase == "layer" ? "OpexPO01CLayerIterator"
-            : (unit == "air" ? "OpexPO01CGenerateAir" : "OpexPO01CGenerateMode"), "before_first_yield", -1);
+        OpexAsyncRegenLogWhere(phase == "layer" ? "OpexAsyncRunLayerCatalog"
+            : (unit == "air" ? "OpexAsyncGenerateAir" : "OpexAsyncGenerateMode"), "before_first_yield", -1);
         local unitMark = OpexOpsMeasureBegin();
         ASYNC_REGEN_WORK_MARK = unitMark;
         resume s.iterator;
@@ -1508,7 +1508,7 @@ function OpexAsyncRegenStep(owner)
   s.totalOps += ops; s.slices++;
   if (DECISION_LOG) OpexDecide("PO01C_SLICE", "phase=" + phase + " ops=" + ops
       + " ticks=" + (AIController.GetTick() - tick) + " days=" + days);
-  if (owner._po01cJob == null) {
+  if (owner._asyncGenerationJob == null) {
     OpexAsyncRegenLogBatch(owner, s, "publish");
     if (PROBE_POOL_INVALIDATION) owner._recordLayerRegenMetric("split", s.totalOps, s.maxDays,
         AIDate.GetYear(AIDate.GetCurrentDate()), "reactive");
@@ -1525,7 +1525,7 @@ function OpexEstimPublishRevenueFactorsAnnual(sums, year, phase)
 {
   local changed = ::OpexEstimPublishRevenueFactorsPreAnnual(sums, year, phase);
   if (!changed || phase != "annual") return changed;
-  local job = this._po01cJob;
+  local job = this._asyncGenerationJob;
   if (job == null) return true;
   if (DECISION_LOG) {
     job.annualTick <- AIController.GetTick();
@@ -1537,8 +1537,8 @@ function OpexEstimPublishRevenueFactorsAnnual(sums, year, phase)
     foreach (mode in job.modes) if (mode == "air") {
       // Ne pas attendre Step : le catalogue aerien pourrait acquitter le changement avant lui.
       if (DECISION_LOG) OpexAsyncRegenLogBatch(this, job, "cancel", "annual_air_output");
-      this._po01cJob = null;
-      this._po01cPending = true;
+      this._asyncGenerationJob = null;
+      this._asyncGenerationPending = true;
       return true;
     }
   }
@@ -1551,7 +1551,7 @@ function OpexEstimPublishRevenueFactorsAnnual(sums, year, phase)
 
 function OpexAsyncRegenStepAnnual(owner)
 {
-  local job = owner._po01cJob;
+  local job = owner._asyncGenerationJob;
   local reload = owner._regenerateAfterLoad;
   local invalid = owner._portfolioInvalidated;
   if (DECISION_LOG && job != null && ("annualTick" in job) && !invalid) {
@@ -1562,7 +1562,7 @@ function OpexAsyncRegenStepAnnual(owner)
   // Attendre la revalidation sans publier dans un portefeuille invalide.
   if (ASYNC_KEEP_NON_AIR_ON_INVAL && !reload && invalid == "annual_air") return false;
   local result = OpexAsyncRegenStepBeforeAnnual(owner);
-  if (DECISION_LOG && job != null && (reload || invalid) && owner._po01cJob == null)
+  if (DECISION_LOG && job != null && (reload || invalid) && owner._asyncGenerationJob == null)
     OpexAsyncRegenLogBatch(owner, job, "cancel", reload ? "reload"
         : (invalid == "annual_air" ? "annual_air" : "portfolio"));
   return result;

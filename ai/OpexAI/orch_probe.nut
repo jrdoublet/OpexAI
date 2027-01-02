@@ -67,14 +67,6 @@ function OpexLocoReplaceReactiveStepTimed()
   return result;
 }
 
-function OpexContinueRailExpansionTimed()
-{
-  local mark = OpexOrchBegin();
-  local result = this._continueRailExpansionBeforeTimed();
-  OpexOrchEnd("orch.expansion", mark);
-  return result;
-}
-
 function OpexOrchMeasure(post, step, owner)
 {
   local mark = OpexOrchBegin();
@@ -100,15 +92,6 @@ function OpexRailGrowTickTimed(owner)
 
 OpexRailGrowTickBeforeTimed <- OpexRailGrowTick;
 OpexRailGrowTick = OpexRailGrowTickTimed;
-
-function OpexRailLongStepTimed(owner)
-{
-  local result = OpexOrchMeasure("orch.long", OpexRailLongStepBeforeTimed, owner);
-  return result;
-}
-
-OpexRailLongStepBeforeTimed <- OpexRailLongStep;
-OpexRailLongStep = OpexRailLongStepTimed;
 
 function OpexRailLoopStepTimed(owner)
 {
@@ -169,8 +152,6 @@ OpexTraceDispatchReactiveBeforeTimed <- OpexTraceDispatchReactive;
 OpexTraceDispatchReactive = OpexTraceDispatchReactiveTimed;
 OpexAI._locoReplaceReactiveStepBeforeTimed <- OpexAI._locoReplaceReactiveStep;
 OpexAI._locoReplaceReactiveStep <- OpexLocoReplaceReactiveStepTimed;
-OpexAI._continueRailExpansionBeforeTimed <- OpexAI._continueRailExpansion;
-OpexAI._continueRailExpansion <- OpexContinueRailExpansionTimed;
 OpexAI._runBackgroundQueueBeforeTimed <- OpexAI._runBackgroundQueue;
 OpexAI._runBackgroundQueue <- OpexRunBackgroundQueueTimed;
 OpexAI._runOrchestratorTickBeforeTimed <- OpexAI._runOrchestratorTick;

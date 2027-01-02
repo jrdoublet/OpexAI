@@ -2,7 +2,7 @@
 // Copyright (C) 2026 jrdoublet
 // Uniquement dans OpexProjectSelectAffordable. La liste nait vide, chaque
 // insertion y ecrit les six champs pour la meme cle et la meme revision.
-// La sonde C69 classe aussi les memes objets selon une autre cle.
+// La sonde de rentabilite classe aussi les memes objets selon une autre cle.
 function OpexInsertSameSelection(best, project, field, limit, applyEarlySlot = false, forceHistoric = false)
 {
   if (PROBE_BOTTLENECK_ENABLED || ::OpexProjectInsertDefensive != OpexProjectInsertDefensiveRanked

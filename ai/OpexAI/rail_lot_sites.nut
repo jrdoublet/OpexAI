@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 jrdoublet
 
-// EB14 may outlive several industry catalogues. Build each cargo index
+// A rail band search may outlive several industry catalogues. Build each cargo index
 // only on demand. A close event can precede the next full catalogue read.
 function OpexLotSites(owner)
 {
@@ -145,7 +145,7 @@ function OpexLotSiteStep(owner)
 {
   if (owner._catalog != null && owner._lotLocos != owner._catalog.railLocos) {
     owner._lotLocos = owner._catalog.railLocos;
-    if (owner._projects != null) OpexLotSiteGroups(owner, owner._po01cJob, OpexLotSites(owner));
+    if (owner._projects != null) OpexLotSiteGroups(owner, owner._asyncGenerationJob, OpexLotSites(owner));
   }
   return OpexLotSiteBaseStep(owner);
 }
@@ -155,7 +155,7 @@ function OpexLotSiteMerge(generated, lines, abandoned)
   if ("lotOwner" in generated && generated.lotOwner != null) {
     local owner = generated.lotOwner;
     local view = OpexLotSites(owner);
-    local s = owner._po01cJob;
+    local s = owner._asyncGenerationJob;
     local published = s != null && "publishedRailPairs" in s ? s.publishedRailPairs : {};
     OpexLotSiteStock(owner, view);
     OpexLotSiteBatch(view, generated, published, true);
@@ -193,7 +193,7 @@ function OpexLotSiteRefusal(key, number)
 function OpexLotSiteForget(owner, id)
 {
   local tables = [owner._abandonCounts, owner._abandonedPairs];
-  local s = owner._po01cJob;
+  local s = owner._asyncGenerationJob;
   if (s != null && "abandoned" in s) tables.append(s.abandoned);
   local number = id.tostring();
   foreach (entries in tables) {

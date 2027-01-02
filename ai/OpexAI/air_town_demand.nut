@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 jrdoublet
-/* Module AIR extrait de builder_air.nut (R11) : cargo passagers du catchment de site.
+/* Module AIR extrait de builder_air.nut. Calcul des voyageurs dans la zone de couverture d'un site.
  * Repli : premiere classe CC_PASSENGERS, sans identifiant fixe. */
 function OpexAirDemandPaxCargo()
 {

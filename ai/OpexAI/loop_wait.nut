@@ -22,7 +22,7 @@ function OpexDispatchTaskGuardedTimed(task, year, dispatch)
   local ops = mark.left - AIController.GetOpsTillSuspend();
   local ticks = AIController.GetTick() - mark.tick;
   ops += ticks * OPS_PER_TICK;
-  OpexLoopProfAddRaw("task." + OpexTaskExternalName(task), ops, ticks, mark);
+  OpexLoopProfAddRaw("task." + task.name, ops, ticks, mark);
   if (annual) OpexLoopProfAddRaw("annual", ops, ticks, mark);
   if (trace) {
     OpexDiagLog("LOOP_PROJECT end y=" + OPEX_LOOP_PROF_YEAR + " tk=" + ticks + " ops=" + ops
@@ -55,8 +55,8 @@ function OpexLoopProfAddRawTimed(post, ops, ticks, mark = null)
   if (!(post in rows)) rows.rawset(post, { visible = 0 });
   local visible = OpexLoopVisible(ops, ticks);
   rows[post].visible += visible;
-  if ((post == "rail_search" && !state.task) || (post == "po01c" && state.head)) {
-    local key = post == "rail_search" ? "rail_free" : "po01c_head";
+  if ((post == "rail_search" && !state.task) || (post == "loop.async_regen" && state.head)) {
+    local key = post == "rail_search" ? "rail_free" : "async_regen_head";
     if (!(key in rows)) rows.rawset(key, { tk = 0, n = 0, signs = 0, visible = 0 });
     local item = rows[key];
     item.tk += ticks;

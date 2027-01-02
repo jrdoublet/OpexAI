@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 jrdoublet
-/* Native score-ranked bands, then C96 spiral. Both phases share the
+/* Search native score-ranked bands, then spiral out for coverage. Both phases share the
  * per-town BuildAirport allowance and the three leveling admissions.
  * Revalidation uses the same footprint and leveling predicates. */
 
@@ -266,7 +266,7 @@ function OpexAirRankedProbe(anchor, airport, town, probes, execLevels)
 {
   local ok = false;
   local limited = false;
-  local refused771 = false;
+  local townStationLimitRefusal = false;
   {
     {
       local probe = AITestMode();
@@ -274,7 +274,7 @@ function OpexAirRankedProbe(anchor, airport, town, probes, execLevels)
     }
     if (!ok) {
       local err = AIError.GetLastError();
-      refused771 = err == AIStation.ERR_STATION_TOO_MANY_STATIONS_IN_TOWN;
+      townStationLimitRefusal = err == AIStation.ERR_STATION_TOO_MANY_STATIONS_IN_TOWN;
       if (OpexAirRememberTownStationLimit(probes, town, err, anchor)) {
         limited = true;
       } else if (err == AIError.ERR_LOCAL_AUTHORITY_REFUSES &&
@@ -288,15 +288,15 @@ function OpexAirRankedProbe(anchor, airport, town, probes, execLevels)
       }
     }
   }
-  return { ok = ok, limited = limited, refused771 = refused771, execLevels = execLevels };
+  return { ok = ok, limited = limited, townStationLimitRefusal = townStationLimitRefusal, execLevels = execLevels };
 }
 
-/* C96 garde le meilleur captage PASS a partir du premier anneau valide.
+/* Retenir le meilleur captage de voyageurs a partir du premier anneau valide.
  * En cas d'egalite, le premier site dans l'ordre des anneaux gagne. */
-function OpexAirRankedSpiralRest(town, airport, probes, requiredSlotTownId, key, useSiteCache, allowance, used, execLevels, saw771 = false)
+function OpexAirRankedSpiralRest(town, airport, probes, requiredSlotTownId, key, useSiteCache, allowance, used, execLevels, sawTownStationLimit = false)
 {
   if (used >= allowance || probes.left <= 0)
-    return { site = null, saw771 = saw771, used = used, execLevels = execLevels, allowance = allowance };
+    return { site = null, sawTownStationLimit = sawTownStationLimit, used = used, execLevels = execLevels, allowance = allowance };
   local paxCargo = OpexAirDemandPaxCargo();
   local w = airport.width;
   local h = airport.height;
@@ -335,7 +335,7 @@ function OpexAirRankedSpiralRest(town, airport, probes, requiredSlotTownId, key,
       if (OpexAirAnchorSlotLimited(probes, town, anchor)) {
         used++;
         probes.left--;
-        saw771 = true;
+        sawTownStationLimit = true;
         continue;
       }
 
@@ -348,10 +348,10 @@ function OpexAirRankedSpiralRest(town, airport, probes, requiredSlotTownId, key,
         if (!ok) {
           local err = AIError.GetLastError();
           if (OpexAirRememberTownStationLimit(probes, town, err, anchor)) {
-            saw771 = true;
-            return { site = null, saw771 = saw771, used = used, execLevels = execLevels, allowance = allowance };
+            sawTownStationLimit = true;
+            return { site = null, sawTownStationLimit = sawTownStationLimit, used = used, execLevels = execLevels, allowance = allowance };
           } else if (err == AIStation.ERR_STATION_TOO_MANY_STATIONS_IN_TOWN) {
-            saw771 = true;
+            sawTownStationLimit = true;
           } else if (err == AIError.ERR_LOCAL_AUTHORITY_REFUSES &&
               OpexAirFootprintIsFlat(anchor, airport)) {
             ok = true;
@@ -400,15 +400,15 @@ function OpexAirRankedSpiralRest(town, airport, probes, requiredSlotTownId, key,
     if (useSiteCache) AIR_SITE_CACHE[key] <- best.anchor;
     return { site = best, used = used, execLevels = execLevels, allowance = allowance };
   }
-  if (useSiteCache && (used >= allowance || probes.left > 0) && !saw771) AIR_SITE_CACHE[key] <- null;
-  return { site = null, saw771 = saw771, used = used, execLevels = execLevels, allowance = allowance };
+  if (useSiteCache && (used >= allowance || probes.left > 0) && !sawTownStationLimit) AIR_SITE_CACHE[key] <- null;
+  return { site = null, sawTownStationLimit = sawTownStationLimit, used = used, execLevels = execLevels, allowance = allowance };
 }
 
 
-function OpexAirRankedListed(town, airport, probes, requiredSlotTownId, key, useSiteCache, saw771 = false)
+function OpexAirRankedListed(town, airport, probes, requiredSlotTownId, key, useSiteCache, sawTownStationLimit = false)
 {
   local pax = OpexAirDemandPaxCargo();
-  if (pax < 0) return OpexAirFindSiteListed(town, airport, probes, requiredSlotTownId, key, useSiteCache, saw771);
+  if (pax < 0) return OpexAirFindSiteListed(town, airport, probes, requiredSlotTownId, key, useSiteCache, sawTownStationLimit);
   local townsLeft = probes.townsLeft > 0 ? probes.townsLeft : 1;
   local allowance = (probes.left + townsLeft - 1) / townsLeft;
   probes.townsLeft--;
@@ -434,23 +434,23 @@ function OpexAirRankedListed(town, airport, probes, requiredSlotTownId, key, use
       if (OpexAirAnchorSlotLimited(probes, town, anchor)) {
         used++;
         probes.left--;
-        saw771 = true;
+        sawTownStationLimit = true;
         continue;
       }
 
       local result = OpexAirRankedProbe(anchor, airport, town, probes, levels);
-      if (result.refused771) saw771 = true;
+      if (result.townStationLimitRefusal) sawTownStationLimit = true;
       levels = result.execLevels;
       used++;
       probes.left--;
       if ("tested" in probes) probes.tested++;
       if (result.limited) {
-        return { site = null, saw771 = saw771, used = used, execLevels = levels, allowance = allowance };
+        return { site = null, sawTownStationLimit = sawTownStationLimit, used = used, execLevels = levels, allowance = allowance };
       }
       if (!result.ok) continue;
       best = { town = town, anchor = anchor };
       bestScore = score;
-      break; // Native list is sorted by descending C96 production.
+      break; // Native list is sorted by descending passenger production.
     }
     if (best != null && OpexAirTileInExpandedRect(town.tile, best.anchor,
         airport.width, airport.height, AIAirport.GetAirportCoverageRadius(airport.type))) break;
@@ -466,12 +466,12 @@ function OpexAirRankedListed(town, airport, probes, requiredSlotTownId, key, use
       + " tested=" + used + " fallback=1");
   // No negative cache write before the fallback. Continue the same budget and
   // leveling cap; do not reset either, or decrement townsLeft a second time.
-  return OpexAirRankedSpiralRest(town, airport, probes, requiredSlotTownId, key, useSiteCache, allowance, used, levels, saw771);
+  return OpexAirRankedSpiralRest(town, airport, probes, requiredSlotTownId, key, useSiteCache, allowance, used, levels, sawTownStationLimit);
 }
 
-// PO01C yields once before sharing the synchronous cache, search and measurement.
+// Asynchronous generation yields once before sharing the synchronous cache, search and measurement.
 function OpexAsyncAirFindSite(result, town, airport, probes, requiredSlotTownId = -1)
 {
-  yield null; // PO01C_CHECKPOINT
+  yield null; // ASYNC_CHECKPOINT
   result.value = OpexAirFindSite(town, airport, probes, requiredSlotTownId);
 }

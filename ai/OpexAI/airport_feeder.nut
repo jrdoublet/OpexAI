@@ -22,6 +22,8 @@
  * MIN_RESERVE ne sert qu'au chemin non-ville historique. */
 OPEX_AIRPORT_FEEDER_MAX_SPEND <- 120000;
 OPEX_AIRPORT_FEEDER_MIN_RESERVE <- 150000;
+// Rebuilt only on reload. A doubtful purchase blocks that service only.
+OPEX_FEEDER_DELIVERIES <- false;
 /* 4 recherches aller/retour (source-hub, depot-source) de 128
  * expansions maximum chacune, 4 voisins cardinaux au plus par expansion.
  * Le plafond 128 est historique, sans derivation mesuree citee. */
@@ -43,7 +45,7 @@ function OpexAirportFeederTownSlotRule()
 
 /* O(1), sans sonde, sans mise en cache et sans mutation de carte.
  * Dans le regime "2 slots", AITown.GetAllowedNoise est le nombre
- * de slots restants TOUS exploitants confondus (OpexAirC83SlotSignalEnabled).
+ * de creneaux restants tous exploitants confondus (OpexAirSlotSignalEnabled).
  * IMPORTANT : la ville liee au plafond est AITile.GetClosestTown(anchor),
  * pas AIAirport.GetNearestTown(anchor,airportType). Ici townId designe
  * precisement cette ville de quota. Ne pas extrapoler aux villes voisines.
@@ -204,7 +206,7 @@ function OpexAirportFeederRoadReachable(from, to, roadType, maxNodes)
   return false;
 }
 
-/* Lot O, 21 P2-3. Ordre et graphe identiques, y compris les refus
+/* Ordre et graphe identiques, y compris les refus
  * de ponts et tunnels. TileXY(x,y) = y * largeur + x (OpenTTD 15.3,
  * map_func.h:385-388). Le filtre historique exclut les lignes et colonnes
  * extremes : un debordement horizontal aboutit toujours a une colonne
@@ -430,6 +432,14 @@ function OpexAirportFeederBuild(catalog, lines, plan, classifyTown = null,
       + OpexCityFeederPriorityCapital(plan.cityOwner, true,
           ("fundScore" in plan) ? plan.fundScore : null);
   local cargo = city ? plan.cargo : catalog.paxCargo;
+  if (OPEX_FEEDER_DELIVERIES) foreach (pending in lines) {
+    if (pending == null || !("feederDelivery" in pending)) continue;
+    if (pending.cargo == cargo && pending.sourceTownId == plan.townId
+        && pending.feederDelivery.source == checked.sourceStation
+        && pending.feederDelivery.hub == checked.hubStation) {
+      result.reason = "PENDING"; return result;
+    }
+  }
   result.sourceStation = checked.sourceStation;
   result.hubStation = checked.hubStation;
   result.parentLine = checked.parentLine;
@@ -461,17 +471,46 @@ function OpexAirportFeederBuild(catalog, lines, plan, classifyTown = null,
   // Available capital can exclude a committed train. Measure only the
   // vehicle commands, including a possible sale if the orders fail.
   local costs = AIAccounting();
+  local recovery = ("recoveryTicket" in plan) ? plan.recoveryTicket : null;
+  if (recovery != null) {
+    local receipt = { vehicle = null, engine = checked.engine.id, hangar = plan.depot,
+        shared = false, city = city, centre = ("centre" in plan) && plan.centre,
+        hub = checked.hubStation, source = checked.sourceStation, route = checked.parentLine,
+        price = price, roadType = catalog.roadType, quote = ("scoreQuote" in plan) ? plan.scoreQuote.tointeger() : price };
+    if (city) {
+      receipt.production <- plan.production.tointeger();
+      if (!("existingFeederId" in plan)) {
+        receipt.parentMode <- plan.parentMode;
+        receipt.residual <- plan.residual.tointeger();
+        receipt.load <- plan.parentStats.load.tointeger();
+        receipt.cap <- plan.parentStats.cap.tointeger();
+      }
+    }
+    // Publishing the recovery record itself can cross the projection threshold.
+    if (city) OpexSaveProjectionDrop(plan.cityOwner, recovery);
+    ::OPEX_BUY_PENDING <- { receipt = receipt, fleet = AIVehicleList(), costs = costs };
+    recovery.feederDelivery <- receipt;
+  }
   local bus = AIVehicle.BuildVehicleWithRefit(plan.depot, checked.engine.id, cargo);
   if (!AIVehicle.IsValidVehicle(bus)) {
+    if (recovery != null) {
+      delete recovery.feederDelivery;
+      ::OPEX_BUY_PENDING = null;
+    }
     result.reason = "BUILD_BUS"; return result;
   }
   result.vehicle = bus;
   if (("recoveryTicket" in plan) && plan.recoveryTicket != null) {
+    recovery.feederDelivery.unit <- AIVehicle.GetUnitNumber(bus);
+    recovery.feederDelivery.vehicle = bus;
+    ::OPEX_BUY_PENDING = null;
+    if ("before" in recovery.feederDelivery) delete recovery.feederDelivery.before;
     plan.recoveryTicket.vehicle = bus;
     plan.recoveryTicket.vehicles = [bus];
     plan.recoveryTicket.recoveryEngine = AIVehicle.GetEngineType(bus);
   }
   result.actualCost = costs.GetCosts();
+  if (recovery != null) recovery.feederDelivery.price = result.actualCost;
   local validBus = AIVehicle.IsStoppedInDepot(bus)
       && AIVehicle.GetVehicleType(bus) == AIVehicle.VT_ROAD
       && AIVehicle.GetCapacity(bus, cargo) > 0
@@ -500,6 +539,7 @@ function OpexAirportFeederBuild(catalog, lines, plan, classifyTown = null,
     validBus = false;
   }
   if (!validBus || !AIVehicle.StartStopVehicle(bus)) {
+    if (recovery != null) delete recovery.feederDelivery;
     result.reason = "ORDERS_OR_START";
     if (AIVehicle.IsStoppedInDepot(bus) && AIVehicle.SellVehicle(bus))
       result.vehicle = null;

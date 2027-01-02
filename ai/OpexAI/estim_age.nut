@@ -8,7 +8,7 @@
 
 /* Le catalogue stocke deja GetMaxAge / 365. Les trois premieres annees
  * epuisent la prime, d'ou le minimum de trois ans et le numerateur 63.
- * La prevision de vie garde la fraction de point, comme le ramassage C121. */
+ * La prevision de vie garde la fraction de point, comme le ramassage aerien. */
 function OpexAirVehicleRatingOffsetAged(plane)
 {
   local speed = OpexAirSpeedRatingPoints(plane);
@@ -21,7 +21,7 @@ function OpexAirVehicleRatingOffsetAged(plane)
 }
 
 /* Le plan (captage, concurrence, pistes et voisinage) disparait apres
- * construction. Rejouer C121 a effectif et capacites poses pour les
+ * construction. Recalculer le modele aerien a effectif et capacites poses pour les
  * quatre primes, sans muter le catalogue ni appliquer k_R a l'observation.
  * Un simple rapport des notes ignorerait le stock et la saturation. */
 function OpexAirMeasureBuiltEconomicsAged(catalog, plan, result)
@@ -87,7 +87,7 @@ function OpexAgeYoungest(line, type, year)
  * Le cumul ainsi normalise est lu tel quel par le rapport et au chargement.
  * La copie evite de publier une prevision temporaire si Save interrompt le
  * rapport. Les filtres de flotte, le prorata air et les sommes restent ceux
- * du chargeur precedent. Ancienne sauvegarde sans prevision : chemin usuel. */
+ * du chargeur precedent. Sans prevision publiee, garder le calcul usuel. */
 function OpexEstimAccumulateLineAged(line, year, vehCount, currentRevenue, sums)
 {
   local sample = line;

@@ -51,7 +51,7 @@ function OpexRailBandPrint(job, phase)
     evaluated += count;
     text += " " + key + "=" + count;
   }
-  local legacy = u.kind == "v233";
+  local legacy = u.kind == "long_goods";
   local abandoned = legacy || u.kind == "pax" ? u.abandonedRejected : u.inBand - pairs;
   local residual = legacy ? pairs - served - evaluated - u.emptyRejected : 0;
   OpexDecide("RAIL_BAND", text + " examined=" + (legacy ? pairs + abandoned + u.sourceRejected : u.examined)
@@ -95,7 +95,7 @@ function OpexAsyncRegenStepAnnualBanded(owner)
 {
   if (!DECISION_LOG) return OpexAsyncRegenStepAnnualBeforeBanded(owner);
   OpexRailStepMonth();
-  local job = owner._po01cJob;
+  local job = owner._asyncGenerationJob;
   local slices = job != null ? job.slices : 0;
   local held = ASYNC_KEEP_NON_AIR_ON_INVAL && !owner._regenerateAfterLoad
       && owner._portfolioInvalidated == "annual_air";
@@ -120,7 +120,7 @@ function OpexOpcodeReportLinesBanded(year)
 {
   if (DECISION_LOG) {
     OpexRailStepMonth();
-    OpexRailBandPrint(this._po01cJob, "annual");
+    OpexRailBandPrint(this._asyncGenerationJob, "annual");
   }
   return this._opcodeReportLinesBeforeBanded(year);
 }

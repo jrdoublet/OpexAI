@@ -6,7 +6,7 @@
 
 /* Refuser les traces approximatives : OpexTraceTrackTiles peut s'arreter sur
  * un autre quai du meme StationID et choisit la premiere branche trouvee.
- * V271 impose la sortie exacte et refuse les embranchements ambigus. */
+ * Le suivi de la voie impose la sortie exacte et refuse les embranchements ambigus. */
 function OpexDoubleGrowPrimaryRoute(line)
 {
   local planA = line.platformA;
@@ -56,7 +56,7 @@ function OpexDoubleGrowVerifyRoute(tiles, planA, planB)
 
 /* Continuite d'une voie posee, cases 1..n-2 : a nous, ouvrages entiers, pieces raccordees. Sert
  * aussi a rail_track_guard bit 2 quand les plans de quai ne sont pas connus (reprise apres Load,
- * conversion V181). */
+ * conversion en boucle a sens unique). */
 function OpexRailTrackInteriorWhole(tiles, own)
 {
   if (tiles == null || tiles.len() < 3) return false;
@@ -81,7 +81,7 @@ function OpexRailTrackInteriorWhole(tiles, own)
   return true;
 }
 
-/* La geometrie V190 suit chaque coude. Verifier en plus les couples de
+/* La geometrie des voies paralleles suit chaque coude. Verifier en plus les couples de
  * trackbits (OpenTTD forbid_90_deg) qui peuvent etre physiquement joints
  * mais inaccessibles par le pathfinder des trains. Les sauts d'ouvrage
  * interrompent la comparaison des couples de tuiles adjacentes. */

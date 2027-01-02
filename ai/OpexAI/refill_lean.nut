@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 jrdoublet
-// Private to a single V217 pass. The original handler deliberately skips
+// Private to a single proximity check pass. The original handler deliberately skips
 // hubs, whose joined candidates inspect the entire network.
 function OpexReuseHubSpatialGridIndexed(owner)
 {

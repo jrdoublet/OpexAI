@@ -22,7 +22,7 @@ function OpexHubScanTier(catalog, lines, out, stats, abandoned, profile, candida
     local nearby = batch == null ? lines : OpexRailBatchLines(batch, lines, town.tile);
     local service = OpexOriginService(nearby, town.tile);
     served.append(service);
-    // EB14 shares its stats across bands and never counts towns per band.
+    // Rail batches share their stats across bands and never count towns per band.
     if (unit == null) {
       if (service != null) stats.townsServed++; else stats.townsUnserved++;
     }
@@ -58,7 +58,7 @@ function OpexHubScanTier(catalog, lines, out, stats, abandoned, profile, candida
           OpexObserveTownRatingExposure("rail", "candidate_gen", tb);
         }
       }
-      // EB14 counts served pairs before checking the abandonment key.
+      // Rail batches count served pairs before checking the abandonment key.
       local skip = abandoned != null && ("pax|" + cargo + "|" + (ta < tb ? ta : tb)
           + "|" + (ta < tb ? tb : ta)) in abandoned;
       if (unit == null && skip) continue;
@@ -150,7 +150,7 @@ function OpexHubScanBoundedTier(catalog, lines, out, stats, abandoned, profile, 
     local nearby = batch == null ? lines : OpexRailBatchLines(batch, lines, town.tile);
     local service = OpexOriginService(nearby, town.tile);
     served.append(service);
-    // EB14 shares its stats across bands and never counts towns per band.
+    // Rail batches share their stats across bands and never count towns per band.
     if (unit == null) {
       if (service != null) stats.townsServed++; else stats.townsUnserved++;
     }
@@ -193,7 +193,7 @@ function OpexHubScanBoundedTier(catalog, lines, out, stats, abandoned, profile, 
           OpexObserveTownRatingExposure("rail", "candidate_gen", tb);
         }
       }
-      // EB14 counts served pairs before checking the abandonment key.
+      // Rail batches count served pairs before checking the abandonment key.
       local skip = abandoned != null && ("pax|" + cargo + "|" + (ta < tb ? ta : tb)
           + "|" + (ta < tb ? tb : ta)) in abandoned;
       if (unit == null && skip) continue;
@@ -337,7 +337,7 @@ function OpexHubScanKept(catalog, lines, out, stats, abandoned, profile, candida
     local nearby = batch == null ? lines : OpexRailBatchLines(batch, lines, town.tile);
     local service = OpexOriginService(nearby, town.tile);
     served.append(service);
-    // EB14 shares its stats across bands and never counts towns per band.
+    // Rail batches share their stats across bands and never count towns per band.
     if (unit == null) {
       if (service != null) stats.townsServed++; else stats.townsUnserved++;
     }
@@ -380,7 +380,7 @@ function OpexHubScanKept(catalog, lines, out, stats, abandoned, profile, candida
           OpexObserveTownRatingExposure("rail", "candidate_gen", tb);
         }
       }
-      // EB14 counts served pairs before checking the abandonment key.
+      // Rail batches count served pairs before checking the abandonment key.
       local skip = abandoned != null && ("pax|" + cargo + "|" + (ta < tb ? ta : tb)
           + "|" + (ta < tb ? tb : ta)) in abandoned;
       if (unit == null && skip) continue;
@@ -487,7 +487,7 @@ function OpexHubScanBoundedKept(catalog, lines, out, stats, abandoned, profile, 
     local nearby = batch == null ? lines : OpexRailBatchLines(batch, lines, town.tile);
     local service = OpexOriginService(nearby, town.tile);
     served.append(service);
-    // EB14 shares its stats across bands and never counts towns per band.
+    // Rail batches share their stats across bands and never count towns per band.
     if (unit == null) {
       if (service != null) stats.townsServed++; else stats.townsUnserved++;
     }
@@ -530,7 +530,7 @@ function OpexHubScanBoundedKept(catalog, lines, out, stats, abandoned, profile, 
           OpexObserveTownRatingExposure("rail", "candidate_gen", tb);
         }
       }
-      // EB14 counts served pairs before checking the abandonment key.
+      // Rail batches count served pairs before checking the abandonment key.
       local skip = abandoned != null && ("pax|" + cargo + "|" + (ta < tb ? ta : tb)
           + "|" + (ta < tb ? tb : ta)) in abandoned;
       if (unit == null && skip) continue;

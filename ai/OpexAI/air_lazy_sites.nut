@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 jrdoublet
-/* V278 : v278_air_lazy_sites vaut 2 (auto) au defaut, actif des 1024x1024 tuiles.
- * Les courses C83 et les appels synchrones conservent le pipeline historique.
+/* En mode automatique (2 par defaut), la recherche differee des sites s'active des 1024x1024 tuiles.
+ * Les courses aux creneaux et les appels synchrones suivent la recherche habituelle.
  * Aucun etat n'est ajoute a Save(). */
 function OpexAirLazyEnabled(ctx)
 {
@@ -271,7 +271,7 @@ function OpexAirLazyEvalPairs(ctx, comboIndex, combo, airport, plane, minDist)
     work.sites = [siteA, siteB];
     work.singleSitePair <- true;
     /* Une seule paire atomique, comme la garantie de progres historique.
-     * Pas de copie de l'economie C121 ni de ses filtres d'admission. */
+     * Reutiliser le modele economique aerien et ses filtres d'admission. */
     OpexAirPlansNewPairs(work, comboIndex, combo, airport, plane, minDist, false);
     ctx.bestPlan = work.bestPlan;
     ctx.perfOpsSites = work.perfOpsSites;

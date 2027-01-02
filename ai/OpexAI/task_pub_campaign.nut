@@ -21,7 +21,7 @@
  *
  * Gain d'une taille = somme, par groupe (ville U la plus proche de la gare, cargo c), de
  *   offre de la zone / jour x aire(jours x points de part) / 256 x revenu unitaire.
- * Pieces de V249 reprises : bouclier AIAccounting+AITestMode, garde de financement
+ * Comme pour les statues, simulation AIAccounting et AITestMode, garde de financement
  * (caisse disponible), arret sur pret et sur
  * passe projets arretee faute de caisse, index des gares par GetNearestTown.
  * Pieces remplacees : part forfaitaire de la production de toute la ville, coupure sur le
@@ -36,7 +36,7 @@ const PUB_RATING_MAX = 255;
 const PUB_RATING_DIV = 256;
 /* Variation bornee a [-2, 2] par mise a jour, src/station_cmd.cpp:4077. */
 const PUB_RATING_STEP = 2;
-/* Plancher de la note rivale inconnue : OPEX_SHARED_RIVAL_RATING_FLOOR (task_v249.nut). */
+/* Plancher de la note rivale inconnue, OPEX_SHARED_RIVAL_RATING_FLOOR (task_town_statue.nut). */
 /* Jours par mois du calendrier economique : 365,25 / 12, src/timer/timer_game_common.h:149-151. */
 PUB_DAYS_PER_MONTH <- 30.4375;
 /* Une vitesse de 1 km/h correspond a 0,036 tuile par jour de jeu. */
@@ -57,7 +57,7 @@ function OpexPubSizes()
 
 /* Cout que PerformTownAction paierait (GetTownActionCost n'existe pas dans l'API). AITestMode
  * n'execute pas ; AIAccounting enregistre le cout simule et sert de bouclier. Meme patron
- * qu'OpexV249MeasureStatueCost. Vaut 0 si l'action est refusee (caisse insuffisante,
+ * qu'OpexStatueMeasureCost. Vaut 0 si l'action est refusee (caisse insuffisante,
  * town_cmd.cpp:3672-3717). */
 function OpexPubMeasureCost(townId, action)
 {
@@ -90,7 +90,7 @@ function OpexPubNewWork(ai)
 }
 
 /* Phase 0 : une ligne par unite. Gares qui chargent (extremite A du fret, A et B sinon,
- * comme V249) et cargos notes ; grille de cote rmax pour retrouver les gares d'une ville. */
+ * comme pour les statues) et cargos notes. La grille de cote rmax retrouve les gares d'une ville. */
 function OpexPubIndexLine(work, line)
 {
   if (line == null || !("cargo" in line)) return;
@@ -151,7 +151,7 @@ function OpexPubScanTown(work, town)
 }
 
 /* Nombre d'autres compagnies notees par la ville (have_ratings : une gare dans la zone
- * d'influence), meme lecture que la V250. L'API ne donne pas leurs notes de gare. */
+ * d'influence), meme lecture que pour les droits exclusifs. L'API ne donne pas leurs notes de gare. */
 function OpexPubRivalCount(work, town)
 {
   if (town in work.rivals) return work.rivals[town];
@@ -195,7 +195,7 @@ function OpexPubAirportType(tile)
 }
 
 /* Jours de trajet de la ligne reelle sur la distance reelle entre panneaux de gare :
- * modele physique C121 pour l'air (vol + manoeuvres selon les types d'aeroport), vitesse
+ * modele physique pour l'air (vol et manoeuvres selon les types d'aeroport), vitesse
  * maximale du moteur sinon ; prevision de construction seulement a defaut. */
 function OpexPubLineOneWayDays(line, dist, engine, air)
 {
@@ -398,7 +398,7 @@ function OpexPubSizeGain(work, touched, size)
 }
 
 /* Phase 2 : une ville proche par unite. Compare les trois tailles, garde la plus forte
- * difference gain - cout, lance seulement si elle est positive et si la garde V249 tient. */
+ * difference gain - cout, lance seulement si elle est positive et si la garde de financement des statues tient. */
 function OpexPubEvaluateTown(ai, work, entry)
 {
   local town = entry.town;

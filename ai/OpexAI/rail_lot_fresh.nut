@@ -50,7 +50,7 @@ function OpexRailLotAddCargo(s, units, index)
   local model = [];
   local goods = false;
   foreach (u in units) {
-    if (u.kind == "v233") goods = true;
+    if (u.kind == "long_goods") goods = true;
     if (u.kind != "freight") continue;
     known.rawset(u.cargo, true);
     if (!model.len() || u.cargo == model[0].cargo) model.append(u);
@@ -75,7 +75,7 @@ function OpexRailLotAddCargo(s, units, index)
     }
   }
   if (!goods && "lotGoods" in s && s.lotGoods >= 0 && s.lotGoods in cat.producers)
-    units.append({ kind = "v233", cargo = s.lotGoods, low = LONG_GOODS_DISTANCE_MIN,
+    units.append({ kind = "long_goods", cargo = s.lotGoods, low = LONG_GOODS_DISTANCE_MIN,
         high = LONG_GOODS_DISTANCE_MAX, examined = -1, inBand = -1, evaluated = -1, produced = 0 });
   s.railBandCount = units.len();
   return added.len() > 0;

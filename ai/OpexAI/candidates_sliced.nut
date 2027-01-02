@@ -362,8 +362,8 @@ function OpexContinueCandidateSlices(owner, task, opsBudget, deadlineTick)
     if (owner._projects == null) return false;
     /* AIR initial d'abord ; une publication suffit, ne pas attendre un scan
      * perpetuellement renouvele (risque de famine). */
-    if (MODE_AIR && ("c78AirRebuild" in task) && task.c78AirRebuild != null
-        && !task.c78AirRebuild.published) return false;
+    if (MODE_AIR && ("airRebuildState" in task) && task.airRebuildState != null
+        && !task.airRebuildState.published) return false;
     OpexStartCandidateSlices(owner, task);
     progressed = true;
   }

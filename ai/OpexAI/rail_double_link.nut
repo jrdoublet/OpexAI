@@ -71,7 +71,7 @@ function OpexRailDoubleLinkSendWhy(vehicle)
 
 /* Envoi au depot commun aux sites ferroviaires : l'appel d'origine, seul. Rend "sent" ou
  * "failed" (commande refusee par le jeu). line, from et quiet servaient a la garde des
- * lignes converties ; la signature est gardee pour les sites appelants. */
+ * lignes converties ; rail_platform_fix bit 1 s'en sert et peut rendre "deferred". */
 function OpexRailDoubleLinkSend(line, vehicle, from, quiet)
 {
   return AIVehicle.SendVehicleToDepot(vehicle) ? "sent" : "failed";

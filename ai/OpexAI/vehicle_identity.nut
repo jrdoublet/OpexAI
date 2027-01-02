@@ -15,6 +15,11 @@ function OpexIdentityMatches(line, v)
 function OpexPendingSaleMatches(line, fleet, v, kind)
 {
   if (AIVehicle.GetVehicleType(v) != kind || fleet == null) return false;
+  // A second purchase can reuse the ID even on the same route. The unit
+  // number follows the replacement (OpenTTD 15.3, vehicle_base.h:738).
+  if ("roadSaleUnit" in line && (("citySellPending" in line && line.citySellPending == v)
+      || ("truckPendingSale" in line && line.truckPendingSale == v))
+      && AIVehicle.GetUnitNumber(v) != line.roadSaleUnit) return false;
   local member = false;
   foreach (id in fleet) if (id == v) { member = true; break; }
   if (!member || !("stationA" in line) || !("stationB" in line)) return false;
@@ -31,6 +36,36 @@ function OpexPendingSaleMatches(line, fleet, v, kind)
     if (seenA && seenB) return true;
   }
   return false;
+}
+
+// Do not toggle a depot order in transit. A refused sale stays on the
+// list. A line being closed belongs to scrapVehicles from then on.
+function OpexFinishRoadSales(owner)
+{
+  local sales = OPEX_ROAD_SALES;
+  for (local i = sales.len() - 1; i >= 0; i--) {
+    local line = sales[i];
+    local city = "citySellPending" in line;
+    local field = city ? "citySellPending" : "truckPendingSale";
+    if (!line.scrapping && line[field] >= 0) {
+      local v = line[field];
+      if (AIVehicle.IsValidVehicle(v)) {
+        if (!AIVehicle.IsStoppedInDepot(v)
+            && (city || AIOrder.IsGotoDepotOrder(v, AIOrder.ORDER_CURRENT))) continue;
+      } else if (AIEventController.IsEventWaiting()) continue;
+      // Use the installed rule, including the optional rail shuttle recall.
+      if (city) OpexCityFeederSellPending(owner, line);
+      else {
+        local station = AIStation.GetStationID(line.stationA);
+        local vehicles = AIStation.IsValidStation(station) ? OpexLineVehicleIds(line, station) : [];
+        OpexSaveProjectionDrop(owner, line);
+        OpexRoadFreightPending(line, vehicles, vehicles.len(),
+            DECISION_LOG && vehicles.len() ? AIStation.GetCargoWaiting(station, line.cargo) : 0);
+      }
+      if (line[field] >= 0) continue;
+    }
+    sales.remove(i);
+  }
 }
 
 function OpexIdentityForget(old)
@@ -80,7 +115,7 @@ function OpexIdentitySplit(owner, line, fields, old, fresh)
     if (last >= 0) continue;
     // Deux achats sur la meme ligne. L'action precede le second achat.
     if ("airMailAction" in line && line.airMailAction != null && line.airMailAction.vehicle == old
-        && (f == "mailPlanes" || (f == "vehicles" && "kind" in line.airMailAction && line.airMailAction.kind == "refit")))
+        && f == "mailPlanes")
       line.airMailAction.vehicle = fresh;
     OpexDropFleetProjection(owner, line);
     if (f == "vehicles" && ids.len() != size && "vehCount" in line) line.vehCount = ids.len();
@@ -106,7 +141,7 @@ function OpexOnVehicleAutoreplacedIdentified(event)
   if (streaks != null && old in streaks) delete streaks[old];
   local retire = this._vehiclesToRetire;
   local ticket = retire != null && old in retire ? retire[old] : null;
-  local retiring = typeof ticket == "table" ? ("lineId" in ticket ? ticket.lineId : -1) : ticket;
+  local retiring = ticket ? ticket.lineId : null;
   local fields = ["vehicles", "mailPlanes", "scrapVehicles"];
   local live = AIVehicle.IsValidVehicle(fresh);
   local keepTicket = false;
@@ -163,7 +198,8 @@ function OpexOnVehicleAutoreplacedIdentified(event)
 }
 
 // Les clones routiers sont recenses par gare, hors de l'index des evenements.
-// Sans evenement (reprise), ne jamais deviner quel vehicule vendre.
+// En reprise sans evenement, seule l'unite conservee sur une ligne unique
+// permet de transferer une vente. Ne rien deduire d'un ancien numero seul.
 function OpexIdentityStopped(owner, old, v, lost = null)
 {
   if (!AIVehicle.IsStoppedInDepot(v) || (owner._vehiclesToRetire != null && v in owner._vehiclesToRetire)) return;
@@ -194,10 +230,22 @@ function OpexIdentityStopped(owner, old, v, lost = null)
   if (line == null || ("scrapping" in line && line.scrapping)
       || ("scrapVehicles" in line && line.scrapVehicles != null && OpexWaterContains(line.scrapVehicles, v))) return;
   if (kind == AIVehicle.VT_ROAD) {
-    foreach (field in ["road1yWeakDepotVeh", "road1yTruckSell", "citySellPending"]) {
+    foreach (field in ["busPendingReassignment", "truckPendingSale", "citySellPending"]) {
       if (!(field in line)) continue;
-      if (old != null && line[field] == old) {
+      local reloaded = old == null && field != "busPendingReassignment"
+          && line[field] >= 0 && line[field] != v && "roadSaleUnit" in line
+          && line.roadSaleUnit == AIVehicle.GetUnitNumber(v);
+      if (reloaded || (old != null && line[field] == old)) {
         OpexDropFleetProjection(owner, line);
+        // Repair has already appended the replacement. Discard the dead
+        // number before another purchase can inherit its fleet entry.
+        if (reloaded && field == "citySellPending" && !AIVehicle.IsValidVehicle(line[field])) {
+          for (local j = line.vehicles.len() - 1; j >= 0; j--)
+            if (line.vehicles[j] == line[field]) line.vehicles.remove(j);
+          if (line.vehicle == line[field]) line.vehicle = v;
+          line.trains = line.vehCount = line.vehicles.len();
+          if ("predTrains" in line) line.predTrains = line.trains;
+        }
         line[field] = v;
       }
       if (line[field] == v) return;
@@ -212,8 +260,8 @@ function OpexIdentityStopped(owner, old, v, lost = null)
     }
   } else {
     if (("airMailAction" in line && line.airMailAction != null && line.airMailAction.vehicle == v)
-        || ("airDelivery" in line && line.airDelivery.vehicle == v)
-        || ("mailDelivery" in line && line.mailDelivery.vehicle == v)) return;
+        || ("mailDelivery" in line && line.mailDelivery.vehicle == v)
+        || ("airDelivery" in line && line.airDelivery.vehicle == v)) return;
     // L'ordre temporaire de vidage et l'arret au hangar survivent a la vente abandonnee.
     if (OpexAirHasUnloadOrder(v)) {
       if (AIOrder.GetOrderCount(v) == 4 && (!AIOrder.IsGotoDepotOrder(v, 3)
@@ -235,9 +283,9 @@ function OpexIdentityTrain(owner, old, v, line = null)
   local pending = grow != null && "pending" in grow ? grow.pending : null;
   local parked = grow != null && "crowdParked" in grow ? grow.crowdParked : null;
   local stopped = AIVehicle.IsStoppedInDepot(v);
-  if (!stopped && owner._v257Pending == null && owner._railExpansion == null && pending == null && parked == null) return;
+  if (!stopped && owner._locoReplacePending == null && pending == null && parked == null) return;
   local held = false;
-  foreach (job in [owner._v257Pending, owner._railExpansion, pending, parked]) {
+  foreach (job in [owner._locoReplacePending, pending, parked]) {
     if (job == null) continue;
     if (job.vehicle == old) {
       local target = owner._findLineById(job.lineId);
@@ -293,6 +341,38 @@ function OpexIdentityRoute(v)
   return b == null ? null : OpexIdentityKey(AIVehicle.GetVehicleType(v), a, b);
 }
 
+// Un achat de train coupe par la sauvegarde est termine ou defait par sa propre reprise. Rattache ici, le train neuf,
+// ou l'ancien deja remplace, laisserait dans la ligne un numero revendu, que le prochain achat reprendrait.
+function OpexIdentityBeingBought(owner, v, partial = false)
+{
+  local growth = owner._trainGrowthState;
+  foreach (p in [owner._locoReplacePending, growth != null ? growth.pending : null]) {
+    if (p == null || "coach" in p) continue;
+    local swap = "locoSwap" in p && p.locoSwap;
+    if (partial) {
+      // Un numero de la flotte peut resservir avant le retour du constructeur.
+      // Garder le train d'origine et tout ce qui etait deja au depot.
+      if (swap || v == p.vehicle || (p.phase != "building" && p.phase != "starting")) continue;
+      // Avec les deux ordres, seul le numero rendu par le constructeur fait foi.
+      if (p.newVehicle != v && (p.phase != "building" || AIOrder.GetOrderCount(v) >= 2)) continue;
+      if (AIVehicle.GetEngineType(v) != p.engine) continue;
+    } else if (v == p.vehicle || v == p.newVehicle) return true;
+    if (!swap && p.phase == "resume") continue; // achat deja defait : ce train vient d'ailleurs
+    // La commande peut avoir abouti avant le retour du numero : arrete au depot de l'achat, absent avant lui.
+    if (!swap && "before" in p && p.before != null && AIVehicle.IsStoppedInDepot(v)
+        && AIVehicle.GetLocation(v) == p.depot && !OpexWaterContains(p.before, v)) return true;
+  }
+  return false;
+}
+
+// Un train inscrit dans une ligne n'est pas le reste d'un achat interrompu.
+function OpexIdentityListed(lines, v)
+{
+  foreach (line in lines) if (line != null && "vehicles" in line && line.vehicles != null
+      && OpexWaterContains(line.vehicles, v)) return true;
+  return false;
+}
+
 function OpexIdentityRepair(owner, lines)
 {
   local routes = {}, claimed = {}, missingMail = {};
@@ -331,7 +411,11 @@ function OpexIdentityRepair(owner, lines)
           }
           continue;
         }
-        if (AIVehicle.GetVehicleType(v) != OpexLineVehicleType(line)) continue;
+        local kind = AIVehicle.GetVehicleType(v);
+        if (kind != OpexLineVehicleType(line)) continue;
+        // Un wagon libre ne peut jamais etre la tete d'une rame en service.
+        if (kind == AIVehicle.VT_RAIL && (!AIVehicle.IsPrimaryVehicle(v)
+            || OpexIdentityBeingBought(owner, v, true))) continue;
         if (!OpexIdentityMatches(line, v) && OpexIdentityRoute(v) != null) continue;
         if (sales != null) sales.rawset(v, true);
         claimed.rawset(v, line);
@@ -354,9 +438,9 @@ function OpexIdentityRepair(owner, lines)
       }
     }
     // La reallocation relance ce numero sans autre controle au prochain passage.
-    if ("road1yWeakDepotVeh" in line && line.road1yWeakDepotVeh >= 0) {
-      local v = line.road1yWeakDepotVeh;
-      if (!AIVehicle.IsValidVehicle(v) || !OpexIdentityMatches(line, v)) line.road1yWeakDepotVeh = -1;
+    if ("busPendingReassignment" in line && line.busPendingReassignment >= 0) {
+      local v = line.busPendingReassignment;
+      if (!AIVehicle.IsValidVehicle(v) || !OpexIdentityMatches(line, v)) line.busPendingReassignment = -1;
     }
   }
   local retire = owner._vehiclesToRetire;
@@ -366,18 +450,16 @@ function OpexIdentityRepair(owner, lines)
     if (v in claimed) {
       // A stale disposal may otherwise sell the active aircraft on another route.
       if (retire != null && v in retire && OpexIdentityMatches(claimed[v],v)) {
-        local ticket = retire[v];
-        local id = typeof ticket == "table" ? ("lineId" in ticket ? ticket.lineId : -1) : ticket;
+        local id = retire[v].lineId;
         if ("lineId" in claimed[v] && claimed[v].lineId != id) delete retire[v];
       }
       continue;
     }
     local key = OpexIdentityRoute(v);
-    if (key == null || !(key in routes) || routes[key] == null) continue;
+    if (key == null || !(key in routes) || routes[key] == null || OpexIdentityBeingBought(owner, v)) continue;
     local line = routes[key];
     if (retire != null && v in retire) {
-      local ticket = retire[v];
-      local id = typeof ticket == "table" ? ("lineId" in ticket ? ticket.lineId : -1) : ticket;
+      local id = retire[v].lineId;
       if (id < 0 || !("lineId" in line) || line.lineId == id) continue;
       delete retire[v];
     }
@@ -394,8 +476,7 @@ function OpexIdentityRepair(owner, lines)
     }
     if (!(field in line) || line[field] == null) line.rawset(field, []);
     // Ne pas compter l'avion readopte au hangar comme un accident postal.
-    if (field == "mailPlanes" && line in missingMail && AIVehicle.IsStoppedInDepot(v)
-        && !("mailDelivery" in line && line.mailDelivery.vehicle == v))
+    if (field == "mailPlanes" && line in missingMail && AIVehicle.IsStoppedInDepot(v))
       OpexAirMailRemove(line.mailPlanes, missingMail[line]);
     line[field].append(v);
     if (owner._unprofitableStreaks != null && v in owner._unprofitableStreaks)
@@ -415,8 +496,7 @@ function OpexReconcileAfterLoadIdentified()
   local lost = {};
   if (this._vehiclesToRetire != null) foreach (v, ticket in this._vehiclesToRetire) {
     if (AIVehicle.IsValidVehicle(v)) continue;
-    if (typeof ticket == "integer") lost[ticket] <- true;
-    else if (typeof ticket == "table" && "lineId" in ticket) lost[ticket.lineId] <- true;
+    lost[ticket.lineId] <- true;
   }
   if (typeof this._pendingLines == "array") OpexIdentityRepair(this, this._pendingLines);
   this._reconcileAfterLoadBeforeIdentified();
@@ -426,7 +506,21 @@ function OpexReconcileAfterLoadIdentified()
     if (AIVehicle.IsPrimaryVehicle(v) && AIVehicle.GetVehicleType(v) != AIVehicle.VT_RAIL)
       OpexIdentityStopped(this, null, v, lost);
   }
+  ::OPEX_ROAD_SALES = [];
   foreach (line in this._lines) {
+    if ("truckSaleLimit" in line) {
+      // Une sauvegarde peut aussi preceder l'envoi ou suivre son refus.
+      local v = line.truckPendingSale;
+      OpexSaveProjectionDrop(this, line);
+      if (v >= 0 && !line.scrapping && AIVehicle.IsValidVehicle(v)
+          && (AIVehicle.IsStoppedInDepot(v) || AIOrder.IsGotoDepotOrder(v, AIOrder.ORDER_CURRENT))
+          && OpexPendingSaleMatches(line, OpexLineVehicleIds(line, AIStation.GetStationID(line.stationA)),
+              v, AIVehicle.VT_ROAD)) line.truckFleetLimit = line.truckSaleLimit;
+      delete line.truckSaleLimit;
+    }
+    if ((("citySellPending" in line && line.citySellPending >= 0)
+        || ("truckPendingSale" in line && line.truckPendingSale >= 0)) && !line.scrapping)
+      OPEX_ROAD_SALES.append(line);
     if (OpexLineVehicleType(line) != AIVehicle.VT_RAIL || !("vehicles" in line) || line.vehicles == null) continue;
     foreach (v in line.vehicles)
       if (AIVehicle.IsStoppedInDepot(v)) OpexIdentityTrain(this, null, v, line);

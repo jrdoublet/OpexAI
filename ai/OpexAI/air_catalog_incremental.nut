@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 jrdoublet
-/* Module AIR extrait de builder_air.nut : catalogue incremental aerien, rejeu et mesures construites. */
+/* Module AIR extrait de builder_air.nut. Catalogue aerien incremental, rejeu et mesures. */
 /* Le cache est indexe sur la geometrie physique, jamais sur l'ordre du tableau de sites.
  * Les objets economics restent immuables jusqu'a leur copie dans le plan candidat. */
 function OpexAirCatalogSiteKey(site)
@@ -161,11 +161,11 @@ function OpexAirCatalogChoice(catalog, plan, lines)
         plan.chosenAircraftEngineId <- entry.choice.plane.id;
         plan.chosenMailCapacityKnown <- entry.mailKnown;
       }
-      if (cacheMark != null) OpexSpanAgg("air.c121.cache", cacheMark);
+      if (cacheMark != null) OpexSpanAgg("air.trip_model.cache", cacheMark);
       return entry.choice;
     }
   }
-  if (cacheMark != null) OpexSpanAgg("air.c121.cache", cacheMark);
+  if (cacheMark != null) OpexSpanAgg("air.trip_model.cache", cacheMark);
   OpexAirCatalogClearPlanState(plan);
   /* Les revisions locales suffisent pour ville/station. Pour un changement
    * d'entrees ou l'expiration, ne pas laisser le cache enfant annuler le miss.
@@ -303,7 +303,7 @@ function OpexAirAttachLineEconShadow(line, lineId, plan, result)
     line.estimMarginalBaseVehicles <- result.estimMarginalBaseVehicles;
   }
   /* 0 = aucune marge reelle encore observee. Le cold-start physique reste
-   * disponible dans c121Marginal*, mais la premiere observation complete le
+   * disponible dans les champs extraPlaneProfit et extraPlaneRevenue, mais la premiere observation complete le
    * remplace ; seules les observations reelles suivantes sont moyennees. */
   line.airGrowthSampleCount <- 0;
   if (actual != null) {
@@ -314,7 +314,7 @@ function OpexAirAttachLineEconShadow(line, lineId, plan, result)
         ? actual.vehicleAmortAnnual / actual.planes : 0;
   }
   if (target != null) {
-    line.c121TargetPlanes <- target.planes;
+    line.plannedAirPlanes <- target.planes;
   }
   /* Les scalaires de ligne sont deja ecrits. Les deux appels a
    * GetStationID ne servent qu'au journal de construction. */

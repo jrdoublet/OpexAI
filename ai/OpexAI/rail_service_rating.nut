@@ -30,7 +30,7 @@
  *
  * Etat : champs entiers de ligne railRsrWhy, railRsrNeed, railRsrFails,
  * railRsrQuote, railRsrCash, railRsrMark et railRsrCount (bit 2), sauvegardes
- * avec la ligne. La somme engagee se relit sur la transaction V284. Tout le
+ * avec la ligne. La somme engagee se relit sur la transaction de croissance. Tout le
  * reste est recalculable. Le bit 1 n'ecrit aucun etat durable. */
 
 /* --- Formule du moteur ------------------------------------------------------- */
@@ -169,7 +169,7 @@ function OpexRailServiceRatingShare(rating, own, rival)
 /* --- Zone d'une gare ---------------------------------------------------------- */
 
 RAIL_SERVICE_RATING_CACHE <- { month = -1, zones = {}, towns = null, lost = {}, lostAt = {} };
-RAIL_SERVICE_RATING_LAST <- null;                           // dernier refus de OpexV284DensifyBegin (bit 2)
+RAIL_SERVICE_RATING_LAST <- null;                           // dernier refus de OpexRailDensifyBegin (bit 2)
 
 function OpexRailServiceRatingCache()
 {
@@ -243,8 +243,8 @@ function OpexRailServiceRatingTownStations(cache, town)
 }
 
 /* Gares adverses autour d'une zone : meme lecture et meme duree de vie que
- * V216 (un trimestre civil), dans une table propre pour ne pas forcer la
- * reconstruction mensuelle de la couverture de V216. */
+ * le calcul de couverture de gare (un trimestre civil), dans une table propre pour ne pas forcer la
+ * reconstruction mensuelle de cette couverture. */
 RAIL_SERVICE_RATING_ADV <- { quarter = -1, adv = {} };
 
 function OpexRailServiceRatingAdversaries(center, radius)
@@ -262,7 +262,7 @@ function OpexRailServiceRatingAdversaries(center, radius)
  * tuile productrice (production de la ville / nombre de maisons), tuiles
  * productrices captees, et groupes de tuiles partagees [tuiles, note de notre
  * autre gare, note adverse]. La note adverse est illisible par l'API : comme
- * V216, elle est supposee egale a la note actuelle de notre gare. */
+ * dans le calcul de couverture, elle est supposee egale a la note actuelle de notre gare. */
 function OpexRailServiceRatingZone(station, cargo)
 {
   local cache = OpexRailServiceRatingCache();
@@ -468,7 +468,7 @@ function OpexRailServiceRatingRatingGain(headway, nextHeadway, ageSum, n)
   return (OpexRailServiceRatingMeanPickup(nextHeadway) - OpexRailServiceRatingMeanPickup(headway) + ageGain) * 100 / RAIL_SERVICE_RATING_MAX;
 }
 
-/* line.monthly : offre des DEUX villes corrigee a l'ouverture par V216a
+/* line.monthly represente l'offre des DEUX villes corrigee a l'ouverture selon leur couverture
  * (candidates.nut, task_rail.nut). Conserver ce volume total et le ventiler
  * au prorata des productions courantes. Ni nouveau balayage adverse ni
  * deuxieme application du facteur de captage. Le bout faible limite le debit
@@ -534,7 +534,7 @@ function OpexRailDensifyExtendGain(line, ev, plan)
 
 /* Reserve derivee (bit 2) : entretien de la ligne et de la rame neuve pendant
  * un cycle, delai avant la premiere recette de la rame (train_cmd.cpp debite
- * l'entretien au prorata des jours, OpexV284RunningReserve). */
+ * l'entretien au prorata des jours, OpexRailGrowRunningReserve). */
 function OpexRailServiceRatingReserve(line)
 {
   local annual = OpexRailGrowLineAnnualCost(line);
@@ -624,12 +624,12 @@ RAIL_SERVICE_RATING_PACK <- 1024;      // base de rangement des empreintes, pas 
  * quote : devis et reserve de la transaction `pending` ; amount : ce qui est
  * retenu aux autres chantiers en ce moment. */
 RAIL_SERVICE_RATING_HOLD <- { owner = null, pending = null, quote = 0, amount = 0, day = -1, crash = false };
-/* Arret du traceur de l'extension pendant OpexV284DensifyBegin. */
+/* Arret du traceur de l'extension pendant OpexRailDensifyBegin. */
 RAIL_SERVICE_RATING_TRACE <- { issue = "", tile = -1 };
 
 /* Capital que les chantiers deja lances n'ont pas encore debite (recherche
  * rail, mise a niveau, allongement) : la somme que les dessertes respectent
- * deja, OpexCityFeederEngagedCapital, hors transaction V284. */
+ * deja, OpexCityFeederEngagedCapital, hors transaction de croissance de la rame. */
 function OpexRailServiceRatingOthers(owner)
 {
   local all = OpexRailServiceRatingEngagedDirect(owner);
@@ -675,7 +675,7 @@ function OpexRailServiceRatingCrashAwaited(owner)
 }
 
 /* Somme a tenir hors de portee des autres chantiers, relue a l'ouverture et
- * a chaque pas de la transaction (OpexV284Tick) : le devis et la reserve tant
+ * a chaque pas de la transaction (OpexRailGrowTick). Compter le devis et la reserve tant
  * que la rame est en approche ou au depot, les phases que les dessertes
  * comptent. 0 des l'achat, l'annulation ou l'abandon de la ligne. */
 function OpexRailServiceRatingHeldNow(owner)
@@ -715,7 +715,7 @@ function OpexCityFeederEngagedCapital(owner)
   return all - OpexRailServiceRatingEngagedDirect({ _trainGrowthState = owner._trainGrowthState });
 }
 
-/* OpexV284Tick. Pendant son propre pas, la transaction lit toute la
+/* OpexRailGrowTick. Pendant son propre pas, la transaction lit toute la
  * caisse ; apres lui, la somme retenue suit sa phase. Apres un Load, le
  * premier pas retrouve la transaction restauree, donc sa somme. */
 function OpexRailGrowTick(owner)
@@ -763,7 +763,7 @@ function OpexRailServiceRatingArm(owner, line, why, need, mark, count, reason)
       + " fails=" + line.railRsrFails + " reason=" + reason);
 }
 
-/* OpexV284TraceStop : cause et case de l'arret du traceur de
+/* OpexRailGrowTraceAbort indique la cause et la case de l'arret du traceur de
  * l'extension (seul appel en mode mainAtSwitch du code d'origine). */
 function OpexRailGrowTraceAbort(line, mainAtSwitch, issue, tile)
 {
@@ -841,7 +841,7 @@ function OpexRailServiceRatingYearDays(date)
   return AIDate.GetDate(year + 1, month, 1) - AIDate.GetDate(year, month, 1);
 }
 
-/* Le test de OpexV284Tick avant de poser les aiguilles d'une extension :
+/* Test effectue par OpexRailGrowTick avant de poser les aiguilles d'une extension.
  * toutes les rames sauf la rame choisie (la premiere) sont a quai ou
  * arretees au depot. */
 function OpexRailServiceRatingSectionClear(line)
@@ -865,7 +865,7 @@ function OpexRailServiceRatingPaybackNeed(line, ev)
   return (line.lastRevenue.tofloat() * revenue / ev.revenue).tointeger();
 }
 
-/* OpexV284DensifyBegin : garde le motif et le devis du dernier essai.
+/* OpexRailDensifyBegin garde le motif et le devis du dernier essai.
  * A l'ouverture, la somme engagee est retenue. */
 function OpexRailDensifyBegin(owner, line, vehicle, waiting, ev)
 {
@@ -918,7 +918,7 @@ function OpexRailDensifyApply(owner, pick, surplus, now)
   return done;
 }
 
-/* OpexRailDensifyV284End. Caisse au depot : le devis et la reserve,
+/* OpexRailDensifyGrowEnd. Caisse au depot, avec le devis et la reserve,
  * la condition de l'ouverture, fausse a l'annulation. Caisse de nouveau
  * manquante sans chantier acheve entre-temps, ou commande refusee faute de
  * caisse (cout reel au-dessus du devis) : s'y ajoute ce qui a fui depuis

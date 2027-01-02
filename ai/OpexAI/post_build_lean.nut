@@ -42,22 +42,26 @@ function OpexIncrRevalidateIndexContextBuilt(lines)
     else other.append(line);
   }
   local ctx = OpexIncrRevalidateIndexContextPreBuilt(other);
+  local exact = ctx.exactLines;
+  local busy = ctx.roadFreightBusy;
+  local servedRail = ctx.servedRailOnly;
+  local servedAll = ctx.servedWithRoad;
   foreach (line in rail) {
     local a = line.originA, b = line.originB;
     local prefix = line.cargo + "|";
     local from = prefix + a;
     local to = prefix + b;
-    ctx.exactLines.rawset(from + "|" + b, true);
-    ctx.exactLines.rawset(to + "|" + a, true);
-    ctx.roadFreightBusy.rawset(from, true);
-    ctx.roadFreightBusy.rawset(to, true);
+    exact[from + "|" + b] <- true;
+    exact[to + "|" + a] <- true;
+    busy[from] <- true;
+    busy[to] <- true;
     if (AIMap.IsValidTile(a)) {
-      ctx.servedRailOnly.rawset(a, true);
-      ctx.servedWithRoad.rawset(a, true);
+      servedRail[a] <- true;
+      servedAll[a] <- true;
     }
     if (AIMap.IsValidTile(b)) {
-      ctx.servedRailOnly.rawset(b, true);
-      ctx.servedWithRoad.rawset(b, true);
+      servedRail[b] <- true;
+      servedAll[b] <- true;
     }
   }
   return ctx;

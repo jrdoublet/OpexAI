@@ -5,10 +5,10 @@
  * Charge par OpexLoadRailPaxBigMap seulement si le bit 1 est allume. Toutes les enveloppes
  * rendent la main a leur base hors du mode tranches ou sans rail.
  * Bit 1 : (a) avec l'avion, le modele de la ligne du jeu sans avion (captage, courrier,
- * arrets joints), sans le recalage du masque V275 (bit 2 jamais allume) ; (b) les trois
+ * arrets joints), sans le recalage du masque d'arbitrage (bit 2 inactif). (b) les trois
  * bandes de voyageurs jusqu'au bord haut de la bande placee tot sont remplacees par des
  * paliers de villes classees par production, lus de la plus grande a la plus petite.
- * Bit 2 : masque V275 a 1, la garde des villes a aeroport de 256x256 (fermees, sauf volume
+ * Bit 2 avec masque d'arbitrage a 1, garde des villes a aeroport de 256x256 (fermees, sauf volume
  * net rouvert par le vivier rail, son bit 2).
  * Bit 4 : la coupe a TOP_K d'un palier recoit d'abord des paires sans ville commune.
  * Bit 8 : reoffrir les paires ecartees quand le dernier projet de palier sort.
@@ -25,7 +25,7 @@ require("rail_pax_big_map_generated.nut");
 /* ------------------------------------------------------------- modele */
 
 /* Remplace OpexRailPaxMailEnabled jusqu'a son premier appel : settings.nut le fait juste apres
- * le calcul du mode tranches et avant le choix V275, sous MODE_AIR && MODE_RAIL. Le modele est
+ * le calcul du mode par tranches et avant l'arbitrage train-avion, sous MODE_AIR && MODE_RAIL. Le modele est
  * pose la, puis la fonction d'origine reprend sa place. Sans avion, rien ne change. */
 function OpexRailPaxMailEnabledBigMap()
 {
@@ -34,7 +34,7 @@ function OpexRailPaxMailEnabledBigMap()
     ::RAIL_PAX_CATCHMENT_PCT = RAIL_PAX_CATCHMENT_NO_AIR_PCT;
     ::RAIL_PAX_WITH_MAIL = true;
     ::RAIL_PAX_JOINED_STOPS_MAX = RAIL_PAX_JOINED_STOPS_NO_AIR;
-    // Bit 1 du masque V275 seulement : la garde. Le bit 2 (recette, capital) reste eteint.
+    // Seul le bit 1 du masque d'arbitrage active la garde. Le bit 2 (recette, capital) reste eteint.
     ::RAIL_PAX_ARBITRAGE_MASK = (RAIL_PAX_BIG_MAP & 2) != 0 ? 1 : 0;
     ::RAIL_PAX_TIER_BEYOND = true;
     if (DECISION_LOG) OpexDecide("RAIL_PAX_TIER", "phase=model catchment=" + RAIL_PAX_CATCHMENT_PCT
@@ -240,7 +240,7 @@ function OpexRailPaxTierScanTier(s, unit, out, stats)
 
 /* ------------------------------------------------------------- journal (DECISION_LOG) */
 
-/* Champs d'un palier, sur les lignes RAIL_PAX_TIER qui suivent ses lignes EB14_RAIL phase=band_done
+/* Le journal RAIL_PAX_TIER decrit chaque palier apres la fin du balayage de sa bande (phase=band_done)
  * et RAIL_BAND. Les lignes de la base ne changent pas : pas un opcode de plus, bit eteint. */
 function OpexRailPaxTierLogText(unit)
 {
@@ -279,7 +279,7 @@ function OpexRailPaxTierPublishLogged(owner, s, generated, unit, candidates, sta
   local before = generated.projects.len();
   OpexAsyncPublishRailBandBeforeTierLog(owner, s, generated, unit, candidates, stats);
   if (!("tier" in unit)) return;
-  // lot : tick de depart du lot PO01C (PO01C_BATCH, PO01C_ANNUAL batch=) ; unit : unites jouees / total.
+  // lot est le tick de debut du lot asynchrone. unit donne les unites traitees et leur total.
   OpexDecide("RAIL_PAX_TIER", "phase=published" + OpexRailPaxTierLogText(unit) + " low=" + unit.low
       + " high=" + unit.high + " evaluated=" + unit.evaluated + " produced=" + candidates.len()
       + " admitted=" + (generated.projects.len() - before)
@@ -650,7 +650,7 @@ if (RAIL_PAX_BIG_MAP & 4) {
 if (RAIL_PAX_BIG_MAP & 8) {
   RAIL_PAX_RESERVE <- null;
 
-  // V276 republie aussi les anciens lots de fret. Apres retrait de la
+  // La generation par tranches republie aussi les anciens lots de fret. Apres retrait de la
   // ligne, le test des lignes vivantes laisse repasser son devis avec
   // le quai B deja joint. Consommer cet objet seul, jamais la paire :
   // une offre neuve doit pouvoir choisir un autre quai.
@@ -663,8 +663,8 @@ if (RAIL_PAX_BIG_MAP & 8) {
     return built;
   }
 
-  // Point commun aux validations V276 par index et par balayage et a
-  // la reconstruction synchrone depuis la copie superficielle v276Rail.
+  // Point commun aux validations par tranches, par index et par balayage, et a
+  // la reconstruction synchrone depuis la copie superficielle des candidats ferroviaires.
   function OpexProjectFromCandidateReserve(c)
   {
     if (c != null && "reserveQuoteUsed" in c) return null;
@@ -677,7 +677,7 @@ if (RAIL_PAX_BIG_MAP & 8) {
   OpexProjectFromCandidateBeforeReserve <- OpexProjectFromCandidate;
   OpexProjectFromCandidate = OpexProjectFromCandidateReserve;
 
-  // EB14 appends the new quote last. Replace the previous batch's rail
+  // The rail band publisher appends the new quote last. Replace the previous batch's rail
   // quote before selection, leaving alternatives from other modes intact.
   function OpexReserveSelectFresh(projects, capital, abandoned, lines)
   {
@@ -840,9 +840,9 @@ if (RAIL_PAX_BIG_MAP & 8) {
     return false;
   }
 
-  function OpexBumpLayerRevisionReserve(layer, isEvent = false)
+  function OpexBumpLayerRevisionReserve(layer, isEvent = false, stationsChanged = true)
   {
-    this._bumpLayerRevisionBeforeReserve(layer, isEvent);
+    this._bumpLayerRevisionBeforeReserve(layer, isEvent, stationsChanged);
     if (layer == "lines" && RAIL_PAX_RESERVE != null && RAIL_PAX_RESERVE.owner == this)
       OpexReserveChanged(this._projects);
   }
@@ -857,7 +857,7 @@ if (RAIL_PAX_BIG_MAP & 8) {
   }
 
   // Le portefeuille peut garder une paire du lot precedent. Le recalcul
-  // des prix la verse dans le lot sans passer par la publication EB14.
+  // des prix la verse dans le lot sans passer par la publication par bande ferroviaire.
   function OpexReserveAdopt(pool)
   {
     local known = {};
@@ -938,13 +938,13 @@ if (RAIL_PAX_BIG_MAP & 8) {
   function OpexReserveWake(pool)
   {
     if (pool.spare.len() == 0 || pool.work != null) return;
-    pool.work = OpexReserveDrain(pool);
+    pool.work = ::OpexReserveDrain(pool); // Never retain the publishing band's selector.
     if (RAIL_PAX_BIG_MAP & 128) OpexReserveBoundary(pool);
     pool.mark = AIController.GetTick();
     ::OpexAsyncRegenStepBeforeReserve <- OpexAsyncRegenStep;
     ::OpexAsyncHasDeferredModeDueBeforeReserve <- OpexAsyncHasDeferredModeDue;
     ::OpexAsyncRegenStep = OpexAsyncRegenStepReserve;
-    ::OpexAsyncHasDeferredModeDue = OpexAsyncHasDeferredModeDueReserve;
+    OpexAsyncHasDeferredModeDue = OpexAsyncHasDeferredModeDueReserve; // Existing global, no extra root load.
   }
 
   function OpexProjectsRecountGroupsReserve(projects)
@@ -1120,7 +1120,7 @@ if (RAIL_PAX_BIG_MAP & 8) {
     unit.paxTierContext <- OpexHubContext(null);
     local speeds = {};
     local origins = {};
-    // Meme portee que le catalogue EB14, meme si la borne du catalogue
+    // Meme portee que le catalogue de la bande ferroviaire, meme si la borne du catalogue
     // ordinaire s'est raccourcie. Relire aussi les populations de repli.
     local catalog = clone owner._catalog;
     catalog.bounds = clone OpexCatalogBounds(owner._catalog);

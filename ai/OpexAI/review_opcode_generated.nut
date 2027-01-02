@@ -31,7 +31,7 @@ function OpexRefreshRailIndexed()
    * ordre. L'ancien "le dernier gagne" rendait le type de rail dependant du tri -- invisible a
    * 3 ans de partie ou un seul type est disponible, et instable des qu'il y en a plusieurs.
    * Comparer les identifiants pour rendre le choix independant de ce tri. */
-  /* OPCODE-AILIST L3 : la cle de tri native est l'ID, pas la valeur disponible=1.
+  /* Trier la liste native par identifiant. La valeur de disponibilite vaut 1 pour tous.
    * Begin() rend le maximum historique, ou le minimum sous bit 4 (actif au defaut). */
   types.Sort(AIList.SORT_BY_ITEM, AIList.SORT_DESCENDING);
   if ((RAIL_ENGINE_VALUE & 4) != 0) types.Sort(AIList.SORT_BY_ITEM, AIList.SORT_ASCENDING);
@@ -49,7 +49,7 @@ function OpexRefreshRailIndexed()
   local engines = AIEngineList(AIVehicle.VT_RAIL);
   engines.Valuate(AIEngine.IsBuildable);
   engines.KeepValue(1);
-  /* RAIL-1999, bit 16 : sans ce filtre, le wagon retenu par cargo est le plus capacitaire de tous
+  /* Sans le filtre du bit 16, on retient pour chaque cargo le plus grand wagon de tous
    * les types de voie. Des que la compagnie dispose du monorail (premiere locomotive, 1998-1999 en
    * tempere), ses wagons plus grands l'emportent alors que `chosen` reste le rail classique : le
    * depot refuse chaque wagon et toute ligne neuve finit en NOTRAIN. Filtre natif, avant la boucle :
@@ -63,7 +63,7 @@ function OpexRefreshRailIndexed()
       local cargo = AIEngine.GetCargoType(e);
       local capacity = AIEngine.GetCapacity(e);
       if (capacity <= 0) continue;
-      /* Un seul wagon retenu par cargo : le plus capacitaire. La sonde M3 conserve en parallele
+      /* Retenir le wagon de plus grande capacite par cargo. La sonde de rentabilite conserve en parallele
        * les alternatives SANS changer ce departage, y compris son premier-gagne en cas d'egalite. */
       local replaces = !(cargo in this.wagonByCargo) || capacity > this.wagonByCargo[cargo].capacity;
       if (!replaces) continue;

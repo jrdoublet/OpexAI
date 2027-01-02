@@ -17,13 +17,15 @@
  *         refuse dans 21 poses nulles sur 29, 1 pose reussie sur 321).
  * Bit 8 : capital de classement appris des devis avant A* et des couts
  *         de construction, par classe et distance, sans effet sur la caisse.
- * Bit 16 : avec le bit 2, limiter la couverture V275 aux bouts voyageurs
+ * Bit 16 avec le bit 2, limiter le releve de couverture aux extremites voyageurs
  *          des groupes et du stock. Seul, ce bit ne charge pas le module.
  * Bit 32 : meme apprentissage que le bit 1, sur le seul fret.
  * Bit 64 : avec le bit 32, l'a priori du fret est le profil reel/prevu mesure
  * par distance (ESTIM_RAIL_KR_PROFILE_*), plus l'identite,
  *          les bandes apprennent l'ecart des lignes de la partie a ce profil.
  *          Seul, ce bit ne charge pas le module.
+ * Bit 128 : un projet de rail est classe sur ce que la societe gagne pendant sa
+ *           pose, au lieu de l'intervalle moyen entre deux ouvertures (K_dec).
  * Les facteurs des bits 1, 8 et 32 se recalculent depuis les lignes sauvegardees,
  * le bit 2 depuis l'etat du jeu, le bit 4 agit a la pose des arrets joints. */
 
@@ -50,7 +52,7 @@ function OpexRailPoolEstimateEnabled(line)
 
 /* Memes delegations qu'OpexEstimProfit : flotte marginale, observation et
  * recette nulle gardent le chemin d'origine. Les cinq composantes d'ESTIM
- * (ancien estim_unifie=31) sont inconditionnelles depuis 4012c97d. */
+ * sont toujours actives pour tous les modes. */
 function OpexRailPoolEstimatePriced(project)
 {
   return project != null && OpexRailPoolEstimateEnabled(project)
@@ -142,7 +144,7 @@ function OpexRailPoolEstimateResetPending()
   RAIL_POOL_ESTIMATE_PENDING_AT = {};
 }
 
-/* Lire les cumuls ESTIM-1 de la ligne (annees pleines, flotte de
+/* Lire les cumuls de realisation de la ligne (annees pleines, flotte de
  * construction). Sous estim_age bit 2, la prevision de chaque exercice
  * est normalisee avant son ajout. Ne jamais vieillir le cumul a la relecture. */
 function OpexRailPoolEstimateObserve(line)
@@ -226,11 +228,11 @@ function OpexRailPoolEstimateCapitalObserve(line)
   group.memo.clear();
 }
 
-/* Le maillon _v275Record est l'enregistrement commun des chemins immediat
- * et reprenable. Renseigner la ligne avant les commandes differees de V275.
+/* _arbitrageRecordAttempt enregistre la tentative dans les deux parcours, immediat
+ * et reprenable. Renseigner la ligne avant les commandes differees de l'arbitrage air-rail.
  * result.actualCost est le cumul AIAccounting du builder (voies, gares et
  * materiel initial, hors arrets joints ulterieurs), aussi publie en RAIL_BUILD.
- * _c76BumpLayer a pu projeter la ligne avant l'ajout des deux entiers. */
+ * _bumpLayerRevision a pu projeter la ligne avant l'ajout des deux entiers. */
 function OpexArbitrageRecordAttemptPool(candidate, result, posPacked, year, railPlan = null)
 {
   local built = this._arbitrageRecordAttemptBeforePool(candidate, result, posPacked, year, railPlan);
@@ -245,8 +247,8 @@ function OpexArbitrageRecordAttemptPool(candidate, result, posPacked, year, rail
   return built;
 }
 
-/* Une observation par ligne en service. Les anciennes sauvegardes sans
- * devis ne contribuent pas. Apres retrait ou rechargement, repartir du
+/* Une observation par ligne en service. Une projection prise avant la
+ * publication du devis ne contribue pas. Apres retrait ou rechargement, repartir du
  * meme ensemble de lignes vivantes et du meme ordre de sommation. */
 function OpexRailPoolEstimateCapitalRebuild(lines)
 {
@@ -303,12 +305,12 @@ RAIL_POOL_ESTIMATE_AIR_MONTH <- { ym = -1, towns = {} };  // memo du mois : tuil
 
 /* Une ville aerienne est rouverte au rail si une gare a son centre ajoute
  * du volume net a la compagnie selon le partage de MoveGoodsToStation
- * (V216a : maisons libres, ou couvertes par nous a une note inferieure a la
+ * (maisons libres ou deja couvertes par nos gares avec une note inferieure a la
  * note rail prevue). L'aeroport doit deja avoir une note voyageurs : sans
- * elle, V216 lirait ses maisons comme non captees. Sinon la ville reste
- * fermee comme sous V275 : le rail n'y prendrait que ce que nos avions et
+ * elle, le calcul du captage traiterait ses maisons comme libres. Sinon la ville reste
+ * fermee au rail, qui n'y prendrait que ce que nos avions et
  * leurs bus transportent deja. Lu une fois par ville et par mois, la cadence
- * a laquelle V216 relit la couverture de nos gares (V216_COVER.ownMonth). */
+ * a laquelle le cache de couverture de nos gares est relu (CATCHMENT_COVER_STATE.ownMonth). */
 function OpexRailPoolEstimateAirGain(tile, line)
 {
   local station = OpexLineStationId(line, line.originA == tile ? "A" : "B");
@@ -326,7 +328,7 @@ function OpexRailPoolEstimateAirGain(tile, line)
   return gain;
 }
 
-/* Meme perimetre que V275 : tuiles des villes de nos lignes aeriennes en
+/* L'arbitrage air-rail examine les tuiles des villes de nos lignes aeriennes en
  * service. Rend toutes les villes (tuile -> gain net, 0 = fermee) et leur
  * partage en fermees et rouvertes. */
 function OpexRailPoolEstimateAirTowns(lines, needed = null)
@@ -361,7 +363,7 @@ function OpexRailPoolEstimateAirTowns(lines, needed = null)
   return split;
 }
 
-/* V216a multiplie la demande de la paire par la moyenne simple des gains
+/* Le modele de captage multiplie la demande de la paire par la moyenne simple des gains
  * nets des deux extremites : exact pour deux villes de meme production,
  * mais une ville aerienne est la grande ville de la paire et sa part deja
  * captee serait creditee au rail. Pour une paire touchant une ville
@@ -379,7 +381,7 @@ function OpexRailPoolEstimateNet(src, dst, cargo, monthly, open, ga, gb)
   return pct >= 100 ? monthly : (monthly * pct) / 100;
 }
 
-/* Remplace OpexV216aScaleDemand. */
+/* Remplace OpexCatchmentScaleDemand pour tenir compte des villes rouvertes. */
 function OpexCatchmentScaleDemandPool(src, dst, cargo, monthly)
 {
   local open = RAIL_POOL_ESTIMATE_OPEN;
@@ -406,7 +408,7 @@ function OpexRailPoolEstimateScaleOpen(box, context, src, dst, cargo, monthly, o
   box.value = OpexRailPoolEstimateNet(src, dst, cargo, monthly, open, a.value, b.value);
 }
 
-/* Remplace OpexPO01CV216aScaleDemand : rend le generateur d'origine pour
+/* Remplace OpexAsyncCatchmentScaleDemand et rend le generateur d'origine pour
  * une paire sans ville rouverte, sans couche supplementaire. */
 function OpexAsyncCatchmentScaleDemandPool(box, context, src, dst, cargo, monthly)
 {
@@ -423,7 +425,7 @@ function OpexHubAirTownsPool(lines)
   return split.closed;
 }
 
-/* Only the estimator arm installs this merge, before V275 binds it. */
+/* Only the estimator installs this merge, before air-rail arbitration binds it. */
 function OpexArbitrageMergeStockPool(alternatives, stock)
 {
   if (alternatives == null) return null;
@@ -455,15 +457,15 @@ function OpexArbitrageMergeStockPool(alternatives, stock)
   return OpexArbitrageDirectMerge(alternatives, stock);
 }
 
-/* Remplace OpexV275AirTowns : tuile -> gain net, 0 pour une ville fermee. */
+/* OpexArbitrageAirTowns associe a chaque tuile son gain net, nul pour une ville fermee. */
 function OpexArbitrageAirTownsPool(lines)
 {
   return OpexRailPoolEstimateAirTowns(lines).all;
 }
 
-/* Remplace OpexV275Touches. Une paire vers une ville rouverte n'est admise
+/* Remplace OpexArbitrageTouchesAirTown. Une paire vers une ville rouverte n'est admise
  * que si son candidat a ete chiffre sur le volume net de cette ville : un
- * candidat anterieur a l'aeroport est perime, comme sous V275. */
+ * candidat anterieur a l'aeroport est perime. */
 function OpexArbitrageTouchesAirTownPool(p, towns)
 {
   local c = ("payload" in p) && p.payload != null ? p.payload : p;
@@ -518,7 +520,7 @@ function OpexRailPoolEstimateDiagNote(src, dst, monthly, open, before, stats, ca
 /* Sonde seulement : demande nette de la paire rejetee et son economie au
  * quai voulu, recalculees comme OpexMakeCandidate les calcule. La demande
  * passe par OpexRevScale, la fonction que le bit 2 a mise en place : la
- * correction V216a garde son seul site d'appel dans candidates.nut. */
+ * correction de captage garde son seul site d'appel dans candidates.nut. */
 function OpexRailPoolEstimateDiagEconomics(catalog, cargo, src, dst, monthly, secondary)
 {
   if (catalog == null || !AICargo.IsValidCargo(cargo)) return "";
@@ -611,7 +613,7 @@ function OpexRailPoolEstimateDrain(scan, out, first)
   if (open != null) OpexRailPoolEstimateTag(out, first, open);
 }
 
-/* EB14 est le seul balayage progressif. Seules ses bandes voyageurs
+/* Le balayage du rail avance par bandes. Seules ses bandes voyageurs
  * passent par OpexHubScan et ont un instantane de villes a conserver. */
 function OpexAsyncScanRailBandPool(s, unit, out, stats)
 {
@@ -678,7 +680,7 @@ function OpexRailPoolEstimateAuthorityRefuses(town)
   return rating == AITown.TOWN_RATING_APPALLING || rating == AITown.TOWN_RATING_VERY_POOR;
 }
 
-/* Arbres par appel : l'argument du recours de OpexV207RailBuildJoinedStops
+/* Arbres par appel, selon le nombre utilise en recours par OpexRailBuildJoinedBusStops
  * (builder_rail.nut), repris tel quel. */
 RAIL_POOL_ESTIMATE_TREES <- 40;
 
@@ -699,7 +701,7 @@ function OpexRailPoolEstimateRestoreRating(town)
 }
 
 /* Apres la pose des arrets joints d'un bout (meme signature que
- * OpexV207RailBuildJoinedStops) : mesure du captage reel. Sous le bit 4, un
+ * OpexRailBuildJoinedBusStops), mesurer le captage reel. Sous le bit 4, un
  * bout faible que la mairie refuse retrouve sa note, puis les arrets
  * manquants sont reposes par le constructeur d'origine. Sous journal de
  * decision, une ligne par bout, avec ou sans bit 4. */
@@ -745,17 +747,17 @@ function OpexArbitrageDirectJoinedStopsPool(platform, station, town, cargo, limi
 /* ------------------------------------------------------------ installation */
 
 /* Ordre d'installation. OpexLoadRailEstimVivier est appele dans main.nut
- * apres v275_auto (dont le module enveloppe les aides et le constructeur
+ * apres air_rail_arbitrage.nut (dont le module enveloppe les aides et le constructeur
  * d'arrets joints) et APRES le chargeur de la note de gare prevue du rail
  * dans main.nut. Ce module enchaine toujours sur les fonctions
- * OpexV216aScaleDemand et OpexPO01CV216aScaleDemand en place au moment de
+ * OpexCatchmentScaleDemand et OpexAsyncCatchmentScaleDemand en place au moment de
  * son installation : le bit 2 garde leur calcul pour une paire sans ville
  * rouverte, et chiffre une paire touchant une ville rouverte sur son volume
- * net (note prevue V216a). L'ancien bit 8 de la note de gare, qui les
+ * net selon la note prevue de la gare. L'ancien bit 8 de la note de gare, qui les
  * remplacait sans enchainer, est retire depuis le 20/12.
  *
  * Le bit 2 reutilise les deux entrees de rail_pax_hub : OpexPaxCandidates
- * (y compris les paires V276) et OpexEB14RailScan. Comme v275_auto, le
+ * (y compris les paires par tranches) et OpexAsyncScanRailBand. Comme dans l'arbitrage air-rail, le
  * producteur commun OpexHubScan appelle ses aides par leur nom global.
  *
  * Charge apres air_estim_ligne : OpexAelPublishRevenueFactors appelle sa base
@@ -772,7 +774,7 @@ function OpexRailPoolEstimateInstall(mask)
     ::OpexEstimPublishRevenueFactorsBeforePool <- OpexEstimPublishRevenueFactors;
     ::OpexEstimRecomputeRevenueFactorsPrePool <- OpexEstimRecomputeRevenueFactors;
     ::OpexEstimProfit = OpexCalibratedProfitPool;
-    /* Depuis 4012c97d, projects_models lie le classement avant les chargeurs. */
+    /* projects_models lie le classement avant les chargeurs. */
     ::OpexCalibratedProfit = OpexCalibratedProfitPool;
     ::OpexEstimAttachProjectComponents = OpexEstimAttachProjectComponentsPool;
     ::OpexEstimAccumulateLine = OpexEstimAccumulateLinePool;
@@ -789,9 +791,9 @@ function OpexRailPoolEstimateInstall(mask)
     ::OpexHubAirTowns = OpexHubAirTownsPool;
     ::OpexPaxCandidates = OpexPaxCandidatesPool;
     ::OpexAsyncScanRailBand = OpexAsyncScanRailBandPool;
-    /* v275_auto est toujours charge depuis le 16/12 : ses deux aides
-     * suivent le partage des villes aeriennes. Sans V275 actif
-     * (V275_RAIL_PAX_MM bit 1 a zero), OpexRevAirTowns ne rend aucune ville. */
+    /* air_rail_arbitrage.nut est toujours charge. Ses deux aides
+     * suivent le partage des villes aeriennes. Quand cet arbitrage est inactif
+     * (bit 1 de RAIL_PAX_ARBITRAGE_MASK a zero), OpexArbitrageAirTownsPool ne rend aucune ville. */
     if (mask & 16) ::OpexArbitrageMergeStock = OpexArbitrageMergeStockPool;
     ::OpexArbitrageAirTowns = OpexArbitrageAirTownsPool;
     ::OpexArbitrageTouchesAirTown = OpexArbitrageTouchesAirTownPool;
@@ -809,8 +811,8 @@ function OpexRailPoolEstimateInstall(mask)
     OpexAI._opcodeScrapLinesBeforePool <- OpexAI._opcodeScrapLines;
     OpexAI._opcodeScrapLines <- OpexOpcodeScrapLinesPool;
   }
-  /* La pose des arrets joints est differee par v275_auto, qui garde le
-   * constructeur d'origine dans OpexV275OriginalStops : c'est ce maillon
+  /* L'arbitrage entre avion et train differe la pose des arrets joints et garde le
+   * constructeur d'origine dans OpexArbitrageDirectJoinedStops. C'est ce maillon
    * qu'il faut envelopper, apres la pose reelle. Sonde de site sous tout
    * masque non nul (une ligne de journal par bout), action sous le bit 4. */
   ::OpexArbitrageDirectJoinedStopsBeforePool <- OpexArbitrageDirectJoinedStops;

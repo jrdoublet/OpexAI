@@ -329,7 +329,7 @@ function OpexTroubleDrop(owner, v, action)
  * next check and for each check crossed before the last counted late arrival.
  * A candidate goes beside late tickets only if it is in time or reaches a
  * hangar a month earlier than the first of them: a day earlier in the same
- * month stops no check (scenes a1, a7, a9, b1, v4, v5 of the reviews). The
+ * month does not prevent any checks. The
  * price, measured in the VM: 5 companies more put up for sale out of 9 528
  * draws, all with slow aircraft and breakdowns, where the sale comes after
  * the deadline. When the tickets in time cover, the late ones are cancelled.
@@ -1086,6 +1086,9 @@ function OpexTroubleEvents()
     EVENT_BACKLOG_OPS_TOTAL += ops;
     if (ops > EVENT_BACKLOG_OPS_MAX) EVENT_BACKLOG_OPS_MAX = ops;
   }
+  // Depot arrival can precede autoreplacement. Read the updated fleet
+  // after draining both events, including on the first pass after Load.
+  if (OPEX_ROAD_SALES.len() > 0) OpexFinishRoadSales(this);
 }
 
 function OpexTroubleEventsLogged()
@@ -1177,6 +1180,9 @@ function OpexTroubleEventsLogged()
     EVENT_BACKLOG_OPS_TOTAL += ops;
     if (ops > EVENT_BACKLOG_OPS_MAX) EVENT_BACKLOG_OPS_MAX = ops;
   }
+  // Depot arrival can precede autoreplacement. Read the updated fleet
+  // after draining both events, including on the first pass after Load.
+  if (OPEX_ROAD_SALES.len() > 0) OpexFinishRoadSales(this);
 }
 
 OpexAI._processEvents <- (("OpexProcessEventsAirIntro" in this) && OpexAI._processEvents == OpexProcessEventsAirIntro) ? OpexTroubleEventsLogged : OpexTroubleEvents;

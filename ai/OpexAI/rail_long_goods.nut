@@ -7,7 +7,7 @@
  * Budget cooperatif : une unite native/economique peut depasser le plafond. */
 /* Fenetres 6/3 mois et quotas 64 usines, 8 villes, 8 lignes par observation :
  * bornes historiques, sans calibration documentee,
- * etape 31 P3-3. Les quotas de cache/lots ci-dessous sont egalement fixes. */
+ * sans ajustement automatique. Les quotas de cache et de lots ci-dessous sont egalement fixes. */
 const LONG_GOODS_OBS_WINDOW = 6;
 const LONG_GOODS_OBS_MAX_AGE = 3;
 const LONG_GOODS_MAX_FACTORIES = 64;
@@ -32,7 +32,7 @@ const LONG_GOODS_FUNNEL_ANCHORS = 256;
 function OpexIsLongGoodsCandidate(candidate)
 {
   return candidate != null
-      && ("v233LongGood" in candidate) && candidate.v233LongGood;
+      && ("longGoodsRoute" in candidate) && candidate.longGoodsRoute;
 }
 
 /* candidat de biens longue distance dont la ville de destination peut deja etre
@@ -61,7 +61,7 @@ function OpexLongGoodsLoopDepot(line)
 {
   if (line == null) return -1;
   local depot1 = ("depot" in line) && line.depot != null ? line.depot : -1;
-  local loop = ("v181Loop" in line) && line.v181Loop
+  local loop = ("oneWayLoop" in line) && line.oneWayLoop
       && ("doubleTrack" in line) && line.doubleTrack == 1;
   if (!loop) return depot1;
   if (("depot2" in line) && line.depot2 != null && AIRail.IsRailDepotTile(line.depot2)) return line.depot2;
@@ -77,7 +77,7 @@ function OpexLongGoodsLoopDepot(line)
  * PBS a sens unique). Memes criteres que OpexLongGoodsLoopDepot. */
 function OpexLongGoodsIsLoopLine(line)
 {
-  return line != null && ("v181Loop" in line) && line.v181Loop
+  return line != null && ("oneWayLoop" in line) && line.oneWayLoop
       && ("doubleTrack" in line) && line.doubleTrack == 1;
 }
 
@@ -806,8 +806,8 @@ function OpexLongGoodsExitCorridorClear(p, ux, uy, primary, platforms)
 /* <- cree le slot ; = le remplace. Le second essai ne doit pas tuer l'IA. */
 function OpexLongGoodsSetPendingReturn(plan, extra)
 {
-  if ("v233PendingOther" in plan) plan.v233PendingOther = extra;
-  else plan.v233PendingOther <- extra;
+  if ("pendingReturnEnd" in plan) plan.pendingReturnEnd = extra;
+  else plan.pendingReturnEnd <- extra;
 }
 
 /* L'autre bout est un candidat de voie 2. Aucune de ses tuiles n'est ajoutee
@@ -832,8 +832,8 @@ function OpexLongGoodsOfferReturnEnd(candidate, host, parallel, side, primary, p
 
 function OpexLongGoodsInstallReturnEnd(plan)
 {
-  if (!("v233PendingOther" in plan) || plan.v233PendingOther == null) return;
-  local extra = plan.v233PendingOther;
+  if (!("pendingReturnEnd" in plan) || plan.pendingReturnEnd == null) return;
+  local extra = plan.pendingReturnEnd;
   if (!("parallels" in plan)) {
     plan.parallels <- [extra];
     return;
@@ -1695,7 +1695,7 @@ function OpexLongGoodsBuildAdjacentPair(candidate, primary, parallel, stepName, 
   local station = ("stationId" in primary) ? primary.stationId : AIStation.STATION_NEW;
   /* rail_demolish_guard : un quai a nous deja sur le parallele rend le plan perime (la pose
    * d'un bloc le traverserait) ; -1, chemin d'echec de la commande. 0 refus au defaut. */
-  if (OpexRailDemolishAbort("v233l_pose_adjacent", OpexRailDemolishNotePlatform(parallel))) return -1;
+  if (OpexRailDemolishAbort("goods_loop_adjacent_platform", OpexRailDemolishNotePlatform(parallel))) return -1;
   local ok = AIRail.BuildRailStation(first, primary.direction, 2, primary.length, station);
   if (!ok) {
     local err = AIError.GetLastError();
@@ -1722,9 +1722,9 @@ function OpexLongGoodsBuildSinglePlatform(candidate, platform, stationId, stepNa
   }
   RAIL_DEMOLISH_REFUSED = 0;
   for (local i = 0; i < platform.length; i++)
-    OpexRailDemolish(platform.anchor + platform.step * i, "v233l_pose_one");
+    OpexRailDemolish(platform.anchor + platform.step * i, "goods_loop_platform");
   /* Refus de la garde : plan perime, pas de pose par-dessus le quai d'une autre ligne. */
-  if (OpexRailDemolishAbort("v233l_pose_one", RAIL_DEMOLISH_REFUSED)) return false;
+  if (OpexRailDemolishAbort("goods_loop_platform", RAIL_DEMOLISH_REFUSED)) return false;
   local ok = AIRail.BuildRailStation(platform.anchor, platform.direction, 1, platform.length, stationId);
   if (!ok) {
     local err = AIError.GetLastError();
@@ -1739,7 +1739,7 @@ function OpexLongGoodsRollbackBuiltPair(plan)
   local extra = plan.parallelRollbackPlan;
   for (local i = 0; i < extra.length; i++) {
     local t = extra.anchor + extra.step * i;
-    if (AIRail.IsRailStationTile(t)) OpexRailRollbackStationTile(t, "v233l_rb_pair");
+    if (AIRail.IsRailStationTile(t)) OpexRailRollbackStationTile(t, "goods_loop_rollback_pair");
     else AITile.DemolishTile(t);
   }
 }
@@ -2173,7 +2173,7 @@ function OpexLongGoodsRemoveBuiltWindow(tiles, fromIdx, toIdx)
   /* rail_track_guard bit 1 : seul ce que la pose en cours a pose dans la fenetre est retire. */
   local last = toIdx < tiles.len() - 2 ? toIdx : tiles.len() - 2;
   if (last >= fromIdx) {
-    OpexRailTrackGuardUndo(tiles.slice(fromIdx - 1, last + 2), "v233l_drop", null,
+    OpexRailTrackGuardUndo(tiles.slice(fromIdx - 1, last + 2), "goods_loop_drop", null,
         OpexRailTrackGuardRec(tiles));
   }
 }
@@ -2483,7 +2483,7 @@ function OpexLongGoodsCheckForeignBack(end, dx, dy, direction)
 }
 
 /* meme regle pour un quai simple d'une case de
- * large (OpexJoinPlatformPlans, OpexRailTrySpreadJoinAnchor, OpexEB6Single).
+ * large (OpexJoinPlatformPlans, OpexRailTrySpreadJoinAnchor, OpexRailSiteRepairTrySingle).
  * anchor = premiere case, direction = axe du quai (NE_SW = axe X, script_rail.cpp),
  * leadFar = l'amorce est apres la derniere case (station_exit = derniere case).
  * Seul le bout oppose a l'amorce est regarde : l'amorce elle-meme est exigee
@@ -3466,7 +3466,7 @@ function OpexLongGoodsTick(owner)
 }
 
 /* Condition du controle avant pose qui lache : nommee sous DECISION_LOG
- * (V233L_RECHECK cause=...), les STALE a cout nul restant sinon sans cause. */
+ * (champ cause du journal de verification), pour expliquer les refus STALE a cout nul. */
 function OpexLongGoodsLogRecheckFail(candidate, plan, cause)
 {
   if (DECISION_LOG) {
@@ -3603,8 +3603,8 @@ function OpexLongGoodsEvalGrowthMargin(line, vehicle, added, newLoco, newWagons,
 
 function OpexLongGoodsSelectGrowthLine(owner, year)
 {
-  if (!SAVE_FULL_STATE || LONG_GOODS_STATE == null || owner._lines == null || owner._v257Pending != null
-      || owner._railExpansion != null || OpexRailGrowBusy(owner) || LONG_GOODS_STATE.pending != null) return false;
+  if (!SAVE_FULL_STATE || LONG_GOODS_STATE == null || owner._lines == null || owner._locoReplacePending != null
+      || OpexRailGrowBusy(owner) || LONG_GOODS_STATE.pending != null) return false;
   local mark = OpexOpsMeasureBegin();
   local best = null;
   foreach (line in owner._lines) {
@@ -3614,7 +3614,7 @@ function OpexLongGoodsSelectGrowthLine(owner, year)
     /* 14 trains : plafond historique fixe, pas une capacite de cantons
      * ni vehicle.max_trains. */
     if ((!exportGood && !input) || line.vehicles.len() < 2 || line.vehicles.len() >= 14
-        || !("v181Loop" in line) || !line.v181Loop || line.doubleTrack != 1
+        || !("oneWayLoop" in line) || !line.oneWayLoop || line.doubleTrack != 1
         || (("scrapping" in line) && line.scrapping) || OpexRailSecondaryWagons(line) > 0) continue;
     local vehicle = line.vehicles[0];
     if (!AIVehicle.IsValidVehicle(vehicle) || AIVehicle.GetNumWagons(vehicle) < 2) continue;
@@ -3695,7 +3695,7 @@ function OpexLongGoodsStepGrowth(owner)
   if (pending.phase == "prepare") {
     if (!OpexRailVehicleSlotAvailable() || !AIRail.IsRailDepotTile(pending.depot)) { LONG_GOODS_STATE.pending = null; return; }
     /* rail_lost_guard bit 1 : pas de rame sur une ligne dont un train est perdu. */
-    if (OpexRailLineLostBlocked(line, "v233l_grow")) { LONG_GOODS_STATE.pending = null; return; }
+    if (OpexRailLineLostBlocked(line, "goods_loop_grow")) { LONG_GOODS_STATE.pending = null; return; }
     local loco = OpexLocoReplaceBuildSpec(AIVehicle.GetEngineType(pending.vehicle), line.cargo, false);
     local wagons = AIVehicle.GetNumWagons(pending.vehicle) - 1;
     local margin = OpexLongGoodsEvalGrowthMargin(line, pending.vehicle, true, loco, wagons);
@@ -3707,6 +3707,7 @@ function OpexLongGoodsStepGrowth(owner)
     pending.before = [];
     for (local v = vehicles.Begin(); !vehicles.IsEnd(); v = vehicles.Next())
       if (AIVehicle.GetLocation(v) == pending.depot) pending.before.append(v);
+    if (!MODE_RAIL || !OpexModeAllowedByGame("rail")) { LONG_GOODS_STATE.pending = null; return; }
     pending.phase = "building";
     pending.newVehicle = AIVehicle.CloneVehicle(pending.depot, pending.vehicle, true);
     if (!AIVehicle.IsValidVehicle(pending.newVehicle)) { pending.phase = "rollback"; return; }
@@ -3785,7 +3786,7 @@ function OpexLongGoodsLoadState(data)
       || !("cursor" in data) || typeof data.cursor != "integer" || data.cursor < 0
       || !("rows" in data) || typeof data.rows != "table" || data.rows.len() > LONG_GOODS_MAX_FACTORIES
       || !("growth" in data) || typeof data.growth != "table" || data.growth.len() > 128
-      || !("pending" in data)) return state;
+      || !("pending" in data) || !("sites" in data)) return state;
   foreach (id, row in data.rows) {
     if (typeof id != "integer" || typeof row != "table") return state;
     foreach (key in ["month", "tile", "inputLine", "station", "townCursor", "exportLine", "exportMonth"])
@@ -3795,16 +3796,14 @@ function OpexLongGoodsLoadState(data)
       foreach (value in row[key]) if (typeof value != "integer" || value < 0) return state;
     }
     if (row.production.len() != row.residual.len() || row.townCursor < 0) return state;
-    if ("months" in row) {
-      if (typeof row.months != "array" || row.months.len() != row.production.len()) return state;
-      local previous = -1;
-      foreach (month in row.months) {
-        if (typeof month != "integer" || month < 0 || month <= previous || month > row.month
-            || month < row.month - LONG_GOODS_OBS_WINDOW) return state;
-        previous = month;
-      }
-      if (row.months.len() > 0 && previous != row.month) return state;
-    } else if (row.production.len() > 0 && row.month < row.production.len() - 1) return state;
+    if (!("months" in row) || typeof row.months != "array" || row.months.len() != row.production.len()) return state;
+    local previous = -1;
+    foreach (month in row.months) {
+      if (typeof month != "integer" || month < 0 || month <= previous || month > row.month
+          || month < row.month - LONG_GOODS_OBS_WINDOW) return state;
+      previous = month;
+    }
+    if (row.months.len() > 0 && previous != row.month) return state;
   }
   foreach (id, row in data.growth) {
     if (typeof id != "integer" || typeof row != "table") return state;
@@ -3813,7 +3812,7 @@ function OpexLongGoodsLoadState(data)
     if (!("waiting" in row) || typeof row.waiting != "array" || row.waiting.len() > 3) return state;
     foreach (value in row.waiting) if (typeof value != "integer" || value < 0) return state;
   }
-  if (("pending" in data) && data.pending != null) {
+  if (data.pending != null) {
     local pending = data.pending;
     if (typeof pending != "table") return state;
     foreach (key in ["lineId", "vehicle", "newVehicle", "depot"])
@@ -3825,17 +3824,8 @@ function OpexLongGoodsLoadState(data)
         && pending.phase != "starting" && pending.phase != "rollback") return state;
     if (pending.phase != "prepare" && pending.before == null) return state;
   }
-  /* Ancien schema : ses tableaux etaient strictement consecutifs et dates
-   * par row.month. Restituer ces dates connues, sans inventer de production.
-   * Migrer seulement apres validation de TOUT l'etat, sans API monde. */
-  foreach (id, row in data.rows) {
-    if ("months" in row) continue;
-    row.months <- [];
-    for (local i = 0; i < row.production.len(); i++)
-      row.months.append(row.month - row.production.len() + 1 + i);
-  }
-  LONG_GOODS_SITE_CACHE = ("sites" in data) ? OpexLongGoodsLoadSiteCache(data.sites) : {};
-  data.sites <- LONG_GOODS_SITE_CACHE;
+  LONG_GOODS_SITE_CACHE = OpexLongGoodsLoadSiteCache(data.sites);
+  data.sites = LONG_GOODS_SITE_CACHE;
   return data;
 }
 

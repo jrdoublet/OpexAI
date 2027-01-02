@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 jrdoublet
-/* AIR-FLOTTE-1 : photographie read-only AVANT debit de capital, sonde dediee.
+/* Sonde de flotte en lecture seule avant de debiter le capital.
  * Aucun changement de score, de fit, de classement, de selection ou de budget.
  * Un RAIL du vivier hors best n'a PAS ete revalide (site, A*, admissibilite).
  * Ne jamais presenter son ROI comme un contrefactuel realise. */
@@ -36,8 +36,8 @@ function OpexAirFleetShadowRailLog(eventId, scope, project, rank, available, spe
       + " cargo=" + project.cargo + " kind=" + project.kind
       + " distance=" + project.distance + " finance=" + finance
       + " capital=" + capital + " profit_raw=" + profit
-      + " profit_c70=" + calibrated + " roi_raw=" + project.roi
-      + " roi_c70_finance=" + calRoi + " fund_score_stored=" + storedScore
+      + " calibrated_annual_profit=" + calibrated + " roi_raw=" + project.roi
+      + " calibrated_finance_roi=" + calRoi + " fund_score_stored=" + storedScore
       + " afford_now=" + ((finance <= available) ? 1 : 0)
       + " afford_after=" + ((finance <= available - spend) ? 1 : 0)
       + " eligibility=unverified");
@@ -144,12 +144,12 @@ function OpexAirFleetShadowBefore(ai, channel, lineId, price, project, rank,
       + " spend=" + plannedSpend
       + " finance=" + finance + " k_dec_snapshot=" + kdec
       + " k_dec_selection_tick=" + kdecTick
-      + " v252_threshold=" + protectedCapital + " old_profit_history=" + oldProfit
+      + " renewal_threshold=" + protectedCapital + " old_profit_history=" + oldProfit
       + " raw_profit=" + rawProfit + " calibrated_profit=" + calProfit
       + " raw_roi=" + (project != null ? project.roi : -1)
-      + " fund_score=" + score + " v161_src="
+      + " fund_score=" + score + " marginal_air_source="
       + (project != null && ("marginalAirSource" in project) ? project.marginalAirSource : "unknown")
-      + " v161_model=" + (project != null && ("modeledProfitPerPlane" in project)
+      + " profit_per_plane=" + (project != null && ("modeledProfitPerPlane" in project)
                           ? project.modeledProfitPerPlane : -1)
       + " old_engine=" + oldEngine + " new_engine=" + newEngine
       + " rail_search_phase=" + railSearchPhase

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 jrdoublet
-/* Module AIR extrait de builder_air.nut (R11) : choix moteur, politiques historiques et sondes M3. */
+/* Module AIR extrait de builder_air.nut. Choix du modele d'avion, regles de selection et sondes de rentabilite. */
 /* Evalue et planifie la meilleure liaison aerienne en testant les combinaisons
  * grand aeroport (+gros/petit avion) et petit aeroport (+petit avion strictement). */
 function OpexAirPlanBetter(plan, bestPlan)
@@ -32,7 +32,7 @@ function OpexAirPlaneInRange(plane, distance)
 
 
 
-/* M3/G12 : comparaison PASSIVE du plan air deja elu contre les autres appareils compatibles avec
+/* Comparaison passive du plan aerien retenu avec les autres appareils compatibles avec
  * le meme type d'aeroport, sur la meme distance/demande et avec le meme nombre initial d'avions. */
 function OpexProbeAirEquipmentRoi(catalog, plan, phase)
 {

@@ -82,7 +82,7 @@ function OpexIncrementalUpdateProjects(projects, catalog, budget, lines, capital
   };
 
   local newWinners = {};
-  local recycledKeys = {};
+  local recycledKeys = DECISION_LOG ? {} : null;
   local cacheScanned = 0;
   local cacheRetained = 0;
   local abandonFiltered = 0;
@@ -120,11 +120,12 @@ function OpexIncrementalUpdateProjects(projects, catalog, budget, lines, capital
           isValid = OpexCandidateStillValidIndexed(p, lines, abandonedPairs, ctx);
         }
         if (!isValid) continue;
-        local recycledKey = OpexProjectAttemptKey(p);
-        if (!(recycledKey in recycledKeys)) recycledKeys[recycledKey] <- true;
-        /* Mesure seulement : marquer les objets qui traversent REELLEMENT
-         * le replay incremental. Le champ n'est jamais lu hors du diagnostic. */
-        if (DECISION_LOG) p.recycledSinceGeneration <- true;
+        /* Seul le journal des decisions lit ces cles, apres revalidation. */
+        if (DECISION_LOG) {
+          local recycledKey = OpexProjectAttemptKey(p);
+          if (!(recycledKey in recycledKeys)) recycledKeys[recycledKey] <- true;
+          p.recycledSinceGeneration <- true;
+        }
         OpexProjectRememberAll(newWinners, p, stats);
         cacheRetained++;
       }

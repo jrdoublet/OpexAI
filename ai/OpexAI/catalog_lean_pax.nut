@@ -37,7 +37,7 @@ function OpexCatalogPaxScan(catalog, lines, out, stats, abandoned, profile, cand
     local nearby = batch == null ? lines : OpexRailBatchLines(batch, lines, town.tile);
     local service = OpexOriginService(nearby, town.tile);
     served.append(service);
-    // EB14 shares its stats across bands and never counts towns per band.
+    // Rail batches share their stats across bands and never count towns per band.
     if (unit == null) {
       if (service != null) stats.townsServed++; else stats.townsUnserved++;
     }
@@ -110,7 +110,7 @@ function OpexCatalogPaxScan(catalog, lines, out, stats, abandoned, profile, cand
           OpexObserveTownRatingExposure("rail", "candidate_gen", tb);
         }
       }
-      // EB14 counts served pairs before checking the abandonment key.
+      // Rail batches count served pairs before checking the abandonment key.
       local skip = abandoned != null && ("pax|" + cargo + "|" + (ta < tb ? ta : tb)
           + "|" + (ta < tb ? tb : ta)) in abandoned;
       if (unit == null && skip) continue;

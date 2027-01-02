@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 jrdoublet
-/* H6 : dimensionner le premier evitement voyageurs pour les voitures que
- * le quai existant peut accueillir. V284 reprend clearTiles aux extensions.
+/* Dimensionner le premier evitement voyageurs pour les voitures que
+ * le quai existant peut accueillir. La croissance de la rame reprend clearTiles aux extensions.
  * Seul le curseur de la geometrie appartient a la ligne. Ces deux tables
  * transitoires indiquent a quelle recherche il appartient entre deux tours. */
 SIDING_FULL_TRY <- {};

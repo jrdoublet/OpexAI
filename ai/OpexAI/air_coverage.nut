@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 jrdoublet
-/* Module AIR extrait de builder_air.nut : caches, couverture, catchment et shadow de demande des aeroports. */
+/* Module AIR extrait de builder_air.nut. Caches et estimation de la demande dans la zone de couverture des aeroports. */
 /* Generation transitoire : les curseurs gardent leur table entre tranches,
  * mais pas le droit de reutiliser une geometrie/concurrence invalidee. */
 OPEX_AIR_ENDPOINT_EPOCH <- 0;
@@ -265,7 +265,7 @@ function OpexAirCoverageLast(x, y, east, south)
  * calcule ici (STATION_NEW ne le verifie pas). Un spread < 4 (lecture invalide)
  * est refuse, comme OpexRailFindSpreadJoinPlans, sans repli. station.distant_join_stations
  * a 0 interdit de joindre une piece non contigue : aucune piece dans ce cas. */
-function OpexAirJoinedAllSelect(airportTile, airport, town, paxCargo, stationId, build)
+function OpexAirJoinedAllSelect(airportTile, airport, town, paxCargo, stationId, build, access = false)
 {
   local result = { tiles = [], marginalTotal = 0, candidates = 0, evals = 0, ops = -1, ticks = 0 };
   local t0 = AIController.GetTick();
@@ -390,6 +390,22 @@ function OpexAirJoinedAllSelect(airportTile, airport, town, paxCargo, stationId,
       local ok = AIRoad.BuildDriveThroughRoadStation(
           tile, tryFront, AIRoad.ROADVEHTYPE_BUS, testStation);
       test = null;
+      if (access) {
+        if (ok && shield.GetCosts() > OpexAvailableCapital()) {
+          result.retry <- true;
+          ok = false;
+        } else if (!ok) {
+          local err = AIError.GetLastError();
+          // Only a connected road with additional coverage can justify trees.
+          if (access == "probe" && err == AIError.ERR_LOCAL_AUTHORITY_REFUSES
+              && !result.tiles.len() && OpexStopRoadForTrees(tile, town.id)) {
+            result.restore <- true;
+            return result;
+          }
+          if (err == AIError.ERR_NOT_ENOUGH_CASH || err == AIError.ERR_LOCAL_AUTHORITY_REFUSES)
+            result.retry <- true;
+        }
+      }
       shield = null;
       if (ok) {
         front = tryFront;
@@ -400,9 +416,14 @@ function OpexAirJoinedAllSelect(airportTile, airport, town, paxCargo, stationId,
     if (build) {
       local ok = AIRoad.BuildDriveThroughRoadStation(tile, front, AIRoad.ROADVEHTYPE_BUS, stationId);
       if (!ok && AIError.GetLastError() == AIError.ERR_LOCAL_AUTHORITY_REFUSES) {
+        if (access) {
+          result.retry <- true;
+          break;
+        }
         OpexBoostTownRating(town.id, 800, 40);
         ok = AIRoad.BuildDriveThroughRoadStation(tile, front, AIRoad.ROADVEHTYPE_BUS, stationId);
       }
+      if (!ok && access && AIError.GetLastError() == AIError.ERR_NOT_ENOUGH_CASH) result.retry <- true;
       if (!ok) continue;
       OpexAirInvalidateSiteValidity();
       if (DECISION_LOG) {

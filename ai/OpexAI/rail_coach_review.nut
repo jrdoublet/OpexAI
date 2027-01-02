@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 jrdoublet
-// Une transaction V284 conserve la locomotive, ses ordres et son chargement.
+// L'ajout d'un evitement conserve la locomotive, ses ordres et son chargement.
 function OpexCoachPending(owner)
 {
   return OpexRailGrowBusy(owner) && ("coach" in owner._trainGrowthState.pending);
@@ -160,6 +160,9 @@ function OpexCoachTickBase(owner, line, p)
         foreach (other, _ in AIVehicleList())
           if (AIVehicle.GetLocation(other) == p.depot && AIVehicle.GetEngineType(other) == p.coach)
             p.stock.append(other);
+        if (!MODE_RAIL || !OpexModeAllowedByGame("rail")) reason = "cancel";
+      }
+      if (reason == "grow") {
         p.phase = "building";
         p.car = AIVehicle.BuildVehicle(p.depot, p.coach);
         if (!AIVehicle.IsValidVehicle(p.car)) reason = "build_failed";
@@ -267,8 +270,8 @@ function OpexCoachTick(owner, line, p)
   local v = p.vehicle;
   local guarded = ("loopCoach" in p) || OpexLongGoodsIsLoopLine(line);
   if (guarded && AIVehicle.IsValidVehicle(v)) {
-    // Une ancienne sauvegarde n'a pas loopCoach. Reconstituer la garde de
-    // l'envoi depuis la ligne, sans intercepter celle des lignes converties.
+    // Save peut suivre state.pending = p avant que OpexCoachLoopSend
+    // inscrive loopCoach. La ligne suffit pour reconnaitre la boucle.
     if (p.phase == "depot" && !OpexCoachLoopDepotReady(line, p)) return;
     if (AIVehicle.IsStoppedInDepot(v) && !(line != null && ("scrapping" in line) && line.scrapping)
         && !(owner._vehiclesToRetire != null && v in owner._vehiclesToRetire)) {
@@ -284,7 +287,7 @@ function OpexCoachSelect(owner)
 {
   if (OpexRailGrowBusy(owner)) return false;
   if (!SAVE_FULL_STATE || owner._lines == null || owner._lines.len() == 0 || owner._catalog == null
-      || owner._railLongV2Pending != null || owner._v257Pending != null || owner._railSearch != null) return false;
+      || owner._locoReplacePending != null || owner._railSearch != null) return false;
   if (owner._trainGrowthState == null) owner._trainGrowthState = { nextDate = 0, dates = {}, loops = {}, pending = null };
   local state = owner._trainGrowthState;
   if (!("coachSamples" in state)) {

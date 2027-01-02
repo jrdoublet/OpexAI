@@ -28,7 +28,7 @@ function OpexAirRest()
  * main au catalogue. Au reveil, le bit 4 d'air_scan_fix voit une signature etrangere et reprend. */
 function OpexAirContinueRebuildRested(owner, task, year)
 {
-  local s = ("c78AirRebuild" in task) ? task.c78AirRebuild : null;
+  local s = ("airRebuildState" in task) ? task.airRebuildState : null;
   if (s != null && typeof s == "table" && year > owner._startYear && owner._projects != null
       && !owner._regenerateAfterLoad && OpexAirPhaseCurrent(s) == "air_cat_scan"
       && !OpexScanOutdated(owner, s, year) && OpexAirRest()) {

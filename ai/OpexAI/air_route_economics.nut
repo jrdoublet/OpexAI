@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 jrdoublet
-/* Module AIR extrait de builder_air.nut (R11) : economie historique des routes et reconciliation de construction. */
+/* Module AIR extrait de builder_air.nut. Economie des lignes aeriennes et rapprochement avec les couts de construction. */
 /* Economie et dimensionnement optimal de flotte selon les caracteristiques du vehicule.
  * serviceScan reste un argument positionnel, toujours false : il leve le plafond d'appareils. */
 function OpexAirEconomics(catalog, airport, plane, distance, monthlyPax,
@@ -80,7 +80,7 @@ function OpexAirPlaneLifeYears(plane)
   return years >= 1 ? years : 1;
 }
 
-/* G4 : Reconcile le contrat economique d'une ligne air avec ce qui a ete effectivement pose.
+/* Rapprocher le devis d'une ligne aerienne du cout des installations reellement construites.
  * Les arrets joints n'ajoutent que leur bassin marginal hors couverture de l'aeroport et la flotte
  * est figee au nombre reellement construit. Le cout comptable final remplace le capital estime,
  * puis amortissement, profit et ROI sont derives ensemble. */
@@ -95,9 +95,9 @@ function OpexAirReconcileActualBuild(catalog, plan, result)
   if (monthlyPax < 10) monthlyPax = 10;
   local newAirports = (("reuseA" in plan) && plan.reuseA ? 0 : 1)
       + (("reuseB" in plan) && plan.reuseB ? 0 : 1);
-  /* C121 causal ne doit jamais etre reecrit par l'economie AIR legacy apres le
+  /* Le modele simplifie ne doit jamais ecraser les resultats du modele physique apres le
    * chantier. OpexBuildAirRoute vient de publier la soute PASS/MAIL exacte dans
-   * C121_AIR_ENGINE_CAPACITY_OBS : reutiliser donc le meme modele C121, flotte
+   * OPEX_AIR_ENGINE_CAP_OBSERVED. Reutiliser donc le meme modele physique, flotte
    * figee au nombre effectivement construit. */
   local economics = ("airRouteDemand" in plan)
       ? OpexAirEngineEconomics(catalog, plan, plan.plane, actualPlanes)
@@ -123,15 +123,15 @@ function OpexAirReconcileActualBuild(catalog, plan, result)
   plan.economics = economics;
 }
 
-/* G4/B9 : contrat pre-chantier des arrets joints.
+/* Estimation des arrets joints avant chantier.
  * Les arrets sont optionnels et leur cout exact depend du site et d'eventuelles depenses
- * d'autorite locale. Le 5x6 B9 a invalide BT_BUS_STOP comme estimateur du cout traversant.
+ * d'autorite locale. BT_BUS_STOP ne permet pas de chiffrer un arret traversant.
  * On ne melange donc plus un faux cout connu avec une demande inconnue : les deux restent
  * nuls a l'election et sont remplaces par leurs valeurs mesurees apres chantier. */
 function OpexAirReserveJoinedStops(catalog, plan)
 {
   if (plan == null || !("economics" in plan)) return;
-  /* B9/08.6 : extension optionnelle apres le coeur aeroport+avion. Le 5x6
+  /* Extension facultative une fois l'aeroport et l'avion en place. Le releve des couts
    * mesure 450..2250 GBP par arret selon le site/autorite : BT_BUS_STOP n'est
    * pas une reserve exacte. Avant chantier, cout ET demande joints restent a
    * zero ; apres chantier, actualCost et catchment union reel sont reconcilies. */

@@ -524,7 +524,7 @@ function OpexCatalogBounds(catalog)
 function OpexRoadDistanceAllowed(catalog, distance, stats)
 {
   local b = OpexCatalogBounds(catalog);
-  /* ROAD1Y : pendant une generation par bandes, seule la bande courante compte. */
+  /* Pendant une generation par bandes, seule la bande courante compte. */
   if (ROAD_FREIGHT_DIST_BANDS && ROAD_FREIGHT_ACTIVE_BAND >= 0) {
     local band = ROAD_FREIGHT_BAND_LIMITS[ROAD_FREIGHT_ACTIVE_BAND];
     local bandMin = band[0] > b.roadMin ? band[0] : b.roadMin;
@@ -642,7 +642,7 @@ function OpexGetCandidateTownEndpoints(candidate)
   return res;
 }
 
-/* PUB-04 : implementation independante du contrat municipal (2026-11-19).
+/* Implementation independante de la regle municipale.
  * La tolerance permissive autorise immediatement la station.
  * Sinon, refuser une ville invalide ou une note trop basse,
  * en conservant l'autorisation explicite de la valeur NONE. */
@@ -789,7 +789,7 @@ function OpexMakeCandidate(catalog, kind, cargo, srcTile, dstTile, monthly, orig
     }
   }
   local economicsMark = profile != null ? OpexOpsMeasureBegin() : null;
-  /* C41.33 donne le total ; C41.34 le republie avec ses sous-phases afin que les sorties
+  /* La premiere sonde totalise les couts, la seconde detaille les phases afin que les sorties
    * precoces de OpexLineEconomics restent visibles comme reliquat de preparation. */
   local freightEconomicsMark = (profile != null && kind == "freight" && (PROFILE_RAIL_FREIGHT_ECON || PROFILE_RAIL_FREIGHT_ECON_DETAIL || PROFILE_RAIL_FREIGHT_ECON_SETUP || PROFILE_RAIL_FREIGHT_CONSIST)) ? OpexOpsMeasureBegin() : null;
   local economics = OpexLineEconomics(catalog, cargo, distance, monthly, kind, 0, null, profile, cruiseCache,
@@ -835,8 +835,8 @@ function OpexMakeCandidate(catalog, kind, cargo, srcTile, dstTile, monthly, orig
   else if (economics.oneWayDays <= 25) turnoverBonus = 115;
   else if (economics.oneWayDays <= 45) turnoverBonus = 100;
   else turnoverBonus = 60;
-  /* C32 : un forfait n'est pas une estimation. Le monopole (+40 %) et la chaine (+35 %) deplacaient
-   * le classement sans rien predire, et C27 avait deja du les sortir du numerateur de densite parce
+  /* Un forfait n'est pas une estimation. Le monopole (+40 %) et la chaine (+35 %) deplacaient
+   * le classement sans rien predire. Ces bonus etaient deja exclus du numerateur de densite parce
    * qu'ils faussaient un diagnostic entier. Tous les modes concourent desormais
    * sur leur ROI estime. */
   local freightBonus = 100;
@@ -877,7 +877,7 @@ function OpexMakeCandidate(catalog, kind, cargo, srcTile, dstTile, monthly, orig
     vehicleCost = economics.vehicleCost,
     immobilise = ("immobilise" in economics) ? economics.immobilise : 0,
     roi = effectiveRoi,
-    /* B6 diagnostic : le bonus de rotation agit sur ratio/TopK en amont, pas sur ce roi. */
+    /* Diagnostic du portefeuille. Le bonus de rotation agit sur ratio/TopK en amont du calcul de roi. */
     turnoverBonus = turnoverBonus,
     freightBonus = freightBonus,
     isTransformer = isTransformer,
@@ -892,7 +892,7 @@ function OpexMakeCandidate(catalog, kind, cargo, srcTile, dstTile, monthly, orig
     opcodeRatio = opcodeRatio,
     isLowRatio = isLowRatio,
   };
-  /* V163 : le second cargo n'est garde que s'il a trouve place dans la rame. */
+  /* Le second cargo est garde seulement s'il a trouve place dans la rame. */
   if (("wagons2" in economics) && economics.wagons2 > 0) {
     candidate.cargo2 <- economics.cargo2;
     candidate.monthly2 <- economics.monthly2;
@@ -1104,7 +1104,7 @@ function OpexRoadFreightServedIndex(lines, cargoFilter = null)
   local radius = ORIGIN_SEPARATION - 1;
   foreach (line in lines) {
     if (("mode" in line) && line.mode != "rail" && line.mode != "road") continue;
-    /* ROAD100-22 : une gare COAL n'epuise ni WOOD ni IORE. Une ligne
+    /* Une gare COAL n'epuise ni WOOD ni IORE. Une ligne
      * legacy sans cargo reste conservativement bloquante. */
     if (cargoFilter != null && ("cargo" in line) && line.cargo != cargoFilter) continue;
     /* Opt-in airport passenger feeders (including incomplete recovery
@@ -1113,9 +1113,7 @@ function OpexRoadFreightServedIndex(lines, cargoFilter = null)
     if (("purpose" in line) && (
         line.purpose == "airport_feeder"
         || line.purpose == "city_feeder"
-        || line.purpose == "airport_feeder_recovery"
-        || line.purpose == "airport_rail_feeder"
-        || line.purpose == "airport_rail_feeder_recovery")) continue;
+        || line.purpose == "airport_feeder_recovery")) continue;
     local origins = [line.originA, line.originB];
     foreach (origin in origins) {
       local ox = AIMap.GetTileX(origin);
@@ -1617,7 +1615,7 @@ function OpexRailOpenBAlreadyCovered(catalog, lines, cargo, dstTile, mother)
  * l'etage 1 lineaire en nombre d'industries plutot que quadratique sur tout le catalogue. */
 function OpexFreightCandidates(catalog, lines, out, stats, abandonedPairs = null, profile = null, cruiseCache = null, freightCargo = null, targetKind = null, targetId = -1)
 {
-  /* C41.44 : les lignes sont immuables pendant une generation ; une ville peut donc reutiliser
+  /* Les lignes sont immuables pendant une generation. Une ville peut donc reutiliser
    * exactement son resultat OpexOriginService, y compris null et l'etat blocked. */
   local townServiceCache = {};
   local preparationMark = profile != null ? OpexOpsMeasureBegin() : null;
@@ -1678,8 +1676,8 @@ function OpexFreightCandidates(catalog, lines, out, stats, abandonedPairs = null
         }
         stats.pairsTotal++;
         local sd = served[di];
-        /* V179 : source neuve, destination deja desservie : on garde la paire, V178 la rattache.
-         * Ce chemin n'est pas marque convergent : V264 ne s'execute que dans l'exclusion. */
+        /* Avec une source neuve et une destination desservie, garder la paire et joindre la gare existante.
+         * Ce chemin n'est pas convergent. La recherche d'une gare voisine exige une exclusion. */
         local keepServedDestination = ss == null && sd != null;
         if (sibling != null && sd == null) {
           if (OpexRailOpenBAlreadyCovered(catalog, lines, cargo, industries[di].tile, sibling)) {
@@ -1694,7 +1692,7 @@ function OpexFreightCandidates(catalog, lines, out, stats, abandonedPairs = null
           if (kept != null) out.append(kept);
           continue;
         }
-        /* V264 ne raccorde que la destination B d'une origine A libre. Une soeur qui
+        /* Le raccordement concerne uniquement la destination B d'une origine A libre. Une gare soeur qui
          * reutilise deja A devrait raccorder DEUX gares : aucun plan ne le garantit. */
         if (sibling != null && sd != null) {
           if (DECISION_LOG) OpexDecide("RAIL_OPEN_REJECT", "reason=both_ends_served src="
@@ -1741,8 +1739,8 @@ function OpexFreightCandidates(catalog, lines, out, stats, abandonedPairs = null
       if (hasTownSinks) {
         local townMark = profile != null ? OpexOpsMeasureBegin() : null;
         local townSinks = catalog.townAcceptors[cargo];
-        /* v233l_reemit : les couples retenus de cette source passent d'abord (k < 0), dans
-         * leur part de tranche, puis les villes du curseur (k >= 0). Hors V233L, reemit
+        /* Les couples retenus de cette source passent d'abord (k < 0), dans
+         * leur part de tranche, puis les villes du curseur (k >= 0). Hors fret longue distance, reemit
          * est null, reemitSteps vaut 0 et la boucle est l'historique. */
         local reemit = longGood != null ? OpexLongGoodsBeginReemit(longGood, source, cargo, townSinks) : null;
         local reemitSteps = reemit != null ? reemit.towns.len() : 0;
@@ -1763,7 +1761,7 @@ function OpexFreightCandidates(catalog, lines, out, stats, abandonedPairs = null
           if (targetKind == "town" && targetId >= 0 && town.id != targetId) continue;
           local townGuardMark = (profile != null && PROFILE_RAIL_FREIGHT_GUARDS) ? OpexOpsMeasureBegin() : null;
           if (abandonedPairs != null) {
-            /* G9S1 : utiliser "t" + town.id au lieu de GetIndustryID (qui retourne -1
+            /* Utiliser "t" + town.id au lieu de GetIndustryID (aucune industrie valide
              * pour une ville), en coherence avec OpexAbandonedPairKey. */
             local pairKey = "freight|" + cargo + "|" + source.id + "|t" + town.id;
             if (pairKey in abandonedPairs) {
@@ -1796,7 +1794,7 @@ function OpexFreightCandidates(catalog, lines, out, stats, abandonedPairs = null
             }
             continue;
           }
-          /* v233l_dest_shared : la gare de biens V233L est posee par l'entonnoir de site
+          /* La gare destinee aux biens longue distance est choisie par le filtre de sites
            * autour de la ville, pas au centre ; une ligne rail OpexAI deja presente pres
            * du centre (voyageurs en pratique) ne la bloque donc pas. Seuls les couples
            * ordinaires (longGood nul, donc sans couple retenu) sont refuses ici. */
@@ -1833,7 +1831,7 @@ function OpexFreightCandidates(catalog, lines, out, stats, abandonedPairs = null
             candidate.dstTown <- town.id;
             if (originCargoWhy != null && longGood == null) candidate.originCargoKeep <- originCargoWhy;
             if (longGood != null) {
-              candidate.v233LongGood <- true;
+              candidate.longGoodsRoute <- true;
               candidate.goodsInputStation <- longGood.row.station;
               local siteMark = OpexOpsMeasureBegin();
               local siteCheck = OpexLongGoodsPreflightSites(catalog, candidate);
@@ -1870,8 +1868,8 @@ function OpexFreightCandidates(catalog, lines, out, stats, abandonedPairs = null
         }
         if (profile != null) profile.freightTownOps += OpexOpsMeasureEnd(townMark);
         if (longGood != null) OpexLongGoodsFinishSource(longGood, source);
-        /* Biens courts : usine V233L liberee, villes plus proches que
-         * V233L_DISTANCE_MIN offertes en paires ordinaires ; le portefeuille arbitre court/long. */
+        /* Biens a courte distance. Une fois l'usine liberee, les villes plus proches que
+         * LONG_GOODS_DISTANCE_MIN sont candidates ordinaires. Le portefeuille arbitre entre court et long. */
         if (longGood != null && ss == null && originCargoWhy != null
             && targetKind != "industry" && targetKind != "town") {
           for (local k = 0; k < townSinks.len(); k++) {
@@ -2047,7 +2045,7 @@ function OpexBands(all)
  *
  * Trois familles de candidats, la deuxieme et la troisieme etant l'objet meme de la manoeuvre --
  * "des petites lignes courtes avec du cargo" :
- *   1. ville <-> ville, passagers (l'ancienne liaison bus v1, desormais une famille parmi trois) ;
+ *   1. ville <-> ville, voyageurs en bus, une des trois familles de candidats,
  *   2. industrie -> industrie, un cargo produit par l'une et accepte par l'autre ;
  *   3. industrie -> ville, pour les cargos qu'une ville accepte (biens, nourriture...) -- la
  *      famille la plus dense sur nos cartes, parce que les villes sont nombreuses et proches des
@@ -2138,7 +2136,7 @@ function OpexMakeRoadCandidate(catalog, kind, cargo, src, dst, srcTown, dstTown,
     dst = dst,
     /* -1 = extremite industrielle : le site d'arret se cherche dans un petit rayon autour de la
      * tuile de l'industrie. Un identifiant de ville >= 0 contraint au contraire la recherche a
-     * rester dans cette ville (AITile.GetClosestTown), comme le faisait la v1. */
+     * rester dans cette ville (AITile.GetClosestTown). */
     srcTown = srcTown,
     dstTown = dstTown,
     distance = distance,
@@ -2299,7 +2297,7 @@ function OpexRoadSoloPaxCandidates(catalog, lines, out, stats,
         if (ROAD_BUS_NATIVE_SITES && src.site != null && dst.site != null) {
           candidate.siteA <- src.site;
           candidate.siteB <- dst.site;
-          candidate.road1yBusSite <- true;
+          candidate.nativeBusSite <- true;
         }
         out.append(candidate);
         positive++;
@@ -2324,7 +2322,7 @@ function OpexRoadSoloPaxCandidates(catalog, lines, out, stats,
  * tuile, elle n'a pas la dilution geometrique d'une ville (cf. TOWN_CATCHMENT_SHARE_PCT). */
 /* `profile` ne sert qu'a separer le cout du fret en checkpoints candidats. Les trois
  * tranches restent synchrones : aucune ne modifie le vivier ni n'est reprise entre deux tours. */
-/* ROAD100-21 : la meme liste d'admission est utilisee par les chemins
+/* La meme liste d'admission est utilisee par les chemins
  * synchrones et asynchrones, sans multiplier les appels au generateur PAX.
  * Le generateur par tranches possede deja ses propres unites fret par cargo : ne pas les doubler. */
 function OpexRoadDiverseFreightSet(catalog, primary)
@@ -2391,7 +2389,7 @@ function OpexRoadFreightCandidates(catalog, lines, out, stats, abandonedPairs = 
     local servedIndustryCargo = servedIndustry;
     local servedTownCargo = servedTown;
     local sinks = (cargo in catalog.acceptors) ? catalog.acceptors[cargo] : [];
-    /* C41.20 : la liste est locale au cargo et a cette generation. Les appels API anticipes sont
+    /* La liste est locale au cargo et a cette generation. Les appels API anticipes sont
      * purs ; ils ne changent ni l'industrie, ni le filtre de distance, ni l'ordre des candidats. */
     local townTargets = OpexRoadFreightAcceptedTowns(towns, servedTownCargo, cargo, truckCoverage);
     if (townTargets != null) stats.townAcceptancePrefiltered += towns.len() - townTargets.len();
@@ -2450,11 +2448,11 @@ function OpexRoadFreightCandidates(catalog, lines, out, stats, abandonedPairs = 
       }
       if (profile != null) profile.freightIndustryOps += OpexOpsMeasureEnd(industryMark);
 
-      /* C41.19 pose des marques internes autour des deux appels chers : ne jamais les imbriquer
+      /* Le profilage des villes pose des marques autour des deux appels chers. Ne jamais les imbriquer
        * dans la mesure globale town, qui peut traverser un suspend. */
       local townMark = (profile != null && !PROFILE_ROAD_FREIGHT_TOWN)
           ? OpexOpsMeasureBegin() : null;
-      /* L'index C41.20 saute les villes deja servies avant la boucle. Les enumerer ici sous
+      /* L'index des villes acceptant ce cargo saute les villes deja servies avant la boucle. Les enumerer ici sous
        * sonde conserve exactement cet index et rend ce second site de rejet visible. */
       if (PROBE_ROAD_ORIGIN_RELAX && townTargets != null) {
         for (local ti = 0; ti < towns.len(); ti++) {
@@ -2479,7 +2477,7 @@ function OpexRoadFreightCandidates(catalog, lines, out, stats, abandonedPairs = 
         local distance = AIMap.DistanceManhattan(source.tile, towns[t].tile);
         if (!OpexRoadDistanceAllowed(catalog, distance, stats)) continue;
         if (abandonedPairs != null) {
-          /* G9S1 : "t" + towns[t].id, en coherence avec OpexAbandonedPairKey. */
+          /* Former la cle avec "t" + towns[t].id, comme dans OpexAbandonedPairKey. */
           local pairKey = "freight|" + cargo + "|" + source.id + "|t" + towns[t].id;
           if (pairKey in abandonedPairs) continue;
         }
@@ -2557,7 +2555,7 @@ function OpexBuildRoadCandidates(catalog, budget, lines, abandonedPairs = null, 
   local freightMark = (profile != null && !PROFILE_ROAD_FREIGHT && !PROFILE_ROAD_FREIGHT_TOWN)
       ? OpexOpsMeasureBegin() : null;
   if (ROAD_FREIGHT_DIST_BANDS && targetKind == null && targetId < 0) {
-    /* ROAD1Y : bandes longues d'abord ; la premiere bande non vide l'emporte. */
+    /* Commencer par les bandes longues. La premiere bande non vide l'emporte. */
     try {
       for (local band = 0; band < ROAD_FREIGHT_BAND_LIMITS.len(); band++) {
         local before = all.len();
@@ -2578,7 +2576,7 @@ function OpexBuildRoadCandidates(catalog, budget, lines, abandonedPairs = null, 
   }
   if (ROAD_SOLO_PAX_ENABLED)
     OpexRoadSoloPaxCandidates(catalog, lines, all, stats, abandonedPairs, targetKind, targetId);
-  /* ROAD100-29 : diagnostics seulement. Aucun ajout dans `all`, donc TopK,
+  /* Diagnostic seulement. Aucun ajout dans `all`, donc TopK,
    * classement, projet et chantier restent exactement ceux d'avant. */
   if (freightMark != null) {
     profile.freightOps += OpexOpsMeasureEnd(freightMark);

@@ -42,7 +42,7 @@ function OpexRailLoopStartBought(owner, line)
 {
   if (!("trains" in line) || !("vehicles" in line) || line.vehicles == null) return;
   if (OpexRailGrowBusy(owner) && owner._trainGrowthState.pending.lineId == line.lineId) return;
-  if (owner._v257Pending != null && owner._v257Pending.lineId == line.lineId) return;
+  if (owner._locoReplacePending != null && owner._locoReplacePending.lineId == line.lineId) return;
   local known = {};
   foreach (train in line.vehicles) known.rawset(train, true);
   if (known.len() <= line.trains) return;
@@ -145,7 +145,7 @@ function OpexRailLoopClearSignals(route, flow)
 }
 
 /* Recherche perdue au chargement : relancee tout de suite, sans attendre de nouveau une rame pleine. Comme
- * OpexRailLoopSelect, pas sur la ligne dont la rame est en cours de remplacement (V284) : a la passe suivante. */
+ * OpexRailLoopSelect, sauf pendant le remplacement de la rame. Dans ce cas, attendre la passe suivante. */
 function OpexRailLoopRestart(owner, line, now)
 {
   if (OpexRailGrowBusy(owner) && owner._trainGrowthState.pending.lineId == line.lineId) return false;

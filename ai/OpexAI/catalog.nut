@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 jrdoublet
 /* Catalogue des cargos, materiels, producteurs et destinations.
- * Les rafraichissements complets et cibles sont pilotes par l'ordonnanceur et C80.
+ * L'ordonnanceur et la file reactive pilotent les rafraichissements complets et cibles.
  * Le type de rail suit rail_engine_value : plus petit ID disponible sous bit 4 (defaut 53),
  * plus grand ID sinon ; le choix economique du bit 8 peut ensuite le remplacer.
  */
@@ -14,7 +14,7 @@
  * le constructeur relit donc chaque vehicule reel et rejette un NewGRF plus long plutot que de
  * croire cette deduction vanilla. */
 /* Preference par ID de type disponible : minimum sous bit 4, maximum sinon.
- * Le catalogue natif trie les IDs ; PO01C conserve sa boucle avec checkpoints. */
+ * Le catalogue natif trie les ID. La generation asynchrone conserve sa boucle avec points de reprise. */
 function OpexRailTypePreferred(candidate, chosen)
 {
   /* RAIL-ENGINE-VALUE bit 4 : voie classique (plus petit type disponible), comme AAAHogEx. */
@@ -272,7 +272,7 @@ function OpexRailEconomicChoices(locos, wagon, maxWagons, cargo, distance, cache
     /* Les lignes bornees par la production rendent le profit presque insensible a la locomotive
      * (ecarts de quelques % mesures le 17/11). Dans la bande RAIL_ENGINE_TIE_PCT du meilleur, on
      * garde la locomotive qui monte le plus vite avec la rame la plus longue du quai : la ligne
-     * grandira (marge de rame, V284) et le relief reel est inconnu avant A*. */
+     * grandira (marge d'allongement des rames) et le relief reel est inconnu avant A*. */
     local best = null;
     local bestClimb = -1;
     foreach (c in scores) {
@@ -534,7 +534,7 @@ function OpexRailEffectiveSpeed(loco, wagon, wagons, distance, profile = null, c
       profile.paxCruiseKeys[cruiseKey] <- true;
       profile.paxCruiseUniqueKeys++;
     }
-    /* C41.37 : exactement la cle que le cache fret proposera, mais isolee du pax. */
+    /* Meme cle que dans le cache de fret, distincte de celle des voyageurs. */
     if (freightCruiseProfile) {
       if (cruiseKey in profile.freightCruiseKeys) profile.freightCruiseCacheableHits++;
       else {
@@ -618,9 +618,9 @@ class OpexCatalog {
   wagonByCargo = null;       // cargo -> {id, capacity, speed, price, weight, fullWeight}
   locoByCargoWagons = null;  // cargo -> [1 wagon..max] -> meilleur profil deja choisi
   locoByCargoWagonsDist = null; // RAIL-ENGINE-VALUE bit 8 : cargo -> [{distance, choices}]
-  wagonChoicesByCargo = null; // M3 probe only: cargo -> tous les wagons + choix loco associes
+  wagonChoicesByCargo = null; // Sonde de rentabilite uniquement. Chaque cargo renvoie aux wagons et locomotives associes.
   platformLength = 0;        // AIGameSettings station.station_spread, lu une fois par annee
-  maxTrainLength = 0;        // V207 : vehicle.max_train_length (tuiles), lu avec station_spread
+  maxTrainLength = 0;        // vehicle.max_train_length (tuiles), lu avec station_spread
   railCoverage = 0;          // rayon exact de AIStation.STATION_TRAIN, lu avec les autres proprietes rail
   freightTrainMultiplier = 1;
   costTrackPerTile = 0;
@@ -631,7 +631,7 @@ class OpexCatalog {
   airport = null;      // {type, width, height, coverage, price, maintenance} ou null
   plane = null;        // {id, capacity, speed, price, runningCost, maxOrderDistance} ou null
   airCombos = null;    // [{kind="large"|"small", airport={...}, plane={...}}] ou null
-  airPlaneChoicesByAirport = null; // M3/C68: airport type -> appareils compatibles
+  airPlaneChoicesByAirport = null; // Associer chaque type d'aeroport aux appareils compatibles.
 
   ships = null;        // [{id, capacity, speed, price, runningCost, maxOrderDistance}]
   maxShipPrice = 0;
@@ -644,7 +644,7 @@ class OpexCatalog {
    * moteur mais du cargo (CC_PASSENGERS pour les bus, aire de chargement sinon).
    * Un bus ne peut pas charger sur une aire pour camions. */
   roadEngineByCargo = null;
-  roadEngineChoicesByCargo = null; // M3 probe only: cargo -> vehicules compatibles
+  roadEngineChoicesByCargo = null; // Sonde de rentabilite uniquement. Chaque cargo renvoie aux vehicules compatibles.
   maxRoadVehiclePrice = 0;
   costRoadPerTile = 0;
   costRoadBusStop = 0;
@@ -690,7 +690,7 @@ class OpexCatalog {
   function _cargoArray(list);
 }
 
-/* M3/G12 : reproduit STRICTEMENT le departage locomotive courant pour un wagon alternatif.
+/* Appliquer exactement le meme departage entre locomotives pour un autre wagon.
  * La sonde equipment_roi_probe et le cache du lot O utilisent ce calcul.
  * Le chemin par defaut garde la boucle inline ci-dessous. */
 function OpexProbeRailLocoChoices(railLocos, wagon, maxWagons)
@@ -756,7 +756,7 @@ function OpexProbeRailLocoChoices(railLocos, wagon, maxWagons)
 
 /* Lot O, bit 2048. Only the pure composition choice is reusable. Every
  * refresh still reads live infrastructure, vehicle prices and availability.
- * The ordered key covers every integer read by M3 and OpexRailLocoBetter.
+ * The ordered key covers every integer read by the equipment probe and OpexRailLocoBetter.
  * Keep IDs, never old entries: the selected object must belong to this
  * generation's railLocos, including on ties and after a price change. */
 function OpexRailIndexChoices(catalog, maxWagons, cachedOnly = false)
@@ -838,7 +838,7 @@ function OpexCatalog::_refreshRail()
    * ordre. L'ancien "le dernier gagne" rendait le type de rail dependant du tri -- invisible a
    * 3 ans de partie ou un seul type est disponible, et instable des qu'il y en a plusieurs.
    * Comparer les identifiants pour rendre le choix independant de ce tri. */
-  /* OPCODE-AILIST L3 : la cle de tri native est l'ID, pas la valeur disponible=1.
+  /* Trier la liste native par identifiant. La valeur de disponibilite vaut 1 pour tous.
    * Begin() rend le maximum historique, ou le minimum sous bit 4 (actif au defaut). */
   types.Sort(AIList.SORT_BY_ITEM, AIList.SORT_DESCENDING);
   if ((RAIL_ENGINE_VALUE & 4) != 0) types.Sort(AIList.SORT_BY_ITEM, AIList.SORT_ASCENDING);
@@ -858,7 +858,7 @@ function OpexCatalog::_refreshRail()
   local engines = AIEngineList(AIVehicle.VT_RAIL);
   engines.Valuate(AIEngine.IsBuildable);
   engines.KeepValue(1);
-  /* RAIL-1999, bit 16 : sans ce filtre, le wagon retenu par cargo est le plus capacitaire de tous
+  /* Sans le filtre du bit 16, on retient pour chaque cargo le plus grand wagon de tous
    * les types de voie. Des que la compagnie dispose du monorail (premiere locomotive, 1998-1999 en
    * tempere), ses wagons plus grands l'emportent alors que `chosen` reste le rail classique : le
    * depot refuse chaque wagon et toute ligne neuve finit en NOTRAIN. Filtre natif, avant la boucle :
@@ -872,7 +872,7 @@ function OpexCatalog::_refreshRail()
       local cargo = AIEngine.GetCargoType(e);
       local capacity = AIEngine.GetCapacity(e);
       if (capacity <= 0) continue;
-      /* Un seul wagon retenu par cargo : le plus capacitaire. La sonde M3 conserve en parallele
+      /* Retenir le wagon de plus grande capacite par cargo. La sonde de rentabilite conserve en parallele
        * les alternatives SANS changer ce departage, y compris son premier-gagne en cas d'egalite. */
       local replaces = !(cargo in this.wagonByCargo) || capacity > this.wagonByCargo[cargo].capacity;
       if (!replaces && !EQUIPMENT_ROI_PROBE) continue;
@@ -1048,7 +1048,7 @@ function OpexCatalog::_refreshAir()
   this.airCombos = [];
   this.airPlaneChoicesByAirport = {};
   if (this.paxCargo < 0) return;
-  /* V166 : mode AIR coupe = catalogue vide, le meme chemin que sans appareil disponible. */
+  /* En mode aerien interdit, le catalogue est vide comme en l'absence d'appareils disponibles. */
   if (!MODE_AIR) return;
 
   local airportLargeTypes = [
@@ -1064,7 +1064,7 @@ function OpexCatalog::_refreshAir()
   local engines = AIEngineList(AIVehicle.VT_AIR);
   engines.Valuate(AIEngine.IsBuildable);
   engines.KeepValue(1);
-  /* OPCODE-AILIST L5 : refit passagers evalue une seule fois en natif sur la
+  /* Evaluer une seule fois en natif le reamenagement pour voyageurs sur la
    * liste deja construite, avant les parcours repetes par type d'aeroport. */
   engines.Valuate(AIEngine.CanRefitCargo, this.paxCargo);
   engines.KeepValue(1);
@@ -1180,7 +1180,7 @@ function OpexCatalog::_refreshWater()
   this.costDock = AIMarine.GetBuildCost(AIMarine.BT_DOCK);
   this.costWaterDepot = AIMarine.GetBuildCost(AIMarine.BT_DEPOT);
   if (this.paxCargo < 0) return;
-  /* V166 : mode EAU coupe = aucune coque au catalogue. */
+  /* En mode maritime interdit, aucune coque ne figure au catalogue. */
   if (!MODE_WATER) return;
   local engines = AIEngineList(AIVehicle.VT_WATER);
   engines.Valuate(AIEngine.IsBuildable);
@@ -1314,7 +1314,7 @@ function OpexCatalog::_refreshTowns()
       /* Rayon de repli historique 4 si le catalogue rail n'en fournit pas ; il n'est pas
        * deduit ici du mode consommateur. */
       local acceptance = AITile.GetCargoAcceptance(tile, cargo, 2, 2, this.railCoverage > 0 ? this.railCoverage : 4);
-      local acceptValid = acceptance >= 8; // EB-10 (adopte le 20/11/2026) : plus d'acceptation express fictive.
+      local acceptValid = acceptance >= 8; // Exiger une acceptation effective du cargo par la ville.
       if (acceptValid) {
         if (!(cargo in this.townAcceptors)) this.townAcceptors.rawset(cargo, []);
         this.townAcceptors[cargo].append(townObj);
@@ -1391,7 +1391,7 @@ function OpexAirCatalogAuditTownBatch(catalog)
 
 function OpexCatalog::_refreshIndustries()
 {
-  /* Les producteurs et les volumes qui ordonnent V276 viennent de ce catalogue. */
+  /* Les producteurs et les volumes qui ordonnent les tranches de candidats viennent de ce catalogue. */
   CARGO_ORDER_CACHE = null;
   this.industries = [];
   this.producers = {};
@@ -1433,13 +1433,13 @@ function OpexCatalog::_refreshIndustries()
   }
 }
 
-/* Lot O, 08 P2-4. Pendant ce seul rafraichissement synchrone, chaque
+/* Pendant ce seul rafraichissement synchrone, chaque
  * type memorise les tableaux a alimenter, producteurs puis accepteurs.
  * Les listes API et les insertions de cles gardent leur ordre d'origine.
- * L'iterateur PO01C conserve ses propres points de reprise. */
+ * L'iterateur asynchrone conserve ses propres points de reprise. */
 function OpexRefreshIndustriesBuckets()
 {
-  /* Les producteurs et les volumes qui ordonnent V276 viennent de ce catalogue. */
+  /* Les producteurs et les volumes qui ordonnent les tranches de candidats viennent de ce catalogue. */
   CARGO_ORDER_CACHE = null;
   this.industries = [];
   this.producers = {};
@@ -1554,7 +1554,7 @@ function OpexCatalog::refresh(budget, year)
     budget.end("cat_road");
   } else if (AIRoad.IsRoadTypeAvailable(AIRoad.ROADTYPE_ROAD)) {
     /* Sans catalogue route, aucun type de route courant n'est pose : les arrets joints aux
-     * aeroports (et leur prevision B9) echouaient alors tous en silence. Ce sont des arrets de
+     * aeroports (et leur prevision de captage) echouaient alors tous en silence. Ce sont des arrets de
      * l'aeroport, sans vehicule routier. Ils restent utiles avec mode_road = 0. */
     AIRoad.SetCurrentRoadType(AIRoad.ROADTYPE_ROAD);
   }

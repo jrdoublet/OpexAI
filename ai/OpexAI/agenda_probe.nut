@@ -250,7 +250,7 @@ function OpexAgendaProbeYearLine(st, year, date)
   local queue = st.queue;
   for (local i = 0; i < y.taskN.len(); i++) {
     if (y.taskN[i] == 0 || queue == null || i >= queue.len()) continue;
-    tasks += (tasks.len() ? "," : "") + OpexTaskExternalName(queue[i]) + ":" + y.taskN[i] + "/" + y.taskTicks[i] + "/" + y.taskOps[i];
+    tasks += (tasks.len() ? "," : "") + queue[i].name + ":" + y.taskN[i] + "/" + y.taskTicks[i] + "/" + y.taskOps[i];
   }
   // Tours du script ecoules depuis la ligne precedente (ou depuis le premier appel observe).
   local tick = AIController.GetTick();
@@ -384,7 +384,7 @@ function OpexAgendaProbeAfter(st, owner, pre, ops)
     m.repasses++;
     y.repasseTicks += st.taskTicks;
   } else m.vides++;
-  if (pre.items != null && kind != "repasse") OpexAgendaProbeWould(st, pre, task != null ? OpexTaskExternalName(task) : kind);
+  if (pre.items != null && kind != "repasse") OpexAgendaProbeWould(st, pre, task != null ? task.name : kind);
   // La date et le tick d'un increment sont ceux du point de choix : la file avance au debut de l'appel.
   if (cycle != pre.cycle) {
     y.cycles++;
@@ -396,7 +396,7 @@ function OpexAgendaProbeAfter(st, owner, pre, ops)
     st.incTick = pre.tick;
   }
   if (OpexAgendaProbeMonthOf(now) != OpexAgendaProbeMonthOf(pre.now)) {
-    st.span = task != null ? OpexTaskExternalName(task) : kind;
+    st.span = task != null ? task.name : kind;
     m.span = st.span;
   }
   st.lastEnd = tick;
@@ -554,7 +554,7 @@ OpexAI._runNextTaskBeforeAgenda <- OpexAI._runNextTask;
 OpexAI._runNextTask <- OpexRunNextTaskAgenda;
 OpexAI._runOrchestratorTickBeforeAgenda <- OpexAI._runOrchestratorTick;
 OpexAI._runOrchestratorTick <- OpexRunOrchestratorTickAgenda;
-// Par-dessus loop_counters.nut et loop_wait.nut (OpexLoadBusDistrictSettings, charge avant) : sous F1 et F2,
+// OpexLoadBusDistrictSettings charge d'abord loop_counters.nut et loop_wait.nut. Avec ces deux sondes,
 // le prix d'une tache comprend leur journal, et leurs lignes ne voient pas la sonde.
 OpexAI._dispatchTaskGuardedBeforeAgenda <- OpexAI._dispatchTaskGuarded;
 OpexAI._dispatchTaskGuarded <- OpexDispatchTaskGuardedAgenda;

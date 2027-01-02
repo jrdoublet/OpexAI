@@ -4,7 +4,7 @@
  * le 04/12/2026 ; reste la sonde passive d'exposition eau. */
 
 /* Bornes historiques de sonde, sans calibration documentee,
- * etape 21 P3-2. Le plancher 4000 n'est pas une preuve du cout d'une tranche. */
+ * a conserver comme bornes. Le plancher de 4000 opcodes ne donne pas le cout d'une tranche. */
 WATER_EXPOSURE_SLACK_MIN <- 4000;     // plancher de reliquat avant une tranche.
 WATER_EXPOSURE_LINE_MARGIN <- 8;      // tuiles autour de la boite englobante d'une nouvelle ligne.
 

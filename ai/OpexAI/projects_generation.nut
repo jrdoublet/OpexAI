@@ -318,8 +318,8 @@ function OpexCandidateStillValid(p, lines, abandonedPairs = null)
           if (OpexOriginServed(lines, p.src, true)) return false;
           if (OpexOriginServed(lines, p.dst, true)) return false;
         }
-      local towns = OpexGetCandidateTownEndpoints(p);
       if (PROBE_TOWN_RATING_EXPOSURE) {
+        local towns = OpexGetCandidateTownEndpoints(p);
         if (towns.srcTown >= 0) OpexObserveTownRatingExposure("road", "incremental_valid", towns.srcTown);
         if (towns.dstTown >= 0) OpexObserveTownRatingExposure("road", "incremental_valid", towns.dstTown);
       }
@@ -329,8 +329,8 @@ function OpexCandidateStillValid(p, lines, abandonedPairs = null)
 
   /* 3. Mode rail : les deux extremites servies excluent la ligne */
   if (mode == "rail") {
-    local towns = OpexGetCandidateTownEndpoints(p);
     if (PROBE_TOWN_RATING_EXPOSURE) {
+      local towns = OpexGetCandidateTownEndpoints(p);
       if (towns.srcTown >= 0) OpexObserveTownRatingExposure("rail", "incremental_valid", towns.srcTown);
       if (towns.dstTown >= 0) OpexObserveTownRatingExposure("rail", "incremental_valid", towns.dstTown);
     }
@@ -417,16 +417,29 @@ function OpexIncrRevalidateIndexContext(lines)
     local hasMode = ("mode" in line);
     local mode = hasMode ? line.mode : null;
 
-    /* 1. Doublons exacts : cargo + originA + originB dans les deux sens */
+    local isRail = !hasMode || mode == "rail";
+    local isRoad = hasMode && mode == "road";
+
+    /* Les deux sens et l'occupation fret partagent les memes prefixes. */
     if (hasCargo && hasOriginA && hasOriginB) {
-      ctx.exactLines.rawset(line.cargo + "|" + line.originA + "|" + line.originB, true);
-      ctx.exactLines.rawset(line.cargo + "|" + line.originB + "|" + line.originA, true);
+      local prefix = line.cargo + "|";
+      local from = prefix + line.originA;
+      local to = prefix + line.originB;
+      ctx.exactLines[from + "|" + line.originB] <- true;
+      ctx.exactLines[to + "|" + line.originA] <- true;
+      if (isRail || isRoad) {
+        ctx.roadFreightBusy[from] <- true;
+        ctx.roadFreightBusy[to] <- true;
+      }
     }
 
     /* 2. Index losange OpexOriginServed (rayon ORIGIN_SEPARATION - 1) */
-    local isRail = !hasMode || mode == "rail";
-    local isRoad = hasMode && mode == "road";
-    if (hasOriginA && hasOriginB && (isRail || isRoad)) {
+    if (radius == 0 && isRoad && hasOriginA && hasOriginB) {
+      /* Une origine valide est l'unique case du losange. Garder les deux
+       * tests, y compris si une seule extremite est encore sur la carte. */
+      if (AIMap.IsValidTile(line.originA)) ctx.servedWithRoad[line.originA] <- true;
+      if (AIMap.IsValidTile(line.originB)) ctx.servedWithRoad[line.originB] <- true;
+    } else if (hasOriginA && hasOriginB && (isRail || isRoad)) {
       local origins = [line.originA, line.originB];
       foreach (origin in origins) {
         if (!AIMap.IsValidTile(origin)) continue;
@@ -461,13 +474,7 @@ function OpexIncrRevalidateIndexContext(lines)
       }
     }
 
-    /* 4. Fret routier busy */
-    if ((isRail || isRoad) && hasCargo && hasOriginA && hasOriginB) {
-      ctx.roadFreightBusy.rawset(line.cargo + "|" + line.originA, true);
-      ctx.roadFreightBusy.rawset(line.cargo + "|" + line.originB, true);
-    }
-
-    /* 5. Aides mode air */
+    /* 4. Aides mode air */
     if (hasMode && mode == "air") {
       if (hasOriginA && hasOriginB) {
         ctx.airLinePairs.rawset(line.originA + "|" + line.originB, true);
@@ -554,8 +561,8 @@ function OpexCandidateStillValidIndexed(p, lines, abandonedPairs, ctx)
         if (p.src in ctx.servedWithRoad) return false;
         if (p.dst in ctx.servedWithRoad) return false;
       }
-      local towns = OpexGetCandidateTownEndpoints(p);
       if (PROBE_TOWN_RATING_EXPOSURE) {
+        local towns = OpexGetCandidateTownEndpoints(p);
         if (towns.srcTown >= 0) OpexObserveTownRatingExposure("road", "incremental_valid", towns.srcTown);
         if (towns.dstTown >= 0) OpexObserveTownRatingExposure("road", "incremental_valid", towns.dstTown);
       }

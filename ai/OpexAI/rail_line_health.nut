@@ -173,9 +173,7 @@ function OpexLineHealthOnIndustryClose(owner, industryId)
 /* Retour de l'acceptation : suppression des champs de la perte (aucune valeur neutre gardee). */
 function OpexLineHealthClearAcceptState(line)
 {
-  /* lhScrapProtected n'est plus pose (PUB-25 lot 3b) ; garde pour purger les anciennes sauvegardes. */
-  foreach (key in ["lhAcceptLost", "lhRemedyDue", "lhRemedyMonth", "lhFix", "lhTried", "lhNoFix",
-                   "lhScrapProtected"]) {
+  foreach (key in ["lhAcceptLost", "lhRemedyDue", "lhRemedyMonth", "lhFix", "lhTried", "lhNoFix"]) {
     if (key in line) delete line[key];
   }
 }
@@ -474,7 +472,7 @@ function OpexRailLineHealthStep(owner, year)
             local detail = " tile=" + line.stationB + " lost_date=" + lost + " no_fix_date=" + noFix
                 + " rotation_days=" + rotation + " accept_before=0 accept_after=0 cost=0";
             /* _triggerScrapLine pose toujours scrapping (plus de ligne protegee
-             * depuis PUB-25 lot 3b). */
+             * en cas de perte d'acceptation). */
             owner._triggerScrapLine(line, "accept_lost");
             OpexLineHealthLog("accept_scrap", line, stationId, detail);
             continue;
@@ -507,7 +505,7 @@ function OpexRailLineHealthStep(owner, year)
 
 /* Renvoi au depot d'un train de ligne en ferraillage, sans annuler un ordre deja actif
  * (SendVehicleToDepot bascule : sur un train qui va deja s'arreter au depot, il annule l'ordre).
- * Meme garde que R22 (_scrapRetiredVehicles) ; un simple entretien est converti en arret.
+ * Meme garde que dans _scrapRetiredVehicles. Un simple entretien est converti en arret.
  * line : ligne du train (null pour les avions) ; sur une ligne convertie par rail_double_link,
  * envoi garde (OpexRailDoubleLinkSend) : refus sans commande, retente au passage suivant de
  * la tache de ferraillage (journal sous DECISION_LOG). */

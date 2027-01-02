@@ -24,7 +24,7 @@ Each transport mode can be switched off in the AI settings. See the
 Both maps below show the same 512x512 map (start 1970, no competitor) after 20 years.
 They are drawn from the savegames; roads and aircraft are not shown.
 
-**Released version** (OpexAI 1.0.4, default level Medium, all transport types, no
+**OpexAI 1.0.4** (default level Medium, all transport types, no
 cargodist): 167 trains on 152 routes, mostly separate lines. Colors are reused, so two
 lines with the same color are not always connected.
 
@@ -41,9 +41,9 @@ building styles, not a performance comparison.
 
 ## Requirements
 
-- OpenTTD 15 or later (AI API version 15). OpexAI was developed and tested with
-  OpenTTD 15.3 and earlier versions also ran on OpenTTD 16.0; older OpenTTD versions
-  cannot load it.
+- OpenTTD 15 or later (AI API version 15). This version was tested with
+  OpenTTD 15.3 only. Earlier versions of OpexAI also ran on OpenTTD 16.0.
+  OpenTTD 14 and older cannot load it.
 - No additional AI libraries are required.
 
 ## Installation

@@ -16,9 +16,13 @@ function OpexAirThroughputStepSampled(lines, catalog)
   local airType = vehicle.VT_AIR;
   local running = vehicle.VS_RUNNING;
   local current = orders.ORDER_CURRENT;
+  local modeKey = "mode";
+  local airMode = "air";
   foreach (line in lines) {
-    if (line == null || !("mode" in line) || line.mode != "air"
-        || !("lineId" in line) || !("buildDate" in line)) continue;
+    if (line == null) continue;
+    if (!(modeKey in line)) continue;
+    if (line.mode != airMode) continue;
+    if (!("lineId" in line) || !("buildDate" in line)) continue;
     local ageDays = now - line.buildDate;
     if (ageDays < 0) continue;
     local bucket = ageDays / OPEX_AIR_DEMAND_BUCKET_DAYS;
@@ -42,7 +46,8 @@ function OpexAirThroughputStepSampled(lines, catalog)
     local totalCap = 0;
     if (("vehicles" in line) && line.vehicles != null) {
       foreach (v in line.vehicles) {
-        if (!vehicle.IsValidVehicle(v) || vehicle.GetVehicleType(v) != airType) continue;
+        if (!vehicle.IsValidVehicle(v)) continue;
+        if (vehicle.GetVehicleType(v) != airType) continue;
         live++;
         local engine = vehicle.GetEngineType(v);
         local cap = 0;

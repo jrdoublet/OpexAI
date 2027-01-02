@@ -16,6 +16,16 @@ OPEX_CITY_FEEDER_PRIORITY_ACTIVE <- false;
  * loaded game simply starts a new scan at its next monthly attempt. */
 OPEX_CITY_FEEDER_SCAN <- null;
 OPEX_CITY_FEEDER_STERILE <- {};
+// Transient references only. The line owns the saved order and follows
+// automatic replacements. Rebuilt after reconciliation, never from depots.
+OPEX_ROAD_SALES <- [];
+
+function OpexQueueRoadSale(line)
+{
+  // A review can finish one sale and order another before the next drain.
+  foreach (pending in OPEX_ROAD_SALES) if (line == pending) return;
+  OPEX_ROAD_SALES.append(line);
+}
 
 function OpexCityFeederEnabled()
 {
@@ -48,7 +58,7 @@ function OpexCityFeederOrdinaryPriority(owner, completing = false, score = null)
   /* Unknown priority is not zero priority: a reentrant call reserves all
    * cash. The evaluation itself may suspend and resume on the same stack, so
    * a low opcode budget no longer turns an unevaluated priority into a
-   * refusal that closes the month (r43). */
+   * refusal that closes the month. */
   if (owner == null || OPEX_CITY_FEEDER_PRIORITY_ACTIVE) return OpexAvailableCapital();
   // Recompute actual commitments rather than inventing a cash reservation from opcodes.
   OPEX_CITY_FEEDER_PRIORITY_ACTIVE = true;
@@ -113,20 +123,6 @@ function OpexRailServiceRatingEngagedDirect(owner)
         if (upgNeed > 0) engaged += upgNeed;
       }
     }
-  }
-  if (("_railExpansion" in owner) && owner._railExpansion != null) {
-    local ex = owner._railExpansion;
-    if (("phase" in ex) && ex.phase != "resume"
-        && ("wagonId" in ex) && ex.wagonId >= 0) {
-      local delta = (("newWagons" in ex) && ("oldWagons" in ex) && ex.newWagons > ex.oldWagons)
-          ? (ex.newWagons - ex.oldWagons) : 1;
-      local price = AIEngine.GetPrice(ex.wagonId);
-      if (price > 0) engaged += delta * price;
-    }
-  }
-  if (("_railLongV2Pending" in owner) && owner._railLongV2Pending != null) {
-    local lv2 = owner._railLongV2Pending;
-    if (("quotedCost" in lv2) && lv2.quotedCost > 0) engaged += lv2.quotedCost;
   }
   if (("_trainGrowthState" in owner) && owner._trainGrowthState != null
       && ("pending" in owner._trainGrowthState) && owner._trainGrowthState.pending != null) {
@@ -1478,8 +1474,8 @@ function OpexCityFeederHubFrontBlocked(h)
 /* FEEDERS-RACCORD : A* routier du front source au front du hub, repris d'une
  * tranche de balayage a l'autre (generateur : le module ne prend que le reste
  * du tick, sous le meme plancher d'opcodes qu'OpexCityFeederScanAdvance).
- * Predicats de tuile, pentes, couts et heuristique sont ceux de l'A* ROAD1Y-K
- * qualifie (road1y_astar.nut) : une route existante coute 1, ce qui fait
+ * Les predicats de tuile, pentes, couts et heuristique sont ceux de l'A* routier
+ * des bus (road_bus_astar.nut). Une route existante coute 1, ce qui fait
  * suivre la voirie de la ville et ne poser que le troncon manquant. Sans pont :
  * OpexCityFeederLayRoad ne pose que des aretes simples. Une arete raccordee
  * dans un seul sens est refusee, comme dans OpexCityFeederLayRoad.
@@ -1643,8 +1639,8 @@ function OpexCityFeederTraceBfsOk(from, to, trace, roadType, maxNodes,
 }
 
 /* Recherche, validation arete par arete en AITestMode, bannissement de la
- * tuile refusee et relance, au plus ROAD1Y_ASTAR_RETRIES fois comme l'A*
- * ROAD1Y-K ; puis chiffrage, depot et revalidation BFS virtuelle exacte
+ * tuile refusee et relance, au plus ROAD_BUS_ASTAR_RETRIES fois comme l'A*
+ * des bus, puis chiffrage, depot et revalidation BFS virtuelle exacte
  * arret-a-arret et depot<->source sous OPEX_AIRPORT_FEEDER_MAX_BFS.
  * Les deux arrets (source et hub) sont bannis : le trace relie leurs fronts. */
 function OpexCityFeederRaccordTrace(pair, maxEdges, causes, roadType = -1)
@@ -2144,7 +2140,7 @@ function OpexCityFeederSellPending(owner, line)
   line.trains = live; line.vehCount = live; line.predTrains = live;
   line.citySellPending = -1;
   OpexSaveProjectionDrop(owner, line);
-  owner._bumpLayerRevision("lines", false);
+  owner._bumpLayerRevision("lines", false, false);
   if (DECISION_LOG) OpexDecide("CITY_FEEDER", "action=sold line=" + line.lineId
       + " vehicle=" + v + " live=" + live);
 }
@@ -2153,10 +2149,15 @@ function OpexCityFeederReduce(owner, line, stock, live)
 {
   if (!OpexCityFeederNeedsReduction(stock, live)) return false;
   if (!OpexPendingSaleMatches(line, line.vehicles, stock.idle, AIVehicle.VT_ROAD)) return false;
-  if (!AIVehicle.SendVehicleToDepot(stock.idle)) return false;
-  if ("citySellPending" in line) line.citySellPending = stock.idle;
-  else line.citySellPending <- stock.idle;
+  // Save can interrupt the command before it returns.
   OpexSaveProjectionDrop(owner, line);
+  line.roadSaleUnit <- AIVehicle.GetUnitNumber(stock.idle);
+  line.citySellPending <- stock.idle;
+  if (!AIVehicle.SendVehicleToDepot(stock.idle)) {
+    line.citySellPending = -1;
+    return false;
+  }
+  OpexQueueRoadSale(line);
   if (DECISION_LOG) OpexDecide("CITY_FEEDER", "action=reduce line=" + line.lineId
       + " vehicle=" + stock.idle + " live=" + live + " waiting=" + stock.waiting
       + " loading=" + stock.loading);

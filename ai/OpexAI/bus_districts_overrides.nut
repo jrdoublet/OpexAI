@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 jrdoublet
-/* ROAD1Y-B2 lazy overrides. Only loaded when a B2 setting is enabled.
+/* Load the alternative bus district methods only when a district option is enabled.
  * Each enabled setting replaces its corresponding ordinary function bodies. */
 
 if (ROAD_BUS_NATIVE_SITES) {
@@ -41,7 +41,7 @@ function OpexRoadPlanPaxVoirie(candidate, catalog = null)
     foreach (t in candidate.existingStops) exclude.append(t);
   }
   local sitesA = null, sitesB = null;
-  if (ROAD_BUS_NATIVE_SITES && ("road1yBusSite" in candidate)) {
+  if (ROAD_BUS_NATIVE_SITES && ("nativeBusSite" in candidate)) {
     if (!candidate.siteA.driveThrough || !candidate.siteB.driveThrough) return null;
     if (!OpexRoadBusSiteStillBuildable(candidate.siteA)
         || !OpexRoadBusSiteStillBuildable(candidate.siteB)) return null;
@@ -113,9 +113,9 @@ function OpexRoadPlanPaxVoirie(candidate, catalog = null)
     } else {
       via = "BFS";
     }
-    /* ROAD1Y-K : dernier recours a la construction, une fois par plan. */
+    /* Dernier recours a la construction, une fois par plan. */
     if ((trace == null || depot == null) && ROAD_ONLY_STARTED
-        && ("road1yBusSite" in candidate) && nAStar == 0) {
+        && ("nativeBusSite" in candidate) && nAStar == 0) {
       nAStar++;
       trace = OpexRoadBusAStarTrace(siteA, siteB, ROAD_MAX_TRACE_TILES + 64);
       depot = trace != null ? OpexRoadFindDepot(trace, siteA, siteB, true) : null;
@@ -133,7 +133,7 @@ function OpexRoadPlanPaxVoirie(candidate, catalog = null)
              routeDistance = trace.len() > 0 ? trace.len() : 1,
              shape = 0, trials = 1, driveThrough = true };
   }
-  /* ROAD100-13 : filet opt-in UNIQUEMENT apres l'echec de tous les plans BFS/L.
+  /* Recours facultatif apres l'echec de tous les plans BFS ou en L.
    * Ne jamais supplanter un trace historique viable, meme non rentable.
    * Les variantes 2..9 ont deux virages plats verifies par OpexRoadTraceMulti.
    * Deux couples et 250k opcodes supplementaires au maximum (borne souple :
@@ -173,7 +173,7 @@ function OpexRoadSoloPaxCandidates(catalog, lines, out, stats,
       if (monthly <= 0) continue;
       local houses = ("houses" in town && town.houses > 0) ? town.houses : (town.pop / 25);
       if (houses < 1) houses = 1;
-      /* Meme capture prudente que le generateur de bus historique V231 :
+      /* Meme estimation prudente du captage que le generateur de bus
        * une dizaine de maisons dans le rayon de l'arret, au plus 86 % du flux.
        * Le site reel devra encore etre valide par le constructeur. */
       local pct = (10 * 100) / houses;
@@ -230,7 +230,7 @@ function OpexRoadSoloPaxCandidates(catalog, lines, out, stats,
         if (ROAD_BUS_NATIVE_SITES && src.site != null && dst.site != null) {
           candidate.siteA <- src.site;
           candidate.siteB <- dst.site;
-          candidate.road1yBusSite <- true;
+          candidate.nativeBusSite <- true;
           if (abandonedPairs != null && OpexAbandonedPairKey(candidate) in abandonedPairs) continue;
           if (DECISION_LOG) OpexDecide("BUS_DISTRICT_CAND", "town_a=" + src.id
               + " town_b=" + dst.id + " site_a=" + tileA + " site_b=" + tileB
@@ -253,7 +253,7 @@ function OpexRoadSoloPaxCandidates(catalog, lines, out, stats,
 if (ROAD_BUS_NATIVE_SITES) {
 function OpexAbandonedPairKey(candidate)
 {
-  if (ROAD_BUS_NATIVE_SITES && ("road1yBusSite" in candidate)) {
+  if (ROAD_BUS_NATIVE_SITES && ("nativeBusSite" in candidate)) {
     local a = candidate.siteA.tile, b = candidate.siteB.tile;
     return "bus_district|" + candidate.cargo + "|" + (a < b ? a : b) + "|" + (a < b ? b : a);
   }
@@ -275,12 +275,12 @@ function OpexAbandonedPairKey(candidate)
   } else if (candidate.kind == "freight") {
     src = AIIndustry.GetIndustryID(candidate.src);
     dst = AIIndustry.GetIndustryID(candidate.dst);
-    /* G9S1 : Pour du fret vers une ville, GetIndustryID retourne -1 (invalide).
+    /* Une destination urbaine ne fournit pas d'identifiant d'industrie valide.
      * La cle devenait freight|cargo|sourceId|-1, partagee par TOUTES les villes du
      * meme producteur/cargo : un seul echec bannissait la famille entiere pendant
      * au moins un an. On utilise dstTown (pose par les generateurs) prefixe "t"
      * pour distinguer ville/industrie sans collision d'identifiants. */
-    /* EB-10 (adopte le 20/11/2026) : GetIndustryID rend INVALID_INDUSTRY (65535), pas -1 ;
+    /* En pratique, GetIndustryID renvoie INVALID_INDUSTRY (65535). Ainsi,
      * toute extremite qui n'est pas une industrie valide prend la ville du generateur. */
     if (("dstTown" in candidate) && candidate.dstTown >= 0 && !AIIndustry.IsValidIndustry(dst)) dst = "t" + candidate.dstTown;
     if (("srcTown" in candidate) && candidate.srcTown >= 0 && !AIIndustry.IsValidIndustry(src)) src = "t" + candidate.srcTown;
@@ -327,7 +327,7 @@ function OpexCandidateStillValid(p, lines, abandonedPairs = null)
       return true;
     }
 
-    if (p.kind == "pax" && !(ROAD_BUS_NATIVE_SITES && ("road1yBusSite" in p.payload))) {
+    if (p.kind == "pax" && !(ROAD_BUS_NATIVE_SITES && ("nativeBusSite" in p.payload))) {
       local endpoints = OpexGetCandidateTownEndpoints(p.payload);
       if ((endpoints.srcTown >= 0 && OpexTownBusPaxServed(lines, endpoints.srcTown)) ||
           (endpoints.dstTown >= 0 && OpexTownBusPaxServed(lines, endpoints.dstTown))) return false;
@@ -347,7 +347,7 @@ function OpexCandidateStillValid(p, lines, abandonedPairs = null)
           if (isOriginBlocked) return false;
           if (OpexRoadPairServed(lines, p.src, p.dst)) return false;
       } else {
-        /* Fret routier : exclusivite d'origine historique (C55_FREIGHT_ORIGIN_RELAX fige a false). */
+        /* Fret routier. Une origine deja desservie est exclue. */
         if (PROBE_ROAD_ORIGIN_RELAX) {
           local srcServed = OpexOriginServed(lines, p.src, true);
           local dstServed = OpexOriginServed(lines, p.dst, true);
@@ -373,7 +373,7 @@ function OpexCandidateStillValid(p, lines, abandonedPairs = null)
       if (towns.srcTown >= 0) OpexObserveTownRatingExposure("rail", "incremental_valid", towns.srcTown);
       if (towns.dstTown >= 0) OpexObserveTownRatingExposure("rail", "incremental_valid", towns.dstTown);
     }
-    /* v233l_dest_shared : un candidat V233L garde sa ville desservie (gare B posee par l'entonnoir). */
+    /* Un candidat de fret longue distance garde sa ville desservie (gare B choisie par filtrage des sites). */
     if (OpexOriginServed(lines, p.src, false) && OpexOriginServed(lines, p.dst, false)
         && !OpexLongGoodsSharedDest(p)) {
       return false;
@@ -450,7 +450,7 @@ function OpexCandidateStillValidIndexed(p, lines, abandonedPairs, ctx)
       return true;
     }
 
-    if (p.kind == "pax" && !(ROAD_BUS_NATIVE_SITES && ("road1yBusSite" in p.payload))) {
+    if (p.kind == "pax" && !(ROAD_BUS_NATIVE_SITES && ("nativeBusSite" in p.payload))) {
       local endpoints = OpexGetCandidateTownEndpoints(p.payload);
       if ((endpoints.srcTown >= 0 && (endpoints.srcTown in ctx.townBusPaxServed)) ||
           (endpoints.dstTown >= 0 && (endpoints.dstTown in ctx.townBusPaxServed))) return false;
@@ -470,7 +470,7 @@ function OpexCandidateStillValidIndexed(p, lines, abandonedPairs, ctx)
       if (isOriginBlocked) return false;
       if (OpexRoadPairServed(lines, p.src, p.dst)) return false;
     } else {
-      /* Fret routier : exclusivite d'origine historique (C55_FREIGHT_ORIGIN_RELAX fige a false). */
+      /* Fret routier. Une origine deja desservie est exclue. */
       if (PROBE_ROAD_ORIGIN_RELAX) {
         local srcServed = (p.src in ctx.servedWithRoad);
         local dstServed = (p.dst in ctx.servedWithRoad);
@@ -496,7 +496,7 @@ function OpexCandidateStillValidIndexed(p, lines, abandonedPairs, ctx)
       if (towns.srcTown >= 0) OpexObserveTownRatingExposure("rail", "incremental_valid", towns.srcTown);
       if (towns.dstTown >= 0) OpexObserveTownRatingExposure("rail", "incremental_valid", towns.dstTown);
     }
-    /* v233l_dest_shared : un candidat V233L garde sa ville desservie (gare B posee par l'entonnoir). */
+    /* Un candidat de fret longue distance garde sa ville desservie (gare B choisie par filtrage des sites). */
     if ((p.src in ctx.servedRailOnly) && (p.dst in ctx.servedRailOnly)
         && !OpexLongGoodsSharedDest(p)) {
       return false;
@@ -582,13 +582,13 @@ function OpexAI::_tryBuildRoadProject(year, project, rank, passDiscards, anchor,
       if (candidate.kind == "pax") {
         /* Dernier verrou contre un candidat cache : des qu'une des communes a recu une ligne bus,
          * sa croissance passe exclusivement par une extension de cette ligne. */
-        if (!(ROAD_BUS_NATIVE_SITES && ("road1yBusSite" in candidate)) && ((towns.srcTown >= 0 && OpexTownBusPaxServed(this._lines, towns.srcTown)) ||
+        if (!(ROAD_BUS_NATIVE_SITES && ("nativeBusSite" in candidate)) && ((towns.srcTown >= 0 && OpexTownBusPaxServed(this._lines, towns.srcTown)) ||
                 (towns.dstTown >= 0 && OpexTownBusPaxServed(this._lines, towns.dstTown)))) {
           if (DECISION_LOG || PROBE_INVEST_LEDGER_ENABLED || MONTHLY_FUNNEL) {
             passDiscards.append({ rank = i, mode = "road", src = candidate.src, dst = candidate.dst,
                                   reason = "town_already_bus_served", extra = "" });
           }
-          /* ROAD100-25b : le veto est fonde sur les lignes LIVE, pas sur une
+          /* Le veto depend des lignes actives, pas d'une
            * faillite de la paire. Demander une reelection en fin de passe
            * (sans tombstone persistant ni faux bump de revision `lines`) :
            * le filtre LIVE de la selection retirera la tete perimee. */
@@ -660,7 +660,7 @@ function OpexAI::_tryBuildRoadProject(year, project, rank, passDiscards, anchor,
         OpexSign(anchor, "RB|" + yy + "|" + idx + "|1|" + planOps + "|0");
         return { outcome = "rejected", discards = passDiscards };
       }
-      /* ROAD100-20e : eviter le second inventaire natif de quartiers si la
+      /* Eviter le second inventaire natif de quartiers si la
        * geometrie et le type routier n'ont PAS change depuis generation.
        * Le constructeur refait les AITest, la connectivite, la couverture
        * marginale et les controles de caisse APRES pose des racines.
@@ -684,7 +684,7 @@ function OpexAI::_tryBuildRoadProject(year, project, rank, passDiscards, anchor,
         OpexSign(anchor, "RA|" + yy + "|" + idx + "|1|ECON|0");
         return { outcome = "rejected", discards = passDiscards };
       }
-      /* ROAD100-5 : economie nette REVALIDEE apres selection des deux arrets
+      /* Recalculer la rentabilite nette apres selection des deux arrets
        * et du trajet, mais avant de construire la moindre tuile. */
       OpexApplyRoadEconomics(candidate, economics, actualDist);
 
@@ -726,7 +726,7 @@ function OpexAI::_tryBuildRoadProject(year, project, rank, passDiscards, anchor,
           return { outcome = "rejected", discards = passDiscards };
         }
       }
-      if (ROAD_ONLY) plan.road1ySpreadLineId <- idx;
+      if (ROAD_ONLY) plan.catchmentLineId <- idx;
       local result = OpexBuildRoadRoute(this._catalog, this._budget, plan, candidate);
 
       if (PROBE_INVEST_LEDGER_ENABLED) OpexInvestLedgerRecordResult("road", result, candidate.capital);
@@ -788,6 +788,7 @@ function OpexAI::_tryBuildRoadProject(year, project, rank, passDiscards, anchor,
                        "line=" + idx + " cost=" + candidate.capital + " dist=" + candidate.distance
                        + " veh=" + result.vehicles.len() + " profit=" + candidate.profitAnnual);
       }
+      this._nextLineId++;
       OpexAirInvalidateSiteValidity();
       this._lines.append({
         stationA = result.stopA, stationB = result.stopB,
@@ -827,11 +828,11 @@ function OpexAI::_tryBuildRoadProject(year, project, rank, passDiscards, anchor,
         subsidyMultiplier = (isSubsidy && ("subsidyMultiplier" in candidate)) ? candidate.subsidyMultiplier : 1.0,
         lineId = idx,
       });
-      if ("road1ySpreadA" in result)
+      if ("catchmentStopsA" in result)
         OpexRoadSpreadCopyFields(result, this._lines[this._lines.len() - 1]);
-      if (("road100PaxPortfolio" in result) &&
-          result.road100PaxPortfolio != null) {
-        local port = result.road100PaxPortfolio;
+      if (("busSatelliteStops" in result) &&
+          result.busSatelliteStops != null) {
+        local port = result.busSatelliteStops;
         local satA = [];
         local satB = [];
         if (("stopsA" in port) && typeof port.stopsA == "array") {
@@ -844,17 +845,17 @@ function OpexAI::_tryBuildRoadProject(year, project, rank, passDiscards, anchor,
             ? result.stationA : AIStation.GetStationID(result.stopA);
         local sidB = ("stationB" in result && result.stationB != null)
             ? result.stationB : AIStation.GetStationID(result.stopB);
-        this._lines[this._lines.len() - 1].rawset("road100PaxPortfolio", {
+        this._lines[this._lines.len() - 1].rawset("busSatelliteStops", {
           stopsA = satA,
           stopsB = satB,
           stationA = sidA,
           stationB = sidB,
         });
       }
-      if (("road100PaxInitialBays" in result) &&
-          result.road100PaxInitialBays != null)
+      if (("busInitialBays" in result) &&
+          result.busInitialBays != null)
         this._lines[this._lines.len() - 1].rawset(
-            "road100PaxInitialBays", result.road100PaxInitialBays);
+            "busInitialBays", result.busInitialBays);
       if (LARGE_MAP_SITE_CACHE) OPEX_LINES_REVISION++;
       if (("isSubsidy" in candidate) && candidate.isSubsidy) {
         if (this._activeSubsidies != null && (candidate.subsidyId in this._activeSubsidies)) {
@@ -867,7 +868,6 @@ function OpexAI::_tryBuildRoadProject(year, project, rank, passDiscards, anchor,
                      + " mult=" + (("subsidyMultiplier" in candidate) ? candidate.subsidyMultiplier : 1));
         }
       }
-      this._nextLineId++;
       this._bumpLayerRevision("lines", false);
       return { outcome = "built", discards = passDiscards };
 
@@ -886,25 +886,25 @@ function OpexRefleetRoadLinesMailBays(year)
       OpexBusDistrictRefleetMail(this, line, year);
       continue;
     }
-    /* ROAD100-31 : les tuiles physiques des deux quais ayant
+    /* Les tuiles physiques des deux quais ayant
      * permis quatre bus initiaux traversent Save/Load. Meme
      * avec le reglage OFF au rechargement, une destruction
      * externe n'autorise plus de nouvelles acquisitions selon
      * un plafond de qua i fantome. Ne touche pas le chemin
      * historique sans marqueur. */
-    if (("road100PaxInitialBays" in line) &&
-        line.road100PaxInitialBays != null) {
-      local pairValid = typeof line.road100PaxInitialBays == "array"
-          && line.road100PaxInitialBays.len() == 2;
+    if (("busInitialBays" in line) &&
+        line.busInitialBays != null) {
+      local pairValid = typeof line.busInitialBays == "array"
+          && line.busInitialBays.len() == 2;
       if (!pairValid) {
         line.nStopsA = 1;
         line.nStopsB = 1;
-        line.road100PaxInitialBays = null;
+        line.busInitialBays = null;
         if (DECISION_LOG) OpexDecide("ROAD100_PAX_INITIAL_FLEET",
             "phase=recover line=" + line.lineId + " reason=BAD_BAYS");
       } else {
         for (local side = 0; side < 2; side++) {
-          local bay = line.road100PaxInitialBays[side];
+          local bay = line.busInitialBays[side];
           if (bay == -1) continue;
           local root = side == 0 ? line.stationA : line.stationB;
           local good = typeof bay == "integer" && AIMap.IsValidTile(bay)
@@ -913,7 +913,7 @@ function OpexRefleetRoadLinesMailBays(year)
               && AICompany.IsMine(AITile.GetOwner(bay))
               && AIStation.GetStationID(bay) == AIStation.GetStationID(root);
           if (!good) {
-            line.road100PaxInitialBays[side] = -1;
+            line.busInitialBays[side] = -1;
             if (side == 0) line.nStopsA = 1;
             else line.nStopsB = 1;
             if (DECISION_LOG) OpexDecide("ROAD100_PAX_INITIAL_FLEET",
@@ -923,21 +923,21 @@ function OpexRefleetRoadLinesMailBays(year)
         }
       }
     }
-    /* ROAD100-20 : les satellites PORTFOLIO et leurs StationID
+    /* Les arrets satellites du portefeuille et leurs StationID
      * traversent Save/Load. Si un satellite est detruit ou invalide,
      * recalculer nStopsA/nStopsB pour ne pas conserver un plafond fantome.
      * Ce controle survit meme si l'option repasse a OFF. */
-    if (("road100PaxPortfolio" in line) &&
-        line.road100PaxPortfolio != null) {
-      local portValid = typeof line.road100PaxPortfolio == "table";
+    if (("busSatelliteStops" in line) &&
+        line.busSatelliteStops != null) {
+      local portValid = typeof line.busSatelliteStops == "table";
       if (!portValid) {
         line.nStopsA = 1;
         line.nStopsB = 1;
-        line.road100PaxPortfolio = null;
+        line.busSatelliteStops = null;
         if (DECISION_LOG) OpexDecide("ROAD100_PAX_PORTFOLIO",
             "phase=recover line=" + line.lineId + " reason=BAD_PORTFOLIO");
       } else {
-        local port = line.road100PaxPortfolio;
+        local port = line.busSatelliteStops;
         local roots = [line.stationA, line.stationB];
         local ids = [
           ("stationA" in port && port.stationA != null) ? port.stationA : -1,
@@ -992,13 +992,13 @@ function OpexRefleetRoadLinesMailBays(year)
         }
       }
     }
-    /* ROAD100-26 : un quai PAX disparu ne laisse pas un plafond fantome.
+    /* Retirer du calcul du plafond tout quai voyageurs disparu.
      * Ce controle fonctionne aussi apres retour du setting a OFF. */
-    if (("road100PaxBalanceTile" in line)
-        && line.road100PaxBalanceTile != null) {
-      local bayTile = line.road100PaxBalanceTile;
-      local baySide = ("road100PaxBalanceSide" in line)
-          ? line.road100PaxBalanceSide : -1;
+    if (("busBalancingBay" in line)
+        && line.busBalancingBay != null) {
+      local bayTile = line.busBalancingBay;
+      local baySide = ("busBalancingSide" in line)
+          ? line.busBalancingSide : -1;
       local bayRoot = baySide == 0 ? line.stationA : line.stationB;
       local bayOk = (baySide == 0 || baySide == 1)
           && typeof bayTile == "integer" && AIMap.IsValidTile(bayTile)
@@ -1007,38 +1007,38 @@ function OpexRefleetRoadLinesMailBays(year)
           && AIRoad.IsRoadStationTile(bayRoot)
           && AIStation.GetStationID(bayTile) == AIStation.GetStationID(bayRoot);
       if (!bayOk) {
-        local previousStops = ("road100PaxBalancePreviousStops" in line)
-            ? line.road100PaxBalancePreviousStops : 1;
+        local previousStops = ("busStopsBeforeBalancing" in line)
+            ? line.busStopsBeforeBalancing : 1;
         if (previousStops < 1) previousStops = 1;
         if (baySide == 0) line.nStopsA = previousStops;
         else if (baySide == 1) line.nStopsB = previousStops;
-        line.road100PaxBalanceTile = null;
+        line.busBalancingBay = null;
         if (DECISION_LOG) OpexDecide("ROAD100_PAX_BERTH",
             "phase=recover line=" + line.lineId + " reason=LOST_BAY");
       }
     }
-    /* ROAD100-28 : deux vrais quais distincts de terminus, chacun joint
+    /* Deux quais de terminus distincts, chacun joint
      * au StationID d'origine. Leurs tuiles sont sauvegardees dans la ligne.
      * La recuperation verifie chaque cote meme si le reglage est OFF :
      * une demolition exterieure ne laisse aucun plafond fantome. */
-    if (("road100PaxDoubleBays" in line)
-        && line.road100PaxDoubleBays != null
-        && (typeof line.road100PaxDoubleBays != "array"
-            || line.road100PaxDoubleBays.len() != 2)) {
+    if (("busSecondBays" in line)
+        && line.busSecondBays != null
+        && (typeof line.busSecondBays != "array"
+            || line.busSecondBays.len() != 2)) {
       /* Un marqueur corrompu ne peut justifier aucune place de quai
        * additionnelle et ne doit pas bloquer un nouveau depart 1/1. */
       line.nStopsA = 1;
       line.nStopsB = 1;
-      line.road100PaxDoubleBays = null;
+      line.busSecondBays = null;
       if (DECISION_LOG) OpexDecide("ROAD100_PAX_DOUBLE",
           "phase=recover line=" + line.lineId + " reason=BAD_BAYS");
     }
-    if (("road100PaxDoubleBays" in line)
-        && typeof line.road100PaxDoubleBays == "array"
-        && line.road100PaxDoubleBays.len() == 2) {
+    if (("busSecondBays" in line)
+        && typeof line.busSecondBays == "array"
+        && line.busSecondBays.len() == 2) {
       local doubleRoots = [line.stationA, line.stationB];
       for (local dbSide = 0; dbSide < 2; dbSide++) {
-        local bay = line.road100PaxDoubleBays[dbSide];
+        local bay = line.busSecondBays[dbSide];
         if (bay == -1) continue;
         local root = doubleRoots[dbSide];
         local valid = typeof bay == "integer" && AIMap.IsValidTile(bay)
@@ -1046,7 +1046,7 @@ function OpexRefleetRoadLinesMailBays(year)
             && AICompany.IsMine(AITile.GetOwner(bay))
             && AIStation.GetStationID(bay) == AIStation.GetStationID(root);
         if (!valid) {
-          line.road100PaxDoubleBays[dbSide] = -1;
+          line.busSecondBays[dbSide] = -1;
           if (dbSide == 0) line.nStopsA = 1;
           else line.nStopsB = 1;
           if (DECISION_LOG) OpexDecide("ROAD100_PAX_DOUBLE",
@@ -1056,22 +1056,22 @@ function OpexRefleetRoadLinesMailBays(year)
       }
       /* Les deux poses ont disparu : revenir a l'etat initial 1/1
        * plutot que garder [-1,-1] et bloquer toute premiere pose. */
-      if (line.road100PaxDoubleBays[0] == -1
-          && line.road100PaxDoubleBays[1] == -1)
-        line.road100PaxDoubleBays = null;
+      if (line.busSecondBays[0] == -1
+          && line.busSecondBays[1] == -1)
+        line.busSecondBays = null;
     }
-    /* ROAD100-14 : Save/Load ou demolition externe de A1 peuvent invalider
+    /* Une reprise ou la demolition externe de A1 peuvent invalider
      * un circuit deja paye. Restaurer les DEUX ordres historiques sur les
      * listes partagees pendant la tache normale, jamais dans Load(). Ce
      * garde s'applique meme si le switch de creation est repasse a OFF. */
-    if (("road100TourActive" in line) && line.road100TourActive) {
-      local tourBroken = ("road100TourNeedsRepair" in line) && line.road100TourNeedsRepair;
+    if (("busTourActive" in line) && line.busTourActive) {
+      local tourBroken = ("busTourNeedsRepair" in line) && line.busTourNeedsRepair;
       local tourStop = -1;
-      if (!("road100TourStops" in line) || typeof line.road100TourStops != "array"
-          || line.road100TourStops.len() != 4) {
+      if (!("busTourStops" in line) || typeof line.busTourStops != "array"
+          || line.busTourStops.len() != 4) {
         tourBroken = true;
       } else {
-        tourStop = line.road100TourStops[2];
+        tourStop = line.busTourStops[2];
         if (typeof tourStop != "integer" || !AIMap.IsValidTile(tourStop)
             || !AIRoad.IsRoadStationTile(tourStop)
             || !AICompany.IsMine(AITile.GetOwner(tourStop))) {
@@ -1104,14 +1104,14 @@ function OpexRefleetRoadLinesMailBays(year)
           if (DECISION_LOG) OpexDecide("ROAD100_TOUR", "phase=repair_failed line=" + line.lineId);
           continue;
         }
-        line.road100TourActive = false;
-        line.road100TourNeedsRepair <- false;
+        line.busTourActive = false;
+        line.busTourNeedsRepair <- false;
         if (DECISION_LOG) OpexDecide("ROAD100_TOUR", "phase=recover line=" + line.lineId
             + " reason=INVALID_A1 orders=2");
       }
     }
-    // Maintenance avant tout veto economique (m1). Invalidation AVANT mutation (M2).
-    if (ROAD_BUS_EXTRA_STOPS_MAX > 0 || ("road1yExtraStops" in line) || ("road1yExtraPending" in line)) {
+    // Entretenir la ligne avant tout refus economique et invalider le cache avant chaque modification.
+    if (ROAD_BUS_EXTRA_STOPS_MAX > 0 || ("extraRoadStops" in line) || ("extraStopToRemove" in line)) {
       if (this._saveProjection != null) OpexSaveProjectionDrop(this, line);
       OpexBusDistrictCleanupExtraStop(line);
       OpexBusDistrictReconcileStops(line);
@@ -1176,13 +1176,13 @@ function OpexRefleetRoadLinesMailBays(year)
     local money = AICompany.GetBankBalance(AICompany.COMPANY_SELF);
     local extraNeeded = 0;
 
-    /* ROAD100-26 : deux essais sur des lignes distinctes dans l'annee,
+    /* Deux essais sur des lignes distinctes dans l'annee,
      * mais une seule construction. Les villes/stations/origines restent
      * identiques : seul le cote min(nStopsA,B)==1 peut monter a 2.
      * Les attentes sont celles d'une ligne EXISTANTE, jamais un devis. */
 
-    /* ROAD100-28 : la plupart des PAX encore a 1/1 quai ne sont pas
-     * eligibles a V26. Deux poses reelles, dans des exercices distincts,
+    /* La plupart des lignes voyageurs a un quai par extremite ne sont pas
+     * eligibles au reequilibrage des quais. Deux poses reelles, dans des exercices distincts,
      * preservent A/B, StationIDs, depots, vehicules et ordres. Aucune
      * production de nouveau quartier n'est jamais creditee.
      * Une ligne sans deuxieme pose reste plafonnee a deux bus. */
@@ -1196,7 +1196,7 @@ function OpexRefleetRoadLinesMailBays(year)
       money = AICompany.GetBankBalance(AICompany.COMPANY_SELF);
     }
 
-    if ("road1ySpreadA" in line) OpexRoadSpreadCountStops(line);
+    if ("catchmentStopsA" in line) OpexRoadSpreadCountStops(line);
     /* Plafond physique historique des arrets. */
     local physicalCap = OpexRoadPhysicalVehicleCap(
         ("nStopsA" in line) ? line.nStopsA : 1, ("nStopsB" in line) ? line.nStopsB : 1);
@@ -1227,8 +1227,8 @@ function OpexRefleetRoadLinesMailBays(year)
     /* La politique d'attente reste soumise a la caisse et au plafond
      * temporel et n'ajoute jamais plus de deux bus par mois. */
 
-    if (("road100PaxBalanceTile" in line)
-        && line.road100PaxBalanceTile != null
+    if (("busBalancingBay" in line)
+        && line.busBalancingBay != null
         && ("kind" in line) && line.kind == "pax") {
       /* Achat a vrai prix, reserve 50k, benefice clos et stock de la ligne.
        * Pas de credit de profit pour le quai ; refleet garde les ordres.
@@ -1273,7 +1273,7 @@ function OpexRefleetRoadLinesMailBays(year)
      * Avec 2/2 vrais quais recuperes au debut de la tache, financer
      * au plus deux bus par exercice et conserver 50k de caisse. */
 
-    /* B3 : `physicalCap` garde son ancien nom pour preserver le chemin 0 ; sous le switch pax,
+    /* Conserver le nom `physicalCap` pour le mode initial. Avec l'option voyageurs,
      * sa valeur devient le plafond temporel de flotte. La capacite de quai reste reportee a part. */
     if (have + extraNeeded > physicalCap) extraNeeded = physicalCap - have;
     if (extraNeeded < 0) extraNeeded = 0;
@@ -1281,47 +1281,47 @@ function OpexRefleetRoadLinesMailBays(year)
     if (have + extraNeeded > target) target = have + extraNeeded;
     if (target > physicalCap) target = physicalCap;
 
-    /* ROAD1Y : des la premiere annee, le stock reellement en attente
+    /* Des la premiere annee, le stock reellement en attente
      * commande la flotte, au plus deux vehicules par mois et par ligne,
-     * sous un plafond de ROAD1Y_FLEET vehicules par paire de quais. Un
+     * sous un plafond de ROAD_INITIAL_FLEET_SIZE vehicules par paire de quais. Un
      * vehicule a l'arret qui charge ne bloque pas l'achat. */
     if (ROAD_INITIAL_FLEET_SIZE > 0 && capacity > 0 && movingCount > 0) {
-      local road1yStopsA = ("nStopsA" in line) ? line.nStopsA : 1;
-      local road1yStopsB = ("nStopsB" in line) ? line.nStopsB : 1;
-      local road1yStops = (road1yStopsB < road1yStopsA ? road1yStopsB : road1yStopsA);
-      if (road1yStops < 1) road1yStops = 1;
+      local stopsAtOrigin = ("nStopsA" in line) ? line.nStopsA : 1;
+      local stopsAtDestination = ("nStopsB" in line) ? line.nStopsB : 1;
+      local pairedStops = (stopsAtDestination < stopsAtOrigin ? stopsAtDestination : stopsAtOrigin);
+      if (pairedStops < 1) pairedStops = 1;
       local fleetPerStop = ROAD_INITIAL_FLEET_SIZE;
-      local road1yCap = fleetPerStop * road1yStops;
-      local road1yMonth = year * 12 + AIDate.GetMonth(AIDate.GetCurrentDate());
-      if (!("road1yMonth" in line) || line.road1yMonth != road1yMonth) {
-        local road1yWait = (("kind" in line) && line.kind == "freight") ? waitingA : totalWaiting;
-        local road1yWant = road1yWait / capacity;
-        if (road1yWant > 2) road1yWant = 2;
-        if (have + road1yWant > road1yCap) road1yWant = road1yCap - have;
-        if (road1yWant > 0) {
-          line.road1yMonth <- road1yMonth;
-          if (have + road1yWant > target) target = have + road1yWant;
+      local fleetLimitAtStops = fleetPerStop * pairedStops;
+      local roadFleetGrowthMonth = year * 12 + AIDate.GetMonth(AIDate.GetCurrentDate());
+      if (!("roadFleetGrowthMonth" in line) || line.roadFleetGrowthMonth != roadFleetGrowthMonth) {
+        local waitingForGrowth = (("kind" in line) && line.kind == "freight") ? waitingA : totalWaiting;
+        local vehiclesToAdd = waitingForGrowth / capacity;
+        if (vehiclesToAdd > 2) vehiclesToAdd = 2;
+        if (have + vehiclesToAdd > fleetLimitAtStops) vehiclesToAdd = fleetLimitAtStops - have;
+        if (vehiclesToAdd > 0) {
+          line.roadFleetGrowthMonth <- roadFleetGrowthMonth;
+          if (have + vehiclesToAdd > target) target = have + vehiclesToAdd;
         }
       }
     }
 
-    /* ROAD1Y truck_fleet : pour les camions fret, la gestion de flotte
+    /* Pour les camions de fret, la gestion de flotte
      * d'AAAHogEx remplace le plafond fixe 4 x min(quais) ci-dessus. */
-    if (ROAD_ONLY && ("kind" in line) && line.kind == "freight")
+    if (ROAD_ONLY && ("kind" in line) && line.kind == "freight") {
+      OpexSaveProjectionDrop(this, line);
       target = OpexRoadFreightTrimAndTargetFleet(line, have, capacity, waitingA, year);
+    }
 
     if (have >= target) {
       if (PROBE_CHRONOLOGY_ENABLED && dedupRoad && CHRONO_NON_EXPANSION_LEDGER != null && have < physicalCap && !isAnyWaiting) {
         CHRONO_NON_EXPANSION_LEDGER.road.no_demand++;
       }
-      if (("needsRefleet" in line) && line.needsRefleet) line.needsRefleet = false;
       continue;
     }
     local refill = OpexRoadRefleet(this._catalog, line, have, target);
     if (refill.added > 0) {
       line.vehCount <- refill.after;
       if (("trains" in line) && line.trains < refill.after) line.trains = refill.after;
-      if (refill.after >= target && ("needsRefleet" in line)) line.needsRefleet = false;
       if (PROBE_CHRONOLOGY_ENABLED) {
         if (CHRONO_NON_EXPANSION_LEDGER != null) CHRONO_NON_EXPANSION_LEDGER.road.refill_built += refill.added;
         OpexLogChronologyProbe("phase=fleet_built mode=road line=" + line.lineId + " added=" + refill.added + " total=" + refill.after + " cash_after=" + AICompany.GetBankBalance(AICompany.COMPANY_SELF));

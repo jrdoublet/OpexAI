@@ -17,7 +17,10 @@
  *             recalculer les projets d'un seul bloc ;
  *   bit 512 : plus de quota de lignes aeriennes, 30 par an et 250 au total ;
  *   bit 1024 : une visite de la tache des statues sert toutes les villes admises, et plus la seule
- *              meilleure, tant que la caisse paie en plus toute la liste.
+ *              meilleure, tant que la caisse paie en plus toute la liste ;
+ *   bit 131072 : le trace d'une seconde voie recoit la meme part de temps que celui d'une ligne neuve
+ *                (avec le bit 32). Il occupe la seule place de recherche : lent, il retient toutes les
+ *                lignes suivantes.
  *
  * Reduire le cout individuel des taches laisse leur ordre de passage intact.
  * Ici l'ordre change : la construction n'attend plus un tour complet. */
@@ -32,13 +35,44 @@ SCALE_BUILD <- null;
 // Inverse de la part de construction, a calibrer sur le retard des autres taches.
 const BUILD_TIME_FACTOR = 2;
 
-/* Trace en cours d'une ligne neuve. Ni la reserve C121 (isStockSearch), qui a son travailleur, ni
- * le doublement, qui garde son rythme. */
+/* Trace en cours d'une ligne neuve, et avec le bit 131072 d'une seconde voie. Jamais la reserve de projets
+ * aeriens (isStockSearch), qui a son travailleur. */
 function OpexPaceTrack(ai)
 {
   local search = ai._railSearch;
-  return search != null && search.kind == "primary" && search.phase == "search"
+  return search != null && (search.kind == "primary" || (SCALE_FIX & 131072)) && search.phase == "search"
       && !("isStockSearch" in search) ? search : null;
+}
+
+function OpexPaceTrackUpgrade(ai)
+{
+  local search = OpexPaceTrackBeforeUpgrade(ai);
+  if (search == null || search.kind != "upgrade" || SCALE_BUILD.track == search) return search;
+  // La seconde voie ne peut depenser le credit d'une passe en attente.
+  // Garder la dette et ne pas remettre a zero un trace deja pris en charge.
+  local tick = AIController.GetTick();
+  if (SCALE_BUILD.mark < tick) SCALE_BUILD.mark = tick;
+  return search;
+}
+
+// Une autre ligne peut prendre la derniere place pendant la recherche.
+// Verifier aux deux bouts, sans memoriser un echec de trace au plafond.
+function OpexStartRailUpgradeSearchPaced(line, prep)
+{
+  if (OpexRailVehicleSlotAvailable()) this._startRailUpgradeSearchBeforePaced(line, prep);
+}
+
+// La pose a lieu hors de la passe, dans la tranche qui suit la fin de recherche.
+function OpexConsumeRailUpgradePaced()
+{
+  local line = this._railSearch.line;
+  if ((("scrapping" in line) && line.scrapping) || !OpexRailVehicleSlotAvailable()) {
+    this._railSearch = null;
+    return;
+  }
+  local tick = AIController.GetTick();
+  this._consumeRailUpgradeBeforePaced();
+  if (SCALE_BUILD != null) SCALE_BUILD.mark += BUILD_TIME_FACTOR * (AIController.GetTick() - tick);
 }
 
 /* La construction (trace et passes) prend au plus autant de temps que le reste de la boucle : apres
@@ -53,6 +87,8 @@ function OpexRunNextTaskPaced()
     build.mark = tick;
     return this._runNextTaskBeforePaced();
   }
+  // Une seconde voie se cherche hors des passes : la prendre des le tour suivant.
+  if (build.track == null && (SCALE_FIX & 131072)) build.track = OpexPaceTrack(this);
   local track = build.track;
   if (track != null) {
     while (track == this._railSearch && track.phase == "search"
@@ -112,9 +148,9 @@ function OpexFloorProjectsPaced(year)
   return ran;
 }
 
-function OpexFinalizeChainBuildPassPaced(year, builtCount, c75KPassData, chainStopReason, discardedInPass)
+function OpexFinalizeChainBuildPassPaced(year, builtCount, chainBuildFactor, chainStopReason, discardedInPass)
 {
-  local stop = this._finalizeChainBuildPassBeforePaced(year, builtCount, c75KPassData, chainStopReason, discardedInPass);
+  local stop = this._finalizeChainBuildPassBeforePaced(year, builtCount, chainBuildFactor, chainStopReason, discardedInPass);
   if (builtCount > 0 && stop != "cash" && SCALE_BUILD != null) SCALE_BUILD.due = true;
   return stop;
 }
@@ -148,7 +184,7 @@ function OpexWatchAirSlotTransitionsPaced()
 
 /* ----------------------------------------------------------------- bit 64 */
 
-/* Des le deuxieme chantier d'une passe, le plancher C80 ecarte une ligne dont le profit par vehicule est
+/* Des le deuxieme chantier d'une passe, le plancher marginal ecarte une ligne dont le profit par vehicule est
  * sous la moyenne du mode ; en tete de la passe suivante, il ne la regarde meme pas. Il reserve l'argent
  * aux meilleurs projets. Quand la caisse les paie tous, il ne fait que couter une passe : la place de
  * recherche reste vide derriere chaque ligne posee. Rail seulement : les lignes faibles des autres
@@ -172,12 +208,12 @@ function OpexDispatchReactiveIntentionPaced(intention)
 
 function OpexScaleScanTakePaced(ai, key, payload)
 {
-  local race = ("reason" in payload) && payload.reason == "c83_slot_race";
+  local race = ("reason" in payload) && payload.reason == "air_slot_race";
   // Le creneau a pu partir pendant l'attente derriere un autre balayage.
   if (race && AITown.GetAllowedNoise(payload.entityId) <= 0) return;
-  // Le travailleur actif sauvegarde sans le bit 1 a perdu sa cle de file C77.
-  if (key == "c77|save" && ("targeted" in payload) && payload.targeted && payload.entityKind == "town")
-    key = "c77|town|" + payload.entityId + "|air";
+  // Le travailleur actif sauvegarde sans le bit 1 a perdu sa cle de file reactive.
+  if (key == "reactive|save" && ("targeted" in payload) && payload.targeted && payload.entityKind == "town")
+    key = "reactive|town|" + payload.entityId + "|air";
   OpexScaleScanTakeBeforePaced(ai, key, payload);
   if (!race || !(AIR_SCAN_FIX & 4)) return;
   local fix = { opened = SCALE_SCAN.date, previous = 0, initial = false, tick = SCALE_SCAN.tick,
@@ -200,7 +236,7 @@ function OpexScaleScanStepPaced(ai)
   // A la publication, la premiere tranche doit aussi payer sa part.
   if (scan.wait) {
     local catalog = ai._taskQueue[0];
-    if (("c78AirRebuild" in catalog) && catalog.c78AirRebuild != null) {
+    if (("airRebuildState" in catalog) && catalog.airRebuildState != null) {
       scan.mark = AIController.GetTick();
       return;
     }
@@ -286,7 +322,7 @@ function OpexDispatchReactiveIntentionDeferred(intention)
       this._enqueueReactive(intention.key, intention.kind, intention.payload);
       return false;
     }
-    if (intention.kind == "c77_entity" && ("reason" in intention.payload)
+    if (intention.kind == "refresh_entity" && ("reason" in intention.payload)
         && intention.payload.reason == "industry_open") return false;
   }
   return this._dispatchReactiveIntentionBeforeDeferred(intention);
@@ -325,7 +361,7 @@ function OpexPaceIndustry(catalog, id, open)
   local list = clone catalog.industries, old = list.len() - 1;
   while (old >= 0 && list[old].id != id) old--;
   local type = open ? AIIndustry.GetIndustryType(id) : -1, valid = AIIndustryType.IsValidIndustryType(type);
-  // Les trois champs changent ensemble ou pas du tout (OpexPO01CPublish les compare un par un).
+  // Les trois champs changent ensemble ou pas du tout (OpexAsyncRegenPublish les compare un par un).
   if (old < 0 && !valid) return;
   // Un numero libere sert de nouveau : l'ancienne industrie sort aussi a l'ouverture.
   if (old >= 0) {
@@ -369,11 +405,11 @@ function OpexOnIndustryCloseIncremental(event)
 }
 
 /* La regeneration ciblee relisait villes, industries et moteurs pour chaque mode, puis reclassait tout.
- * L'industrie neuve est deja au catalogue. Quand V276 cherche par tranches, il prend la demande et rien
+ * L'industrie neuve est deja au catalogue. La recherche par tranches prend la demande et rien
  * n'est encore a reclasser. */
 function OpexWorkerRegenCandidatesStepIncremental(worker, opsBudget, deadlineTick)
 {
-  // Memes gardes que le travailleur C77, y compris les anciennes sauvegardes.
+  // Memes gardes que le travailleur de la file reactive.
   if (worker == null || !("state" in worker) || typeof worker.state != "table"
       || !("ai" in worker) || worker.ai == null) return "cancelled";
   local s = worker.state, owner = worker.ai;
@@ -437,6 +473,14 @@ function OpexStatueExtraTownsHookPaced(ai, strict, kept)
 function OpexPaceInstall()
 {
   if (SCALE_FIX & 32) {
+    if (SCALE_FIX & 131072) {
+      ::OpexPaceTrackBeforeUpgrade <- OpexPaceTrack;
+      ::OpexPaceTrack = OpexPaceTrackUpgrade;
+      OpexAI._startRailUpgradeSearchBeforePaced <- OpexAI._startRailUpgradeSearch;
+      OpexAI._startRailUpgradeSearch <- OpexStartRailUpgradeSearchPaced;
+      OpexAI._consumeRailUpgradeBeforePaced <- OpexAI._consumeRailUpgrade;
+      OpexAI._consumeRailUpgrade <- OpexConsumeRailUpgradePaced;
+    }
     OpexAI._runNextTaskBeforePaced <- OpexAI._runNextTask;
     OpexAI._runNextTask <- OpexRunNextTaskPaced;
     if (AIR_SCAN_FIX & 32) {
@@ -479,7 +523,7 @@ function OpexPaceInstall()
     OpexAI._onIndustryCloseBeforeIncremental <- OpexAI._onIndustryClose;
     OpexAI._onIndustryClose <- OpexOnIndustryCloseIncremental;
     ::OpexRegenCandidatesStepPreIncremental <- OpexWorkerRegenCandidatesStep;
-    // Sans la garde C77, le registre conserve la fonction liee avant le chargement.
+    // Sans la garde de la file reactive, le registre conserve la fonction liee avant le chargement.
     if (OPEX_WORKER_REGISTRY.regen_candidates.step == OpexRegenCandidatesStepPreIncremental)
       OPEX_WORKER_REGISTRY.regen_candidates.step = OpexWorkerRegenCandidatesStepIncremental;
     ::OpexWorkerRegenCandidatesStep = OpexWorkerRegenCandidatesStepIncremental;
@@ -488,3 +532,5 @@ function OpexPaceInstall()
   if (SCALE_FIX & 1024) ::OpexStatueExtraTownsHook = OpexStatueExtraTownsHookPaced;
 }
 OpexPaceInstall();
+// En dernier : la fermeture doit primer sur le bit 64 sans toucher aux secondes voies.
+if (SCALE_FIX & 262144) require("rail_chain.nut");

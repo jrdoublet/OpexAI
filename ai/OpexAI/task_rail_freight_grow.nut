@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 jrdoublet
-/* V284 : port du declencheur V270 c71b707, fret existant seulement.
- * Approche non bloquante du depot comme _continueRailExpansion ; assemblage
+/* Agrandissement des rames de fret sur les lignes existantes.
+ * Approche non bloquante du depot, assemblage
  * par OpexBuildTrains pour pouvoir redimensionner la locomotive. La rame
  * ancienne n'est jamais vendue avant validation de la nouvelle.
  * Aucune closure, aucun etat flottant sauvegarde. */
@@ -9,31 +9,6 @@
 function OpexRailGrowBusy(owner)
 {
   return owner._trainGrowthState != null && owner._trainGrowthState.pending != null;
-}
-
-/* Les anciennes sauvegardes peuvent encore contenir une transaction
- * INVEST-STALL a terminer ou annuler. */
-function OpexInvestStallPending(owner)
-{
-  if (owner == null || owner._trainGrowthState == null
-      || !("pending" in owner._trainGrowthState)) return false;
-  local pending = owner._trainGrowthState.pending;
-  return pending != null && ("investStall" in pending) && pending.investStall;
-}
-
-function OpexInvestStallFleetLog(event, lineId, fields)
-{
-  if (DECISION_LOG) OpexDecide("INVEST_STALL", "event=" + event
-      + " route=fleet line=" + lineId + " " + fields);
-}
-
-/* INVEST-STALL diagnostic seul : pas de nouvel etat decisionnel. Le debut
- * survit au Save/Load avec le pending ; les vieilles sauvegardes sans
- * traceStart restent lisibles via deadline. */
-function OpexInvestStallTraceId(pending)
-{
-  local start = ("traceStart" in pending) ? pending.traceStart : pending.deadline;
-  return pending.lineId + "_" + pending.vehicle + "_" + start;
 }
 
 function OpexRailGrowMaxTrainLength(line)
@@ -93,7 +68,7 @@ function OpexRailGrowRunningReserve(annual, leadDays)
 }
 
 /* Entretien annuel des tetes de la ligne, pas de la flotte. GetRunningCost
- * sur la tete, comme OpexEstimV284Project. Une fois par decision, pas par tick. */
+ * sur la tete, comme OpexEstimRailGrowProject. Une fois par decision, pas par tick. */
 function OpexRailGrowLineAnnualCost(line)
 {
   local annual = 0;
@@ -259,7 +234,7 @@ function OpexRailGrowApproachRadius(line, vehicle, wagon, number)
 }
 
 /* Aller simple en jours. Vitesse deja mesuree sur la ligne, sinon le modele
- * C41 (0,036 tuile/jour par km/h, mecanique_jeu section 2). */
+ * ferroviaire (0,036 tuile par jour et par km/h). */
 function OpexRailGrowOneWayDays(line, vehicle, wagon, number)
 {
   local speed = 0.0;
@@ -297,7 +272,7 @@ function OpexRailGrowCooldownDays(date, oneWay, wagon)
   return cycle > monthDays ? cycle : monthDays;
 }
 
-/* ESTIM-1 : deux evaluations physiques de la meme ligne. Pour un train en
+/* Deux evaluations physiques de la meme ligne. Pour un train en
  * plus, la demande est partagee entre deux rames et la note utilise la demi-
  * cadence ; pour des wagons en plus, on conserve la cadence courante. */
 function OpexEstimRailGrowProject(line, vehicle, wagon, number, loco, add, waiting, loopCost, kDec = -1)
@@ -360,7 +335,7 @@ function OpexEstimRailGrowProject(line, vehicle, wagon, number, loco, add, waiti
       kDec, null, line.distance);
 }
 
-/* Le modele C41 courant compare les deux compositions sur la meme distance.
+/* Le modele ferroviaire compare les deux compositions sur la meme distance.
  * La seconde rame garde sa vitesse. Pour un ajout de wagons, le debit doit
  * augmenter. */
 function OpexRailGrowSelectEquipment(line, vehicle, wagon, number, add = false, waiting = 0, kDec = -1)
@@ -372,7 +347,7 @@ function OpexRailGrowSelectEquipment(line, vehicle, wagon, number, add = false, 
   local railType = AIRail.GetRailType(line.depot);
   local best = null;
   local engines = AIEngineList(AIVehicle.VT_RAIL);
-  /* OPCODE-AILIST L6 : eliminer les wagons en natif avant les gardes metier. */
+  /* Eliminer les wagons avec le filtre natif avant de verifier les contraintes de la ligne. */
   engines.Valuate(AIEngine.IsWagon);
   engines.KeepValue(0);
   for (local engine = engines.Begin(); !engines.IsEnd(); engine = engines.Next()) {
@@ -404,7 +379,7 @@ function OpexRailGrowDiscountFactor()
 function OpexRailGrowSelectBase(owner, year, checkGoodsInput = false)
 {
   if (OpexRailGrowBusy(owner)) return true;
-  if (!SAVE_FULL_STATE || owner._v257Pending != null || owner._railExpansion != null
+  if (!SAVE_FULL_STATE || owner._locoReplacePending != null
       || owner._catalog == null || owner._lines == null) return false;
   if (owner._railSearch != null && owner._railSearch.kind == "upgrade") return false;
   if (owner._trainGrowthState == null) owner._trainGrowthState = { nextDate = 0, dates = {}, loops = {}, pending = null };
@@ -460,7 +435,7 @@ function OpexRailGrowSelectBase(owner, year, checkGoodsInput = false)
     local atLimit = number >= maxWagons || AIVehicle.GetLength(vehicle) + 8 > length * 16;
     if (checkGoodsInput && !OpexLongGoodsHasSustainedBacklog(line, waiting, atLimit ? capacity : wagon.capacity)) continue;
     if (atLimit && (waiting < capacity || !OpexRailVehicleSlotAvailable())) continue;
-    /* Seule la seconde rame hors V233 attend trois ans. */
+    /* Seule la seconde rame hors fret longue distance attend trois ans. */
     if (!checkGoodsInput) {
       if (OpexAvailableCapital() < OpexRailGrowWagonFloorPrice(wagon, number, atLimit)) continue;
       if (atLimit && year < OPEX_START_YEAR + 3) continue;
@@ -577,14 +552,14 @@ function OpexRailGrowSelectBase(owner, year, checkGoodsInput = false)
   return true;
 }
 
-/* RAIL-DENSIFY (bit 2) : seconde rame identique par la transaction V284 (approche du depot,
+/* Densification (bit 2), seconde rame identique par la transaction de croissance (approche du depot,
  * evitement, construction, copie des ordres, adoption, reprise au Load) quand la boucle
  * RAIL-LOOP est refusee. Le debit, la marge et la caisse ont ete juges par rail_densify.nut ;
  * seules la geometrie et la composition sont verifiees ici. "" = transaction ouverte. */
 function OpexRailServiceRatingBeginDirect(owner, line, vehicle, waiting, ev)
 {
-  if (OpexRailGrowBusy(owner)) return "v284_busy";
-  if (!SAVE_FULL_STATE || owner._v257Pending != null || owner._railExpansion != null) return "busy";
+  if (OpexRailGrowBusy(owner)) return "train_growth_busy";
+  if (!SAVE_FULL_STATE || owner._locoReplacePending != null) return "busy";
   if (!AIVehicle.IsValidVehicle(vehicle) || line.depot == null || !AIRail.IsRailDepotTile(line.depot))
     return "vehicle";
   if (owner._trainGrowthState == null) owner._trainGrowthState = { nextDate = 0, dates = {}, loops = {}, pending = null };
@@ -671,7 +646,7 @@ function OpexRailServiceRatingBeginDirect(owner, line, vehicle, waiting, ev)
   }
   /* rail_double_link bit 1 : ligne convertie, envoi garde ; un refus laisse la phase
    * approach, retentee par l'etape d'approche jusqu'a approach_timeout. */
-  else if (AIVehicle.IsStoppedInDepot(vehicle) || OpexRailDoubleLinkSend(line, vehicle, "v284_pick", true) == "sent")
+  else if (AIVehicle.IsStoppedInDepot(vehicle) || OpexRailDoubleLinkSend(line, vehicle, "train_growth_pick", true) == "sent")
     state.pending.phase = "depot";
   else if (pax)
     OpexRailDensifyLog(line, "approach", "reason=" + AIError.GetLastErrorString());
@@ -682,7 +657,7 @@ function OpexRailServiceRatingBeginDirect(owner, line, vehicle, waiting, ev)
   return "";
 }
 
-/* Arret de OpexV284Trace : en mode mainAtSwitch, la cause (issue) et la case
+/* Arret de OpexRailGrowTraceTrack en mode mainAtSwitch. La cause (issue) et la case
  * sont notees dans la table de trace, pour le journal de l'extension. */
 function OpexRailServiceRatingTraceStopDirect(line, mainAtSwitch, issue, tile)
 {
@@ -691,13 +666,13 @@ function OpexRailServiceRatingTraceStopDirect(line, mainAtSwitch, issue, tile)
 }
 
 /* Trace locale de la voie existante, pas un A*. Les tetes de pont/tunnel
- * ne sont pas IsRailTile : elles doivent rester traversables (lecon V271).
+ * ne sont pas IsRailTile. Elles doivent rester traversables.
  * mainAtSwitch (rail_densify_pax_extend) : a une aiguille en pointe d'un
  * evitement (exactement deux suites, dont une seule dans l'axe), garder la
  * voie droite ; toute autre bifurcation reste refusee. Comme
- * OpexV271TraceJoinedDestination, les autres quais de la gare B (gare jointe)
+ * dans OpexRailTraceJoinedDestination, les autres quais de la gare B (gare jointe)
  * ne comptent pas comme suites. La cause d'un arret est notee dans la table
- * passee (champs issue et tile, OpexV284TraceStop). */
+ * passee (champs issue et tile, OpexRailGrowTraceAbort). */
 function OpexRailGrowTraceTrack(line, mainAtSwitch = false)
 {
   if (!("platformA" in line) || line.platformA == null) return null;
@@ -781,7 +756,7 @@ function OpexRailGrowStraightSwitch(tiles, start, width, direction)
   return true;
 }
 
-/* Geometrie Opex V202 (70dde94), politique et transaction nouvelles :
+/* Geometrie de l'evitement a construire
  * fenetre L+6, deux branches opposees, pas de modification d'un signal
  * preexistant. Liste exacte des pieces ajoutees pour retour arriere/Load. */
 function OpexRailGrowPlanPassingLoop(line, trainLength)
@@ -944,25 +919,6 @@ function OpexRailGrowAdoptBase(owner, line, pending)
   line.trains = line.vehicles.len();
   line.vehCount <- line.trains;
   OpexSaveProjectionInvalidate(owner, line);
-  if (("investStall" in pending) && pending.investStall
-      && !(("investStallDoneLogged" in pending) && pending.investStallDoneLogged)) {
-    /* Le drapeau voyage avec la transaction pour eviter un double DONE
-     * apres un Save/Load entre le demarrage et l'adoption. */
-    pending.investStallDoneLogged <- true;
-    OpexInvestStallFleetLog("done", line.lineId,
-        "kind=wagon old_vehicle=" + pending.vehicle + " new_vehicle=" + newVehicle
-        + " old_wagons=" + pending.oldWagons + " wagons=" + pending.wagons
-        + " capacity=" + AIVehicle.GetCapacity(newVehicle, line.cargo)
-        + " txn=" + OpexInvestStallTraceId(pending));
-  }
-  if (("railLongV2" in pending) && pending.railLongV2
-      && !(("railLongV2DoneLogged" in pending) && pending.railLongV2DoneLogged)) {
-    pending.railLongV2DoneLogged <- true;
-    if (DECISION_LOG) OpexDecide("RAIL_LONG_V2", "event=fleet_done line=" + line.lineId
-        + " wagons_old=" + pending.oldWagons + " wagons_new=" + pending.wagons
-        + " new_vehicle=" + newVehicle + " capacity="
-        + AIVehicle.GetCapacity(newVehicle, line.cargo));
-  }
   if (("checksGoodsInput" in pending) && DECISION_LOG)
     OpexLongGoodsLog("INPUT_GROW", "line=" + line.lineId + " trains=" + line.trains + " wagons=" + line.wagons);
 }
@@ -971,7 +927,7 @@ function OpexRailGrowCancel(owner, pending, reason)
 {
   OpexRailGrowLog("fail", "line=" + pending.lineId + " reason=" + reason + " error=" + AIError.GetLastError());
   if (("depotGuard" in pending)) {
-    OpexRailDepotGuardLog("v284", pending.lineId, pending.depotGuard, pending.depotGuard.order, reason);
+    OpexRailDepotGuardLog("train_growth", pending.lineId, pending.depotGuard, pending.depotGuard.order, reason);
     delete pending.depotGuard;
   }
   if (("densify" in pending) && pending.densify) OpexRailDensifyGrowEnd(owner, pending, reason);
@@ -986,13 +942,7 @@ function OpexRailServiceRatingTickDirect(owner)
   if (owner._coachRecovery || ("coach" in pending)) { OpexCoachTick(owner, line, pending); return; }
   local oldVehicle = pending.vehicle;
   local held = !("noHold" in pending);  // rame gardee au depot pendant le chantier
-  if (("investStall" in pending) && pending.investStall
-      && pending.phase != "committed") {
-    pending.phase = "rollback";
-  } else if (("railLongV2" in pending) && pending.railLongV2
-      && pending.phase != "committed") {
-    pending.phase = "rollback";
-  } else if ((line == null || !AIVehicle.IsValidVehicle(oldVehicle)) && pending.phase != "committed") {
+  if ((line == null || !AIVehicle.IsValidVehicle(oldVehicle)) && pending.phase != "committed") {
     pending.phase = "rollback";
   } else if (line != null && ("scrapping" in line) && line.scrapping && pending.phase != "committed") {
     pending.phase = "rollback";
@@ -1000,18 +950,27 @@ function OpexRailServiceRatingTickDirect(owner)
   if (pending.phase == "rollback") {
     /* Retrouver aussi les wagons libres d'un builder interrompu par Save. */
     if (pending.before != null) {
-      /* Sans rame gardee, une rame en service de la ligne peut passer au depot a cet instant. */
-      local own = !held && line != null && ("vehicles" in line) && line.vehicles != null ? line.vehicles : [];
+      /* Une rame en service, de cette ligne ou d'une autre, peut entrer au depot pendant les travaux ou
+       * l'achat. Le clone en attente n'est inscrit nulle part. */
       local vehicles = AIVehicleList();
       for (local vehicle = vehicles.Begin(); !vehicles.IsEnd(); vehicle = vehicles.Next()) {
-        if (AIVehicle.GetLocation(vehicle) == pending.depot && !OpexWaterContains(own, vehicle)
-            && !OpexWaterContains(pending.before, vehicle)) OpexLocoReplaceDiscardTrain(owner, vehicle);
+        if (AIVehicle.GetLocation(vehicle) != pending.depot || OpexWaterContains(pending.before, vehicle)
+            || AIVehicle.GetVehicleType(vehicle) != AIVehicle.VT_RAIL
+            || OpexIdentityListed(owner._lines, vehicle)) continue;
+        OpexLocoReplaceDiscardTrain(owner, vehicle);
       }
+      pending.newVehicle = -1; // vendu : le prochain achat peut reprendre ce numero.
     }
     if (!OpexRailGrowRollbackLoop(pending.loopPlan)) return;
-    if (("investStall" in pending) && pending.investStall)
-      OpexInvestStallFleetLog("rolled_back", pending.lineId,
-          "kind=wagon txn=" + OpexInvestStallTraceId(pending));
+    /* Une reprise peut interrompre le retrait lui-meme. Ne rendre l'essai
+     * qu'apres retrait confirme, sans lever le delai ni toucher aux refus. */
+    if (("retrySidingOnRollback" in pending) && line != null) {
+      local tried = ("extend" in pending) && pending.extend ? "railDensifyExtendTried" : "railDensifySidingTried";
+      if (tried in line) {
+        OpexSaveProjectionDrop(owner, line);
+        line.rawdelete(tried);
+      }
+    }
     pending.phase = "resume";
   }
   if (pending.phase == "resume" || pending.phase == "committed") {
@@ -1040,7 +999,7 @@ function OpexRailServiceRatingTickDirect(owner)
     if (!paxLoaded && AIVehicle.GetCargoLoad(oldVehicle, line.cargo) > 0) return;
     /* growAnywhere et la densification ne consultent pas la distance. Le rayon
      * n'est donc pas relu dans ces cas. pending.derived est pose seulement par
-     * la selection et la densification V284, avec la valeur figee a la decision. */
+     * la selection et la densification, avec la valeur figee a la decision. */
     if (!growAnywhere && !("densify" in pending)) {
       local nearTiles = RAIL_EXPAND_APPROACH_TILES;
       if (("derived" in pending) && pending.derived && ("approachTiles" in pending)
@@ -1049,7 +1008,7 @@ function OpexRailServiceRatingTickDirect(owner)
     }
     /* rail_double_link bit 1 : envoi garde ; refus sans commande, retente jusqu'a approach_timeout. */
     if (!AIVehicle.IsStoppedInDepot(oldVehicle)
-        && OpexRailDoubleLinkSend(line, oldVehicle, "v284_approach", true) != "sent") return;
+        && OpexRailDoubleLinkSend(line, oldVehicle, "train_growth_approach", true) != "sent") return;
     pending.phase = "depot";
     local depotWait = RAIL_EXPAND_TIMEOUT_DAYS;
     if (("derived" in pending) && pending.derived && line != null) {
@@ -1070,7 +1029,7 @@ function OpexRailServiceRatingTickDirect(owner)
         local flags = AIOrder.GetOrderFlags(oldVehicle, AIOrder.ORDER_CURRENT);
         cancelStop = flags != AIOrder.OF_INVALID && (flags & AIOrder.OF_STOP_IN_DEPOT) != 0;
       }
-      if (cancelStop) OpexRailDoubleLinkCancel(line, oldVehicle, "v284_timeout");
+      if (cancelStop) OpexRailDoubleLinkCancel(line, oldVehicle, "train_growth_timeout");
       OpexRailGrowLog("skip", "line=" + pending.lineId + " reason=depot_timeout");
       if (("densify" in pending) && pending.densify) OpexRailDensifyGrowEnd(owner, pending, "depot_timeout");
       owner._trainGrowthState.pending = null;
@@ -1109,13 +1068,13 @@ function OpexRailServiceRatingTickDirect(owner)
    * le train sans chemin vers ses ordres. La rame neuve, ajoutee ou de
    * remplacement, nait au premier depot de la ligne : prix, type de rail, clone, achat,
    * inventaire de rollback et depot d'evitement lisent tous pending.depot. L'ancienne
-   * rame reste ou elle est : vendue en "committed" (OpexV257Discard, sans condition de
+   * rame reste ou elle est, vendue en "committed" (OpexLocoReplaceDiscardTrain, sans condition de
    * lieu), relancee en "resume". Aucun wagon ne passe d'une rame a l'autre. */
   if (!OpexRailLineOwnsDepot(line, pending.depot)) {
     local home = (("depot" in line) && line.depot != null && AIRail.IsRailDepotTile(line.depot)) ? line.depot : -1;
     local guard = { reached = pending.depot, depot = home, order = -1 };
     if (home < 0) {
-      OpexRailDepotGuardLog("v284", line.lineId, guard, -1, "no_line_depot");
+      OpexRailDepotGuardLog("train_growth", line.lineId, guard, -1, "no_line_depot");
       OpexRailGrowCancel(owner, pending, "depot_guard_no_line_depot"); return;
     }
     pending.depot = home;
@@ -1149,7 +1108,7 @@ function OpexRailServiceRatingTickDirect(owner)
       || pending.wagons > OpexRailNominalMaxWagons(limit)
       || AICompany.GetBankBalance(AICompany.COMPANY_SELF) < cashNeed) {
     /* cause de l'annulation au depot, journal seul. 7 % des choix
-     * V284 finissaient en depot_recheck dans 128 parties, sans dire laquelle des six
+     * de croissance finissaient en depot_recheck dans 128 parties, sans dire laquelle des six
      * conditions avait echoue. */
     if (DECISION_LOG) OpexRailGrowLog("depot_recheck", "line=" + pending.lineId
         + " kind=" + (pending.add ? "train" : "wagon")
@@ -1163,7 +1122,7 @@ function OpexRailServiceRatingTickDirect(owner)
     OpexRailGrowCancel(owner, pending, "depot_recheck"); return;
   }
   /* rail_lost_guard bit 1 : ni rame neuve ni jumelle sur une ligne dont un train est perdu. */
-  if (OpexRailLineLostBlocked(line, "v284")) {
+  if (OpexRailLineLostBlocked(line, "train_growth")) {
     OpexRailGrowCancel(owner, pending, "lost_guard"); return;
   }
   pending.cashBefore = AICompany.GetBankBalance(AICompany.COMPANY_SELF);
@@ -1171,10 +1130,6 @@ function OpexRailServiceRatingTickDirect(owner)
   local vehicles = AIVehicleList();
   for (local vehicle = vehicles.Begin(); !vehicles.IsEnd(); vehicle = vehicles.Next())
     if (AIVehicle.GetLocation(vehicle) == pending.depot) pending.before.append(vehicle);
-  if (("railLongV2" in pending) && pending.railLongV2) {
-    /* RAIL-LONG v2 retire : une rame v2 restauree d'une ancienne sauvegarde est annulee. */
-    OpexRailGrowCancel(owner, pending, "rail_long_v2_recheck"); return;
-  }
   pending.phase = "building";
   local previousType = AIRail.GetCurrentRailType();
   AIRail.SetCurrentRailType(AIRail.GetRailType(pending.depot));
@@ -1184,15 +1139,17 @@ function OpexRailServiceRatingTickDirect(owner)
     OpexRailGrowCancel(owner, pending, "surplus");
     OpexRailDensifyDeferQuote(owner, line, false, "surplus"); return;
   }
-  if (pending.add && !OpexRailGrowBuildPassingLoop(pending.loopPlan)) {
+  if (pending.add && (!MODE_RAIL || !OpexModeAllowedByGame("rail")
+      || !OpexRailGrowBuildPassingLoop(pending.loopPlan))) {
     AIRail.SetCurrentRailType(previousType);
     OpexRailGrowCancel(owner, pending, "loop_build"); return;
   }
   local built = null;
+  /* Ordres copies, non partages : CopyOrders ci-dessous les reecrit. */
   if (paxTwin) {
-    /* Ordres copies, non partages : CopyOrders ci-dessous les reecrit. */
-    local twin = AIVehicle.CloneVehicle(pending.depot, oldVehicle, false);
-    local valid = AIVehicle.IsValidVehicle(twin);
+    local twin = MODE_RAIL && OpexModeAllowedByGame("rail")
+        ? AIVehicle.CloneVehicle(pending.depot, oldVehicle, false) : null;
+    local valid = twin != null && AIVehicle.IsValidVehicle(twin);
     built = { vehicles = valid ? [twin] : [], failed = !valid };
   } else {
     local equipment = { wagonByCargo = {} };
@@ -1233,7 +1190,7 @@ function OpexRailServiceRatingTickDirect(owner)
   }
   if (("densify" in pending) && pending.densify) OpexRailDensifyGrowEnd(owner, pending, "");
   if (("depotGuard" in pending)) {
-    OpexRailDepotGuardLog("v284", line.lineId, pending.depotGuard, pending.depotGuard.order,
+    OpexRailDepotGuardLog("train_growth", line.lineId, pending.depotGuard, pending.depotGuard.order,
         pending.add ? "added" : "replaced");
     delete pending.depotGuard;
   }
@@ -1253,9 +1210,18 @@ function OpexRailGrowReconcile(owner)
   local pending = owner._trainGrowthState.pending;
   if (owner._coachRecovery || ("coach" in pending)) return; // Reprise par OpexCoachTick.
   local line = owner._findLineById(pending.lineId);
+  // The sale may already have freed newVehicle. Neither an ordinary
+  // rollback nor its final restart can be converted into a departure.
+  if ("densify" in pending && pending.densify && pending.add) {
+    if (pending.phase == "rollback" || pending.phase == "resume") return;
+    if (pending.phase == "committed") {
+      if (line != null && "extend" in pending && pending.extend) OpexRailDensifyGrowEnd(owner, pending, "");
+      return;
+    }
+  }
   /* Le moteur peut sauvegarder juste apres StartStop et avant la mise a jour
    * de la flotte. L'identite moteur decide, jamais un clonage supplementaire. */
-  if (line != null && AIVehicle.IsValidVehicle(pending.newVehicle)
+  if (!("retrySidingOnRollback" in pending) && line != null && AIVehicle.IsValidVehicle(pending.newVehicle)
       && !AIVehicle.IsStoppedInDepot(pending.newVehicle)) {
     OpexRailGrowAdoptTrain(owner, line, pending);
     pending.phase = "committed";
@@ -1263,6 +1229,11 @@ function OpexRailGrowReconcile(owner)
     if (("extend" in pending) && pending.extend) OpexRailDensifyGrowEnd(owner, pending, "");
   } else if (pending.phase != "approach" && pending.phase != "depot"
              && pending.phase != "resume") {
+    /* La reprise seule annule une construction en cours. Un echec deja
+     * en rollback avant Save conserve sa politique de nouvel essai. */
+    if ((pending.phase == "building" || pending.phase == "starting")
+        && ("densify" in pending) && pending.densify && pending.add)
+      pending.retrySidingOnRollback <- true;
     pending.phase = "rollback";
   }
   OpexSaveProjectionInvalidate(owner, line);

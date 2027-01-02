@@ -9,7 +9,7 @@ function OpexBeginAirProfit(owner, line, old, plane, engine, mandatory, upgrade)
                       mandatory = mandatory, upgrade = upgrade };
 }
 
-// La cible vit dans la transaction V257/V284 ou dans celle de l'achat.
+// La cible reste dans la transaction de renouvellement, de croissance ou d'achat de la rame.
 // Toute reprise avant le retrait republie le meme total, jamais un increment.
 function OpexKeepReplaced(owner, line, pending, airIndex = -1)
 {

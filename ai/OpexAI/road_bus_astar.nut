@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 jrdoublet
-/* ROAD1Y-K : A* routier leger pour les paires de bus site-first.
+/* Recherche A* routiere legere quand les arrets de bus sont deja choisis.
  *
  * Une paire de villes distantes peut etre rentable meme lorsque la voirie
  * existante ne les relie pas. Un obstacle sur chacun des deux traces en L
@@ -8,11 +8,11 @@
  * permet de rejoindre les troncons existants et de contourner un obstacle
  * sans imposer un seul virage entre les deux arrets.
  *
- * Ce solveur ne pose aucune AITestMode par voisin (cout mesure de ROAD100-16) :
+ * Le solveur evite le cout d'un essai AITestMode pour chaque voisin.
  * il explore sur des predicats de tuile bon marche, puis valide le trace complet
  * arete par arete avec OpexRoadTraceBuildable. Une arete refusee est bannie et la
- * recherche relancee, au plus ROAD1Y_ASTAR_RETRIES fois, dans le meme budget de
- * noeuds. Appele uniquement a la construction (paires road1yBusSite), jamais dans
+ * recherche relancee, au plus ROAD_BUS_ASTAR_RETRIES fois, dans le meme budget de
+ * noeuds. Appele uniquement a la construction (paires de sites de bus), jamais dans
  * un try ; il peut donc durer plusieurs ticks sans risque. */
 
 ROAD_BUS_ASTAR_RETRIES <- 3;

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 jrdoublet
-// V249 and advertising ask only whether the active fleet is empty.
+// Statues and advertising ask only whether the active fleet is empty.
 // Keep the full inventory for all pricing and maintenance calls.
 function OpexEndBActiveStationIdFirst(line, end)
 {

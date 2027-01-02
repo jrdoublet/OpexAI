@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 jrdoublet
-/* Sonde du vecteur de tension (A6) et gardes communes de ressources.
+/* Sonde du vecteur de tension et controles communs des ressources.
  *
  * La sonde rapporte, pour chaque projet deja classe, cout / (disponible - engagements + flux * tau).
  * OpexModeAllowedByGame et OpexModeVehicleRoom participent aussi aux decisions hors sonde.
@@ -78,7 +78,7 @@ function OpexTensionVehicleSetting(mode)
   return null;
 }
 
-/* V261 point 6 : un mode n'est jouable que si la partie ne l'interdit pas aux IA
+/* Un mode n'est jouable que si la partie ne l'interdit pas aux IA
  * (ScriptGameSettings::IsDisabledVehicleType, reglages ai.ai_disable_veh_*,
  * script_gamesettings.cpp:49-55) et si son plafond de vehicules n'est pas nul. */
 function OpexModeAllowedByGame(mode)
@@ -161,8 +161,8 @@ function OpexTensionContext(projects)
    * actifs, sans remplacer une statistique absente par zero. Seul le rail classique les
    * publie (candidates.nut:1987-1996) ; les plans air/eau et le vivier route n'en ont pas.
    * OpexEmptyRailCandidates (projects.nut:62-74) contient des zeros de structure meme lorsque
-   * le rail est coupe, differe par C121 ou tranche par V276 : ce ne sont pas des mesures.
-   * V276 remplit candidates/best/all sans stats (candidates_v276.nut:81,224-227).
+   * le rail est coupe, differe pour l'avion ou examine par tranches. Ces zeros ne sont pas des mesures.
+   * La recherche par tranches remplit candidates/best/all sans renseigner les statistiques.
    * Les compteurs sont des totaux de viviers, pas une union de sites entre modes. */
   local limits = { rail = null, road = null, air = null, water = null };
   local originsFree = null;

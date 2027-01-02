@@ -2,7 +2,7 @@
 // Copyright (C) 2026 jrdoublet
 /* RAIL-SIDINGS: additive local construction on an existing private railway.
  * Tile paths specify boundary corners, not guessed left/right track masks.
- * No demolition, earthworks, continuous double track or historical P4 journal.
+ * No demolition, earthworks, continuous double track or detailed construction log.
  */
 function OpexSidingBit(a, b, c)
 {
@@ -37,7 +37,7 @@ function OpexSidingPathHasNoSharpTurn(path)
 }
 
 /* Count physical distance, including the length of bridge/tunnel spans that
- * OpexV284Trace represents by two end tiles. */
+ * OpexRailGrowTraceTrack represents by two end tiles. */
 function OpexSidingRouteTiles(route)
 {
   if(route==null || route.len()<2) return -1;
@@ -93,7 +93,7 @@ function OpexSidingPathPhysical(path)
   return true;
 }
 
-/* Existing routes are traced by OpexV284Trace. Its representation legitimately
+/* Existing routes are traced by OpexRailGrowTraceTrack. Its representation legitimately
  * jumps from one bridge/tunnel portal to the other, unlike the new siding ops
  * which must remain adjacent and pass OpexRSPathPhysical. */
 function OpexSidingRealSpan(a,b)
@@ -238,7 +238,7 @@ function OpexSidingSourceDistance(tile, targets, distances = null)
 {
   if(distances!=null && tile in distances) return distances[tile];
   local distance=1000;
-  /* R32 measured 140505 versus R31 116457 opcodes on line18 when the
+  /* In a test, the cost rose from 116457 to 140505 opcodes when the
    * NoAI primitive was replaced with an interpreted inner arithmetic loop.
    * Keep the native primitive: only its measured cost decides. */
   foreach(t,_ in targets) distance=min(distance,AIMap.DistanceManhattan(tile,t));
@@ -251,7 +251,7 @@ function OpexSidingSourceDistance(tile, targets, distances = null)
  * explicitly includes the junction tile and both downstream old-route tiles.
  * Keep the search local (per station end), and never traverse existing rail
  * except at the single terminal junction. */
-/* R52: all candidate paths are only geometric hypotheses.
+/* All candidate paths are geometric hypotheses.
  * No rail bit, station, owner, PBS or No90 guard may be bypassed. */
 function OpexSidingBendPatterns(fromTile,toTile)
 {
@@ -267,7 +267,7 @@ function OpexSidingBendPatterns(fromTile,toTile)
   return patterns;
 }
 
-/* R52: add at most a short axial segment, never existing rail. The caller
+/* Add at most a short axial segment of new track. The caller
  * separately checks No90 over the ENTIRE joined itinerary and tests every
  * complete track mask with OpexRSRailOps in native AITestMode. */
 function OpexSidingExtendSwitchAxis(path,target,budget,bounds,forbidden,stopOps,maxLen)
@@ -333,7 +333,7 @@ function OpexSidingFindMainlineRejoin(initial,end,route,rejects,berth,targets,bu
         local finished=path.slice(0);
         finished.append(goal);finished.append(route[j+1]);finished.append(route[j+2]);
         if(!OpexSidingPathHasNoSharpTurn(finished)) {rejects.no90++;continue;}
-        /* R52: actual native rail command proof, never a host-only shortcut. */
+        /* Validate with the native rail command, including in tests. */
         if(budget.tests>=256 || budget.tests-testsBegin>=32) return null;
         if(finished.len()-4>32-(budget.tests-testsBegin)) continue;
         if(OpexOpsMeasureEnd(budget.mark)>=stopOps) return null;
@@ -386,7 +386,7 @@ function OpexSidingPlanOffsetLoop(route,first,last,trainTiles,lateral,budget)
     foreach(t in path) joined.append(t);
     joined.append(route[last+2]);
     if(!OpexSidingPathHasNoSharpTurn(joined)) continue;
-    /* R52: no AITestMode rail command until this ENTIRE path is valid. */
+    /* Wait until this entire path is valid before issuing any rail command in AITestMode. */
     if(budget.tests>=256 || budget.tests-testsBegin>=48
         || OpexOpsMeasureEnd(budget.mark)>=prepCap) return null;
     if(path.len()-2>48-(budget.tests-testsBegin)) continue;
@@ -399,7 +399,7 @@ function OpexSidingPlanOffsetLoop(route,first,last,trainTiles,lateral,budget)
 function OpexSidingSourceConnector(end, outward, route, rejects, berth, targets, budget)
 {
   /* Old standalone diagnostic probes pass the same seven arguments but
-   * predate R34's phaseLimit field. Preserve their original 60k behaviour. */
+   * omit phaseLimit. Preserve their original 60k budget. */
   if(!("phaseLimit" in budget)) budget.phaseLimit <- SIDING_TOTAL_OPS;
   local stationPrev=end-outward;
   if (!AIMap.IsValidTile(stationPrev) || !AIMap.IsValidTile(end)
@@ -419,7 +419,7 @@ function OpexSidingSourceConnector(end, outward, route, rejects, berth, targets,
   local offsets=[1,-1,AIMap.GetMapSizeX(),-AIMap.GetMapSizeX()];
   local paths=[initial];local visited={};local head=0;
   local testStart=budget.tests,nodeStart=budget.nodes;
-  /* R43: distribute SOURCE searches across different viable station exits,
+  /* Distribute source searches across different viable station exits,
    * not a long A* for one unsuitable berth. A short candidate never gains
    * permission to build: the final entire path still uses the native bit
    * preflight and No90. The 45k / 60k global limits remain unchanged. */
@@ -433,16 +433,16 @@ function OpexSidingSourceConnector(end, outward, route, rejects, berth, targets,
   if(!("tested" in budget)) budget.tested <- {};
   local forbidden={};foreach(t in berth) forbidden.rawset(t,true);
   local ex=AIMap.GetTileX(end),ey=AIMap.GetTileY(end);
-  /* R52: reserve at most 2.2k of this SAME 13k connector budget. */
+  /* Reserve at most 2.2k of this same 13k connector budget. */
   local pretraceCap=min(sourceAttemptLimit,beforeOps+SIDING_PRETRACE_OPS);
   if(OpexOpsMeasureEnd(budget.mark)<pretraceCap) {
     local prepared=OpexSidingFindMainlineRejoin(initial,end,route,rejects,
         berth,targets,budget,pretraceCap);
     if(prepared!=null) return prepared;
   }
-  /* R45: expand a bounded GEOMETRIC shortlist without invoking a heavyweight
+  /* Expand a bounded geometric shortlist without invoking a heavyweight
    * AITestMode command for each INCOMPLETE A* branch. Every complete path must
-   * still pass OpexRSNo90 and OpexRSRailOps, whose native BuildRailTrack tests
+   * still pass OpexSidingPathHasNoSharpTurn and OpexSidingRailOps, whose native BuildRailTrack tests
    * remain mandatory before any acceptance. There is NO map mutation here.
    * The phase/attempt opcode budget, 4096-node and 256-command caps persist. */
   while(!open.IsEmpty() && head<192 && budget.nodes<4096 && budget.tests<256
@@ -453,7 +453,7 @@ function OpexSidingSourceConnector(end, outward, route, rejects, berth, targets,
     local path=paths[id];local cur=path[path.len()-1];
     head++;budget.nodes++;
     foreach(delta in offsets) {
-      /* R34: do not let one phase-0 connector consume the 15k reserved
+      /* Keep any one phase-0 connector from consuming the 15k reserved
        * for the gap-5/6 fallback. The global cap remains 60k. */
       if(OpexOpsMeasureEnd(budget.mark)>=budget.phaseLimit) break;
       if(OpexOpsMeasureEnd(budget.mark)>=sourceAttemptLimit) break;
@@ -562,7 +562,7 @@ function OpexSidingSourcePlan(line, route, trainTiles, excludedSource = null)
   local stationSites={},railSites={};
   local berthLength=max(2,trainTiles);
   /* Up to six tiles laterally and eight longitudinally. The authenticated
-   * 442018 line-2 test found seven additional native-legal platforms with a
+   * second-line test found seven additional native-legal platforms with a
    * clear axial exit at gaps 5/6; none were in the former gap <=4 search.
    * Keep the original gap<=4 pool ahead of the new fallback candidates.
    * The engine enforces distant_join_stations and station_spread for the
@@ -571,18 +571,18 @@ function OpexSidingSourcePlan(line, route, trainTiles, excludedSource = null)
    * shift<=8, both sides, with unique zero longitudinal shift. It is not an
    * engine-command or A* node cap (still 256 tests, 4096 nodes, 60k opcodes).
    * Shorter platforms apply their existing p.length+4 displacement bound. */
-  /* R16/R17/R18 native: line24 exhausted its SOURCE budget before ONE
+  /* Collecting every radius at once exhausted the source budget before the first
    * station test. Do not collect all radii first. Search progressively like
    * a human: rank the available platforms at each distance, actually test
    * them, and widen the radius only if no working connection was found.
-   * The historical gap<=4 pass precedes the gap5/6 fallback, and the exact
+   * The pass for gaps up to 4 tiles precedes the 5- or 6-tile fallback, and the exact
    * 60k opcode/8 attempts/256 native-command caps are unchanged. */
   local best=null,bestCost=0,attempts=0;
   local visitedAnchorTiles={};
   local anchorSearchRadiiTiles=[1,2,6,3,9,4,12,5,7,10,8,11];
   foreach(phase in [0,1]) {
-  /* Reserve a final 15k of the exact same 60k cap for the wider gap5/6
-   * fallback instead of ranking all 136 gap1..4 candidates after time is
+  /* Reserve the final 15k of the same 60k cap for gaps of 5 or 6 tiles as a
+   * fallback instead of ranking all 136 candidates for gaps of 1 to 4 tiles after time is
    * already exhausted. The positive short-radius candidates still run first.
    * A new phase must not inherit untested phase-0 entries in its rank queue. */
   local phaseLimit=phase==0?SIDING_FIRST_PHASE_OPS:SIDING_TOTAL_OPS;
@@ -608,12 +608,12 @@ function OpexSidingSourcePlan(line, route, trainTiles, excludedSource = null)
     visitedAnchorTiles.rawset(anchor,true);
     budget.candidates++;
     if(excludedSource!=null && anchor==excludedSource.stationOp.tile) continue;
-    /* R40: reject an unusable berth BEFORE spending up to 2*38 native
-     * Manhattan calls to rank it. R34 native L18/L32/L43 spent most of the
+    /* Reject an unusable berth before spending up to 2*38 native
+     * Manhattan calls to rank it. Earlier searches spent most of the
      * SOURCE phases ranking footprints later rejected as blocked_berth.
      * Apply the exact SAME cached StationSite, slope and distance guards as
      * the native candidate loop below. The ranking of every legal berth is
-     * byte-for-byte unchanged: no R32 interpreted Manhattan arithmetic or
+     * byte-for-byte unchanged. No interpreted Manhattan arithmetic or
      * speculative native BuildRailStation acceptance is introduced. */
     local firstTile=anchor,lastTile=anchor+(berthLength-1)*d;
     local berthUsable=true;
@@ -767,7 +767,7 @@ function OpexSidingLoopPath(route, first, last, trainTiles, lateral, preferredGa
   /* A human-sized local detour: the corridor is deliberately wider than
    * the historic parallel band, but a runaway search must fail closed. */
   local margin=8,maxPath=min(100,(last-first)*3+28);
-  /* R42: the previous track mask is part of each A* state. A full No90
+  /* The previous track mask is part of each A* state. A full No90
    * rescan on EVERY proposed extension repeated all native Manhattan calls
    * in its prefix; the exact full check remains at closure and acceptance. */
   local paths=[[route[first-1],start]],costs=[0],priorBits=[0];
@@ -810,7 +810,7 @@ function OpexSidingLoopPath(route, first, last, trainTiles, lateral, preferredGa
       local bit=OpexSidingBit(prev,cur,next);
       if(bit==0) continue;
       /* Incremental No90 uses EXACTLY the same crossing pairs as
-       * OpexRSNo90: priorBit is the mask at the previous path tile. It is
+       * OpexSidingPathHasNoSharpTurn. priorBit is the mask at the previous path tile. It is
        * not a physical acceptance shortcut. */
       local priorBit=priorBits[id];
       if((priorBit==1 && bit==2) || (priorBit==2 && bit==1)
@@ -821,7 +821,7 @@ function OpexSidingLoopPath(route, first, last, trainTiles, lateral, preferredGa
         candidate.append(route[last+1]);
         if(candidate.len()<trainTiles+8 || !OpexSidingPathHasNoSharpTurn(candidate)) continue;
       }
-      /* R52: no speculative BuildRailTrack on an incomplete frontier.
+      /* Only call BuildRailTrack on a complete path.
        * Native command authority remains OpexRSRailOps on complete paths. */
       if(next==end) {
         if(budget.tests>=256 || budget.tests-startTests>=48) break;
@@ -906,7 +906,7 @@ function OpexSidingLoopDirectPath(route, first, last, lateral, gap, cache = null
   return OpexSidingPathHasNoSharpTurn(path)?path:null;
 }
 
-/* R84 TEST-ONLY: four orthogonal rail segments, bounded enumeration.
+/* Test only. Bound the enumeration of four orthogonal rail segments.
  * No A*, no topology mutation; the existing LoopAt/No90/RailOps/PBS/owner
  * must approve the whole route. A leg is >=1 tile and <=4 sideways; along
  * the mainline, travel <=18. Native 6500-attempt and 42k/60k remain strict. */
@@ -953,8 +953,8 @@ function OpexSidingFourSegDogleg(route,first,last,length,lateral,budget,doglegLi
       if(!doglegValid || doglegCurrentTile!=doglegEndTile || doglegPath.len()+1<length+8)
         continue;
       doglegPath.append(route[last+1]);
-      /* R90: return geometric proposal. Exactly unchanged OpexRSLoopAt
-       * immediately checks OpexRSRailOps (RailSite/No90/AITestMode for
+      /* Return a geometric proposal. The same OpexSidingLoopAt
+       * immediately checks OpexSidingRailOps (RailSite/No90/AITestMode for
        * each tile), outer switch No90, PBS, depot, ownership and command
        * integrity. Do not spend scarce 1800 shaping opcodes duplicating
        * that entire native preflight before the 6500-attempt authority. */
@@ -987,8 +987,8 @@ function OpexSidingLoopAt(route, first, length, side, rejects = null, serviceDep
     return OpexSidingLoopReject(rejects,"SWITCH_APPROACH");
   local lateral = side * (abs(d) == 1 ? AIMap.GetMapSizeX() : 1);
   /* The new branch's first curved rail is immediately adjacent to an OLD
-   * mainline rail at first-1. The old V3g check ran OpexRSNo90 only on the
-   * siding path starting at first-1; it never compared that old rail with
+   * mainline rail at first-1. Checking OpexSidingPathHasNoSharpTurn only on the
+   * siding path starting at first-1 misses the comparison of that rail with
    * the NEW turnout. A native train consequently reverses at the turnout
    * even though both rail pieces and all AITestMode commands are valid.
    * Test the joined itinerary, rather than accepting two separately valid
@@ -1006,7 +1006,7 @@ function OpexSidingLoopAt(route, first, length, side, rejects = null, serviceDep
   if(!OpexSidingRailSite(route[first]+lateral))
     return OpexSidingLoopReject(rejects,"SIDING_TERRAIN_OCCUPIED");
   if(budget==null) budget={nodes=0,tests=0,tested={},mark=OpexOpsMeasureBegin()};
-  /* R52: one 48-test window shared by pretrace AND A*. */
+  /* Share one window of 48 tests between pretrace and A*. */
   if("testsBeforeLoop" in budget) budget.testsBeforeLoop=budget.tests;
   else budget.testsBeforeLoop <- budget.tests;
   local found=null;
@@ -1043,9 +1043,9 @@ function OpexSidingLoopAt(route, first, length, side, rejects = null, serviceDep
     if(path[k]-path[k-1]!=path[k+1]-path[k]) continue;
     local bit=OpexSidingBit(path[k-1],path[k],path[k+1]);
     if(bit==0 || (bit & (bit-1))!=0) continue;
-    /* R3 on an independent native save showed that flipping this to path[k-1]
+    /* Reversing the signal to face path[k-1]
      * prevents the opposite train from entering the siding altogether. Keep
-     * the V3g facing while the remaining physical path failure is diagnosed. */
+     * the signal facing the next tile along the siding. */
     sidePBS=path[k];sideFront=path[k+1];sideBit=bit;break;
   }
   if(sidePBS<0 || sideBit==0
@@ -1053,7 +1053,7 @@ function OpexSidingLoopAt(route, first, length, side, rejects = null, serviceDep
     return OpexSidingLoopReject(rejects,"SIDE_PBS_PREFLIGHT");
   /* Prefer a depot on the outer side of the passing rail for BOTH trains.
    * A single depot at the old SOURCE is not proof that trains returning along
-   * either platform can actually enter it: site123 native v7/v10 demonstrated
+   * either platform can actually enter it. A depot access test showed
    * that the two trains can alternate which one never gets serviced. Fall
    * back to the ORIGINAL depot only when no safe lateral footprint exists. */
   local depot=null;
@@ -1225,7 +1225,7 @@ function OpexSidingPlan(line, route = null, excludedLoop = null, excludedSource 
     }
     if(center<0) break;
     local found=null;
-    /* R52: use the SAME original minFirst and physical desired distance.
+    /* Use the same minFirst and physical desired distance.
      * Screen entire eligible corridor for a CHEAP one-gap direct witness
      * BEFORE paying for a long A* near the old arbitrary center. No window
      * gains a PBS/No90/owner/rail/depots exemption: LoopAt still certifies.
@@ -1318,14 +1318,14 @@ function OpexSidingPlan(line, route = null, excludedLoop = null, excludedSource 
     }
     if(found!=null || OpexOpsMeasureEnd(planMark)>=SIDING_DIRECT_OPS) break;
     }
-    /* R60 only after unchanged original near/far LOOP preflight.
-     * R53B first25 positive L18 is preserved. Screen at most one
+    /* Run only after checking both near and far loop positions.
+     * Keep the first 25 checks in their original order. Screen at most one
      * expensive direct witness, then test it at +6500 opcodes.
      * No global cap or rail/PBS/No90 relaxation; original diverse
      * A* remains last fallback. */
     local spreadStartOps=OpexOpsMeasureEnd(planMark);
     local curvedLoopCandidate=null;
-    /* R55 TEST ONLY: prioritize a few short and distributed complete paths.
+    /* Test only. Prioritize a few short complete paths at different positions.
      * Screening is capped by the SAME planMark; total 60k, diverse 42k,
      * SOURCE 45k/60k and 13k, native tests 256/48 remain unchanged.
      * Shortlist is provisional until the original LoopAt verifies all rails,
@@ -1414,9 +1414,9 @@ function OpexSidingPlan(line, route = null, excludedLoop = null, excludedSource 
           +" attempts="+spreadAttemptCount+" spent="+OpexOpsMeasureEnd(planMark)
           +" found="+(found!=null?1:0));
     }
-    /* R84: use exactly one complete four-leg dogleg before the old fallback.
+    /* Try exactly one complete four-leg dogleg before the fallback.
      * The parent early/direct phase remains untouched. This replaces the
-     * expensive R82 single A* curved probe, not the original broader search. */
+     * expensive single curved A* probe and leaves the broader search intact. */
     if(found==null && curvedLoopCandidate!=null
         && OpexOpsMeasureEnd(planMark)<SIDING_LOOP_OPS) {
       local doglegStartOps=OpexOpsMeasureEnd(planMark);
@@ -1432,7 +1432,7 @@ function OpexSidingPlan(line, route = null, excludedLoop = null, excludedSource 
       local doglegPath=OpexSidingFourSegDogleg(route,doglegStartIndex,doglegEndIndex,length,
                                   doglegLateralStep,loopBudget,doglegShapeLimitOps);
       local doglegShapeSpentOps=OpexOpsMeasureEnd(planMark)-doglegStartOps;
-      /* R92: recover the EXACT original R84 all-new-rail invariant AFTER
+      /* Check that every rail tile is new after
        * the 1800-opcode geometric shaping step, BEFORE any native RailOps.
        * OpexRSRailOps alone would permit an existing OWNED rail when before
        * != 0, which is not equivalent to OpexRSRailSite on all new tiles.
@@ -1467,7 +1467,7 @@ function OpexSidingPlan(line, route = null, excludedLoop = null, excludedSource 
           +" found="+(found!=null?1:0));
       loopBudget.rawdelete("phaseLimit");
     }
-    /* R38/R39 native route evidence: line16 has viable preliminary switch
+    /* In one traced route, line16 has viable preliminary switch
      * envelopes about eight indices BEFORE the 100-tile target; line34 has
      * several about thirteen indices before it. Scanning the nearest 96
      * offsets sequentially exhausts 60k before the diverse sites get A*.
@@ -1475,8 +1475,8 @@ function OpexSidingPlan(line, route = null, excludedLoop = null, excludedSource 
      * This is not an acceptance shortcut: the exact same LoopAt checks old
      * track ownership, No90 at both switch boundaries, native track bits,
      * directional PBS, original depot reachability and transaction geometry.
-     * R39 demonstrated that a single long A* can consume the whole early
-     * phase (one attempt on EACH of L16/L34). R41 enforces a separate 6500
+     * A single long A* search can consume the whole early
+     * phase on its first attempt. Enforce a separate 6500
      * opcode ceiling PER ATTEMPT, including the alternate route regions.
      * The private 42k phase still leaves budget for the old full fallback;
      * total 60k budget and 256 native tests never change. */
@@ -1613,7 +1613,7 @@ function OpexSidingPlan(line, route = null, excludedLoop = null, excludedSource 
       break;
     }
   }
-  /* R63: native L34 terminal mainline bends at each tile.
+  /* A terminal mainline may bend at every tile.
    * Retain original straight PBS search above. Curve candidates are only
    * checked with the EXISTING full native OpexRSOldMainPBSReady engine test,
    * never accepted by geometry alone. No demolition, ownership alteration,
@@ -1824,7 +1824,7 @@ function OpexSidingCorridorReach(used)
 }
 
 /* A doubled line has two independently routed station/depot chains. A
- * primary-lane V284Trace cannot certify its secondary lane. Check the entire
+ * primary track trace cannot certify its secondary track. Check the entire
  * SECOND platform footprint on both ends and its depot mouth against the
  * one complete, physically oriented reach. This proof is local to this call:
  * no result survives a change of track, owner, vehicle or Save/Load. */
@@ -1885,7 +1885,7 @@ function OpexSidingNetworkDisjoint(other,used,reach)
       || (!dual && (("platformA2" in other) && other.platformA2!=null))
       || (!dual && (("platformB2" in other) && other.platformB2!=null))) return false;
   if(dual && !OpexSidingSecondaryDisjoint(other,used,reach)) return false;
-  /* The station tiles are the origin and end of OpexV284Trace: testing them
+  /* The station tiles are the origin and end of OpexRailGrowTraceTrack. Testing them
    * makes this proof at least as strict as the traced-route comparison. */
   if(typeof other.stationA!="integer" || typeof other.stationB!="integer"
       || other.stationA in used || other.stationA in reach

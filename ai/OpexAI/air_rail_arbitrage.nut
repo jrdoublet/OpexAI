@@ -20,7 +20,7 @@ function OpexArbitrageTouchesAirTown(p, towns)
 }
 
 /* L'index est reconstruit sur les lignes vivantes pour chaque publication
- * EB14 (bande puis fusion finale) et chaque mise a jour incrementale. */
+ * par bandes de rail (bande puis fusion finale) et chaque mise a jour incrementale. */
 function OpexCandidateStillValidArbitrated(p, lines, abandoned = null, ctx = null)
 {
   if (p != null && p.mode == "rail" && p.kind == "pax") {
@@ -64,7 +64,7 @@ function OpexExecuteRailPlanArbitrated(catalog, budget, candidate, plan)
 function OpexArbitrageApplyChoice()
 {
   if (OPEX_AIR_RAIL_ARBITRAGE_CHOICE == 1) {
-    /* Paquet V275/V207 mesure ensemble le 12/12, comme le rail sans AIR. */
+    /* Combiner arbitrage train-avion et desserte ferroviaire des voyageurs comme en rail seul. */
     RAIL_PAX_ARBITRAGE_MASK = 7;
     RAIL_PAX_CATCHMENT_PCT = RAIL_PAX_CATCHMENT_NO_AIR_PCT;
     RAIL_PAX_WITH_MAIL = true;
@@ -109,10 +109,10 @@ function OpexModePrioSetArbitrated(state, reason, railReturn, capitalBudget)
         }
         this._railSearch = null;
       }
-      if (this._po01cJob != null) {
-        if (DECISION_LOG) OpexAsyncRegenLogBatch(this, this._po01cJob, "cancel", "v275");
-        this._po01cJob = null;
-        this._po01cPending = true;
+      if (this._asyncGenerationJob != null) {
+        if (DECISION_LOG) OpexAsyncRegenLogBatch(this, this._asyncGenerationJob, "cancel", "air_rail_arbitration");
+        this._asyncGenerationJob = null;
+        this._asyncGenerationPending = true;
         this._waitingForRailPublication = false;
       }
       ASYNC_DEFER_RETRY_STATE = null;

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 jrdoublet
 /* Journaliser les valeurs utilisees pour classer les projets
- * sous le bit 536870912 de probes, et modele de captage V216a utilise par les candidats
+ * sous le bit 536870912 de probes et estimer le captage utilise par les candidats
  * rail voyageurs au defaut. Ce module n'est donc pas entierement passif hors sonde.
  * Les compteurs et caches sont transitoires, non persistes. */
 
@@ -26,7 +26,7 @@ function OpexEstProbeSelectionWanted(funded)
   return now - ESTIM_PROBE_LAST_SELECT_DATE >= 7;
 }
 
-/* Sejour en gare mecanique (EST-16) : 40 ticks par tranche de 5 unites, wagons en parallele,
+/* Sejour mecanique en gare de 40 ticks par tranche de 5 unites, wagons en parallele,
  * 74 ticks par jour. Le modele courant n'en compte aucun. */
 function OpexProbeRailDwellDays(perTrain, wagons)
 {
@@ -267,7 +267,7 @@ function OpexEstProbeFlushRejects()
   ESTIM_PROBE_REJECT_COUNTS = { profit = 0, ratio = 0 };
 }
 
-/* V216a : estimation de captage utilisee pour mettre a l'echelle la demande rail voyageurs.
+/* Estimer la part de la demande accessible aux trains de voyageurs.
  * Pour une extremite
  * (centre = tuile de ville du candidat rail, ou site AIR), dans le rayon de captage : tuiles
  * productrices, couvertes par nos gares, couvertes par des gares adverses seules, et la meilleure
@@ -423,7 +423,7 @@ function OpexCatchmentCoverage(center, cargo, radius)
 }
 
 /* Gain net de la compagnie pour une extremite, en % de l'hypothese du modele (tuiles libres),
- * a la note prevue rn (%). 100 sans tuile productrice lisible. Partage par V216a. */
+ * a la note prevue rn (%). 100 sans tuile productrice lisible. Sert aussi au rail voyageurs. */
 function OpexCatchmentGainPct(center, cargo, radius, rn)
 {
   if (center == null || center < 0 || rn <= 0) return 100;
@@ -436,7 +436,7 @@ function OpexCatchmentGainPct(center, cargo, radius, rn)
   return (100.0 * (free * rnf + c.own * (best - ro) + c.adv * rnf * 0.5) / (c.prod * rnf)).tointeger();
 }
 
-/* V216a : la demande du modele suppose toutes les tuiles de la ville libres. On la multiplie par
+/* Le modele suppose toutes les maisons de la ville libres. On multiplie la demande par
  * la moyenne des facteurs des deux extremites, avec une note de reference de 35 %.
  * Retenir le gain net de la compagnie (une tuile deja couverte
  * par nous a une meilleure note ne rapporte rien). Mode adopte fige le 18/11 ; la part de la ligne

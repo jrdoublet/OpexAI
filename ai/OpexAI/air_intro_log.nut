@@ -191,6 +191,9 @@ function OpexProcessEventsAirIntro()
     EVENT_BACKLOG_OPS_TOTAL += ops;
     if (ops > EVENT_BACKLOG_OPS_MAX) EVENT_BACKLOG_OPS_MAX = ops;
   }
+  // Depot arrival can precede autoreplacement. Read the updated fleet
+  // after draining both events, including on the first pass after Load.
+  if (OPEX_ROAD_SALES.len() > 0) OpexFinishRoadSales(this);
 }
 
 OpexAI._processEvents <- OpexProcessEventsAirIntro;

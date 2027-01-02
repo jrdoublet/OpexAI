@@ -7,8 +7,8 @@
  * `ran` ne compte que sur la tache. Pour L = mark.left et U = min(C, L), la continuation recoit
  * (slackAvailable, slackUsed, slackLeft) = (U, U, 0), puis la tache recoit le reliquat L - U.
  * Les sommes restent donc L, min(ops, L), max(L - ops, 0), sans slack retroactif entre ticks.
- * Sans mesure (sentinelle -1, notamment extension seule), garder l'unique contribution
- * historique, avec ran et toute la marge. Une categorie jointe conserve les deux etats rail.
+ * Sans mesure (sentinelle -1), garder l'unique contribution
+ * historique, avec ran et toute la marge.
  * Tout ce traitement reste APRES le retour sans sonde, dont le chemin execute est inchange. */
 function OpexAI::_runNextTaskWithSlackLedger()
 {
@@ -38,14 +38,7 @@ function OpexAI::_runNextTaskWithSlackLedger()
    * aussi de tick de depart : pas de second AIController.GetTick(), c'est deja celui capture par
    * OpexOpsMeasureBegin() ci-dessus. */
   local passStartDate = LEDGER_PASS_CLOCK_ENABLED ? AIDate.GetCurrentDate() : -1;
-  local continuationCategory = null;
-  if (this._railExpansion != null && this._railSearch != null) {
-    continuationCategory = "rail_expansion+rail_search";
-  } else if (this._railSearch != null) {
-    continuationCategory = "rail_search";
-  } else if (this._railExpansion != null) {
-    continuationCategory = "rail_expansion";
-  }
+  local continuationCategory = this._railSearch != null ? "rail_search" : null;
   if (LEDGER_SCHED_IDLE_ENABLED) {
     this._schedIdlePreDispatch();
   }
@@ -191,13 +184,12 @@ function OpexAI::_runNextTask()
     OpexInvestLedgerEnsureYear(AIDate.GetYear(AIDate.GetCurrentDate()));
   }
   if (this._taskQueue == null || this._taskQueue.len() == 0) return false;
-  /* Sonder d'abord la transaction, puis CONTINUER la file dans le meme passage. Retourner ici
-   * affamait de nouveau le scheduler pendant tout le trajet vers le depot (jusqu'a un an mesure),
-   * alors que ce trajet ne consomme aucun opcode de l'IA. */
   if (PROBE_TASK_DISPATCH_TRACE) this._trackRailSearchDays(AIDate.GetCurrentDate());
-  if (this._railExpansion != null && !this._railWorkerSteppedThisTick) this._continueRailExpansion();
+  /* Le champ reserve reste nul. Avec OpexAirCatalogCanContinue, cette
+   * garde conserve le cout exact avant la lecture du budget de continuation. */
+  if (this._railExpansion != null && !this._railWorkerSteppedThisTick) return false;
   if (this._railLoopState != null) OpexRailLoopStep(this);
-  /* avancer l'A* d'une tranche PUIS continuer la file, comme _railExpansion. Retourner
+  /* avancer l'A* d'une tranche PUIS continuer la file. Retourner
    * ici sans encherner les autres taches reconstituerait le gel (rien d'autre ne tourne tant
    * que la recherche n'a pas fini).
    * Si un travailleur a deja avance la recherche, _railWorkerSteppedThisTick evite de
@@ -238,15 +230,15 @@ function OpexAI::_runNextTask()
     task.enabled = false;
     return false;
   }
-  if (LEDGER_SLACK_ENABLED || LEDGER_MONTHLY_BUSY_ENABLED || LEDGER_OPPORTUNITY_ENABLED || LEDGER_ADMISSION_ENABLED || LEDGER_PASS_CLOCK_ENABLED) this._lastDispatchedTaskName = OpexTaskExternalName(task);
+  if (LEDGER_SLACK_ENABLED || LEDGER_MONTHLY_BUSY_ENABLED || LEDGER_OPPORTUNITY_ENABLED || LEDGER_ADMISSION_ENABLED || LEDGER_PASS_CLOCK_ENABLED) this._lastDispatchedTaskName = task.name;
 
   /* Defaut : exactement une execution par tour continu. Une tache inutile peut choisir plus loin. */
   task.dueCycle = this._taskCycle + 1;
   if (DECISION_LOG) {
-    _currentTaskName = OpexTaskExternalName(task);
+    _currentTaskName = task.name;
     _currentTaskLogged = false;
   }
-  if (PROBE_TASK_DISPATCH_TRACE) OpexLogTaskDispatchTrace("TASK_ENTER", OpexTaskExternalName(task), this._taskCycle);
+  if (PROBE_TASK_DISPATCH_TRACE) OpexLogTaskDispatchTrace("TASK_ENTER", task.name, this._taskCycle);
   if (PROBE_CHRONOLOGY_ENABLED) this._checkMonthlyTreasuryProbe(year);
 
   return this._dispatchTaskGuarded(task, year, OpexDispatchSelectedTask);
@@ -278,7 +270,7 @@ function OpexDispatchSelectedTask(task, year)
      * ne rend jamais null, mais un seul `return` ajoute la-bas suffirait a bloquer
      * la progression de la file. */
     task.dueCycle = this._taskCycle + 1;
-    if (PROBE_TASK_DISPATCH_TRACE) OpexLogTaskDispatchTrace("TASK_EXIT", OpexTaskExternalName(task), this._taskCycle);
+    if (PROBE_TASK_DISPATCH_TRACE) OpexLogTaskDispatchTrace("TASK_EXIT", task.name, this._taskCycle);
     return false;
   }
   if (task.name == "repair_rail_signals") return this._dispatchLostRailSignalRepair(task, year);
@@ -333,19 +325,19 @@ function OpexDispatchSelectedTask(task, year)
     return ranTask;
   }
   if (task.name == "town_statue") {
-    spTask = PROBE_SPAN_TRACE ? OpexSpanBegin("task.v249_statue") : null;
+    spTask = PROBE_SPAN_TRACE ? OpexSpanBegin("task.town_statue") : null;
     ranTask = this._dispatchTownStatue(task, year);
     if (spTask != null) OpexSpanEnd(spTask);
     return ranTask;
   }
   if (task.name == "renew_aircraft") {
-    spTask = PROBE_SPAN_TRACE ? OpexSpanBegin("task.v252_air_engine_refresh") : null;
+    spTask = PROBE_SPAN_TRACE ? OpexSpanBegin("task.renew_aircraft") : null;
     ranTask = this._dispatchAirFleetRenew(task, year);
     if (spTask != null) OpexSpanEnd(spTask);
     return ranTask;
   }
   if (task.name == "buy_exclusive_rights") {
-    spTask = PROBE_SPAN_TRACE ? OpexSpanBegin("task.v250_rights") : null;
+    spTask = PROBE_SPAN_TRACE ? OpexSpanBegin("task.buy_exclusive_rights") : null;
     ranTask = this._dispatchExclusiveRights(task, year);
     if (spTask != null) OpexSpanEnd(spTask);
     return ranTask;
@@ -404,7 +396,7 @@ function OpexAI::_handleTaskError(task, error)
     local catalog = this._taskQueue[0];
     OpexScheduleCatalogRetry(this);
     IN_CATALOG_PHASE_DISPATCH = false;
-    if ("c78AirRebuild" in catalog) delete catalog.c78AirRebuild;
+    if ("airRebuildState" in catalog) delete catalog.airRebuildState;
     OpexAirPhaseArm(this);
   }
   return false;
@@ -559,10 +551,4 @@ function OpexAI::_refreshIdleTown()
   if (t != null && ("id" in t) && AITown.IsValidTown(t.id)) {
     t.pop = AITown.GetPopulation(t.id);
   }
-}
-
-// Les sauvegardes et les outils de mesure partagent les cles historiques.
-function OpexTaskExternalName(task)
-{
-  return ("externalName" in task) ? task.externalName : task.name;
 }

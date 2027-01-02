@@ -63,7 +63,7 @@ function OpexAI::_markDirty(reason, catalogLayers = null, candidateLayers = null
         ? "engines." + affectedMode
         : (reason == "industry_open" || reason == "industry_close" ? "industries" : null);
     if (key != null) {
-      this._po01cPending = true;
+      this._asyncGenerationPending = true;
       if (DECISION_LOG) OpexDecide("PO01C_EVENT", "layer=" + key
           + " revision=" + this._getLayerRevision(key) + " reason=" + reason + " id=" + affectedId);
     }
@@ -288,7 +288,7 @@ function OpexAI::_logStalenessRefresh(reason)
     candidates = { rail = -1, road = -1, air = -1, water = -1 }, portfolio = -1, selection = -1,
   };
 }
-/* EVENT_BACKLOG (F-EVENT-BACKLOG-01) : date YYYY-MM-DD avec zero padding */
+/* File d'evenements. Date au format YYYY-MM-DD avec zeros initiaux. */
 function OpexEventBacklogDateText(date)
 {
   local month = AIDate.GetMonth(date);
@@ -403,4 +403,7 @@ function OpexAI::_processEvents()
     EVENT_BACKLOG_OPS_TOTAL += ops;
     if (ops > EVENT_BACKLOG_OPS_MAX) EVENT_BACKLOG_OPS_MAX = ops;
   }
+  // Depot arrival can precede autoreplacement. Read the updated fleet
+  // after draining both events, including on the first pass after Load.
+  if (OPEX_ROAD_SALES.len() > 0) OpexFinishRoadSales(this);
 }

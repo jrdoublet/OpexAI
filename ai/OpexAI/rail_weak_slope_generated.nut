@@ -2,7 +2,7 @@
 // Copyright (C) 2026 jrdoublet
 /* rail_weak_slope bit 2. Comparer les couts de pente pendant la recherche.
  * FindPath et _PushExits de rail_path/rail_path.nut (OpexRailPath) et de rail_path/price.nut
- * (OpexRailTerrainPath), ou la pente relevee de V294j (cost.slope pose par OpexRailApplySlopeEngineCosts,
+ * (OpexRailTerrainPath), ou la pente relevee du traceur (cost.slope pose par OpexRailApplySlopeEngineCosts,
  * builder_rail.nut) n'est payee qu'aux pas ou AAAHogEx la paie (pathfinder.nut:675-690) : pas d'une case,
  * hauteur maximale de la case neuve et de celle situee _wsMax + 1 cases plus haut dans le chemin,
  * ecart d'au moins _wsMax niveaux dans un sens ou dans l'autre. Ce pas paie alors _wsCost a la place

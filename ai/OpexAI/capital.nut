@@ -2,7 +2,7 @@
 // Copyright (C) 2026 jrdoublet
 /* Capital effectivement mobilisable par le portefeuille. Cette valeur doit toujours etre relue
  * apres une depense, car la caisse peut changer.
- * Centraliser la formule evite que la future passe dynamique (C38) ne diverge de la generation,
+ * Centraliser la formule evite que la mise a jour dynamique ne diverge de la generation,
  * du rafraichissement ou du cache incremental. */
 function OpexRailServiceRatingCapitalDirect()
 {

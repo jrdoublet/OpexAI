@@ -4,15 +4,15 @@
  *
  * Le trafic livre ne suffit pas a estimer la demande.
  *  - les rames Opex sont dimensionnees sur la demande OBSERVEE, elle-meme
- *    plafonnee par la rame courante (V257, V284 : `carried <= captured`
+ *    plafonnee par la rame courante (renouvellement et ajout de wagons, `carried <= captured`
  *    ou `captured` est le fret deja livre) : une rame courte justifie une
- *    rame courte, et V257 departage les ex aequo par le prix -> raccourcit ;
+ *    rame courte, et le renouvellement departage les ex aequo au moindre cout, ce qui peut la raccourcir.
  *  - un quai de 4 cases porte 7 wagons, la mediane en service est 3.
  *
- * RAIL-GROW reutilise la transaction V284 (approche du depot, construction,
+ * L'ajout de wagons reprend les etapes du remplacement (approche du depot, construction,
  * copie des ordres, adoption) ; la taille visee est la production REELLE de
  * l'industrie x note cible 75 % sur un cycle et demi, bornee par le quai, et
- * une rame remplie n'est plus revue par V257 (drapeau railFill).
+ * une rame remplie n'est plus revue pour le renouvellement de sa locomotive (drapeau railFill).
  * Traction : le debit doit augmenter a chaque allongement. Si aucune
  * locomotive ne le permet, la taille descend jusqu'a +1 wagon.
  * Le remplissage et la croissance des rames utilisent les memes calculs.
@@ -20,14 +20,14 @@
  * aux deux chemins pour garder des estimations comparables. */
 
 /* 75 % et 3/2 cycle : cibles historiques, sans derivation citee en revue
- * du 07/12, etape 28 P3-5. Les conversions mensuelles ci-dessous supposent
+ * de code. Les conversions mensuelles ci-dessous supposent
  * 30 jours ; c'est une approximation, pas la longueur d'un mois calendaire. */
 RAIL_FILL_TARGET_RATING <- 75;   // % : cible de note, non mesuree sur la gare courante
 RAIL_FILL_CYCLES <- 3;           // numerateur : 3/2 cycle de cargaison par rame
 RAIL_FILL_RESERVE <- 50000;      // Reserve voyageurs hors calcul RSR.
 
 /* Capacite REELLE approximative mensuelle de la rame (offres sur 30 jours) :
- * meme formule trajet + temps de gare que V233L, AUCUNE ecriture en jeu.
+ * meme calcul du trajet et du temps en gare que pour le fret longue distance, sans modifier la partie.
  * Une rame non valide n'ajoute pas de capacite fictive. */
 function OpexInvestStallLineCapacity(line)
 {
@@ -130,9 +130,9 @@ function OpexRailGrowWantsFields(line, vehicle, wagon, number, waiting, capacity
 }
 
 /* Locomotive que RAIL-GROW retiendrait pour une rame de `n` wagons (rame en
- * service a `number`) : +1 wagon par le balayage V284 (OpexV284Select, stock
+ * service a `number`). Pour un wagon de plus, utiliser OpexRailGrowSelectLine (stock
  * et kDec), au-dela par OpexRailFillPlan (memes arguments que lui). null = aucune
- * locomotive ne tient la regle de traction (journal V284 reason=traction). */
+ * locomotive ne satisfait la regle de traction (motif de journal reason=traction). */
 function OpexRailGrowEquipment(line, vehicle, wagon, number, n, waiting, kDec)
 {
   if (n == number + 1)
@@ -141,10 +141,10 @@ function OpexRailGrowEquipment(line, vehicle, wagon, number, n, waiting, kDec)
 }
 
 /* RAIL-PLATFORM-EXTEND >= 2 : date (line.railGrowWant, sauvegardee avec la
- * ligne) du dernier balayage V284 ou le juge de RAIL-GROW (OpexRailGrowWants)
- * voulait des wagons, aux memes gardes que OpexV284Select (rame homogene de la
+ * ligne) du dernier balayage ou l'evaluation de la demande (OpexRailGrowWants)
+ * voulait des wagons, aux memes gardes que OpexRailGrowSelectLine (rame homogene de la
  * cargaison, stock d'au moins un wagon). Pris avant le quota par ligne et que la
- * rame soit au plafond ou non : V284 ne juge pas la demande d'une rame au
+ * rame soit au plafond ou non. Le calcul de croissance ne juge pas la demande d'une rame au
  * plafond. Les mois productifs d'une industrie secondaire restent ainsi notes. */
 function OpexRailGrowNoteWant(line, date)
 {
@@ -164,7 +164,7 @@ function OpexRailGrowNoteWant(line, date)
 }
 
 /* RAIL-GROW, journal de decision : motifs partiels du balayage des lignes a une rame.
- * Ne reproduit pas toutes les gardes de V284 ; OpexRailGrowIndustry peut mettre
+ * Ne reproduit pas toutes les gardes de croissance. OpexRailGrowIndustry peut mettre
  * a jour le cache railGrowIndustry de la ligne. */
 function OpexRailGrowDiag(owner, state, date, kDec)
 {
@@ -246,7 +246,7 @@ function OpexRailFillTarget(line, wagon, number, maxWagons, speed)
 }
 
 /* Plus grande taille <= cible qu'une locomotive tient avec un debit accru
- * et que la caisse paie avec la reserve V284. null = garder le +1 historique.
+ * et que la caisse couvre l'achat et la reserve de la rame. null conserve l'ajout d'un wagon.
  * Entretien de la rame visee sur le delai de retour de la rame en service. */
 function OpexRailFillPlan(line, vehicle, wagon, number, maxWagons, waiting = 0, kDec = -1)
 {
@@ -257,7 +257,7 @@ function OpexRailFillPlan(line, vehicle, wagon, number, maxWagons, waiting = 0, 
   local target = OpexRailFillTarget(line, wagon, number, maxWagons, speed);
   local leadDays = OpexRailGrowReturnDays(line, vehicle, wagon, number);
   local highest = number;
-  /* Only the wagon bill is guaranteed monotone: V284 can change engine
+  /* Only the wagon bill is guaranteed monotone. The planner may change the engine
    * or reject a project on throughput/score. Bisect the necessary cash
    * bound, then check actual equipment from the largest survivor down. */
   local low = number + 1, high = target;
@@ -287,8 +287,8 @@ function OpexRailFillPlan(line, vehicle, wagon, number, maxWagons, waiting = 0, 
   return null;
 }
 
-/* P1-13 : memes fenetres qu'OpexRailDensifyArrivals (rail_densify.nut).
- * Pas de RAIL-GROW dans OpexV284Select (demi-mois de 28 jours), puis deux mois de
+/* Memes fenetres qu'OpexRailDensifyArrivals (rail_densify.nut).
+ * Intervalle des revues par OpexRailGrowSelectLine (demi-mois de 28 jours), puis deux mois de
  * 30 jours d'OpexRailGrowUnits. Mois moyen sur quatre ans (3*365+366)/48,
  * OpenTTD 15.3, src/timer/timer_game_common.h, TimerGameConst. */
 const RAIL_GROW_SAMPLE_DAYS = 14;
@@ -314,7 +314,7 @@ function OpexRailGrowStoreSample(owner, line, sample)
 }
 
 /* Le second train peut disparaitre avant le prochain releve. Purger des
- * l'adoption, avant que V284 ne bascule la projection en copie de secours. */
+ * l'adoption, avant que le remplacement de la rame ne bascule la projection en copie de secours. */
 function OpexRailGrowAdoptTrain(owner, line, pending)
 {
   if ("railGrowSample" in line) OpexRailGrowStoreSample(owner, line, null);
@@ -322,7 +322,7 @@ function OpexRailGrowAdoptTrain(owner, line, pending)
   if (("railFill" in pending) && pending.railFill) line.rawset("railFill", true);
 }
 
-/* V284 ne dimensionne qu'une rame unique. Ne jamais reutiliser
+/* Le calcul de croissance ne dimensionne qu'une rame unique. Ne jamais reutiliser
  * l'encours d'un autre train, meme dans la quinzaine ou apres Load. */
 function OpexRailGrowSampleArrivals(owner, line, date)
 {
@@ -374,7 +374,7 @@ function OpexRailGrowMonthly(line)
   return observed > equal ? observed : equal;
 }
 
-/* Point de passage V284 par ligne fret a rame unique, avant le quota.
+/* Controle de chaque ligne de fret a rame unique avant d'appliquer le quota.
  * La reservation de RAIL-DENSIFY garde la priorite. */
 function OpexRailGrowLineReserved(line)
 {
@@ -385,8 +385,8 @@ function OpexRailGrowLineReserved(line)
 
 /* Squirrel transmet la table receveuse aux appels imbriques. Specialiser
  * uniquement ce balayage, sans changer les globales en cours d'execution.
- * V233 garde l'offre de base jusque dans OpexEstimV284Project et ne fait
- * aucun releve dans sa tranche V233L_SLICE_OPS. */
+ * Le fret longue distance garde l'offre de base jusque dans OpexEstimRailGrowProject et ne fait
+ * aucun releve pendant sa tranche de LONG_GOODS_SLICE_OPS opcodes. */
 function OpexRailGrowSelectLine(owner, year, checkGoodsInput = false)
 {
   local scan = { select = OpexRailGrowSelectBase };

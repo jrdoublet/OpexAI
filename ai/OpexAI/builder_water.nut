@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 jrdoublet
-/* Liaison maritime passagers v1 : pas de canal, ecluse ni bouee. */
+/* Liaison maritime de voyageurs sans canal, ecluse ni bouee. */
 /* Pools 12/4, distance 45, sondes 720/96, marge BFS 24 et plafond 12000 :
  * bornes historiques sans derivation citee. */
 WATER_TOWN_POOL <- 12;
@@ -232,11 +232,11 @@ function OpexWaterFindConnection(siteA, siteB)
   return -1;
 }
 
-/* Lot O, 21 P2-2. Les fronts des quais sont dans le rectangle initial
+/* Les fronts des quais sont dans le rectangle initial
  * (au plus deux pas depuis la terre du quai, marge de 24 depuis 51680b0b).
  * La tuile (x,y) vaut y * largeur + x, y compris
  * sur carte non carree (OpenTTD 15.3, map_func.h:385-388). Garder quatre
- * entrees, meme en bordure, pour les reprises PO01C dans l'ordre initial.
+ * entrees, meme en bordure, pour les reprises asynchrones dans l'ordre initial.
  * La table des destinations evite un parcours par noeud defile. */
 function OpexWaterFindConnectionIndexed(siteA, siteB)
 {
@@ -355,7 +355,7 @@ function OpexWaterEconomics(catalog, navigableDistance, tariffDistance, orderDis
     local capital = infraCapital + ship.price;
     local runningAnnual = ship.runningCost;
     /* 20 ans : duree d'amortissement forfaitaire historique, pas l'age maximal
-     * du navire lu par l'API (revue du 07/12, etape 21 P3-1). */
+     * du navire lu par l'API. */
     local amortAnnual = ((infraCapital * INFRA_AMORT_PCT / 100) / INFRA_LIFE_YEARS) + ship.price / 20;
     local profitAnnual = revenueAnnual - runningAnnual - amortAnnual;
     local immobilise = (TRANSIT_COST_PERMILLE > 0)
@@ -421,7 +421,7 @@ function OpexWaterPlans(catalog, lines = null, projects = null, profile = null, 
     profile.sites_found = sites.len();
     mark = OpexOpsMeasureBegin();
   }
-  /* G11 : le BFS sert aussi a l'economie. Le limiter apres un classement Manhattan pouvait
+  /* Le parcours en largeur sert aussi au calcul economique. Le limiter apres un classement Manhattan pouvait
    * elire un detour cotier comme s'il etait direct et ecarter une paire reellement meilleure.
    * Le bassin est deja borne par WATER_TOWN_POOL ; chaque paire admissible est donc chiffree
    * avec sa longueur navigable avant son classement. */
@@ -432,7 +432,7 @@ function OpexWaterPlans(catalog, lines = null, projects = null, profile = null, 
   local legacyLakeExits = 0;
   local waterSearchesStarted = 0;
   local waterSearchesFinished = 0;
-  /* Deux compteurs zero conservent le format et le cout du trace C56 historique. */
+  /* Deux compteurs a zero conservent le format et le cout du journal des taches. */
   if (PROBE_TASK_DISPATCH_TRACE) OpexLogTaskDispatchTrace("STAGE_ENTER", "water_pair_loop", "-");
   for (local a = 0; a < sites.len(); a++) {
     local townA = sites[a].town;
@@ -572,9 +572,9 @@ function OpexBuildWaterRoute(catalog, budget, plan)
   local depot = null;
   local ship = null;
 
-  /* V262 T12 : reverifier le plafond navires juste avant la premiere depense. Une ligne eau
+  /* Reverifier le plafond de navires juste avant la premiere depense. Une ligne maritime
    * n'achete qu'un navire (OpexBuildWaterRoute / OpexTensionProjectVehicleCount). */
-  if (!OpexVehicleSlotAvailable(AIVehicle.VT_WATER, 1)) {
+  if (!MODE_WATER || !OpexVehicleSlotAvailable(AIVehicle.VT_WATER, 1)) {
     result.reason = "NOSLOT";
     OpexDecide("VEHICLE_SLOT", "mode=water planned=1 reason=NOSLOT");
     return OpexWaterStampCost(result, costs);
@@ -638,7 +638,7 @@ function OpexBuildWaterRoute(catalog, budget, plan)
   }
 
   budget.begin();
-  /* G7S4 : utiliser le navire elu par OpexWaterEconomics (meilleur ROI), pas le plus gros.
+  /* Utiliser le navire retenu pour sa rentabilite par OpexWaterEconomics.
    * L'ancien code choisissait par capacite maximale, ce qui pouvait elire un navire lent
    * et cher dont le ROI n'avait jamais ete chiffre par le portefeuille. On valide la
    * capacite reelle de refit dans le depot et on retombe sur le scan uniquement en echec. */
@@ -667,9 +667,11 @@ function OpexBuildWaterRoute(catalog, budget, plan)
       }
     }
   }
-  if (chosen == null || chosenCapacity <= 0) {
+  if (chosen == null || chosenCapacity <= 0 || !OpexModeAllowedByGame("water")) {
     result.opcodes += budget.end("build_ships");
-    OpexWaterRollback(dockA, dockB, depot, null); result.reason = "REFIT"; return OpexWaterStampCost(result, costs);
+    OpexWaterRollback(dockA, dockB, depot, null);
+    result.reason = chosen == null || chosenCapacity <= 0 ? "REFIT" : "MODE";
+    return OpexWaterStampCost(result, costs);
   }
   ship = AIVehicle.BuildVehicleWithRefit(depot, chosen.id, catalog.paxCargo);
   local shipError = AIError.GetLastError();
@@ -704,43 +706,4 @@ function OpexBuildWaterRoute(catalog, budget, plan)
   result.ok = true; result.reason = "OK"; result.dockA = dockA; result.dockB = dockB;
   result.stationA = stationA; result.stationB = stationB; result.depot = depot; result.vehicle = ship;
   return OpexWaterStampCost(result, costs);
-}
-
-/* Une ligne eau ne porte qu'un navire. Son depot, son moteur et ses deux quais
- * sont conserves dans la ligne, ce qui permet de reconstruire apres un crash
- * sans template vivant ni replanification geometrique. */
-function OpexWaterRefleetCrashedShip(line)
-{
-  local result = { added = 0, reason = "" };
-  if (!(("refleetEngine" in line) && line.refleetEngine >= 0) ||
-      !("depot" in line) || !AIMarine.IsWaterDepotTile(line.depot)) {
-    result.reason = "NOMETADATA"; return result;
-  }
-  if (!AIMarine.IsDockTile(line.stationA) || !AIMarine.IsDockTile(line.stationB)) {
-    result.reason = "NODOCK"; return result;
-  }
-  if (AIVehicle.GetBuildWithRefitCapacity(line.depot, line.refleetEngine, line.cargo) <= 0) {
-    result.reason = "REFIT"; return result;
-  }
-  local price = AIEngine.GetPrice(line.refleetEngine);
-  if (price <= 0 || OpexAvailableCapital() < price) {
-    result.reason = "CASH"; return result;
-  }
-  local ship = AIVehicle.BuildVehicleWithRefit(line.depot, line.refleetEngine, line.cargo);
-  if (!AIVehicle.IsValidVehicle(ship)) { result.reason = "BUILD"; return result; }
-  if (!AIOrder.AppendOrder(ship, line.stationA, AIOrder.OF_NONE) ||
-      !AIOrder.AppendOrder(ship, line.stationB, AIOrder.OF_NONE) || AIOrder.GetOrderCount(ship) != 2) {
-    AIVehicle.SellVehicle(ship); result.reason = "ORDER"; return result;
-  }
-  if (!AIVehicle.StartStopVehicle(ship)) {
-    if (AIVehicle.IsStoppedInDepot(ship)) AIVehicle.SellVehicle(ship);
-    result.reason = "START"; return result;
-  }
-  if (!("vehicles" in line)) line.vehicles <- [];
-  else if (line.vehicles == null) line.vehicles = [];
-  line.vehicles.append(ship);
-  if ("vehicle" in line) line.vehicle = ship;
-  else line.vehicle <- ship;
-  result.added = 1; result.reason = "OK";
-  return result;
 }

@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 jrdoublet
-/* Module AIR extrait de builder_air.nut (R11) : planification des liaisons (OpexAirPlans et etapes). */
+/* Module AIR extrait de builder_air.nut. Planification des liaisons aeriennes par OpexAirPlans et ses etapes. */
 /* Seuils historiques du planificateur : distances
  * 30/32 au depart et 20 pour un hub, seuil de vitesse 400, population 2500 pour un petit
  * aeroport et demande minimale 10. Aucune derivation commune ni calibration de ces
  * valeurs n'est citee dans le rapport ; elles ne sont pas les limites physiques du jeu. */
-/* C78.2 : une paire AIR est non orientee. Generation et chantier ecrivent
+/* Une paire d'aeroports est non orientee. Generation et chantier ecrivent
  * exactement la meme cle, meme si un hub inverse l'ordre des extremites. */
 function OpexAirPairKey(siteA, siteB)
 {
@@ -19,7 +19,7 @@ function OpexAirPairKey(siteA, siteB)
   return "air|" + a + "|" + b;
 }
 
-/* Compatibilite des sauvegardes anterieures a C78.2 : les anciennes cles
+/* Compatibilite avec les sauvegardes ou les paires etaient orientees. Les anciennes cles
  * pouvaient avoir ete ecrites dans l'autre sens. */
 function OpexAirPairIsAbandoned(abandoned, siteA, siteB)
 {
@@ -32,7 +32,7 @@ function OpexAirPairIsAbandoned(abandoned, siteA, siteB)
   return legacyReverse != canonical && (legacyReverse in abandoned);
 }
 
-/* C78 etape 2 : identification de la ville d'un hub aerien. */
+/* Identifier la ville de rattachement d'un hub aerien. */
 function OpexAirHubTownId(h)
 {
   if (h != null) {
@@ -70,7 +70,7 @@ function OpexAirPlansPrepare(ctx)
     resumeState.stationCoverageTownCacheInit <- true;
   }
 
-  /* V278 : seule la preparation stable est sautee ; les entrees vivantes sont relues. */
+  /* Reutiliser seulement la preparation stable et relire les entrees variables. */
   if (OPEX_AIR_LAZY_SITES_ENABLED && sliced && ("sitePreparationMemo" in resumeState)
       && !resumeState.done && OpexAirLazyRestorePrepare(ctx)) return true;
   if (sliced) {
@@ -170,7 +170,7 @@ function OpexAirPlansPrepare(ctx)
     return false;
   }
 
-  /* C80 tranche 5 bis : index exacts des lignes aeriennes, construits une fois par appel (les
+  /* Construire une fois par appel les index exacts des lignes aeriennes (les
    * lignes ne changent pas pendant la planification). Memes resolutions de gare que les boucles
    * qu'ils remplacent : nombre de routes par gare (decouverte des hubs) et paires deja reliees
    * (hub a hub), au lieu d'un parcours de toutes les lignes par hub et par paire de hubs. */
@@ -197,14 +197,14 @@ function OpexAirPlansPrepare(ctx)
       ? resumeState.towns
       : OpexAirSortedTowns(catalog.towns);
   if (!sliced || resumeState.towns == null) {
-    /* C83.1 : la double prise proactive ne concerne que les plus grandes
+    /* La reservation anticipee de deux creneaux ne concerne que les plus grandes
      * villes deja couvertes par la politique early-slot. Calculer ce rang
      * avant une eventuelle remise en tete targetTownId preserve le vrai
      * classement par population. */
     if (OpexAirSlotSignalEnabled() && OPEX_AIR_SLOT_TARGET_TOWNS > 0
         && OpexLevelAllows("second_airport_same_town")) {
       /* Cette liste autorise le second slot proactif d'une ville
-       * deja servie par Opex (C83.1 adopte), au niveau 2 seulement (07/12). */
+       * deja servie par Opex, au niveau 2 seulement. */
       local slotTownLimit = towns.len() < OPEX_AIR_SLOT_TARGET_TOWNS
           ? towns.len() : OPEX_AIR_SLOT_TARGET_TOWNS;
       for (local slotTownIndex = 0; slotTownIndex < slotTownLimit; slotTownIndex++) {
@@ -229,9 +229,9 @@ function OpexAirPlansPrepare(ctx)
       ? resumeState.townLimit
       : OpexAirTownPoolLimit(towns);
   if (sliced) resumeState.townLimit = limit;
-  /* C78 etape 2 : une generation complete journalisee par an, sous sonde seulement (aucun appel
+  /* Sous sonde seulement, journaliser une generation complete par an (aucun appel
    * d'API au defaut). Les bornes et les tuiles permettent de situer toute paire d'AAAHogEx par
-   * rapport aux bandes de distance (airMin = bascule rail/avion). En mode reprenable (C78.4),
+   * rapport aux bandes de distance (airMin = bascule rail/avion). En mode reprenable,
    * la decision est prise a la premiere tranche et conservee dans resumeState. */
   local airSiteScanYear = -1;
   local logAirSiteScan = false;
@@ -360,9 +360,9 @@ function OpexAirPlansFindSites(ctx, comboIndex, combo, airport, plane, resumingC
           if (PROBE_BOTTLENECK_ENABLED) OpexPoolPipelineRecordReject("air", "origin_served", 1);
           if (logAirSiteScan) OpexLogAirSlotProbe("C78_AIRTOWN", "year=" + airSiteScanYear + " combo=" + airport.type + ":" + plane.id + " town=" + towns[i].id + " rank=" + i + " outcome=origin_served");
         } else if (towns[i].pop < OPEX_AIRPORT_MIN_TOWN_POP) {
-          /* V93 fige : plancher minimal, grand ou petit. */
-          if (PROBE_BOTTLENECK_ENABLED) OpexPoolPipelineRecordReject("air", "town_pop_v93", 1);
-          if (logAirSiteScan) OpexLogAirSlotProbe("C78_AIRTOWN", "year=" + airSiteScanYear + " combo=" + airport.type + ":" + plane.id + " town=" + towns[i].id + " rank=" + i + " outcome=town_pop_v93");
+          /* Meme population minimale pour les grands et petits aeroports. */
+          if (PROBE_BOTTLENECK_ENABLED) OpexPoolPipelineRecordReject("air", "town_population_floor", 1);
+          if (logAirSiteScan) OpexLogAirSlotProbe("C78_AIRTOWN", "year=" + airSiteScanYear + " combo=" + airport.type + ":" + plane.id + " town=" + towns[i].id + " rank=" + i + " outcome=town_population_floor");
         } else {
           local secondSlotTownId = (targetTownId >= 0 && towns[i].id == targetTownId)
               ? targetTownId : -1;
@@ -375,7 +375,7 @@ function OpexAirPlansFindSites(ctx, comboIndex, combo, airport, plane, resumingC
             scanSites.append(site);
             if (logAirSiteScan) {
               if (towns[i].pop < 600) {
-                OpexLogAirSlotProbe("C78_AIRTOWN", "year=" + airSiteScanYear + " combo=" + airport.type + ":" + plane.id + " town=" + towns[i].id + " rank=" + i + " outcome=site v93=1 pop=" + towns[i].pop);
+                OpexLogAirSlotProbe("C78_AIRTOWN", "year=" + airSiteScanYear + " combo=" + airport.type + ":" + plane.id + " town=" + towns[i].id + " rank=" + i + " outcome=site population_filter=1 pop=" + towns[i].pop);
               } else {
                 OpexLogAirSlotProbe("C78_AIRTOWN", "year=" + airSiteScanYear + " combo=" + airport.type + ":" + plane.id + " town=" + towns[i].id + " rank=" + i + " outcome=site");
               }
@@ -435,7 +435,7 @@ function OpexAirPlansFindSites(ctx, comboIndex, combo, airport, plane, resumingC
       perfSitesFound += scanSites.len();
     }
 
-    /* C78.4 : la revalidation peut elle aussi consommer plusieurs ticks. Elle
+    /* La revalidation peut elle aussi consommer plusieurs ticks. Elle
      * reprend par index de site ; aucun site valide n'est sonde deux fois juste
      * parce qu'une tranche a rendu la main. */
     local rankableSites = sliced ? resumeState.rankSites : [];
@@ -811,11 +811,11 @@ function OpexAirCountStationRoutes(ctx, stationId)
   return routeCount;
 }
 
-/* AC04-A-v3 : ne pas modifier l'ordre de decouverte, les indices de curseur
+/* Ne pas modifier l'ordre de decouverte, les indices de curseur
  * ni la longueur des snapshots. Une station non retenue car pleine par
  * DiscoverHubs pouvait revenir avec routes=0 par le bras orphelin. La
- * classification au point d'usage lit l'index C80 deja construit (O(1)),
- * avec repli historique si C80 est OFF. Les lignes deadStreak>=2 comptent,
+ * classification au point d'usage lit l'index des lignes deja construit (O(1)),
+ * avec repli sur le parcours des lignes si l'index manque. Les lignes deadStreak>=2 comptent,
  * comme dans OpexAirBatchHubHasCapacity avant construction. */
 function OpexAirValidateHubsAtUsage(ctx)
 {
@@ -976,8 +976,8 @@ function OpexAirCountHubSnapshot(ctx, kind)
 }
 
 /* 4. Decouverte des hubs : lignes existantes et aeroports orphelins. */
-/* AC04-B adopte : un supplement est distinct seulement par son ANCRE
- * physique. C83 peut conserver plusieurs ancres dans la meme ville. */
+/* Seule la position distingue un site supplementaire. C'est l'ancre
+ * physique qui compte. La course aux creneaux peut retenir plusieurs ancres dans la meme ville. */
 function OpexAirExtraSiteKnown(sites, candidate)
 {
   if (sites == null || candidate == null || !("anchor" in candidate)) return false;
@@ -989,7 +989,7 @@ function OpexAirExtraSiteKnown(sites, candidate)
 }
 
 /* Lot O, bit 4096. Preserve the first match, even for a repeated town.
- * Built lazily for one synchronous discovery. PO01C keeps its checkpoints. */
+ * Built lazily for one synchronous search. Asynchronous generation keeps its checkpoints. */
 function OpexHubTownIndex(towns)
 {
   local byTown = {};
@@ -1028,7 +1028,7 @@ function OpexAirPlansDiscoverHubs(ctx, combo, airport, plane)
         local secondAirportSlot = isServed && (towns[i].id in topSlotTownIds)
             && OpexAirSecondSlotOpen(towns[i]);
         if (isServed && !secondAirportSlot) continue;
-        /* V93 fige : plancher sanitaire commun aux types d'aeroport. */
+        /* Population minimale commune aux differents types d'aeroport. */
         if (towns[i].pop < OPEX_AIRPORT_MIN_TOWN_POP) continue;
         if (combo.kind == "small" && towns[i].pop >= 2500) continue;
         local secondSlotTownId = (targetTownId >= 0 && towns[i].id == targetTownId)
@@ -1038,7 +1038,7 @@ function OpexAirPlansDiscoverHubs(ctx, combo, airport, plane)
           if (OpexAirExtraSiteKnown(sites, extraSite))
             continue;
           if (secondAirportSlot) extraSite.secondAirportSlot <- true;
-          /* v93=1 seulement si le scan principal n'a pas deja retenu cette ville. */
+          /* Signaler la petite ville seulement si le scan principal ne l'a pas deja retenue. */
           if (towns[i].pop < 600 && ("logAirSiteScan" in ctx) && ctx.logAirSiteScan) {
             local townAlreadyListed = false;
             foreach (prev in sites) {
@@ -1048,7 +1048,7 @@ function OpexAirPlansDiscoverHubs(ctx, combo, airport, plane)
               }
             }
             if (!townAlreadyListed) {
-              OpexLogAirSlotProbe("C78_AIRTOWN", "year=" + ctx.airSiteScanYear + " combo=" + airport.type + ":" + plane.id + " town=" + towns[i].id + " rank=" + i + " outcome=site v93=1 pop=" + towns[i].pop);
+              OpexLogAirSlotProbe("C78_AIRTOWN", "year=" + ctx.airSiteScanYear + " combo=" + airport.type + ":" + plane.id + " town=" + towns[i].id + " rank=" + i + " outcome=site population_filter=1 pop=" + towns[i].pop);
             }
           }
           sites.append(extraSite);
@@ -1535,19 +1535,19 @@ function OpexAirPlansFinalize(ctx)
              + " ops_eval=" + perfOpsEval + " ticks=" + elapsedTicks + " days=" + elapsedDays
              + " probes=" + perfProbesCount + " cheap_skip=" + perfCheapSkip
              + " sites=" + perfSitesFound
-             + " c121_calls=" + (OPEX_AIR_PLAN_PERF_STATS != null ? OPEX_AIR_PLAN_PERF_STATS.calls : 0)
-             + " c121_demand_ops=" + (OPEX_AIR_PLAN_PERF_STATS != null ? OPEX_AIR_PLAN_PERF_STATS.demandOps : 0)
-             + " c121_demand_ticks=" + (OPEX_AIR_PLAN_PERF_STATS != null ? OPEX_AIR_PLAN_PERF_STATS.demandTicks : 0)
-             + " c121_static_ops=" + (OPEX_AIR_PLAN_PERF_STATS != null ? OPEX_AIR_PLAN_PERF_STATS.staticOps : 0)
-             + " c121_static_ticks=" + (OPEX_AIR_PLAN_PERF_STATS != null ? OPEX_AIR_PLAN_PERF_STATS.staticTicks : 0)
-             + " c121_scan_ops=" + (OPEX_AIR_PLAN_PERF_STATS != null ? OPEX_AIR_PLAN_PERF_STATS.scanOps : 0)
-             + " c121_scan_ticks=" + (OPEX_AIR_PLAN_PERF_STATS != null ? OPEX_AIR_PLAN_PERF_STATS.scanTicks : 0)
-             + " c121_engine_evals=" + (OPEX_AIR_PLAN_PERF_STATS != null ? OPEX_AIR_PLAN_PERF_STATS.engineEvals : 0)
-             + " c121_winner_ops=" + (OPEX_AIR_PLAN_PERF_STATS != null ? OPEX_AIR_PLAN_PERF_STATS.winnerOps : 0)
-             + " c121_winner_ticks=" + (OPEX_AIR_PLAN_PERF_STATS != null ? OPEX_AIR_PLAN_PERF_STATS.winnerTicks : 0)
-             + " c121_no_winner=" + (OPEX_AIR_PLAN_PERF_STATS != null ? OPEX_AIR_PLAN_PERF_STATS.noWinner : 0)
-             + " c121_endpoint_hits=" + (OPEX_AIR_PLAN_PERF_STATS != null ? OPEX_AIR_PLAN_PERF_STATS.endpointHits : 0)
-             + " c121_endpoint_misses=" + (OPEX_AIR_PLAN_PERF_STATS != null ? OPEX_AIR_PLAN_PERF_STATS.endpointMisses : 0)
+             + " air_plan_calls=" + (OPEX_AIR_PLAN_PERF_STATS != null ? OPEX_AIR_PLAN_PERF_STATS.calls : 0)
+             + " air_plan_demand_ops=" + (OPEX_AIR_PLAN_PERF_STATS != null ? OPEX_AIR_PLAN_PERF_STATS.demandOps : 0)
+             + " air_plan_demand_ticks=" + (OPEX_AIR_PLAN_PERF_STATS != null ? OPEX_AIR_PLAN_PERF_STATS.demandTicks : 0)
+             + " air_plan_static_ops=" + (OPEX_AIR_PLAN_PERF_STATS != null ? OPEX_AIR_PLAN_PERF_STATS.staticOps : 0)
+             + " air_plan_static_ticks=" + (OPEX_AIR_PLAN_PERF_STATS != null ? OPEX_AIR_PLAN_PERF_STATS.staticTicks : 0)
+             + " air_plan_scan_ops=" + (OPEX_AIR_PLAN_PERF_STATS != null ? OPEX_AIR_PLAN_PERF_STATS.scanOps : 0)
+             + " air_plan_scan_ticks=" + (OPEX_AIR_PLAN_PERF_STATS != null ? OPEX_AIR_PLAN_PERF_STATS.scanTicks : 0)
+             + " air_plan_engine_evals=" + (OPEX_AIR_PLAN_PERF_STATS != null ? OPEX_AIR_PLAN_PERF_STATS.engineEvals : 0)
+             + " air_plan_winner_ops=" + (OPEX_AIR_PLAN_PERF_STATS != null ? OPEX_AIR_PLAN_PERF_STATS.winnerOps : 0)
+             + " air_plan_winner_ticks=" + (OPEX_AIR_PLAN_PERF_STATS != null ? OPEX_AIR_PLAN_PERF_STATS.winnerTicks : 0)
+             + " air_plan_no_winner=" + (OPEX_AIR_PLAN_PERF_STATS != null ? OPEX_AIR_PLAN_PERF_STATS.noWinner : 0)
+             + " air_plan_endpoint_hits=" + (OPEX_AIR_PLAN_PERF_STATS != null ? OPEX_AIR_PLAN_PERF_STATS.endpointHits : 0)
+             + " air_plan_endpoint_misses=" + (OPEX_AIR_PLAN_PERF_STATS != null ? OPEX_AIR_PLAN_PERF_STATS.endpointMisses : 0)
              + " site_search_ops=" + AIR_SITE_SEARCH_OPS
              + " site_search_calls=" + AIR_SITE_SEARCH_CALLS);
   }
@@ -1574,7 +1574,7 @@ function OpexAirNextSmallCombo(combos, comboIndex)
   return -1;
 }
 
-/* CD01 : la preparation est une sous-etape executable reutilisable sur le
+/* La preparation est une sous-etape reutilisable sur le
  * meme contexte d'invocation. Un echec de Prepare signifie deja termine
  * (done/no combo), jamais un yield de tranche. Les sondes restent entourees
  * exactement comme dans le driver initial. */
@@ -1590,8 +1590,8 @@ function OpexAirPlansStepPrepare(ctx)
   return prepared;
 }
 
-/* CD01 : la tranche Sites possede le meme seul point de suspension que
- * FindSites (scanIndex/rankIndex et C83). L'appelant conserve son bestPlan
+/* La tranche Sites a le meme point de suspension unique que
+ * FindSites (scanIndex/rankIndex et course aux creneaux). L'appelant conserve son bestPlan
  * quand la sous-etape renvoie false. */
 function OpexAirPlansStepFindSites(ctx, comboIndex, combo, airport, plane, resumingCombo)
 {
@@ -1606,7 +1606,7 @@ function OpexAirPlansStepFindSites(ctx, comboIndex, combo, airport, plane, resum
   return sitesOk;
 }
 
-/* CD02 : NewPairs reutilise le meme contexte et les meme curseurs a/b.
+/* NewPairs reutilise le meme contexte et les memes curseurs a/b.
  * Aucun point de yield ni reevaluation supplementaire d'une paire. */
 function OpexAirPlansStepNewPairs(ctx, comboIndex, combo, airport, plane, minDist, resumingCombo)
 {
@@ -1621,7 +1621,7 @@ function OpexAirPlansStepNewPairs(ctx, comboIndex, combo, airport, plane, minDis
   return pairsOk;
 }
 
-/* CD05 : clore exactement un combo, puis expliciter le prochain combo.
+/* Terminer une seule combinaison et preciser laquelle suivre.
  * -1 signifie break ; aucun point de yield ni nouvelle transaction. */
 function OpexAirPlansCompleteCombo(ctx, comboIndex, combo)
 {
@@ -1660,7 +1660,7 @@ function OpexAirPlansCompleteCombo(ctx, comboIndex, combo)
       ctx.resumeState.perfCheapSkip = ctx.perfCheapSkip;
       ctx.resumeState.perfSitesFound = ctx.perfSitesFound;
     }
-    /* Un plan grand arrete la boucle. Sous V93, les combos petits qui suivent
+    /* Un grand aeroport arrete la boucle. Avec le seuil de population, les petits qui suivent
      * sont quand meme parcourus ; les grands suivants restent sautes. A 0, le
      * booleen provoque le meme break, sans helper ni appel d'API. */
     local bestPlan = ctx.bestPlan;
@@ -1676,7 +1676,7 @@ function OpexAirPlansCompleteCombo(ctx, comboIndex, combo)
     return comboIndex + 1;
 }
 
-/* CD03 : visite et reprise du snapshot hub dans une unique phase interne.
+/* Parcourir et reprendre la copie des hubs dans une seule phase interne.
  * Le span de decouverte reste conditionne a !reuseHubs ; aucun nouveau yield. */
 function OpexAirPlansHubDiscoveryPhase(ctx, comboIndex, combo, airport, plane)
 {
@@ -1700,7 +1700,7 @@ function OpexAirPlansHubDiscoveryPhase(ctx, comboIndex, combo, airport, plane)
     OpexAirValidateHubsAtUsage(ctx);
 }
 
-/* CD04: la sous-etape hub->site maintient le checkpoint hubPhase et
+/* La sous-etape hub->site conserve le point de reprise hubPhase et
  * retourne false sur exactement le meme yield qu'avant. */
 function OpexAirPlansHubToSitePhase(ctx, combo, airport, plane)
 {

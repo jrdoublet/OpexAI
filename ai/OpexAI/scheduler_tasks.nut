@@ -34,7 +34,7 @@ function OpexAirRebuildStart(owner, task, ym, fleetPlan, refreshReason,
   /* Le catalogue aerien est decoupe quelle que soit la taille du vivier. */
   if (!("towns" in owner._catalog) || owner._catalog.towns == null) return false;
 
-  task.c78AirRebuild <- {
+  task.airRebuildState <- {
     ym = ym,
     stage = OPEX_STAGE_COMPLETE,
     phase = "primary",
@@ -114,8 +114,8 @@ function OpexAirPhaseArm(owner)
 {
   if (OPEX_AIR_PHASE_TASK_INDEX < 0) return;
   local catalogTask = owner._taskQueue[0];
-  local s = (("c78AirRebuild" in catalogTask) && catalogTask.c78AirRebuild != null)
-      ? catalogTask.c78AirRebuild : null;
+  local s = (("airRebuildState" in catalogTask) && catalogTask.airRebuildState != null)
+      ? catalogTask.airRebuildState : null;
   local current = OpexAirPhaseCurrent(s);
   for (local i = OPEX_AIR_PHASE_TASK_INDEX; i < OPEX_AIR_PHASE_TASK_INDEX + 3; i++) {
     local t = owner._taskQueue[i];
@@ -138,8 +138,8 @@ function OpexAirPhaseActiveTask(owner)
 {
   if (OPEX_AIR_PHASE_TASK_INDEX < 0) return null;
   local catalogTask = owner._taskQueue[0];
-  if (!("c78AirRebuild" in catalogTask) || catalogTask.c78AirRebuild == null) return null;
-  local current = OpexAirPhaseCurrent(catalogTask.c78AirRebuild);
+  if (!("airRebuildState" in catalogTask) || catalogTask.airRebuildState == null) return null;
+  local current = OpexAirPhaseCurrent(catalogTask.airRebuildState);
   for (local i = OPEX_AIR_PHASE_TASK_INDEX; i < OPEX_AIR_PHASE_TASK_INDEX + 3; i++) {
     if (owner._taskQueue[i].name == current) return owner._taskQueue[i];
   }
@@ -149,8 +149,8 @@ function OpexAirPhaseActiveTask(owner)
 function OpexAI::_dispatchAirCatalogPhase(task, year)
 {
   local catalogTask = this._taskQueue[0];
-  local s = (("c78AirRebuild" in catalogTask) && catalogTask.c78AirRebuild != null)
-      ? catalogTask.c78AirRebuild : null;
+  local s = (("airRebuildState" in catalogTask) && catalogTask.airRebuildState != null)
+      ? catalogTask.airRebuildState : null;
   if (s == null || OpexAirPhaseCurrent(s) != task.name) {
     OpexAirPhaseArm(this);
     if (PROBE_TASK_DISPATCH_TRACE) OpexLogTaskDispatchTrace("TASK_EXIT", task.name, this._taskCycle);
@@ -248,7 +248,7 @@ function OpexAirAcknowledgeOnly(owner, snapshot)
     owner._revisionSumByMode.rawset("air", sumRev);
     ASYNC_LAST_PUBLISH_DATE["air"] = AIDate.GetCurrentDate();
   }
-  owner._po01cPending = true;
+  owner._asyncGenerationPending = true;
   if (DECISION_LOG) OpexDecide("EB14_C76", "ack=air_only land=pending");
 }
 
@@ -290,15 +290,15 @@ function OpexAirApplyRebuild(owner, task, year, s)
       owner._regenerateAfterLoad = false;
     }
     owner._lastCatalogMonth = s.ym;
-    delete task.c78AirRebuild;
+    delete task.airRebuildState;
     return true;
 }
 
 function OpexAirContinueRebuild(owner, task, year)
 {
-  if (!("c78AirRebuild" in task) || task.c78AirRebuild == null
-      || typeof task.c78AirRebuild != "table") return true;
-  local s = task.c78AirRebuild;
+  if (!("airRebuildState" in task) || task.airRebuildState == null
+      || typeof task.airRebuildState != "table") return true;
+  local s = task.airRebuildState;
 
   /* Publication progressive par tranche productive au passage SUIVANT :
    * depuis le commit 38a4ff3, la garde historique !s.published (qui limitait
@@ -309,7 +309,7 @@ function OpexAirContinueRebuild(owner, task, year)
    * ne transforme pas une tranche bornee en passe monolithique.
    * Mode de publication : le premier lot (lastPublishedCount == 0 ou _projects null)
    * passe par un _rebuildProjects complet ; les republications suivantes passent par
-   * OpexAir0310PublishIncremental si AIR0310_INCREMENTAL_PUBLISH est actif (defaut),
+   * OpexAirPublishIncremental si la publication incrementale est active,
    * ou se replient sur un _rebuildProjects complet sinon. advanceStage=false garde
    * le meme cargo fret jusqu'au lot exact en phase apply. */
   if (("partialPending" in s) && s.partialPending)
@@ -369,16 +369,16 @@ function OpexAI::_dispatchCatalog(task, year)
     if (spTownBatch != null) OpexSpanEnd(spTownBatch);
   }
   local refreshReason = "event";
-  if (("c78AirRebuild" in task) && task.c78AirRebuild != null) {
+  if (("airRebuildState" in task) && task.airRebuildState != null) {
     /* Un chantier peut invalider les revisions pendant le scan. Le portefeuille
      * partiel est revalide a l'execution et le scan continue sans redemarrer. */
-    if (task.c78AirRebuild.published) {
+    if (task.airRebuildState.published) {
       if (DECISION_LOG) OpexDecide("PORTFOLIO_FLAG", "op=lower site=dispatch_catalog was=" + (this._portfolioInvalidated ? 1 : 0));
       this._portfolioInvalidated = false;
     }
-    if (typeof task.c78AirRebuild == "table"
-        && ("refreshReason" in task.c78AirRebuild)) {
-      refreshReason = task.c78AirRebuild.refreshReason;
+    if (typeof task.airRebuildState == "table"
+        && ("refreshReason" in task.airRebuildState)) {
+      refreshReason = task.airRebuildState.refreshReason;
     }
     if (!IN_CATALOG_PHASE_DISPATCH) {
       /* Chaque phase a sa propre entree de file et peut ceder la main. */
@@ -424,8 +424,7 @@ function OpexAI::_dispatchCatalog(task, year)
   {
     hasLayerChanges = this._anyLayerChanged();
     regenCheckYear = year;
-    /* La cadence est annuelle. La cle de sauvegarde lastRegenQuarter
-     * garde la mention de trimestre pour relire les anciennes parties. */
+    /* La cadence est annuelle. */
     annualRegenDue = (this._lastFullRegenYear < 0 || regenCheckYear > this._lastFullRegenYear);
     reloadRegenDue = this._regenerateAfterLoad;
     local cadenceFresh = this._lastCatalogMonth == ym;
@@ -516,7 +515,7 @@ function OpexAI::_dispatchCatalog(task, year)
   }
   this._advanceRailSearchThroughput();
   /* le vivier vient d'etre (re)genere. Horodater ici, et pas seulement au prochain
-   * tour projects, pour que D2 mesure toute la fenetre de financabilite. */
+   * tour projects, pour mesurer toute la periode ou le projet est financable. */
   if (PROBE_PROJECTS_CADENCE) this._stampProjectsFinanceable();
   if (this._catalog != null && this._catalog.bounds != null) {
     local b = this._catalog.bounds;
@@ -733,7 +732,7 @@ function OpexAI::_dispatchCatalog(task, year)
    * dans le chemin courant ; projects.nut le force donc a false afin de ne jamais publier un
    * " optimum prouve " fictif. */
   /* Dernier champ : cout reel de CETTE selection en milliers d'opcodes.
-   * On reutilise IG au lieu d'ajouter un BuildSign : la sonde H5 ne doit pas
+   * Reutiliser IG evite un BuildSign de plus. La sonde ne doit pas
    * creer elle-meme une tache/signature CPU supplementaire. */
   OpexSign(anchor, "IG|" + yy + "|" + this._projects.stats.modeCandidates + "|"
            + this._projects.stats.odProjects + "|" + this._projects.stats.budgetSelected
@@ -750,14 +749,14 @@ function OpexAI::_dispatchLostRailSignalRepair(task, year)
 {
   task.dueCycle = 2147483647;
   // Tache conservee pour les anciennes files. La reparation est desarmee dans settings.
-  if (PROBE_TASK_DISPATCH_TRACE) OpexLogTaskDispatchTrace("TASK_EXIT", OpexTaskExternalName(task), this._taskCycle);
+  if (PROBE_TASK_DISPATCH_TRACE) OpexLogTaskDispatchTrace("TASK_EXIT", task.name, this._taskCycle);
   return false;
 }
 function OpexAI::_dispatchLostRailJunctionHeal(task, year)
 {
   task.dueCycle = 2147483647;
   // Tache conservee pour les anciennes files. La reparation est desarmee dans settings.
-  if (PROBE_TASK_DISPATCH_TRACE) OpexLogTaskDispatchTrace("TASK_EXIT", OpexTaskExternalName(task), this._taskCycle);
+  if (PROBE_TASK_DISPATCH_TRACE) OpexLogTaskDispatchTrace("TASK_EXIT", task.name, this._taskCycle);
   return false;
 }
 function OpexAI::_dispatchReport(task, year)
@@ -970,7 +969,6 @@ function OpexAI::_dispatchRefleet(task, year)
   if (ROAD_ONLY) OpexRoadSpreadStep(this);
   this._refleetRoadLines(year);
   if (ROAD_ONLY) OpexBusDistrictReallocWeak(this, year);
-  this._refleetCrashedWaterLines(year);
   if (PROBE_TASK_DISPATCH_TRACE) OpexLogTaskDispatchTrace("TASK_EXIT", task.name, this._taskCycle);
   OpexCityFeederTry(this, year);
   return true;
@@ -986,23 +984,4 @@ function OpexAI::_dispatchRepay(task, year)
   this._tryBuildCompanyHq(year);
   if (PROBE_TASK_DISPATCH_TRACE) OpexLogTaskDispatchTrace("TASK_EXIT", task.name, this._taskCycle);
   return true;
-}
-
-/* Only old saves can supply needsRefleet on a ship. No new line or event
- * sets it today. Keep the original routine for any outstanding request. */
-function OpexInstallOpcodeWater()
-{
-  OpexAI._opcodeWaterIdle <- false;
-  OpexAI._refleetCrashedWaterLinesBeforePending <- OpexAI._refleetCrashedWaterLines;
-  OpexAI._refleetCrashedWaterLines <- OpexRefleetCrashedWaterLinesPending;
-}
-
-function OpexRefleetCrashedWaterLinesPending(year)
-{
-  if (this._opcodeWaterIdle) return;
-  foreach (line in this._lines) {
-    if (("mode" in line) && line.mode == "water" && ("needsRefleet" in line) && line.needsRefleet)
-      return this._refleetCrashedWaterLinesBeforePending(year);
-  }
-  this._opcodeWaterIdle = true;
 }

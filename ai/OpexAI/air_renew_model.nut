@@ -84,7 +84,7 @@ function OpexRunNextTaskWithSlackLedgerModel()
   if (model != null && MODE_AIR && this._projects != null && this._catalog != null && this._lines != null && this._taskQueue != null) {
     // Let the ordinary queue finish the search holding a band publication.
     // Keep the signal and its opening month until the priority visit runs.
-    local job = this._po01cJob;
+    local job = this._asyncGenerationJob;
     if (job != null && (OpexAsyncPoolHoldWaiting(this, job)
         || (("handSearch" in job) && this._railSearch != null && job.handSearch == this._railSearch)))
       return this._runNextTaskWithSlackLedgerBeforeModel();
@@ -318,6 +318,7 @@ function OpexRenewVisitModel(ym, previous, cache, stats)
       if (available < batch.price + threshold) continue;
       local age = logVisit ? AIVehicle.GetAge(v) : null;
       cache.tick = null;
+      if (!MODE_AIR || !OpexModeAllowedByGame("air")) return true;
       if (!AIGroup.MoveVehicle(group, v)) continue;
       // Service leaves the plane running. A depot entry can finish during MoveVehicle.
       local sent = AIVehicle.IsValidVehicle(v) && AIVehicle.GetGroupID(v) == group
@@ -472,6 +473,7 @@ function OpexRenewCapacityBatchesModel(ym, previous, cache, stats)
       if (available < (served ? batch.price : total) + threshold) continue;
       local age = logVisit ? AIVehicle.GetAge(v) : null;
       cache.tick = null;
+      if (!MODE_AIR || !OpexModeAllowedByGame("air")) return true;
       if (!AIGroup.MoveVehicle(group, v)) continue;
       // Service leaves the plane running. A depot entry can finish during MoveVehicle.
       local sent = AIVehicle.IsValidVehicle(v) && AIVehicle.GetGroupID(v) == group

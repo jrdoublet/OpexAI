@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 jrdoublet
-// Private to one EB14 snapshot and cargo. Dropped with the job, never saved.
+// Private to one rail band snapshot and cargo. Dropped with the job, never saved.
 // The original cruise cache uses string keys containing two separators.
 function OpexRailBatchSpeedsCached(batch, cargo)
 {
@@ -17,7 +17,7 @@ function OpexRailEffectiveSpeedCached(loco, wagon, wagons, distance, profile = n
         freightCruiseProfile, freightSpeedDetailProfile, freightAccelerationCache, freightEffectiveSpeedProfile);
 
   // One consist per length. A different economic choice evicts that length.
-  // Catalogue entries are immutable in EB14. Never reuse an engine id across
+  // Catalogue entries are immutable during a rail band scan. Never reuse an engine id across
   // objects, even for the same cargo. Only the pure physics result is shared.
   local rows = cruiseCache.effective;
   local row = wagons in rows ? rows[wagons] : null;

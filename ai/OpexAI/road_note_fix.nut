@@ -11,7 +11,7 @@ function OpexRoadFreightRatingNeedsTruck(line, stationA, vehicles, have, cap, mo
   if (have <= 0 || !AIStation.HasCargoRating(stationA, line.cargo)) return false;
   local rating = AIStation.GetCargoRating(stationA, line.cargo);
   if (rating < 0) return false;
-  // Anciennes sauvegardes sans duree : note de calibration du modele.
+  // Duree positive requise pour calculer la note par intervalle.
   local equilibrium = STATION_RATING_PCT;
   if (("predOneWayDays" in line) && line.predOneWayDays > 0)
     equilibrium = OpexStationRatingForHeadway(2.0 * line.predOneWayDays / have);
@@ -28,12 +28,11 @@ function OpexRoadFreightRatingNeedsTruck(line, stationA, vehicles, have, cap, mo
   return false;
 }
 
-// Les options ROAD1Y installent normalement la methode speciale des Start.
-// Sinon, un marqueur reconcilie apres Load y conduit apres les deux nettoyages.
+// Les options de la route seule installent normalement la methode speciale des Start.
+// Sinon, un marqueur reconcilie apres Load y conduit apres nettoyage.
 function OpexRoadNoteRefleet(year)
 {
   if (this._lines != null) {
-    OpexAirportRailFeederRecover(this);
     OpexAirportFeederRecover(this);
   }
   return this._roadNoteLines(year, ROAD_SAVED_STOPS_ACTIVE);

@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 jrdoublet
-/* Traces surs V271b (9403c73), conserves apres le retrait de RAIL-PAIR (18/11) pour V284 et RAIL-LOOP. */
+/* Traces valides pour l'ajout de wagons et la construction de boucles ferroviaires. */
 RAIL_PAIR_LAST_TRACE_ISSUE <- "";
 RAIL_PAIR_LAST_TRACE_DETAIL <- "";
 
 /* Repli strict pour les gares B ayant plusieurs tuiles jointes au meme ID.
- * V284 refuse une bifurcation vers un autre quai de B, meme lorsque notre
+ * Le traceur refuse une bifurcation vers un autre quai de B, meme lorsque notre
  * sortie B est identifiee et que tous les autres choix terminent dans B.
  * Les aiguillages vers une VRAIE voie restent interdits. Le detail de refus
  * rend observables les ponts, tunnels, depots et sorties de gare ambigues. */
@@ -82,9 +82,9 @@ function OpexRailTraceJoinedDestination(start, lead, target)
   return null;
 }
 
-/* Reutiliser le traceur V284 : un ouvrage doit etre traverse dans son axe,
+/* Reutiliser le traceur de la rame existante. Un ouvrage doit etre traverse dans son axe,
  * toute ambiguite/branche/cycle retourne null et seule la destination exacte
- * est acceptee. Le traceur V271b historique pouvait retourner un prefixe. */
+ * est acceptee. Un simple prefixe de trajet ne suffit pas. */
 function OpexRailTraceLineTrackTiles(startStationTile, leadTile, endStationTile, crossStructures = false)
 {
   RAIL_PAIR_LAST_TRACE_ISSUE = "invalid_start";
@@ -97,7 +97,7 @@ function OpexRailTraceLineTrackTiles(startStationTile, leadTile, endStationTile,
   local route = OpexRailGrowTraceTrack({ stationA = startStationTile, stationB = endStationTile,
       platformA = { station_exit = startStationTile, lead = leadTile } });
   if (route == null || route.len() < 3 || route[route.len() - 1] != endStationTile) {
-    RAIL_PAIR_LAST_TRACE_ISSUE = "v284_strict";
+    RAIL_PAIR_LAST_TRACE_ISSUE = "strict_pair_geometry";
     route = OpexRailTraceJoinedDestination(startStationTile, leadTile, endStationTile);
   }
   if (route == null || route.len() < 3 || route[route.len() - 1] != endStationTile) return null;

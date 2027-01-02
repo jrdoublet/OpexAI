@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 jrdoublet
-/* ROAD1Y truck_fleet : flotte des lignes de fret routier en route seule,
+/* Flotte des lignes de fret routier quand seule la route est active,
  * geree comme AAAHogEx (route.nut) pour une ligne unidirectionnelle. Appele
- * par OpexRoad1yRefleetSaved seulement si road1y_truck_fleet = 1 ; remplace
- * pour ces lignes le plafond fixe ROAD1Y (4 x min(quais)) et le plafond
+ * lors du reexamen de la flotte de camions, ce calcul remplace
+ * pour ces lignes le plafond fixe (4 x min(quais)) et le plafond
  * physique historique de 2 camions.
  *  - plafond : EstimateMaxVehicles (route.nut:2374-2380), abaisse a chaque
  *    retrait (:2613-2616), releve de max(1, estimation/12) quand la source
@@ -53,43 +53,67 @@ function OpexRoadFreightFleetLog(action, line, have, cap, estimate, waitingA,
       + " stopped_src=" + stoppedAtSource + extra);
 }
 
+// A null target means the depot order was cancelled and the review may
+// continue. The event pass never makes a new fleet decision.
+function OpexRoadFreightPending(line, vehicles, have, waitingA)
+{
+  local pending = line.truckPendingSale;
+  if (!AIVehicle.IsValidVehicle(pending)) {
+    // Load can resume after the sale but before the count was updated.
+    // Recount the surviving trucks, without assuming the command ran.
+    local first = -1, count = 0;
+    foreach (v in vehicles) if (AIVehicle.IsValidVehicle(v) && OpexIdentityMatches(line, v)) {
+      if (!count) first = v;
+      count++;
+    }
+    if (count > 0 && "vehCount" in line) line.vehCount = count;
+    if ("vehicle" in line && line.vehicle == pending) line.vehicle = first;
+    line.truckPendingSale = -1;
+    return count > 0 ? count : have;
+  }
+  if (!OpexPendingSaleMatches(line, vehicles, pending, AIVehicle.VT_ROAD)) {
+    line.truckPendingSale = -1;
+    return have;
+  }
+  if (!AIVehicle.IsStoppedInDepot(pending)) {
+    if (AIOrder.IsGotoDepotOrder(pending, AIOrder.ORDER_CURRENT)) return have;
+    line.truckPendingSale = -1;
+    return null;
+  }
+  if (!AIVehicle.SellVehicle(pending)) return have;
+  line.truckPendingSale = -1;
+  if ("vehicle" in line && line.vehicle == pending) {
+    line.vehicle = -1;
+    foreach (v in vehicles) if (v != pending && AIVehicle.IsValidVehicle(v)) {
+      line.vehicle = v;
+      break;
+    }
+  }
+  if (("vehCount" in line) && line.vehCount > 1) line.vehCount--;
+  local sold = ("vehCount" in line) ? line.vehCount : have - 1;
+  local soldCap = ("truckFleetLimit" in line) ? line.truckFleetLimit : sold;
+  OpexRoadFreightFleetLog("sell", line, sold, soldCap,
+      ("estimatedTruckCount" in line) ? line.estimatedTruckCount : 0,
+      waitingA, 0, 0, " veh=" + pending);
+  return sold;
+}
+
 function OpexRoadFreightTrimAndTargetFleet(line, have, capacity, waitingA, year)
 {
   local stationA = AIStation.GetStationID(line.stationA);
   if (!AIStation.IsValidStation(stationA)) return have;
   local vehicles = OpexLineVehicleIds(line, stationA);
   local ym = year * 12 + AIDate.GetMonth(AIDate.GetCurrentDate());
-
-  /* Vente d'un camion envoye au depot par un retrait precedent. */
-  if (("road1yTruckSell" in line) && line.road1yTruckSell >= 0) {
-    local pending = line.road1yTruckSell;
-    if (!AIVehicle.IsValidVehicle(pending)
-        || !OpexPendingSaleMatches(line, vehicles, pending, AIVehicle.VT_ROAD)) {
-      line.road1yTruckSell = -1;
-      return have;
-    } else if (AIVehicle.IsStoppedInDepot(pending)) {
-      if (AIVehicle.SellVehicle(pending)) {
-        line.road1yTruckSell = -1;
-        if (("vehCount" in line) && line.vehCount > 1) line.vehCount--;
-        local sold = ("vehCount" in line) ? line.vehCount : have - 1;
-        local soldCap = ("road1yTruckCap" in line) ? line.road1yTruckCap : sold;
-        OpexRoadFreightFleetLog("sell", line, sold, soldCap,
-            ("road1yTruckEst" in line) ? line.road1yTruckEst : 0,
-            waitingA, 0, 0, " veh=" + pending);
-        return sold;
-      }
-    } else if (!AIOrder.IsGotoDepotOrder(pending, AIOrder.ORDER_CURRENT)) {
-      /* Le camion a repris son service (ordre de depot annule) : rien a vendre. */
-      line.road1yTruckSell = -1;
-    }
-    if (line.road1yTruckSell >= 0) return have;
+  if (("truckPendingSale" in line) && line.truckPendingSale >= 0) {
+    local target = OpexRoadFreightPending(line, vehicles, have, waitingA);
+    if (target != null) return target;
   }
 
   local estimate = OpexRoadFreightFleetEstimate(line, vehicles);
-  if (!("road1yTruckCap" in line)) line.road1yTruckCap <- estimate;
-  if (!("road1yTruckSell" in line)) line.road1yTruckSell <- -1;
-  line.road1yTruckEst <- estimate;
-  if (line.road1yTruckCap > estimate) line.road1yTruckCap = estimate;
+  if (!("truckFleetLimit" in line)) line.truckFleetLimit <- estimate;
+  if (!("truckPendingSale" in line)) line.truckPendingSale <- -1;
+  line.estimatedTruckCount <- estimate;
+  if (line.truckFleetLimit > estimate) line.truckFleetLimit = estimate;
 
   local stopped = 0;
   local stoppedAtSource = 0;
@@ -121,32 +145,38 @@ function OpexRoadFreightTrimAndTargetFleet(line, have, capacity, waitingA, year)
   }
   local bottom = capacity < 50 ? capacity : 50;
 
-  if (("road1yTruckYm" in line) && line.road1yTruckYm == ym) return have;
-  line.road1yTruckYm <- ym;
+  if (("truckReviewMonth" in line) && line.truckReviewMonth == ym) return have;
+  line.truckReviewMonth <- ym;
 
   /* Releve progressif du plafond quand la source deborde. */
   local ratingA = AIStation.GetCargoRating(stationA, line.cargo);
-  if (line.road1yTruckCap < estimate
+  if (line.truckFleetLimit < estimate
       && ((AIStation.HasCargoRating(stationA, line.cargo) && ratingA < 40) || waitingA > 1000)) {
     local step = estimate / 12;
     if (step < 1) step = 1;
-    line.road1yTruckCap += step;
-    if (line.road1yTruckCap > estimate) line.road1yTruckCap = estimate;
-    OpexRoadFreightFleetLog("raise", line, have, line.road1yTruckCap, estimate,
+    line.truckFleetLimit += step;
+    if (line.truckFleetLimit > estimate) line.truckFleetLimit = estimate;
+    OpexRoadFreightFleetLog("raise", line, have, line.truckFleetLimit, estimate,
         waitingA, stopped, stoppedAtSource, " rating_a=" + ratingA);
   }
 
   /* Retrait : source peu fournie et plus de trois camions a l'arret ; le
    * camion envoye au depot est vide (aucune cargaison perdue). */
   if (count > 3 && waitingA < bottom && stopped > 3 && retire >= 0) {
+    // La commande peut suspendre avant son retour. Conserver la cible
+    // absolue : une deuxieme sauvegarde ne doit pas la diminuer deux fois.
+    local lowered = (count < line.truckFleetLimit ? count : line.truckFleetLimit) - 1;
+    if (lowered < 1) lowered = 1;
+    line.roadSaleUnit <- AIVehicle.GetUnitNumber(retire);
+    line.truckPendingSale = retire;
+    line.truckSaleLimit <- lowered;
     if (AIVehicle.SendVehicleToDepot(retire)) {
-      line.road1yTruckSell = retire;
-      local lowered = (count < line.road1yTruckCap ? count : line.road1yTruckCap) - 1;
-      if (lowered < 1) lowered = 1;
-      line.road1yTruckCap = lowered;
-      OpexRoadFreightFleetLog("send", line, have, line.road1yTruckCap, estimate,
+      OpexQueueRoadSale(line);
+      line.truckFleetLimit = lowered;
+      OpexRoadFreightFleetLog("send", line, have, line.truckFleetLimit, estimate,
           waitingA, stopped, stoppedAtSource, " veh=" + retire + " queued_src=" + queuedAtSource);
-    }
+    } else line.truckPendingSale = -1;
+    delete line.truckSaleLimit;
     return have;
   }
 
@@ -156,7 +186,7 @@ function OpexRoadFreightTrimAndTargetFleet(line, have, capacity, waitingA, year)
   if (waitingA > needs && stoppedAtSource + queuedAtSource < 2 && capacity > 0) {
     want = (waitingA - bottom) / capacity;
     if (want > 4) want = 4;
-    if (want > line.road1yTruckCap - have) want = line.road1yTruckCap - have;
+    if (want > line.truckFleetLimit - have) want = line.truckFleetLimit - have;
     if (want > 0 && price > 0) {
       local affordable = (AICompany.GetBankBalance(AICompany.COMPANY_SELF) - 15000) / price;
       if (want > affordable) want = affordable;
@@ -164,7 +194,7 @@ function OpexRoadFreightTrimAndTargetFleet(line, have, capacity, waitingA, year)
     if (want > 0 && !OpexVehicleSlotAvailable(AIVehicle.VT_ROAD, want)) want = 0;
     if (want < 0) want = 0;
   }
-  OpexRoadFreightFleetLog(want > 0 ? "add" : "state", line, have, line.road1yTruckCap,
+  OpexRoadFreightFleetLog(want > 0 ? "add" : "state", line, have, line.truckFleetLimit,
       estimate, waitingA, stopped, stoppedAtSource, " want=" + want + " queued_src=" + queuedAtSource);
   return have + want;
 }

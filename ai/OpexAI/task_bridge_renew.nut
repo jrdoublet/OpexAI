@@ -227,7 +227,7 @@ function OpexBridgeRenewChanged(owner, line, slot = -1)
     owner._bridgeReviewQueue.append({ line = line, lineId = line.lineId, bridge = b, retryDate = 0, slot = slot });
     added = true;
   }
-  if (added) owner._enqueueReactive("v259_bridge", "v259_bridge", null);
+  if (added) owner._enqueueReactive("renew_bridge", "renew_bridge", null);
   first.checkedTypes <- types;
   first.checkedSize <- line.bridges.len();
   first.checkedSpeed <- speed;
@@ -254,7 +254,7 @@ function OpexAI::_bridgeRenewScanTypes()
       BRIDGE_RENEW.remaining = this._lines.len();
     }
     if (this._bridgeReviewQueue != null && this._bridgeQueueIndex < this._bridgeReviewQueue.len())
-      this._enqueueReactive("v259_bridge", "v259_bridge", null);
+      this._enqueueReactive("renew_bridge", "renew_bridge", null);
   }
   // Descending order tolerates line removal. New lines notify directly.
   /* Stop at each line with a bridge worth a visit, not at every line. A large company gets about a hundred
@@ -268,7 +268,7 @@ function OpexAI::_bridgeRenewScanTypes()
   if (this._bridgeReviewQueue != null && this._bridgeQueueIndex < this._bridgeReviewQueue.len()) {
     local head = this._bridgeReviewQueue[this._bridgeQueueIndex];
     if (head.retryDate > 0 && date >= head.retryDate)
-      this._enqueueReactive("v259_bridge", "v259_bridge", null);
+      this._enqueueReactive("renew_bridge", "renew_bridge", null);
   } else if (BRIDGE_RENEW.remaining == 0) BRIDGE_RENEW.reserve = null;
 }
 
@@ -281,7 +281,7 @@ function OpexAI::_bridgeRenewStepQueue()
   // Save can interrupt BuildBridge. Advance only after the outcome is known.
   local occupied = this._bridgeRenewEvalAndBuild(item);
   if (occupied == "shift") {
-    this._enqueueReactive("v259_bridge", "v259_bridge", null);
+    this._enqueueReactive("renew_bridge", "renew_bridge", null);
     return true;
   }
   if (occupied && item.retryDate == 0) {
@@ -296,7 +296,7 @@ function OpexAI::_bridgeRenewStepQueue()
   }
   this._bridgeQueueIndex++;
   if (this._bridgeQueueIndex < this._bridgeReviewQueue.len()) {
-    this._enqueueReactive("v259_bridge", "v259_bridge", null);
+    this._enqueueReactive("renew_bridge", "renew_bridge", null);
   } else {
     this._bridgeReviewQueue = [];
     this._bridgeQueueIndex = 0;

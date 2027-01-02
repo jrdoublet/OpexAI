@@ -10,14 +10,17 @@ function OpexCityFeederObserveDaily(lines, catalog, owner = null)
   OPEX_CITY_FEEDER_OBS_DAY = now;
   local serviceLive = {};
   local year = AIDate.GetYear(now);
+  local purpose = "purpose";
+  local feeder = "city_feeder";
   foreach (line in lines) {
-    if (line && ("purpose" in line) && line.purpose == "city_feeder") {
-      if (!(("centre" in line) && line.centre && ("cityStatsYear" in line)
-          && line.cityStatsYear == year && line.cityStatsTransfer && line.cityTransferObserved))
-        OpexCityFeederObserveServicePreShuttle(line, now, owner);
-      // A proven transfer still keeps the vehicle's service record alive.
-      foreach (v in line.vehicles) serviceLive.rawset(v, true);
-    }
+    if (!line) continue;
+    if (!(purpose in line)) continue;
+    if (line.purpose != feeder) continue;
+    if (!(("centre" in line) && line.centre && ("cityStatsYear" in line)
+        && line.cityStatsYear == year && line.cityStatsTransfer && line.cityTransferObserved))
+      OpexCityFeederObserveServicePreShuttle(line, now, owner);
+    // A proven transfer still keeps the vehicle's service record alive.
+    foreach (v in line.vehicles) serviceLive[v] <- true;
   }
   local expired = [];
   foreach (key, ignored in OPEX_CITY_FEEDER_SERVICE)

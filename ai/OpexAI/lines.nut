@@ -14,7 +14,7 @@ function OpexFindPersistedLineForVeh(lines, vehicle)
  * courant relevee a l'evenement. Tant que le train n'a pas atteint cette destination, elle
  * reste celle de l'ordre courant ; si l'ordre courant vise ailleurs, le train n'est plus perdu.
  * La position seule ne suffit pas : OpexAI insere ou saute vers des ordres de depot sans que
- * le train ait roule (task_rail wagons, task_v257), ce qui decale
+ * le train ait roule (ajout de wagons ou remplacement de la locomotive), ce qui decale
  * la position. Un ordre de depot courant n'est donc jamais un temoin de levee ; la position
  * relevee ne sert qu'au journal. L'age releve distingue un identifiant de vehicule reutilise
  * apres une vente (un vehicule ne rajeunit pas). Cles en chaine comme les autres tables
@@ -25,7 +25,12 @@ function OpexFindPersistedLineForVeh(lines, vehicle)
  * nouvel episode et le releve remplace l'ancien (sinon la levee serait lue a tort). */
 function OpexRailLostNote(line, vehicle)
 {
-  if (!("lostTrains" in line) || line.lostTrains == null) line.rawset("lostTrains", {});
+  if (!("lostTrains" in line) || line.lostTrains == null) {
+    // La copie mensuelle partage la table, mais ignore sa creation.
+    // Invalider avant la premiere ecriture, meme si Save coupe juste apres.
+    OpexSaveProjectionDrop(OPEX_SAVE_OWNER, line);
+    line.rawset("lostTrains", {});
+  }
   local order = AIOrder.ResolveOrderPosition(vehicle, AIOrder.ORDER_CURRENT);
   local dest = AIOrder.GetOrderDestination(vehicle, AIOrder.ORDER_CURRENT);
   local age = AIVehicle.GetAge(vehicle);
@@ -129,9 +134,8 @@ function OpexBuildFailureIsAbandonable(result)
   return true;
 }
 /* Le station_id est l'identite de bassin, pas la tuile de quai : deux lignes raccordees ont des
- * sorties differentes mais le meme ID. Un ancien etat sauvegarde sans la liste vehicles retombe
- * prudemment sur la requete par gare ; les nouvelles lignes rail n'utilisent jamais ce repli
- * ambigu.
+ * sorties differentes mais le meme ID. Les lignes rail, air et eau tiennent
+ * donc leur propre inventaire des vehicules.
  *
  * Sur route, la liste initiale peut devenir vide alors que la gare continue
  * a servir la ligne. Le compteur vehCount peut meme tomber a zero alors que la
@@ -183,22 +187,7 @@ function OpexLineVehicleIds(line, stationId)
     }
     return roadIds;
   }
-  if ("vehicles" in line) return line.vehicles;
-  if (("sharedFreightStationId" in line) && ("mode" in line) && line.mode == "rail") {
-    local ownIds = [];
-    local other = OpexLineStationId(line, "B");
-    local atStation = AIVehicleList_Station(stationId);
-    for (local v = atStation.Begin(); !atStation.IsEnd(); v = atStation.Next()) {
-      if (other < 0 || other == stationId || !OpexVehicleServesStation(v, other)) continue;
-      if (AIVehicle.GetVehicleType(v) != AIVehicle.VT_RAIL || AIVehicle.GetCapacity(v, line.cargo) <= 0) continue;
-      ownIds.append(v);
-    }
-    return ownIds;
-  }
-  local ids = [];
-  local vehicles = AIVehicleList_Station(stationId);
-  for (local v = vehicles.Begin(); !vehicles.IsEnd(); v = vehicles.Next()) ids.append(v);
-  return ids;
+  return line.vehicles;
 }
 /* Retrouve la ligne proprietaire d'un vehicule quel que soit son mode (rail, route, air, eau),
  * y compris pour la route dont les vehicules ne sont pas tous stockes dans line.vehicles. */
@@ -406,7 +395,7 @@ function OpexAI::_pruneAbandonedPairs(now)
  * locales, et _markPairAbandoned reste intact. */
 
 /* Cle "meme trajet, tout cargo" : la cle de couple sans son champ cargo. La cle est
- * deduite d'OpexAbandonedPairKey (y compris sa redefinition ROAD1Y) pour ne pas dupliquer la
+ * deduite d'OpexAbandonedPairKey, y compris sa variante routiere, pour ne pas dupliquer la
  * regle des extremites ; une cle qui n'a pas la forme kind|cargo| (subvention) n'a pas de
  * geometrie lisible et rend null. */
 function OpexRailMemGeoKey(candidate, pairKey)

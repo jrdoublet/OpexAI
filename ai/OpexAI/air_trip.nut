@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 jrdoublet
-/* Module AIR extrait de builder_air.nut (R11) : modele de trajet, cadence et capacites des aeroports. */
-/* C100.1 : cout de manoeuvre faible charge, isole du helper historique
+/* Module AIR extrait de builder_air.nut. Duree des trajets, cadence et capacite des aeroports. */
+/* Cout de manoeuvre a faible charge, isole de la fonction
  * OpexAirManeuverDays utilise aussi par le decoupage modal.
  *
  * OpenTTD 15.3 limite le roulage a SPEED_LIMIT_TAXI=50. La limite est
@@ -32,7 +32,7 @@ function OpexAirTaxiManeuverDays(engineId, srcType, dstType)
   return taxiDays + verticalDays;
 }
 
-/* C100.1 : vitesse NoAI directe et manoeuvres de l'emprise. Sans moteur ou
+/* Vitesse NoAI directe et manoeuvres dans l'emprise. Sans moteur ou
  * type d'aeroport valide, le forfait historique de trois jours s'applique. */
 function OpexAirTripModel(speed, capacity, distance, engineId, airportType)
 {
@@ -83,7 +83,7 @@ function OpexAirLiveRoutesAtAirport(airportTile, lines)
   return routes;
 }
 
-/* C16 : Creneau physique d'absorption de la piste (en jours par atterrissage).
+/* Intervalle entre deux atterrissages que peut absorber la piste, en jours.
  * Tire du modele de cadence d'AAAHogEx (air.nut:10-75). */
 function OpexAirportStationDateSpan(airportType)
 {
@@ -98,7 +98,7 @@ function OpexAirportStationDateSpan(airportType)
   }
 }
 
-/* V160 : Construit une table StationID -> nombre de lignes air vivantes qui la desservent.
+/* Associer chaque StationID au nombre de lignes aeriennes actives qui le desservent.
  * Predicat strictement identique a OpexAirLiveRoutesAtAirport.
  * Une ligne reliant la meme station aux deux bouts ne compte qu'une seule fois. */
 function OpexAirBuildRoutesIndex(lines)
@@ -175,7 +175,7 @@ function OpexAirCadenceCap(line, catalog, lines, routesIndex = null)
   return cap;
 }
 
-/* V160 : Variante indexee de OpexAirCadenceCap. routesIndex est une table StationID -> count
+/* Variante indexee de OpexAirCadenceCap. routesIndex est une table StationID -> count
  * construite par OpexAirBuildRoutesIndex ; null retombe sur le comptage direct. */
 function OpexAirCadenceCapIndexed(line, catalog, lines, routesIndex)
 {
@@ -350,7 +350,7 @@ function OpexAirAirportMaxRoutes(airportType)
   return AIR_HUB_MAX_ROUTES;
 }
 
-/* PETIT-AEROPORT-1960 : IsValidAirportType dit si le type est encore CONSTRUCTIBLE, pas s'il
+/* IsValidAirportType indique si le type d'aeroport reste constructible, pas s'il
  * est connu. Le petit aeroport ne l'est plus apres 1959 (OpenTTD 15.3, airport_defaults.h) alors
  * que les aeroports deja poses restent en service. Avec le bit 4 d'air_review_fix, un type retire
  * garde ses dimensions et ses appareils ; le constructible reste juge par IsValidAirportType. */

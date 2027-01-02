@@ -34,7 +34,7 @@ function OpexPairStations(box, context)
   foreach (st, sv in AIStationList(AIStation.STATION_ANY)) {
     if (OpexOpsMeasureEnd(ASYNC_REGEN_WORK_MARK) >= ASYNC_REGEN_WORK_OPS) {
       yield null;
-      if (DECISION_LOG) OpexAsyncRegenLogWhere("OpexPO01CV216RefreshCover", "pax:V216RefreshCover", -1);
+      if (DECISION_LOG) OpexAsyncRegenLogWhere("OpexAsyncCatchmentRefreshCover", "pax:CatchmentRefreshCover", -1);
     }
     local ratings = [0, 0];
     if (pax != null && AIStation.HasCargoRating(st, pax)) ratings[0] = AIStation.GetCargoRating(st, pax);
@@ -42,7 +42,7 @@ function OpexPairStations(box, context)
     foreach (type in types) {
       if (OpexOpsMeasureEnd(ASYNC_REGEN_WORK_MARK) >= ASYNC_REGEN_WORK_OPS) {
         yield null;
-        if (DECISION_LOG) OpexAsyncRegenLogWhere("OpexPO01CV216RefreshCover", "pax:V216RefreshCover", -1);
+        if (DECISION_LOG) OpexAsyncRegenLogWhere("OpexAsyncCatchmentRefreshCover", "pax:CatchmentRefreshCover", -1);
       }
       if (!AIStation.HasStationType(st, type)) continue;
       local left = width;
@@ -52,11 +52,11 @@ function OpexPairStations(box, context)
       local radius = 0;
       local work = 0;
       // TileIndex = y * width + x. Min and max preserve the row even
-      // for sparse stations. Same 32-tile checkpoint as V216Coverage.
+      // for sparse stations. Check the budget every 32 tiles as in the coverage scan.
       foreach (tile, tv in AITileList_StationType(st, type)) {
         if (work++ % 32 == 0 && OpexOpsMeasureEnd(ASYNC_REGEN_WORK_MARK) >= ASYNC_REGEN_WORK_OPS) {
           yield null;
-          if (DECISION_LOG) OpexAsyncRegenLogWhere("OpexPO01CV216RefreshCover", "pax:V216RefreshCover", -1);
+          if (DECISION_LOG) OpexAsyncRegenLogWhere("OpexAsyncCatchmentRefreshCover", "pax:CatchmentRefreshCover", -1);
         }
         local x = tile % width;
         if (x < left) left = x;

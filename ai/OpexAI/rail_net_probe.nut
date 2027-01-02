@@ -28,13 +28,13 @@
  * (un terminus rebrousse a quai, les deux sens sont legitimes). Limite de
  * lecture : une gare jointe partagee avec une autre ligne apporte ses quais
  * etrangers, qui peuvent donner des violations ; c'est voulu, c'est ce que
- * mesure I1.
+ * mesure la sonde de connectivite.
  *
  * Parcours repris de OpexRailDepotReachableStations (e80ad893,
  * rail_depot_start.nut), avec trois ecarts :
  *  - signal : un train va de prev a next par cur ; le signal de SON sens est
  *    GetSignalType(cur, prev) (front = cote d'ou il arrive, convention de
- *    v190_fix_directional.nut et rail_loop.nut) et le signal contraire est
+ *    rail_directional_build.nut et rail_loop.nut) et le signal contraire est
  *    GetSignalType(cur, next). e80ad893 testait l'inverse ;
  * - Refuser les virages a 90 degres comme le constructeur de voies.
  *   La sonde applique cette contrainte sans lire pf.forbid_90_deg.

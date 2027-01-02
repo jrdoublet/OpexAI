@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 jrdoublet
-/* Extrait de projects.nut (R14) : Journal de classement du portefeuille (DECISION_LOG). Requis depuis projects.nut. */
+/* projects.nut charge ce module pour journaliser le classement du portefeuille sous DECISION_LOG. */
 
-/* Le schema historique reste lisible : score/cost conservent leur sens legacy. M1 ajoute
+/* Les champs score/cost gardent leur sens initial. Le journal ajoute
  * rank_score/finance_capital ; le journal ne decompose pas tous les termes du classement
- * (classe C77, profit calibre et denominateur), contrairement au selecteur. */
+ * (priorite de l'intention reactive, profit calibre et denominateur), contrairement au selecteur. */
 function OpexLogPortfolioRank(projects)
 {
   if (!DECISION_LOG) return;

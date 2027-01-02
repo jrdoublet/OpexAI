@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 jrdoublet
-/* V211 : releve trimestriel des compagnies (nous compris), strictement observatoire.
- * Une ligne V211_RIVAL par compagnie au premier passage de chaque trimestre, puis une ligne
- * V211_RANK avec notre rang. Aucune decision ne lit ces valeurs. Les grandeurs trimestrielles
+/* Releve trimestriel des compagnies, OpexAI comprise, a seule fin d'observation.
+ * Une ligne par compagnie au premier passage de chaque trimestre, puis une ligne
+ * avec notre rang. Aucune decision ne lit ces valeurs. Les grandeurs trimestrielles
  * portent sur le trimestre clos (quarter 1) ; la tresorerie est l'instantane rendu par
  * GetBankBalance, dont la valeur pour une autre compagnie est precisement ce qu'on verifie. */
 

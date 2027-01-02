@@ -16,16 +16,16 @@ AIR_HUB_NEW_SITE_POOL <- 12;
 AIR_SITE_RADIUS <- 25;
 AIR_TOWN_MIN_DISTANCE <- 32;
 AIR_MAX_SITE_PROBES <- 1500;
-/* C78.4 : une tranche AIR grande carte peut traverser plusieurs suspensions
+/* Une tranche aerienne sur grande carte peut traverser plusieurs suspensions
  * automatiques NoAI, mais reste bornee a environ un jour de jeu. Les mesures
- * C39/C76 utilisent ~186k opcodes/jour ; 180k garde une petite marge. */
+ * de regeneration donnent environ 186k opcodes/jour. 180k garde une petite marge. */
 AIR_PLAN_SLICE_OPS <- 180000;
 AIR_SCAN_SLICE_OPS <- 150000;
 AIR_MAX_PLANES_PER_ROUTE <- 16;
 AIR_PLAN_DIAG_SEQ <- 0;
 /* Plafond de distance aerienne (0 pour une distance illimitee). */
 AIR_MAX_DISTANCE <- 0;
-/* Cache de sites d'aeroport par ville et type d'aeroport (C33.1) */
+/* Cache des sites par ville et type d'aeroport. */
 AIR_SITE_CACHE_ENABLED <- true;
 AIR_SITE_CACHE <- {};
 // An unsuccessful slot search can recover after another company removes an airport.
@@ -36,13 +36,13 @@ OPEX_AIR_SLOT_WAIT_TOWNS <- {};
 AIR_STATION_COVERAGE_TOWN_CACHE <- {};
 AIR_STATION_COVERAGE_HITS <- 0;
 AIR_STATION_COVERAGE_MISSES <- 0;
-/* C121 : topologie exacte station -> catchment. Elle est independante du cargo
+/* Correspondance exacte entre gare et zone de couverture. Elle est independante du cargo
  * et de la ville : la construire une seule fois par station permet aux quatre
  * evaluations endpoint x PASS/MAIL de reutiliser exactement le meme ensemble
  * AITileList_StationCoverage. Les ratings ne sont volontairement pas caches. */
 OPEX_AIR_STATION_COVER_CACHE <- {};
 /* Verifier l'emprise sans AITestMode avant de simuler la construction. */
-/* C33.2 : Arrets de bus joints au chantier aeroport */
+/* Arrets de bus joints a la gare de l'aeroport. */
 
 require("air_coverage.nut");
 

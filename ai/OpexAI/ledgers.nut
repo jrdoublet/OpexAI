@@ -189,9 +189,9 @@ function OpexAI::_logPassClockLedger(year)
  *     - projects_examined_no_effect : vivier examine, aucun effet (cls=after).
  *     - projects_useful : vrai travail (cls=work) -> construction lancee/achevee (built),
  *       A* rail demarre (rail_search_started), A* rail consomme (rail_search_consumed),
- *       reactif des creneaux consomme (c83_reactive), abandon traite (abandon_handled).
+ *       reaction a la disponibilite d'un creneau, abandon traite (abandon_handled).
  *       Seul projects_useful compte comme passage utile.
- *   expand: 2e train / wagon ajoute ou recherche/expansion demarree (curVehs > preVehs || railExp || railSearch).
+ *   expand: 2e train / wagon ajoute ou recherche/expansion demarree (curVehs > preVehs || railSearch).
  *   refleet: vehicule ajoute (curVehs > preVehs).
  *   taches desactivees (reserved_water, reserved_road, etc.): task_disabled (cls=pred).
  *
@@ -253,7 +253,7 @@ function OpexAI::_schedIdlePreDispatch()
   if (task == null) return;
 
   local taskName = task.name;
-  this._schedIdlePeekTask = OpexTaskExternalName(task);
+  this._schedIdlePeekTask = task.name;
   /* Observer le vivier courant, meme si sa selection est differee. Seul le
    * dispatcher decide de la materialiser ; report peut sortir sans le faire. */
 
@@ -270,7 +270,7 @@ function OpexAI::_schedIdlePreDispatch()
   this._schedIdlePreProjects = this._projects;
   this._schedIdlePreBestLen = (this._projects != null && ("best" in this._projects) && this._projects.best != null) ? this._projects.best.len() : 0;
   this._schedIdlePreHadAbandons = this._hadAbandonsThisPass;
-  this._airRebuildBeforeDispatch = (("c78AirRebuild" in task) && task.c78AirRebuild != null) ? task.c78AirRebuild : null;
+  this._airRebuildBeforeDispatch = (("airRebuildState" in task) && task.airRebuildState != null) ? task.airRebuildState : null;
   this._capitalBeforeDispatchPounds = OpexAvailableCapital();
   this._candidateGroupsBeforeDispatch = (this._projects != null && ("candidateGroups" in this._projects) && this._projects.candidateGroups != null) ? this._projects.candidateGroups.len() : 0;
   this._catalogReasonBeforeDispatch = null;
@@ -303,16 +303,16 @@ function OpexAI::_schedIdlePreDispatch()
   } else if (taskName == "expand") {
     /* Le refleet rail est permanent ; aucune prediction de desactivation. */
   } else if (taskName == "catalog") {
-    if (("c78AirRebuild" in task) && task.c78AirRebuild != null) {
-      local s = task.c78AirRebuild;
+    if (("airRebuildState" in task) && task.airRebuildState != null) {
+      local s = task.airRebuildState;
       if (("partialPending" in s) && s.partialPending) {
-        this._schedIdlePredReason = "catalog_c78_partial_pending";
+        this._schedIdlePredReason = "catalog_air_partial_pending";
         this._schedIdlePredClass = "pred";
       } else if (s.phase != "apply") {
-        this._schedIdlePredReason = "catalog_c78_slice_incomplete";
+        this._schedIdlePredReason = "catalog_air_slice_incomplete";
         this._schedIdlePredClass = "pred";
       }
-      this._catalogReasonBeforeDispatch = "c78_air";
+      this._catalogReasonBeforeDispatch = "air_catalog";
     } else {
       local stale = false;
       if (this._projects != null) {
@@ -664,9 +664,9 @@ function OpexAI::_schedIdlePostDispatch(taskName, ran, ops, days, ticks)
       if (ran) {
         didWork = true; reason = "catalog_refresh"; skipClass = "work";
       } else {
-        local airRebuildInProgress = (("c78AirRebuild" in this._taskQueue[0]) && this._taskQueue[0].c78AirRebuild != null);
+        local airRebuildInProgress = (("airRebuildState" in this._taskQueue[0]) && this._taskQueue[0].airRebuildState != null);
         if (airRebuildInProgress && this._airRebuildBeforeDispatch == null) {
-          didWork = false; reason = "catalog_c78_started"; skipClass = "after";
+          didWork = false; reason = "catalog_air_started"; skipClass = "after";
         } else {
           didWork = false; reason = "catalog_mismatch"; skipClass = "after";
         }
@@ -702,9 +702,8 @@ function OpexAI::_schedIdlePostDispatch(taskName, ran, ops, days, ticks)
       else { didWork = true; reason = "expand_mismatch"; skipClass = "work"; }
     } else {
       local curVehs = AIVehicleList().Count();
-      local railExp = this._railExpansion != null;
       local railSearch = this._railSearch != null && this._schedIdlePreRailSearch == null;
-      if (curVehs > this._schedIdlePreVehCount || railExp || railSearch) {
+      if (curVehs > this._schedIdlePreVehCount || railSearch) {
         didWork = true; reason = "expand_work"; skipClass = "work";
       } else {
         didWork = false; reason = "expand_no_work"; skipClass = "after";
@@ -1153,7 +1152,7 @@ function OpexAI::_logAnnualTreasuryReport(year)
     }
 
     local la = CHRONO_NON_EXPANSION_LEDGER.air;
-    OpexLogChronologyProbe("phase=c50b_non_expansion mode=air year=" + year
+    OpexLogChronologyProbe("phase=fleet_not_expanded mode=air year=" + year
         + " lines=" + airLines + " planes_total=" + airPlanes
         + " cap_physical=" + airCapPhys
         + " lines_at_cap=" + airLinesAtCap + " want_sum=" + la.want_sum
@@ -1193,7 +1192,7 @@ function OpexAI::_logAnnualTreasuryReport(year)
     }
 
     local lr = CHRONO_NON_EXPANSION_LEDGER.rail;
-    OpexLogChronologyProbe("phase=c50b_non_expansion mode=rail year=" + year
+    OpexLogChronologyProbe("phase=fleet_not_expanded mode=rail year=" + year
         + " lines=" + railLines + " trains_total=" + railTrains
         + " lines_1train=" + rail1Train + " lines_2trains=" + rail2Trains
         + " single_track=" + railSingle + " double_track=" + railDouble
@@ -1213,7 +1212,7 @@ function OpexAI::_logAnnualTreasuryReport(year)
     }
 
     local lrd = CHRONO_NON_EXPANSION_LEDGER.road;
-    OpexLogChronologyProbe("phase=c50b_non_expansion mode=road year=" + year
+    OpexLogChronologyProbe("phase=fleet_not_expanded mode=road year=" + year
         + " lines=" + roadLines + " vehs_total=" + roadVehs
         + " physical_cap_hit=" + lrd.physical_cap_hit + " congestion_hit=" + lrd.congestion_hit
         + " no_demand=" + lrd.no_demand + " loss_hit=" + lrd.loss_hit
@@ -1427,18 +1426,18 @@ function OpexAI::_recordDiscountBuildPass(year, projects, builtProjects)
     }
   }
 
-  /* Evaluer les suivis C3 en attente des passes precedentes */
+  /* Evaluer les dossiers en attente des passes precedentes. */
   local activeFollowups = [];
   foreach (item in BOTTLENECK_PENDING_FOLLOWUPS) {
     item.passesWaited++;
     if (item.topAffordableProjectKey in builtKeys) {
       item.builtNext = 1;
       item.resolved = true;
-      OpexLogBottleneckProbe("phase=c3_check pass=" + item.passId + " built_next=1 passes_waited=" + item.passesWaited + " target=" + item.topAffordableProjectKey);
+      OpexLogBottleneckProbe("phase=affordable_check pass=" + item.passId + " built_next=1 passes_waited=" + item.passesWaited + " target=" + item.topAffordableProjectKey);
     } else if (item.passesWaited >= item.maxPasses) {
       item.builtNext = 0;
       item.resolved = true;
-      OpexLogBottleneckProbe("phase=c3_check pass=" + item.passId + " built_next=0 passes_waited=" + item.passesWaited + " target=" + item.topAffordableProjectKey);
+      OpexLogBottleneckProbe("phase=affordable_check pass=" + item.passId + " built_next=0 passes_waited=" + item.passesWaited + " target=" + item.topAffordableProjectKey);
     } else {
       activeFollowups.append(item);
     }
@@ -1477,14 +1476,14 @@ function OpexAI::_recordDiscountBuildPass(year, projects, builtProjects)
       + " F=" + kData.F + " F_veh=" + fVeh + " tau=" + kData.tau + " K_dec=" + kData.K_dec
       + " actual_mode=" + actualTop.mode + " actual_P=" + actualTop.profitAnnual
       + " actual_C=" + actualCap
-      + " c69_mode=" + topAffordableProject.mode + " c69_P=" + topAffordableProject.profitAnnual
-      + " c69_C=" + topProjectCapitalGBP
-      + " c69_rank_in_actual=" + topAffordableRankInSelection
+      + " affordable_mode=" + topAffordableProject.mode + " affordable_profit=" + topAffordableProject.profitAnnual
+      + " affordable_capital=" + topProjectCapitalGBP
+      + " affordable_rank=" + topAffordableRankInSelection
       + " diff=" + diff);
 
   if (diff == 1) {
     if (topAffordableProjectKey in builtKeys) {
-      OpexLogBottleneckProbe("phase=c3_check pass=" + passId + " built_next=1 passes_waited=0 target=" + topAffordableProjectKey);
+      OpexLogBottleneckProbe("phase=affordable_check pass=" + passId + " built_next=1 passes_waited=0 target=" + topAffordableProjectKey);
     } else {
       BOTTLENECK_PENDING_FOLLOWUPS.append({
         passId = passId,

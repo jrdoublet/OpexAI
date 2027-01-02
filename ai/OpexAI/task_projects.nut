@@ -303,7 +303,12 @@ function OpexAI::_buildFleetUnits(year, project, rank, passDiscards, builtKeys =
   }
   local plannedFull = ("capital" in project && project.capital > 0)
       ? project.capital : (entry.planePrice * entry.want);
-  local costs = PROBE_INVEST_LEDGER_ENABLED ? AIAccounting() : null;
+  local costs = null;
+  if (PROBE_INVEST_LEDGER_ENABLED) {
+    costs = AIAccounting();
+    // Save peut lire le debit en cours sans prolonger la vie du compteur.
+    ::OPEX_AIR_FLEET_ACCOUNT = costs.weakref();
+  }
   local planesBeforeGrowth = ("vehCount" in line) ? line.vehCount
       : (("vehicles" in line) ? line.vehicles.len() : 0);
   local trackMarginalGrowth = ("targetAirPlanes" in line)
@@ -399,8 +404,8 @@ function OpexAI::_buildFleetUnits(year, project, rank, passDiscards, builtKeys =
     OpexDecide("FLEET_PROJECT", "action=grow line=" + line.lineId + " added=" + added
                + " want=" + entry.want + " price=" + entry.planePrice
                + " profit=" + project.profitAnnual + " roi=" + project.roi
-               + (("marginalAirSource" in project) ? " v161_src=" + project.marginalAirSource
-                  + " v161_model=" + project.modeledProfitPerPlane : ""));
+               + (("marginalAirSource" in project) ? " marginal_air_source=" + project.marginalAirSource
+                  + " profit_per_plane=" + project.modeledProfitPerPlane : ""));
   }
   if (OpexProbeText()) {
     OpexDiagLog("[FLEET_PROJECT] line=" + line.lineId + " added=" + added + " replaced=" + replaced);
@@ -412,7 +417,7 @@ function OpexAI::_buildFleetUnits(year, project, rank, passDiscards, builtKeys =
  * vivier est financable. La table neuve purge les projets sortis du vivier et borne la memoire.
  *
  * chaque valeur est desormais une table {since, topSince, turns, topTurns} au lieu
- * d'une date seule, pour separer les trois causes du delai D2 (cadence / file par rang /
+ * d'une date seule, pour separer les trois causes du delai (cadence / file par rang /
  * concurrence caisse) :
  *   - since    : date du premier jour financable (comportement d'origine, inchange) ;
  *   - topSince : date du premier jour ou ce projet etait le MEILLEUR projet financable, i.e. le
@@ -714,7 +719,7 @@ function OpexAI::_watchAirSlotTransitions()
     else if (previous == 1 && ownPresent && remaining > 0) OpexAirThreatCancel(town.id, "opex_served");
 
     if (previous == 1 && remaining == 0 && PROBE_AIR_SLOT_INTERCEPT) {
-      OpexLogAirSlotEvent("phase=" + (ownPresent ? "c83_slot_claimed" : "c83_slot_lost")
+      OpexLogAirSlotEvent("phase=" + (ownPresent ? "air_slot_claimed" : "air_slot_lost")
           + " town=" + town.id + " previous=1 remaining=0 own=" + (ownPresent ? 1 : 0));
     } else if (PROBE_AIR_SLOT_INTERCEPT && remaining == 0 && (previous == 11 || previous == 2)) {
       local ownCount = ownPresent ? 1 : 0;
@@ -724,7 +729,7 @@ function OpexAI::_watchAirSlotTransitions()
       }
       local claimed = (previous == 11) ? (ownCount >= 2) : ownPresent;
       local jump = (previous == 2) ? " jump=1" : "";
-      OpexLogAirSlotEvent("phase=" + (claimed ? "c83_slot_claimed" : "c83_slot_lost")
+      OpexLogAirSlotEvent("phase=" + (claimed ? "air_slot_claimed" : "air_slot_lost")
           + " town=" + town.id + " previous=" + previous + " remaining=0 own=" + (ownPresent ? 1 : 0) + jump);
     }
 
@@ -758,22 +763,22 @@ function OpexAI::_watchAirSlotTransitions()
     }
     if (alreadyFunded) {
       if (PROBE_AIR_SLOT_INTERCEPT) {
-        OpexLogAirSlotEvent("phase=c83_slot_watch town=" + town.id
+        OpexLogAirSlotEvent("phase=air_slot_watch town=" + town.id
             + " previous=" + previous + " remaining=1 action=already_funded");
       }
       continue;
     }
-    if (this._enqueueEntityRefresh(["air"], "town", town.id, true, "c83_slot_race")) {
+    if (this._enqueueEntityRefresh(["air"], "town", town.id, true, "air_slot_race")) {
       OpexAirSlotReactionLog(town.id, "enqueued");
       enqueued++;
       if (PROBE_AIR_SLOT_INTERCEPT) {
-        OpexLogAirSlotEvent("phase=c83_slot_watch town=" + town.id
+        OpexLogAirSlotEvent("phase=air_slot_watch town=" + town.id
             + " previous=" + previous + " remaining=1 action=targeted_regen");
       }
     } else {
       OpexAirSlotReactionLog(town.id, "enqueue_failed");
       if (PROBE_AIR_SLOT_INTERCEPT) {
-        OpexLogAirSlotEvent("phase=c83_slot_watch town=" + town.id
+        OpexLogAirSlotEvent("phase=air_slot_watch town=" + town.id
             + " previous=" + previous + " remaining=1 action=enqueue_failed");
       }
     }
@@ -845,7 +850,7 @@ function OpexAI::_projectsRankOfAttemptKey(key)
   return -1;
 }
 
-/* entry porte since/topSince/turns/topTurns (cf. _c39StampFinanceable) au lieu
+/* entry porte since/topSince/turns/topTurns (voir _stampProjectsFinanceable) au lieu
  * d'une date seule, pour separer cadence, file d'attente par rang et concurrence caisse.
  * L'appelant garde PROBE_PROJECTS_CADENCE. */
 function OpexAI::_logProjectBuildLatency(key, mode, rank, railSearchFlag)
@@ -1078,7 +1083,7 @@ function OpexAI::_finalizeProjectsPassDiagnostics(builtCount, rankedProjectsBefo
 
 /* resout le motif d'arret de fin de passe, alimente les registres de rarete et d'arret et le retourne
  * (il sert ensuite a la sonde PROJECTS_COST). */
-function OpexAI::_finalizeChainBuildPass(year, builtCount, c75KPassData, chainStopReason,
+function OpexAI::_finalizeChainBuildPass(year, builtCount, chainBuildFactor, chainStopReason,
                                          discardedInPass)
 {
   if (builtCount > 0 && chainStopReason == null) {
@@ -1097,7 +1102,7 @@ function OpexAI::_finalizeChainBuildPass(year, builtCount, c75KPassData, chainSt
     else this._resourceScarcityLedger.stop_other++;
   }
   if (builtCount > 0) OpexChainBypassRecordStop(chainStopReason);
-  OpexChainBuildRecordOutcome(year, builtCount, c75KPassData, chainStopReason);
+  OpexChainBuildRecordOutcome(year, builtCount, chainBuildFactor, chainStopReason);
   if (chainStopReason == "cash") ::STATUE_CASH_STOP_ACTIVE = true;
   if (chainStopReason == "cash") ::OPEX_AIR_RENEW_CASH_STOP = true;
   if (chainStopReason == "cash") ::PUB_CASH_STOP = true;
@@ -1131,7 +1136,7 @@ function OpexAI::_floorProjects(year)
   local spPass = PROBE_SPAN_TRACE ? OpexSpanBegin("projects.pass") : null;
   this._ensureSelection();
   if (SELECT_TRACE_TEST_ONLY) SELECT_TRACE_PASS++;
-  local c75KPassData = null;
+  local chainBuildFactor = null;
   local chainStopReason = null;
   local builtProjectKeys = {};
   local passBypassUsed = false;
@@ -1145,13 +1150,13 @@ function OpexAI::_floorProjects(year)
   {
     local now = AIDate.GetCurrentDate();
     OpexChainBuildRecordPassDate(now);
-    c75KPassData = OpexComputeChainBuildFactor(now);
+    chainBuildFactor = OpexComputeChainBuildFactor(now);
     if (CHAIN_BUILD_YEAR_LEDGER != null) CHAIN_BUILD_YEAR_LEDGER.passes++;
   }
   if (spPass != null) {
     local beginCash = AICompany.GetBankBalance(AICompany.COMPANY_SELF);
     local beginAvail = OpexAvailableCapital();
-    local beginK = (c75KPassData != null && ("K_pass" in c75KPassData)) ? c75KPassData.K_pass : -1;
+    local beginK = (chainBuildFactor != null && ("K_pass" in chainBuildFactor)) ? chainBuildFactor.K_pass : -1;
     local beginPool = (this._projects != null && this._projects.best != null) ? this._projects.best.len() : 0;
     OpexSpanEvent("projects_begin", "cash=" + beginCash + " avail=" + beginAvail + " k_pass=" + beginK + " pool=" + beginPool);
   }
@@ -1163,7 +1168,7 @@ function OpexAI::_floorProjects(year)
     local targetedRefreshCount = 0;
     targetedRefreshCount = this._watchAirSlotTransitions();
     if (spPass != null && targetedRefreshCount > 0) {
-      OpexSpanEvent("projects_stop", "reason=c83_preempt");
+      OpexSpanEvent("projects_stop", "reason=air_slot_preempt");
       OpexSpanEnd(spPass);
     }
     if (targetedRefreshCount > 0) return true;
@@ -1301,7 +1306,7 @@ function OpexAI::_floorProjects(year)
     local passBuildLimit = 0;
     if (SELECT_TRACE_TEST_ONLY && project.mode == "air") {
       bypassBeforeSelection = passBypassUsed;
-      passBuildLimit = c75KPassData != null ? c75KPassData.K_pass : 0;
+      passBuildLimit = chainBuildFactor != null ? chainBuildFactor.K_pass : 0;
       OpexSelectTraceAir(this, project, i, "examine", "entry", bypassBeforeSelection,
           bypassBeforeSelection, builtCount, passBuildLimit);
     }
@@ -1327,7 +1332,7 @@ function OpexAI::_floorProjects(year)
     local chainedAirAttempt = false;
     if (builtCount > 0) {
       local projCap = OpexProjectFinanceCapital(project);
-      local passCapitalThresholdGBP = (c75KPassData != null) ? c75KPassData.K_pass : 0;
+      local passCapitalThresholdGBP = (chainBuildFactor != null) ? chainBuildFactor.K_pass : 0;
       local availCap = -1;
       if (projCap >= passCapitalThresholdGBP) {
         local bypassForThisProject = false;
@@ -1382,7 +1387,7 @@ function OpexAI::_floorProjects(year)
       }
       {
         if (OpexProjectBelowMarginalFloor(this._lines, project)) {
-          if (DECISION_LOG) OpexEstimDTraceSkip(project, i, "c80_marginal_floor");
+          if (DECISION_LOG) OpexEstimDTraceSkip(project, i, "marginal_profit_floor");
           discardedInPass++;
           if (PROBE_BOTTLENECK_ENABLED) {
             OpexRecordMarginalFloorDiscard(year, i, project);
@@ -1434,7 +1439,7 @@ function OpexAI::_floorProjects(year)
             chainStopReason);
         if (builtCount > 0) {
           OpexChainBypassRecordStop("rail_search");
-          OpexChainBuildRecordOutcome(year, builtCount, c75KPassData, "rail_search");
+          OpexChainBuildRecordOutcome(year, builtCount, chainBuildFactor, "rail_search");
         }
         if (spPass != null) {
           OpexSpanEvent("projects_stop", "reason=rail_search");
@@ -1617,7 +1622,7 @@ function OpexAI::_floorProjects(year)
             chainStopReason);
         if (builtCount > 0) {
           OpexChainBypassRecordStop("rail_search");
-          OpexChainBuildRecordOutcome(year, builtCount, c75KPassData, "rail_search");
+          OpexChainBuildRecordOutcome(year, builtCount, chainBuildFactor, "rail_search");
         }
         if (spPass != null) {
           OpexSpanEvent("projects_stop", "reason=rail_search");
@@ -1672,7 +1677,7 @@ function OpexAI::_floorProjects(year)
     this._recordDiscountBuildPass(year, passRankingSnapshot != null ? passRankingSnapshot : this._projects, projectsBuiltThisPass);
   }
   {
-    chainStopReason = this._finalizeChainBuildPass(year, builtCount, c75KPassData,
+    chainStopReason = this._finalizeChainBuildPass(year, builtCount, chainBuildFactor,
         chainStopReason, discardedInPass);
   }
 
@@ -1710,7 +1715,7 @@ function OpexAI::_floorProjects(year)
       }
       if (spPost != null) OpexSpanEnd(spPost);
       if (PROBE_SPAN_TRACE && airTouchedTowns != null && airTouchedTowns.len() > 0) {
-        OpexSpanEvent("c121_deferred_regen", "towns=" + airTouchedTowns.len());
+        OpexSpanEvent("deferred_air_regeneration", "towns=" + airTouchedTowns.len());
       }
       if (PROBE_POOL_INVALIDATION) {
         local measuredRegenOps = OpexOpsMeasureEnd(invalidationCostMark);
@@ -1752,7 +1757,7 @@ function OpexAI::_floorProjects(year)
     /* Champ knapsackExact legacy : aucun solveur knapsack/B&B n'existe encore. projects.nut
      * le force donc a false afin que ce panneau ne publie jamais un " optimum prouve " fictif.
      * Le slot est conserve pour compatibilite des parseurs de panneaux existants. */
-    /* H5 : meme schema IG que le chemin scheduler. Le cout de selection est
+    /* Meme format IG que dans l'ordonnanceur. Le cout de selection est
      * publie en milliers d'opcodes, sans nouveau panneau. */
     OpexSign(anchor, "IG|" + yy + "|" + this._projects.stats.modeCandidates + "|"
              + this._projects.stats.odProjects + "|" + this._projects.stats.budgetSelected
@@ -1827,7 +1832,7 @@ function OpexAI::_rebuildProjects(fleetPlan, airOverride = null, advanceStage = 
     local airRebuildPending = false;
     foreach (task in this._taskQueue) {
       if (task != null && ("name" in task) && task.name == "catalog"
-          && ("c78AirRebuild" in task) && task.c78AirRebuild != null) {
+          && ("airRebuildState" in task) && task.airRebuildState != null) {
         airRebuildPending = true;
         break;
       }

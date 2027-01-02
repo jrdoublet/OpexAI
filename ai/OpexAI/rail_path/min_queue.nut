@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 jrdoublet
-/* PUB-05b : file de priorite minimale sur une liste native.
+/* File de priorite minimale sur une liste native.
  *
  * Ecrite pour OpexAI a partir de la seule API NoAI (AIList). Les elements sont des
  * entiers (des tuiles pour l'A* routier) ; la priorite est un entier, la plus petite
@@ -8,7 +8,7 @@
  * une operation coute quelques opcodes Squirrel, quelle que soit la taille de la file,
  * la ou un tas ecrit en Squirrel en paie plusieurs dizaines par niveau.
  *
- * Contrat (celui dont road1y_astar.nut a besoin) :
+ * Contrat du traceur d'itineraires de bus dans road_bus_astar.nut
  * - Insert(item, priority) : un element deja present garde la plus petite des deux
  *   priorites (diminution de cle). L'A* appelant ignore de toute facon un element deja
  *   ferme ; garder un seul exemplaire evite seulement les retraits inutiles.

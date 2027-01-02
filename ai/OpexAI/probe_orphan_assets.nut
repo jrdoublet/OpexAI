@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 jrdoublet
-/* V262 T10/T15 : releve passif des infrastructures encore a nous apres le retrait
+/* Inventaire des infrastructures que nous possedons toujours apres le retrait
  * d'une ligne (task_report.nut::_scrapDeadLines retire _lines, pas les ouvrages).
  * Relever ces ouvrages le 1er decembre sous DECISION_LOG pour obtenir
  * un etat de fin d'annee sans attendre le bilan de janvier.
@@ -29,7 +29,7 @@
  * (script_infrastructure.cpp:85-88, economy_settings.ini def false). Aucun champ
  * de cout " orphelin " : l'API ne le separe pas.
  *
- * V262_ORPHAN_YEAR et V262_ORPHAN_DATE ne sont pas sauvegardes. Un rechargement
+ * ORPHAN_ASSETS_LAST_YEAR et ORPHAN_ASSETS_LAST_DATE sont temporaires. Un rechargement
  * un 1er decembre peut journaliser une seconde fois. */
 
 function OpexOrphanNoteStationTile(into, line, field)

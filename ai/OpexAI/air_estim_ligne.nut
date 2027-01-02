@@ -2,7 +2,7 @@
 // Copyright (C) 2026 jrdoublet
 
 /* Seuls les quatre debits avant ouverture de PrepareEngineStatic passent ici.
- * La demande et C121_BUILD conservent les pourcentages NoAI. Les notes apres
+ * La demande et le journal de construction conservent les pourcentages NoAI. Les notes apres
  * ouverture et les concurrents sont deja exprimes en octets. */
 function OpexAirExistingMonthlyBeforeByLine(rawMonthly, currentRating, competition,
                                       servicePickupRate, serviceCargoRate, runwayRate)
@@ -14,14 +14,14 @@ function OpexAirExistingMonthlyBeforeByLine(rawMonthly, currentRating, competiti
 
 /* Bit 2 : facteur de realisation AIR (k_R.air) appris sans a priori choisi.
  * L'a priori 2,00 pesant 15 annees-lignes (globals_pre.nut) est le point gagnant
- * d'une grille 1970, pas une mesure : il double pendant des annees la recette C121
+ * d'une grille 1970, pas une mesure. Il double pendant des annees la recette prevue
  * des ouvertures et des renforts, que le reste de l'IA lit dans ESTIM_K_R.air.
- * Ici l'a priori est l'identite du modele C121 (1) et pese une ligne. L'unite est
+ * Ici le coefficient initial du modele physique vaut 1 et pese une ligne. L'unite est
  * la ligne : ses annees successives ne sont pas des observations independantes.
  * Echantillon : annees de recette dont la flotte est restee, du debut a la fin,
  * celle de construction (n0), sans avion postal vivant ; une ligne deja renforcee
  * n'apprend plus rien. L'annee de construction compte au prorata : la recette
- * n'arrive qu'a la livraison, apres l'aller charge predit par C121, et
+ * n'arrive qu'a la livraison, apres l'aller en charge prevu par le modele, et
  * l'exploitation est facturee chaque jour depuis l'achat. */
 function OpexAirLineEstimateOpenSample(line, year, vehCount, currentRevenue)
 {
@@ -85,7 +85,7 @@ function OpexEstimAccumulateLineByLine(line, year, vehCount, currentRevenue, sum
 }
 
 /* Les autres modes gardent leur a priori et son poids ; l'AIR est publie a part,
- * avec le poids d'une ligne. Meme formule, meme invalidation du catalogue C121,
+ * avec le poids d'une ligne. Meme formule, meme invalidation du catalogue aerien,
  * meme journal ESTIM_KR (line_years y compte les lignes). */
 function OpexEstimPublishRevenueFactorsByLine(sums, year, phase)
 {
@@ -106,9 +106,9 @@ function OpexEstimPublishRevenueFactorsByLine(sums, year, phase)
   return changed;
 }
 
-/* Bit 4 : la modernisation V252 chiffre son gain de recette avec le modele de
- * flotte herite (OpexAirEconomics, flotte homogene avant et apres), pas avec C121.
- * ESTIM_K_R.air mesure reel/prevu du modele C121 des ouvertures : l'appliquer a
+/* Bit 4. Le renouvellement des avions chiffre son gain de recette avec le modele de
+ * flotte homogene (OpexAirEconomics avant et apres le changement).
+ * ESTIM_K_R.air mesure le rapport reel/prevu pour les ouvertures. L'appliquer a
  * ce gain corrige un modele avec le biais d'un autre. Le facteur est donc mesure
  * sur le modele de flotte lui-meme et sur la ligne a moderniser : recette du
  * dernier exercice des avions du moteur remplace, presents toute l'annee, sur la
@@ -132,7 +132,7 @@ function OpexAirLineEstimateFleetModelFactor(line, engine, modelPerPlane)
   return real.tofloat() / planes / modelPerPlane;
 }
 
-/* Meme contrat et memes entrees qu'OpexEstimV252Project (task_v252.nut) ; seule
+/* Meme contrat et memes entrees que dans OpexEstimAirRenewProject (task_air_fleet_renew.nut). Seule
  * la recette calibree change. La cle "flotte" n'est pas un mode d'ESTIM_K_R :
  * OpexEstimVProject la compte au facteur 1, deltaR journalise reste brut. */
 function OpexEstimAirRenewProjectByLine(line, vehicle, newEngine, catalog, hangar, kDec = -1)

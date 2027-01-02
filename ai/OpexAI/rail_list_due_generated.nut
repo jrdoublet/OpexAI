@@ -35,18 +35,18 @@ function OpexAsyncGenerateRailDue(owner, s)
       s.yieldTickToBuild <- true;
       yield null;
     }
-    if (DECISION_LOG) OpexAsyncRegenLogWhere("OpexEB14GenerateRail",
+    if (DECISION_LOG) OpexAsyncRegenLogWhere("OpexAsyncGenerateRail",
         "rail:" + unit.kind + ":" + unit.low + "-" + unit.high, index);
     local candidates = [];
-    if (unit.kind == "v233") {
+    if (unit.kind == "long_goods") {
       local child = OpexAsyncFreightCandidates(s.catalog, s.lines, candidates, stats,
           s.abandoned, null, null, unit.cargo);
       while (child.getstatus() != "dead") { OpexListDueRead(s, child); yield null; }
     } else {
-      if (DECISION_LOG) OpexAsyncRegenLogWhere("OpexEB14RailScan", unit.kind, index);
+      if (DECISION_LOG) OpexAsyncRegenLogWhere("OpexAsyncScanRailBand", unit.kind, index);
       local child = OpexAsyncScanRailBand(s, unit, candidates, stats);
       while (child.getstatus() != "dead") {
-        if (DECISION_LOG) OpexAsyncRegenLogWhere("OpexEB14RailScan", unit.kind, index);
+        if (DECISION_LOG) OpexAsyncRegenLogWhere("OpexAsyncScanRailBand", unit.kind, index);
         OpexListDueRead(s, child);
         yield null;
       }
@@ -62,7 +62,7 @@ function OpexAsyncGenerateRailDue(owner, s)
         while (OpexAsyncPoolHoldWaiting(owner, s)) yield null;
       s.poolHoldSearch <- null;
     }
-    if (DECISION_LOG) OpexAsyncRegenLogWhere("OpexEB14RailPublish", unit.kind, index);
+    if (DECISION_LOG) OpexAsyncRegenLogWhere("OpexAsyncPublishRailBand", unit.kind, index);
     OpexAsyncOpenRailGateBand(owner, s);
     OpexAsyncPublishRailBand(owner, s, generated, unit, candidates, stats);
     s.listIndex = index + 1;
@@ -108,7 +108,7 @@ function OpexRailBandsLoggedDue(owner, s)
       s.yieldTickToBuild <- true;
       yield null;
     }
-    if (DECISION_LOG) OpexAsyncRegenLogWhere("OpexEB14GenerateRail",
+    if (DECISION_LOG) OpexAsyncRegenLogWhere("OpexAsyncGenerateRail",
         "rail:" + unit.kind + ":" + unit.low + "-" + unit.high, index);
     local candidates = [];
     unit.boundRejected <- 0;
@@ -120,7 +120,7 @@ function OpexRailBandsLoggedDue(owner, s)
     local row = { index = index + 1, unit = unit, stats = stats, initial = clone stats,
         towns = catalog.towns.len(), slices = 0, last = -1, ops = 0, out = candidates };
     s.bandLog <- row;
-    if (unit.kind == "v233") {
+    if (unit.kind == "long_goods") {
       local child = OpexRailGoodsLogged(unit, s.catalog, s.lines, candidates, stats,
           s.abandoned, null, null, unit.cargo);
       while (child.getstatus() != "dead") {
@@ -130,10 +130,10 @@ function OpexRailBandsLoggedDue(owner, s)
         yield null;
       }
     } else {
-      if (DECISION_LOG) OpexAsyncRegenLogWhere("OpexEB14RailScan", unit.kind, index);
+      if (DECISION_LOG) OpexAsyncRegenLogWhere("OpexAsyncScanRailBand", unit.kind, index);
       local child = OpexAsyncScanRailBand(s, unit, candidates, stats);
       while (child.getstatus() != "dead") {
-        if (DECISION_LOG) OpexAsyncRegenLogWhere("OpexEB14RailScan", unit.kind, index);
+        if (DECISION_LOG) OpexAsyncRegenLogWhere("OpexAsyncScanRailBand", unit.kind, index);
         local costMark = OpexOpsMeasureBegin();
         OpexListDueRead(s, child);
         OpexRailBandCharge(row, s.slices, costMark);
@@ -151,7 +151,7 @@ function OpexRailBandsLoggedDue(owner, s)
         while (OpexAsyncPoolHoldWaiting(owner, s)) yield null;
       s.poolHoldSearch <- null;
     }
-    if (DECISION_LOG) OpexAsyncRegenLogWhere("OpexEB14RailPublish", unit.kind, index);
+    if (DECISION_LOG) OpexAsyncRegenLogWhere("OpexAsyncPublishRailBand", unit.kind, index);
     OpexAsyncOpenRailGateBand(owner, s);
     local publishMark = OpexOpsMeasureBegin();
     OpexAsyncPublishRailBand(owner, s, generated, unit, candidates, stats);

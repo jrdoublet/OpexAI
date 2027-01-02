@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 jrdoublet
 /* rail_weak_slope (25/12, diagnostic, defaut 0) : cout de pente des locomotives faibles dans la
- * recherche de voie. V294j (OpexRailApplySlopeEngineCosts, builder_rail.nut) passe la pente a 1500 et
+ * recherche de voie. OpexRailApplySlopeEngineCosts dans builder_rail.nut passe la pente a 1500 et
  * le virage a 100 pour une locomotive faible ; ce module ne change ni ce test ni ces valeurs.
  * Bit 1, l'ablation : pour une locomotive faible, la recherche garde les couts de pente et de virage
  * poses avant l'appel (ceux de la base). Bit 2, la regle d'application d'AAAHogEx : la pente relevee
@@ -20,7 +20,7 @@ RAIL_WEAK_SLOPE_UPGRADE <- false;
 
 /* _max_slope d'AAAHogEx (ai/AAAHogEx-115/pathfinder.nut:166-172), repris tels quels, a justifier par le
  * jeu avant tout defaut : 2 niveaux quand l'effort de traction est faible, 5 quand c'est la puissance sur
- * carte montagneuse. Le facteur d'effort est celui de V294j (builder_rail.nut, te < slope * 50), lui-meme
+ * carte montagneuse. Le facteur d'effort est celui du traceur (builder_rail.nut, te < slope * 50), lui-meme
  * celui d'AAAHogEx (pathfinder.nut:167) : il ne sert ici qu'a dire laquelle des deux branches a joue. */
 const RAIL_WEAK_SLOPE_TRACTION_LEVELS = 2;
 const RAIL_WEAK_SLOPE_POWER_LEVELS = 5;
@@ -54,7 +54,7 @@ function OpexCreateRailPathfinderWeakSlope()
   return pathfinder;
 }
 
-/* Branche du test de V294j qui a juge la locomotive faible : effort de traction, sinon puissance. */
+/* Critere de faiblesse de la locomotive, effort de traction en priorite puis puissance. */
 function OpexWeakSlopeLevels(engine)
 {
   if (AIEngine.GetMaxTractiveEffort(engine) < OpexTrainSlopeSteepness() * RAIL_WEAK_SLOPE_TRACTION_FACTOR) {
@@ -66,7 +66,7 @@ function OpexWeakSlopeLevels(engine)
 /* Enveloppe d'OpexRailApplyPathfinderCosts : la base d'abord, entiere (memes appels au jeu, donc meme
  * tirage d'OpexIsMountainousMap). Faible = la base a change la pente ou le virage. Le bit 1 rend la
  * pente et le virage d'avant l'appel. Le bit 2 rend la pente de la base aux pieces et garde la pente
- * relevee pour les pas de la regle d'AAAHogEx, a l'aller seulement ; le virage de V294j reste (AAAHogEx
+ * relevee pour les pas de la regle d'AAAHogEx, a l'aller seulement. Le cout de virage reste le meme (AAAHogEx
  * le pose aussi sans condition de sens, pathfinder.nut:179). Pour une locomotive forte ou absente, la
  * base ne touche a rien : ni remise ni regle. */
 function OpexRailApplyPathfinderCostsWeakSlope(pathfinder, engine)

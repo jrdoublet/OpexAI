@@ -57,6 +57,8 @@ function OpexAirUpgradeArm(owner, line, olds)
         || AIVehicle.GetGroupID(v) != prior || !AIEngine.IsBuildable(engine)) continue;
     price = AIEngine.GetPrice(engine);
     if (!OpexAirUpgradePayable(owner, price, engine) || book != OPEX_IDLE.book) break;
+    if (!MODE_AIR || !OpexModeAllowedByGame("air")) break;
+    if (!("inPlace" in work)) work.inPlace <- {};
     if (!AIGroup.MoveVehicle(group, v)) continue;
     // Service leaves the plane running. A depot entry can finish during MoveVehicle.
     local sent = AIVehicle.IsValidVehicle(v) && AIVehicle.GetGroupID(v) == group
@@ -67,7 +69,6 @@ function OpexAirUpgradeArm(owner, line, olds)
     book.pending[v] <- price;
     book.reserved += price;
     OpexIdleSpent(price);
-    if (!("inPlace" in work)) work.inPlace <- {};
     work.inPlace[v] <- { group = group, old = old };
     armed++;
     payable = OpexAirUpgradePayable(owner, price, engine);
@@ -153,11 +154,37 @@ function OpexAirUpgradeBuyInPlace(owner, line)
   else OpexAirUpgradeArm(owner, line, olds);
 }
 
+// At the limit the same aircraft may keep flying after the airport changes.
+// Neither its cached flight time nor the unfinished delay sample describes
+// the new route. Resolve shared lines before Relink moves their anchors.
+function OpexAirUpgradeRelinkInPlace(owner, lines)
+{
+  if (lines == owner._lines) {
+    local touched = OpexAirUpgradeTouched(lines, AIR_UPGRADE.ticket);
+    local samples = OPEX_AIR_THROUGHPUT_LINE_STATE;
+    local flights = OPEX_AIR_THROUGHPUT_VEH_STATE;
+    for (local i = 0; i < touched.len(); i++) {
+      local line = touched[i];
+      if (!("mode" in line) || line.mode != "air" || !("lineId" in line)) continue;
+      if (line.lineId in samples) delete samples[line.lineId];
+      if (!("vehicles" in line) || line.vehicles == null) continue;
+      for (local j = 0; j < line.vehicles.len(); j++) {
+        local v = line.vehicles[j];
+        if (v in flights && flights[v].lineId == line.lineId) delete flights[v];
+      }
+    }
+  }
+  OpexAirUpgradeRelinkBeforeInPlace(owner, lines);
+}
+
 // AIR_UPGRADE_LEAVE (bit 32) is set by OpexLoadAirUpgradeInPlace once this file is loaded.
 if (!("OpexAirUpgradeBuyBeforeInPlace" in this)) {
+  ::OpexAirUpgradeRelinkBeforeInPlace <- OpexAirUpgradeRelink;
+  ::OpexAirUpgradeRelink = OpexAirUpgradeRelinkInPlace;
   ::OpexAirUpgradeBuyBeforeInPlace <- OpexAirUpgradeBuy;
   ::OpexAirUpgradeWorkBeforeInPlace <- OpexAirUpgradeWork;
   ::OpexAirUpgradeWork = OpexAirUpgradeWorkInPlace;
   ::OpexAirUpgradeChoose = OpexAirUpgradeChooseInPlace;
   ::OpexAirUpgradeBuy = OpexAirUpgradeBuyInPlace;
+  AIR_UPGRADE.resumeInPlace <- true;
 }

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 jrdoublet
-/* Module AIR extrait de builder_air.nut : revenus du transport et economie physique aerien, choix du moteur. */
+/* Module AIR extrait de builder_air.nut. Revenus du transport aerien et choix du modele d'avion. */
 /* Revenu par passager transporte. Le courrier reste un forfait de 15 % du tarif postal. */
 function OpexAirFarePerPax(catalog, plane, distance, incomeDays)
 {
@@ -1719,7 +1719,7 @@ function OpexAirScanRoutePlaneEngines(catalog, plan)
     if (a.plane.id > b.plane.id) return 1;
     return 0;
   });
-  if (scanMark != null) OpexSpanAgg("air.c121.scan", scanMark);
+  if (scanMark != null) OpexSpanAgg("air.trip_model.scan", scanMark);
   foreach (candidate in candidates) {
     local plane = candidate.plane;
     local engineMark = PROBE_SPAN_TRACE ? OpexOpsMeasureBegin() : null;
@@ -1733,7 +1733,7 @@ function OpexAirScanRoutePlaneEngines(catalog, plan)
       evalOps += ops;
       evalSameTick++;
     }
-    if (engineMark != null) OpexSpanAgg("air.c121.engine", engineMark);
+    if (engineMark != null) OpexSpanAgg("air.trip_model.engine", engineMark);
     if (evaluatedEconomics == null || !("decisionScore" in evaluatedEconomics)) {
       continue;
     }
@@ -1779,7 +1779,7 @@ function OpexAirChooseRoutePlane(catalog, plan, lines = null)
   if (perf != null) perf.calls++;
   local demandMark = PROBE_SPAN_TRACE ? OpexOpsMeasureBegin() : null;
   OpexAirPrepareDemandShadow(catalog, plan, lines);
-  if (demandMark != null) OpexSpanAgg("air.c121.demand", demandMark);
+  if (demandMark != null) OpexSpanAgg("air.trip_model.demand", demandMark);
   if (perf != null && ("airDemandEstimateOps" in plan)) {
     if (plan.airDemandEstimateOps >= 0) perf.demandOps += plan.airDemandEstimateOps;
     perf.demandTicks += ("airDemandEstimateTicks" in plan) ? plan.airDemandEstimateTicks : 0;
@@ -1789,7 +1789,7 @@ function OpexAirChooseRoutePlane(catalog, plan, lines = null)
   local staticOps0 = AIController.GetOpsTillSuspend();
   local staticMark = PROBE_SPAN_TRACE ? OpexOpsMeasureBegin() : null;
   OpexAirPrepareEngineStatic(catalog, plan);
-  if (staticMark != null) OpexSpanAgg("air.c121.static", staticMark);
+  if (staticMark != null) OpexSpanAgg("air.trip_model.static", staticMark);
   local staticTick1 = AIController.GetTick();
   plan.sharedAircraftInputTicks <- staticTick1 - staticTick0;
   plan.sharedAircraftInputOps <- OpexAirCalcDeltaOps(staticTick0, staticOps0);
@@ -1819,7 +1819,7 @@ function OpexAirChooseRoutePlane(catalog, plan, lines = null)
     perf.winnerTicks += plan.winningAircraftEvalTicks;
   }
   if (initialEconomics == null) {
-    if (winnerMark != null) OpexSpanAgg("air.c121.winner", winnerMark);
+    if (winnerMark != null) OpexSpanAgg("air.trip_model.winner", winnerMark);
     return null;
   }
   if (fullBest == null) fullBest = initialEconomics;
@@ -1827,7 +1827,7 @@ function OpexAirChooseRoutePlane(catalog, plan, lines = null)
   local portfolioEconomics = null;
   plan.chosenAircraftEngineId <- best.plane.id;
   plan.chosenMailCapacityKnown <- (("engineMailKnown" in initialEconomics) && initialEconomics.engineMailKnown);
-  if (winnerMark != null) OpexSpanAgg("air.c121.winner", winnerMark);
+  if (winnerMark != null) OpexSpanAgg("air.trip_model.winner", winnerMark);
   local routeChoice = { plane = best.plane, economics = initialEconomics, decisionEconomics = decisionEconomics,
       portfolioEconomics = portfolioEconomics, targetPlanes = initialEconomics.planes };
   return routeChoice;

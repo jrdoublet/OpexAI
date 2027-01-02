@@ -79,7 +79,7 @@ function OpexEstimRailPhysicalTrainCap()
 /* Duree d'amortissement de l'infrastructure, en annees. Convention deja utilisee par les
  * campagnes (profit_ligne), gardee pour rester comparable. */
 const INFRA_LIFE_YEARS = 30;
-/* D3.2 : Taux d'amortissement de l'infrastructure (100 = defaut historique, 0 = reel OpenTTD, adopte). */
+/* Taux d'amortissement de l'infrastructure. 100 applique le taux initial et 0 suit le jeu. */
 INFRA_AMORT_PCT <- 0;
 
 function OpexCeilDiv(a, b)
@@ -112,15 +112,15 @@ function OpexCeilDiv(a, b)
  * demande.
  *
  * Le fret est inchange au bit pres : legDays y vaut roundTripDays, exactement l'ancien calcul. */
-/* V216f : sejour mecanique en gare (EST-16 : 40 ticks par tranche de 5 unites par wagon, wagons
+/* Sejour mecanique en gare (40 ticks par tranche de 5 unites par wagon, wagons
  * en parallele, 74 ticks par jour). Chaque trajet charge finit par un dechargement et repart apres
  * un chargement : deux operations par trajet voyageurs (a chaque extremite) comme par aller-retour
  * fret (dechargement au puits, chargement mecanique a la source ; l'attente de cargaison du plein
- * chargement reste comptee a part dans loadDays). Ce calcul est actif sans reglage V216f.
+ * chargement reste comptee a part dans loadDays). Le calcul est toujours actif.
  * Les 5 unites par tranche sont l'hypothese vanilla load_amount, non une mesure NewGRF. */
 function OpexRailStationDwellDays(wagon)
 {
-  // OpenTTD 15.3 : timer_game_tick.h (DAY_TICKS), EST-16, chargement vanilla.
+  // OpenTTD 15.3, timer_game_tick.h (DAY_TICKS) et chargement standard.
   const RAIL_DWELL_DAY_TICKS = 74.0;
   const RAIL_DWELL_BATCH_TICKS = 40.0;
   const RAIL_DWELL_BATCH_UNITS = 5;
@@ -201,7 +201,7 @@ function OpexStationRatingForHeadway(headwayDays)
  * choisir la rame jusqu'au maximum du jeu, puis lui donner le quai voulu avec sa marge. Apres la
  * recherche de site, il vaut le quai reellement trouvable : wagons, locomotive, capital et profit
  * sont alors recalcules sur cette longueur, jamais sur le souhait initial. */
-/* G5S1 : routeDistance (optionnel) : longueur reelle du trace A*, pour recalibrage post-recherche.
+/* routeDistance donne la longueur reelle du trace A* pour un recalcul facultatif apres recherche.
  * Quand fourni et > 0, il remplace distance pour le temps de trajet, la vitesse et le
  * cout de voie. `distance` (Manhattan entre extremites) reste la distance TARIFAIRE, exactement
  * comme OpexRoadLineEconomics distingue deja les deux. */
@@ -250,9 +250,9 @@ function OpexLineEconomics(catalog, cargo, distance, monthlyUnits, kind, fixedPl
     local platformMaxWagons = OpexRailNominalMaxWagons(fixedPlatformLength);
     if (platformMaxWagons < maxWagons) maxWagons = platformMaxWagons;
   }
-  /* V207 : une rame passagers (+ courrier) plus longue que vehicle.max_train_length ne quitte
-   * jamais le depot (MoveWagon : ERR_VEHICLE_TOO_LONG, voir V206). Borne limitee aux rames pax
-   * V207 : le quai, le fret et les defauts restent inchanges. */
+  /* Une rame voyageurs avec courrier plus longue que vehicle.max_train_length ne quitte
+   * jamais le depot (MoveWagon renvoie ERR_VEHICLE_TOO_LONG). Pour les rames voyageurs avec
+   * courrier, le quai, le fret et les defauts restent inchanges. */
   if ((longModel || (kind == "pax" && OpexRailPaxMailEnabled()) || kind != "pax")
       && catalog.maxTrainLength > 0) {
     local trainMaxWagons = OpexRailNominalMaxWagons(catalog.maxTrainLength);
@@ -343,7 +343,7 @@ function OpexLineEconomics(catalog, cargo, distance, monthlyUnits, kind, fixedPl
     profile.freightEconomicsConsistCalls++;
   }
 
-  /* V163 : second cargo de la MEME rame (ferme -> usine : GRAI + LVST). Ses wagons sont
+  /* Second cargo de la meme rame (ferme -> usine avec GRAI + LVST). Ses wagons sont
    * dimensionnes comme ceux du premier, sur sa propre production au regime calibre, puis
    * ajoutes derriere eux dans la limite du quai ; la locomotive est reprise pour le total
    * (table du premier cargo, poids de son wagon), ce qui garde le meme cycle pour les deux.
@@ -422,7 +422,7 @@ function OpexLineEconomics(catalog, cargo, distance, monthlyUnits, kind, fixedPl
        * Tant que le train charge a quai, time_since_pickup = 0 (130 points de ramassage).
        * La gare n'est vide que pendant le trajet aller-retour moins le temps passe en chargement. */
       local loadDays = monthlyUnits > 0 ? (perTrain * monthDays) / monthlyUnits : 0;
-      /* V163 : OF_FULL_LOAD_ANY part des que l'UN des cargos remplit ses wagons. */
+      /* Avec OF_FULL_LOAD_ANY, partir des que l'un des cargos remplit ses wagons. */
       if (wagon2 != null) {
         local loadDays2 = (perTrain2 * monthDays) / secondary.monthly;
         if (loadDays2 < loadDays) loadDays = loadDays2;
@@ -520,7 +520,7 @@ function OpexLineEconomics(catalog, cargo, distance, monthlyUnits, kind, fixedPl
     roi = best.roi,
     profitAnnual = best.profitAnnual,
   };
-  /* V163 : champs presents des qu'un second cargo a ete demande, a 0 s'il n'a pas trouve place,
+  /* Champs presents des qu'un second cargo a ete demande, a 0 s'il n'a pas trouve place,
    * pour qu'une reevaluation sur le quai reel efface un second cargo devenu impossible. */
   if (secondary != null) {
     result.cargo2 <- secondary.cargo;
@@ -531,7 +531,7 @@ function OpexLineEconomics(catalog, cargo, distance, monthlyUnits, kind, fixedPl
     result.revenue2 <- best.revenue2;
   }
 
-  /* V275 bit 2 : recalage pax V212 (revenu 150 %, capital 85 %), qualifie en rail seul,
+  /* Bit 2 de l'arbitrage train-avion. Recalage voyageurs (revenu 150 %, capital 85 %), qualifie en rail seul,
    * applique APRES le choix du nombre de trains pour ne deplacer que le classement et le
    * budget, jamais la rame ni la double voie. Le devis remplace ensuite le capital
    * (OpexApplyRailActualCapital) : la garde de tresorerie reste sur le cout reel. */
@@ -600,8 +600,8 @@ function OpexApplyRailEconomics(candidate, economics)
   OpexRailSiblingApplyRevenue(candidate);
 }
 
-/* V163 : second cargo memorise sur un candidat rail, a repasser a OpexLineEconomics quand le
- * quai ou le trace reels sont connus. Conserve pour V207 courrier ; null hors pax V207. */
+/* Second cargo memorise sur un candidat rail, a repasser a OpexLineEconomics quand le
+ * quai ou le trace reels sont connus. Conserver le courrier des rames voyageurs, sinon null. */
 function OpexRailCandidateSecondary(candidate)
 {
   if (!(RAIL_PAX_WITH_MAIL && (("kind" in candidate) && candidate.kind == "pax"))) return null;
@@ -609,7 +609,7 @@ function OpexRailCandidateSecondary(candidate)
   return { cargo = candidate.cargo2, monthly = candidate.monthly2 };
 }
 
-/* G3 : le devis AITestMode et le cout finalement debite ne doivent pas seulement proteger la
+/* Le devis AITestMode et le cout finalement debite ne doivent pas seulement proteger la
  * caisse. Ils remplacent aussi le capital d'infrastructure du candidat, donc son amortissement,
  * profit et ROI. La cinematique (distance A* / capacite) a deja ete recalculee par
  * OpexLineEconomics ; seul son cout d'infrastructure est ici reconcilie avec la carte reelle.
@@ -625,7 +625,7 @@ function OpexApplyRailActualCapital(candidate, actualCapital)
   local previousAmort = candidate.amortAnnual;
   local infrastructureDelta = actualCapital - previousCapital;
   candidate.capital = actualCapital;
-  /* P1 : les appels ulterieurs au filtre de financabilite doivent preferer ce
+  /* Les appels ulterieurs au filtre de financabilite doivent preferer ce
    * devis/ce cout physique au facteur empirique rail. */
   candidate.capitalIsActual <- true;
   candidate.amortAnnual = previousAmort
@@ -649,7 +649,7 @@ function OpexApplyRoadEconomics(candidate, economics, actualDistance = null)
 {
   if (actualDistance != null) candidate.distance = actualDistance;
   candidate.oneWayDays = economics.oneWayDays;
-  /* B3 diagnostic-only : conserver la cible de demande brute et la borne de quai deja calculees.
+  /* Pour le diagnostic, conserver la cible de demande brute et la borne de quai deja calculees.
    * Elles ne pilotent aucune decision ; `candidate.trains` reste la cible historique plafonnee. */
   candidate.vehiclesForVolume = economics.vehiclesForVolume;
   candidate.roadBerthCapacity = economics.roadBerthCapacity;
@@ -703,7 +703,7 @@ function OpexRoadPhysicalVehicleCap(nStopsA, nStopsB)
  * `engine` vient de catalog.roadEngineByCargo[cargo] ; sa capacite est celle du cargo d'origine
  * (approximation assumee au classement, cf. catalog.nut) -- le constructeur relit la vraie
  * capacite apres refit depuis le depot.
- * `routeDistance` (optionnel) : longueur reelle du trace routier decouvert, pour recalibrage post-site (D4). */
+ * `routeDistance` fournit la longueur reelle du trace routier pour le recalcul facultatif apres choix du site. */
 function OpexRoadLineEconomics(catalog, cargo, distance, monthlyUnits, engine, kind,
                                routeDistance = null, fleetCapOverride = 0)
 {
@@ -739,11 +739,11 @@ function OpexRoadLineEconomics(catalog, cargo, distance, monthlyUnits, engine, k
   if (vehicles < 1) vehicles = 1;
   local roadBerthCapacity = OpexRoadPhysicalVehicleCap(1, 1);
   local roadVehicleCap = roadBerthCapacity;
-  /* ROAD100-4 : mesure ciblee d'un plafond plus eleve. Le risque d'attente
+  /* Mesure ciblee d'un plafond plus eleve. Le risque d'attente
    * devant les quais reste reel, et sera juge sur le revenu effectivement
    * livre (jamais sur le seul score de cet estimateur). */
   if (fleetCapOverride == 8 && kind == "pax") roadVehicleCap = 8;
-  /* ROAD100-31 : sur deux vrais quais joints, garder le contrat
+  /* Sur deux vrais quais joints, garder le contrat
    * historique 8 exact et autoriser seulement 3..7 apres preuve
    * physique par le constructeur, jamais pour un preplan. */
   if (fleetCapOverride == 30 && kind == "pax") roadVehicleCap = 30;
@@ -794,7 +794,7 @@ function OpexRoadLineEconomics(catalog, cargo, distance, monthlyUnits, engine, k
       ? catalog.costRoadBusStop : catalog.costRoadTruckStop;
   local vehicleCost = vehicles * engine.price;
   local infraDist = (routeDistance != null && routeDistance > 0) ? routeDistance : distance;
-  /* ROAD1Y-next3 : la voirie deja posee n'est pas payee, mais le bareme
+  /* La voirie deja posee n'est pas payee, mais le bareme
    * facture tout le corridor. N>0 retire N tuiles du capital des seules
    * paires PAX 96-127. Le profit annuel ne bouge pas. A 0, test faux. */
   if (ROAD_ONLY && kind == "pax" && distance >= 96 && distance <= 127) {
@@ -838,7 +838,7 @@ function OpexRoadLineEconomics(catalog, cargo, distance, monthlyUnits, engine, k
   };
 }
 
-/* M3/G12 -- canal de mesure uniquement. Les alternatives ci-dessous ne sont jamais renvoyees aux
+/* Mesure uniquement. Les alternatives ci-dessous ne sont jamais renvoyees aux
  * generateurs ni aux constructeurs : elles servent a mesurer le regret du pre-choix catalogue sur
  * une route qui a deja franchi le site/pathfinding. `native` signifie seulement que la capacite
  * catalogue porte deja sur le cargo cible ; une alternative refittable reste un PROXY tant qu'un

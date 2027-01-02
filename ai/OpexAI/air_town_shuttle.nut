@@ -18,7 +18,7 @@
  * Quand : la caisse depasse une annee de benefice d'exploitation et couvre tous les projets du
  * portefeuille. Une ville par tour de boucle (davantage avec le bit 2), et jamais plus de la moitie du
  * temps de l'IA.
- * Ou : un bout de ligne aerienne jamais examine par la passe de base, dont les avions partent
+ * Ou : un bout jamais examine ou rouvert par airport_town_access, dont les avions partent
  * avec des places vides, releves sur plusieurs departs. La ville qui rapporte le plus d'abord.
  * Quoi : la paire d'arrets de la passe de base, avec un seul vehicule par arret ; la croissance
  * mensuelle de la passe de base ajoute les suivants quand une charge entiere attend.
@@ -153,8 +153,8 @@ function OpexAirTownShuttlePlace(line, endB)
   return { anchor = anchor, hub = hub, town = town };
 }
 
-/* Un bout a servir : jamais examine pour ce cargo (la reprise annuelle reste a la passe de
- * base), au moins deux departs releves, des places vides, un benefice positif. */
+/* Un bout a servir : cargo neuf ou refus expire avec airport_town_access,
+ * au moins deux departs releves, des places vides, un benefice positif. */
 function OpexAirTownShuttleCandidate(owner, line, endB, cargos)
 {
   local key = OpexAirTownShuttleKey(line, endB);
@@ -163,7 +163,12 @@ function OpexAirTownShuttleCandidate(owner, line, endB, cargos)
   local picks = [];
   local value = 0.0;
   foreach (i, cargo in cargos) {
-    if (OpexCityFeederCentreStateKey(i == 0, endB) in line) continue;
+    if (!OPEX_AIRPORT_SHUTTLE_ACCESS) {
+      if (OpexCityFeederCentreStateKey(i == 0, endB) in line) continue;
+    } else {
+      local stamp = OpexCityFeederCentreStateKey(i == 0, endB);
+      if (stamp in line && !OpexAirportShuttleRetry(line[stamp], AIDate.GetCurrentDate())) continue;
+    }
     local fill = OpexAirTownShuttleFill(key, i);
     if (fill.n < SHUTTLE_MIN_DEPARTURES || fill.load >= fill.room) continue;
     if (place == null) place = OpexAirTownShuttlePlace(line, endB);
@@ -474,7 +479,9 @@ function OpexAirTownShuttleServe(owner, item, now, year, month)
   try {
     foreach (i in item.picks) {
       local key = OpexCityFeederCentreStateKey(i == 0, item.endB);
-      if (key in line) continue;
+      if (!OPEX_AIRPORT_SHUTTLE_ACCESS) {
+        if (key in line) continue;
+      } else if (key in line && !OpexAirportShuttleRetry(line[key], now)) continue;
       local status = OpexCityFeederCentreCargo(owner, line, place.anchor, place.hub, place.town,
           cargos[i], year, memo);
       result += (result == "" ? "" : ",") + (i == 0 ? "pax:" : "mail:") + status;

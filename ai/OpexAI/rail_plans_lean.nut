@@ -14,7 +14,7 @@ function OpexRailPassengerSitePlansDirectOffsetsLean(center, otherCenter, radius
     local indId = AIIndustry.GetIndustryID(center);
     if (AIIndustry.IsValidIndustry(indId) && OpexIndustryPrimaryRivalServed(indId, center, coverage)) return [];
   }
-  local v307LogMark = DECISION_LOG ? OpexOpsClock() : 0;
+  local opsAtStart = DECISION_LOG ? OpexOpsClock() : 0;
 
   local plans = [];
   local readCargo = wantProduction ? AITile.GetCargoProduction : AITile.GetCargoAcceptance;
@@ -117,7 +117,7 @@ function OpexRailPassengerSitePlansDirectOffsetsLean(center, otherCenter, radius
     OpexDecide("V307S_PLANS", "mode=" + (freight ? "freight" : "pax")
       + " side=" + (wantProduction ? "A" : "B") + " center=" + center
       + " oct_n=" + OpexRailCountActiveOctants(usedOctants)
-      + " plans=" + plans.len() + " ops=" + (OpexOpsClock() - v307LogMark) + " v=0");
+      + " plans=" + plans.len() + " ops=" + (OpexOpsClock() - opsAtStart) + " v=0");
   }
   return plans;
 }

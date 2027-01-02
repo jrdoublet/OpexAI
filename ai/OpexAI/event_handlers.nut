@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 jrdoublet
-/* C65 passe 3 : un handler par type d'evenement, corps deplace depuis
+/* Une fonction par type d'evenement, appelee depuis
  * _processEvents. Le continue de la boucle reste dans le dispatch. */
 function OpexAI::_onVehicleCrashed(event)
 {
@@ -176,7 +176,7 @@ function OpexAI::_onIndustryClose(event)
   if (probeEvt != null) {
     this._markDirty("industry_close", ["industries"], ["rail", "road"], true, true,
                     "industry", probeEvt.GetIndustryID());
-    /* v233l_reemit : les couples d'une usine fermee quittent la table. */
+    /* Retirer les couples d'une usine fermee de la table des paires a reproposer. */
     OpexLongGoodsDropIndustry(probeEvt.GetIndustryID(), "industry_closed");
     /* RAIL-LINE-HEALTH : marquer les lignes fret rail dont c'est la source. */
     OpexLineHealthOnIndustryClose(this, probeEvt.GetIndustryID());
@@ -184,7 +184,7 @@ function OpexAI::_onIndustryClose(event)
 
   return;
 }
-/* C77 : seul producteur de candidats subventionnes. Les offres ne sont suivies que sous
+/* Seul producteur de candidats subventionnes. Les offres ne sont suivies que sous
  * le double registre ; generateur et builder revalident l'offre avant construction. */
 function OpexAI::_onSubsidyOffer(event)
 {
@@ -199,7 +199,7 @@ function OpexAI::_onSubsidyOffer(event)
     expDate = AISubsidy.GetExpireDate(subId)
   };
   if (this._activeSubsidies != null) this._activeSubsidies.rawset(subId, subData);
-  this._enqueueReactive("c77|subsidy|" + subId, "c77_subsidy", { subsidyId = subId });
+  this._enqueueReactive("reactive|subsidy|" + subId, "evaluate_subsidy", { subsidyId = subId });
   if (DECISION_LOG) {
     local matchedLine = OpexSubsidyMatchingLineId(subData, this._lines);
     OpexDecide("SUBSIDY_OFFER", "sub=" + subId + " cargo=" + AICargo.GetCargoLabel(subData.cargo)
@@ -280,7 +280,7 @@ function OpexAI::_onVehicleLost(event)
     }
   }
 
-  /* C41.4 : mesurer d'abord la qualite de l'attribution evenement -> ligne avant de
+  /* Mesurer d'abord la qualite de l'attribution evenement -> ligne avant de
    * concevoir une reparation. La lecture de _lines est volontairement directe : un
    * vehicule absent de cette persistance est un orphelin a compter, pas a deviner via
    * une recherche de stations couteuse. */
@@ -301,7 +301,7 @@ function OpexAI::_onVehicleLost(event)
                                 + " destination=" + AIOrder.GetOrderDestination(probeVehicle, AIOrder.ORDER_CURRENT)
                                 + " order=" + AIOrder.ResolveOrderPosition(probeVehicle, AIOrder.ORDER_CURRENT)
                               : ""));
-      /* C41.5 : seuls les Lost rail attribues et encore vivants ont des ordres et un depot
+      /* Seuls les trains perdus attribues a une ligne et encore en service ont des ordres et un depot
        * interpretables. `target_line` dit un fait (destination de l'ordre dans les deux
        * gares persistees), jamais que la voie est praticable. */
       if (PROBE_RAIL_LOST_DETAIL && probeValid && probeLine != null && probeMode == "rail") {
@@ -326,7 +326,7 @@ function OpexAI::_onVehicleLost(event)
                            + " location_rail=" + (AIMap.IsValidTile(location) && AIRail.IsRailTile(location) ? 1 : 0)
                            + " location_depot=" + (AIMap.IsValidTile(location) && AIRail.IsRailDepotTile(location) ? 1 : 0)
                            + " depot=" + depot + " depot_valid=" + (depotValid ? 1 : 0));
-        /* C41.6 : uniquement les attributs deja stockes a la construction/extension. Les
+        /* Utiliser uniquement les attributs deja stockes a la construction ou a l'extension. Les
          * compteurs de signaux ne le sont pas ; les inventer ou rescanner le trace serait une
          * autre sonde, pas une propriete de cette ligne. */
         if (PROBE_RAIL_LOST_TOPOLOGY) {
@@ -486,21 +486,25 @@ function OpexOnVehicleCrashedReviewed(event)
   // Le repli spatial du journal peut designer une autre ligne, surtout pour le courrier.
   foreach (line in this._lines) {
     if (line == null) continue;
-    local changed = false;
     foreach (field in ["vehicles", "scrapVehicles", "mailPlanes"]) {
       if (!(field in line) || typeof line[field] != "array") continue;
       for (local i = line[field].len() - 1; i >= 0; i--) {
         if (line[field][i] != vehicle) continue;
+        // The projection shares the array but not the credit or its marker.
+        OpexDropFleetProjection(this, line);
+        local credit = field == "mailPlanes" && "airMailReplace" in line;
+        if (credit) line.rawset("mailPurgeTotal", line.mailPlanes.len() + line.airMailReplace);
         line[field].remove(i);
-        if (field == "mailPlanes" && "airMailReplace" in line) line.airMailReplace++;
-        changed = true;
+        if (credit) {
+          line.airMailReplace++;
+          delete line.mailPurgeTotal;
+        }
       }
     }
     if ("vehicle" in line && line.vehicle == vehicle) {
+      OpexDropFleetProjection(this, line);
       line.vehicle = ("vehicles" in line && typeof line.vehicles == "array"
           && line.vehicles.len() > 0) ? line.vehicles[0] : -1;
-      changed = true;
     }
-    if (changed) OpexDropFleetProjection(this, line);
   }
 }

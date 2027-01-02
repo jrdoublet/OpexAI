@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 jrdoublet
 /* Chemins exacts adoptes. Le controle paired et son reglage ont ete retires
- * par V239 ; les balayages utilisent uniquement les classifieurs exacts.
+ * du code de jeu. Les balayages utilisent uniquement les classifieurs exacts.
  * Les oracles historiques vivent dans les fixtures des contrats, hors de l'IA. */
 
 /* Borne de Manhattan. Les anneaux 0..R visitent le disque de Chebyshev de
@@ -63,7 +63,7 @@ function OpexRoadAccumulateFronts(out, x, y, tile, value, otherCenter, vehType, 
     if (!OpexRoadInMap(fx, fy)) continue;
     local front = AIMap.GetTileIndex(fx, fy);
     if (!OpexRoadIsFlat(front)) continue;
-    /* ROAD100-27b : ne pas remplir les quatre places du TopK avec
+    /* Ne pas remplir les quatre places du TopK avec
      * des facades seulement CONSTRUCTIBLES, mais sans route existante.
      * Tous les appels historiques conservent existingOnly=false. */
     if (existingOnly && !AIRoad.IsRoadTile(front)) continue;
@@ -127,7 +127,7 @@ function OpexRoadSitesScan(center, townId, cargo, vehType, coverage, wantProduct
   local nearLen = near == null ? 0 : near.len();
   return {
     sites = out, nCargo = nCargo, nBuildable = nBuildable, nCmd = nCmd, probes = probes,
-    /* Ces compteurs etaient toujours nuls sur le chemin public depuis V239. */
+    /* Ces compteurs restent nuls dans le paquet public. */
     tiles = 0, townSkip = 0, exclWalk = 0, exclHit = 0,
     exclSteps = 0, cargoFail = 0, buildFail = 0,
     exclLen = exclLen, nearLen = nearLen,
@@ -240,7 +240,7 @@ function OpexRoadPlanForActive(catalog, candidate) {
   AIRoad.SetCurrentRoadType(catalog.roadType);
   if (candidate.kind == "pax") {
     local sameTown = candidate.srcTown >= 0 && candidate.srcTown == candidate.dstTown;
-    /* ROAD100-2b : les bus intra-urbains peuvent emprunter la voirie deja
+    /* Les bus intra-urbains peuvent emprunter la voirie deja
      * presente. Si la recherche BFS echoue, garder le fallback historique. */
     if (!sameTown) {
       local voirie = OpexRoadPlanPaxVoirie(candidate, catalog);
@@ -259,7 +259,7 @@ function OpexRoadPlanForActive(catalog, candidate) {
 
   local sitesA = null;
   local sitesB = null;
-  if (ROAD_BUS_NATIVE_SITES && ("road1yBusSite" in candidate) && candidate.road1yBusSite) {
+  if (ROAD_BUS_NATIVE_SITES && ("nativeBusSite" in candidate) && candidate.nativeBusSite) {
     if (!OpexRoadBusSiteStillBuildable(candidate.siteA) ||
         !OpexRoadBusSiteStillBuildable(candidate.siteB)) {
       return { plan = null, reason = "SITE_LOST" };

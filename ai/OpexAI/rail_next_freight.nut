@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 jrdoublet
 
-/* EB14 ordinaire, mono-cargo. Le premier passage leanPlan indexe aussi les
+/* Balayage ferroviaire ordinaire, un seul cargo. Le premier passage leanPlan indexe aussi les
  * bandes suivantes : ne jamais le supprimer, meme s'il est vide lui-meme.
  * La plus courte distance donne le premier seuil. Aux distances suivantes
  * le tarif n'est pas forcement monotone (NewGRF) : les verifier toutes,

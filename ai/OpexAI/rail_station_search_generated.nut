@@ -8,7 +8,7 @@ function OpexRailPassengerSitePlansDirectRing(center, otherCenter, radius, lengt
     local indId = AIIndustry.GetIndustryID(center);
     if (AIIndustry.IsValidIndustry(indId) && OpexIndustryPrimaryRivalServed(indId, center, coverage)) return [];
   }
-  local v307LogMark = DECISION_LOG ? OpexOpsClock() : 0;
+  local opsAtStart = DECISION_LOG ? OpexOpsClock() : 0;
 
   local plans = [];
   local axes = [
@@ -23,7 +23,7 @@ function OpexRailPassengerSitePlansDirectRing(center, otherCenter, radius, lengt
         if (exactCargo && workMark != null && OpexOpsMeasureEnd(workMark) >= LONG_GOODS_SLICE_OPS) return plans;
         local base = center + AIMap.GetTileIndex(dx, dy);
         if (!AIMap.IsValidTile(base)) continue;
-        /* PO-02 : base est le premier/dernier quai selon sign, sur les deux axes.
+        /* Sur chaque axe, sign indique si base est le premier ou le dernier quai.
          * Le filtre historique rejette avant stats/cargo/commande/paralleles.
          * Conserver le chemin historique pour une longueur non positive. */
         if (length > 0 &&
@@ -106,7 +106,7 @@ function OpexRailPassengerSitePlansDirectRing(center, otherCenter, radius, lengt
     OpexDecide("V307S_PLANS", "mode=" + (freight ? "freight" : "pax")
       + " side=" + (wantProduction ? "A" : "B") + " center=" + center
       + " oct_n=" + OpexRailCountActiveOctants(usedOctants)
-      + " plans=" + plans.len() + " ops=" + (OpexOpsClock() - v307LogMark) + " v=0");
+      + " plans=" + plans.len() + " ops=" + (OpexOpsClock() - opsAtStart) + " v=0");
   }
   return plans;
 }
@@ -118,7 +118,7 @@ function OpexStationPlansReuse(center, otherCenter, radius, length, maxPlans, ca
     local indId = AIIndustry.GetIndustryID(center);
     if (AIIndustry.IsValidIndustry(indId) && OpexIndustryPrimaryRivalServed(indId, center, coverage)) return [];
   }
-  local v307LogMark = DECISION_LOG ? OpexOpsClock() : 0;
+  local opsAtStart = DECISION_LOG ? OpexOpsClock() : 0;
 
   local reuseBase = length > 0 && !exactCargo;
   local plans = [];
@@ -134,7 +134,7 @@ function OpexStationPlansReuse(center, otherCenter, radius, length, maxPlans, ca
         if (exactCargo && workMark != null && OpexOpsMeasureEnd(workMark) >= LONG_GOODS_SLICE_OPS) return plans;
         local base = center + AIMap.GetTileIndex(dx, dy);
         if (!AIMap.IsValidTile(base)) continue;
-        /* PO-02 : base est le premier/dernier quai selon sign, sur les deux axes.
+        /* Sur chaque axe, sign indique si base est le premier ou le dernier quai.
          * Le filtre historique rejette avant stats/cargo/commande/paralleles.
          * Conserver le chemin historique pour une longueur non positive. */
         if (length > 0 &&
@@ -218,7 +218,7 @@ function OpexStationPlansReuse(center, otherCenter, radius, length, maxPlans, ca
     OpexDecide("V307S_PLANS", "mode=" + (freight ? "freight" : "pax")
       + " side=" + (wantProduction ? "A" : "B") + " center=" + center
       + " oct_n=" + OpexRailCountActiveOctants(usedOctants)
-      + " plans=" + plans.len() + " ops=" + (OpexOpsClock() - v307LogMark) + " v=0");
+      + " plans=" + plans.len() + " ops=" + (OpexOpsClock() - opsAtStart) + " v=0");
   }
   return plans;
 }
@@ -233,7 +233,7 @@ function OpexRailPassengerSitePlansDirectOffsets(center, otherCenter, radius, le
     local indId = AIIndustry.GetIndustryID(center);
     if (AIIndustry.IsValidIndustry(indId) && OpexIndustryPrimaryRivalServed(indId, center, coverage)) return [];
   }
-  local v307LogMark = DECISION_LOG ? OpexOpsClock() : 0;
+  local opsAtStart = DECISION_LOG ? OpexOpsClock() : 0;
 
   local plans = [];
   local axes = [];
@@ -328,7 +328,7 @@ function OpexRailPassengerSitePlansDirectOffsets(center, otherCenter, radius, le
     OpexDecide("V307S_PLANS", "mode=" + (freight ? "freight" : "pax")
       + " side=" + (wantProduction ? "A" : "B") + " center=" + center
       + " oct_n=" + OpexRailCountActiveOctants(usedOctants)
-      + " plans=" + plans.len() + " ops=" + (OpexOpsClock() - v307LogMark) + " v=0");
+      + " plans=" + plans.len() + " ops=" + (OpexOpsClock() - opsAtStart) + " v=0");
   }
   return plans;
 }

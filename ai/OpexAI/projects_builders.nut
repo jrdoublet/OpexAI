@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 jrdoublet
-/* Extrait de projects.nut (R14) : Construction des projets depuis candidats, flotte, AIR et eau. Requis depuis projects.nut. */
+/* projects.nut charge ce module pour creer les projets a partir des candidats, de la flotte, de l'air et de l'eau. */
 
-/* C80 tache 5 : nombre de vehicules/convois introduits ou ajoutes par un projet. */
+/* Nombre de vehicules ou de rames qu'un projet ajoute a la flotte. */
 function OpexProjectVehicleCount(project)
 {
   if (project == null) return 1;
@@ -39,7 +39,7 @@ function OpexProjectVehicleCount(project)
   return 1;
 }
 
-/* C80 tache 5 : filtre de valeur des projets marginaux.
+/* Filtre de rentabilite des projets marginaux.
  * Ecarte un chantier marginal dont le profit par vehicule calibre est strictement
  * inferieur a la moyenne realisee par vehicule des lignes existantes du meme mode.
  * Un profit calibre non positif est ecarte d'abord, meme sans ligne mature du mode. Sinon,
@@ -105,8 +105,8 @@ function OpexProjectBelowMarginalFloor(lines, project)
   return OpexFloorScan(mode in pass.totals ? pass.totals[mode] : null, project);
 }
 
-/* ESTIM-1 lot 3 : meme schema comptable pour les lignes neuves et les
- * operations marginales. L'economie de l'AIR C121 porte deja son propre k_R.
+/* Meme schema comptable pour les lignes neuves et les
+ * operations marginales. Le modele aerien applique deja son facteur k_R.
  * Celle des autres modes est corrigee dans OpexEstimProfit. */
 function OpexEstimAttachProjectComponents(project, revenue, running, amort)
 {
@@ -131,7 +131,7 @@ function OpexProjectFromCandidate(candidate)
   local mode = candidate.mode;
   local expectedOps = 0;
   if (mode == "rail") {
-    /* C21 : candidate.iterations peut predire 36k a 75k iterations sur les longues distances,
+    /* Sur les longues distances, candidate.iterations peut prevoir 36 000 a 75 000 iterations,
      * mais le pathfinder reel est plafonne a HARD_ITERATION_CAP (5 000). Ne pas borner ici
      * surestime expectedOps d'un facteur 4 a 7 et penalise le rail dans opcodeScore. */
     local iters = candidate.iterations;
@@ -168,14 +168,14 @@ function OpexProjectFromCandidate(candidate)
     planningOpcodes = 0,
     economicsDate = AIDate.GetCurrentDate(),
   };
-  /* B3 diagnostic-only : distinguer la demande brute, la borne appliquee au classement et la
+  /* Pour le diagnostic, distinguer la demande brute, la borne appliquee au classement et la
    * cible retenue. Aucun de ces champs nouveaux n'entre dans un score ou un tri. */
   if (mode == "road") {
     project.vehiclesForVolume <- ("vehiclesForVolume" in candidate) ? candidate.vehiclesForVolume : candidate.trains;
     project.roadVehicleCap <- ("roadVehicleCap" in candidate) ? candidate.roadVehicleCap : candidate.trains;
     project.selectedRoadVehicles <- candidate.trains;
   }
-  /* B6 : conserver les composantes de pre-classement comme mesures seulement. */
+  /* Conserver les composantes du preclassement uniquement pour les mesures. */
   project.turnoverBonus <- ("turnoverBonus" in candidate) ? candidate.turnoverBonus : 100;
   project.generationRatio <- ("ratio" in candidate) ? candidate.ratio : 0;
   OpexEstimAttachProjectComponents(project, candidate.revenueAnnual,
@@ -183,16 +183,16 @@ function OpexProjectFromCandidate(candidate)
   return project;
 }
 
-/* C34.2 : un ACHAT D'AVION devient un projet, pour etre arbitre contre les lignes neuves au lieu
+/* L'achat d'un avion devient un projet en concurrence avec les lignes neuves au lieu
  * d'etre servi d'office avant elles (la tache air_fleet passait avant `projects` dans l'ordre de
  * service, main.nut:626-630, donc elle avait un droit de tirage sur la tresorerie).
  *
  * L'entree vient du MODE A BLANC de _resizeAirFleets : toutes les gardes de refus ont deja ete
- * franchies, y compris la regle de tampon C14 qui garantit qu'une pleine capacite d'avion attend
+ * franchies, y compris celle qui exige que l'equivalent d'un avion plein attende
  * reellement au sol. Il ne reste ici qu'a pricer la marge.
  *
- * Le projet est toujours une transition n -> n+1 evaluee par V161 avant
- * publication (C121 avec cannibalisation ou modele physique sans voisines). */
+ * Le projet porte sur l'ajout d'un seul avion (n -> n+1), evalue avant
+ * publication avec la concurrence entre lignes voisines ou le modele physique seul. */
 function OpexProjectFromFleet(entry)
 {
   if (entry != null && ("crashEngine" in entry)) {
@@ -232,15 +232,15 @@ function OpexProjectFromFleet(entry)
     src = line.stationA, dst = ("stationB" in line) ? line.stationB : line.stationA,
     payload = entry, distance = 0, capital = capital,
     budgetCapital = capital, profitAnnual = profit, revenueAnnual = revenue,
-    /* Provenance transitoire du profit. C121 conserve son exemption de
-     * realisation propre dans OpexC70Profit. */
+    /* Provenance temporaire du profit. Le modele aerien integre deja son propre
+     * facteur de realisation et OpexRealizationAdjustedProfit ne le reapplique pas. */
     profitIsObserved = false,
     roi = capital > 0 ? (profit * 1000) / capital : 0,
     expectedOpcodes = expectedOps,
     budgetScore = OpexProjectScore(revenue, capital),
     opcodeScore = OpexProjectScore(revenue, expectedOps),
     planningOpcodes = 0,
-    /* B6/06.11 diagnostic-only: horodate l'economie mise en cache. */
+    /* Date de mise en cache des donnees economiques, pour le diagnostic. */
     economicsDate = AIDate.GetCurrentDate(),
   };
   project.marginalAirSource <- entry.marginalAirSource;
@@ -254,10 +254,10 @@ function OpexProjectFromFleet(entry)
   return project;
 }
 
-/* ESTIM-1 lot 3 : le renfort garde la composante physique n -> n+1 de C121,
+/* Le renfort conserve l'effet physique de l'achat d'un avion (n -> n+1),
  * recompose sa recette au facteur commun, puis retire exploitation/amortissement.
  * Un palier devenu perime apres un achat ne peut pas etre rejoue sans nouveau
- * calcul C121 : on attend alors le prochain chantier physique. */
+ * calcul du modele aerien. Attendre alors le prochain chantier physique. */
 function OpexEstimFleetStepCurrent(entry)
 {
   if (entry == null || entry.line == null) return false;
@@ -266,7 +266,7 @@ function OpexEstimFleetStepCurrent(entry)
       : (("vehicles" in line) && line.vehicles != null ? line.vehicles.len() : 0);
   return have > 0 && entry.want == 1 && ("marginalFleetSize" in entry)
       && entry.marginalFleetSize == have && ("marginalAirProfit" in entry)
-      && ("marginalAirSource" in entry) && entry.marginalAirSource == "c121"
+      && ("marginalAirSource" in entry) && entry.marginalAirSource == "air_trip_model"
       && ("estimMarginalRawRevenue" in line)
       && ("estimMarginalBaseVehicles" in line) && line.estimMarginalBaseVehicles == have;
 }
@@ -281,7 +281,7 @@ function OpexEstimProjectFromFleet(entry)
       || !("estimMarginalRunning" in line) || !("estimMarginalAmort" in line)
       || !("estimMarginalBaseVehicles" in line)
       || line.estimMarginalBaseVehicles != have) return null;
-  /* C121 a evalue une unique transition n -> n+1. Ne pas extrapoler la
+  /* Le calcul porte sur un seul passage de n a n+1 avions. Ne pas extrapoler la
    * marge de ce palier a plusieurs avions, car demande et cannibalisation
    * changent a chaque achat. Le prochain palier sera reevalue apres l'achat. */
   local tranche = clone entry;

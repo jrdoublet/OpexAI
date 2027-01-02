@@ -1,6 +1,42 @@
 OpexAI changelog
 ================
 
+1.0.5 (AI version 14) - 2027-01-02
+----------------------------------
+
+OpexAI earns more on large maps, works with CargoDist and starts building
+again sooner after you load a game. Games saved with 1.0.4 or older are
+not continued: start a new game, or keep the old package to finish one.
+The full notes are in CHANGELOG.md on the project page.
+
+- Changed: in fifty 20-year test games on twenty 1024x1024 map seeds with
+  all transport types, the last-year profit was 37.5% higher than with
+  1.0.4, averaged over four start years. It was 115% to 130% of the
+  profit of an AAAHogEx competitor (1.0.4: 80% to 97%).
+- Added: level Custom follows the rules of Medium and, with CargoDist for
+  passengers, can extend a passenger railway from one of its stations.
+  The Custom of 1.0.0 to 1.0.2 is now called Hard.
+- Added: at the aircraft limit, OpexAI can replace small airports with
+  larger ones, switch to larger planes and close its weakest air routes.
+  With breakdowns on, it replaces ageing plane models.
+- Changed: OpexAI estimates the profit of railways and air routes from
+  the game in progress instead of fixed values. On maps smaller than
+  1024x1024 tiles, it keeps the fixed values.
+- Changed: a better engine is now fitted to each train at its next depot
+  service. Vehicle groups such as "OpexLoco 12-34" may appear.
+- Changed: when a town refuses a stop, OpexAI plants trees and tries
+  again later (Medium, Hard and Custom).
+- Fixed: two script errors that could stop OpexAI, on large maps and
+  when a freight wagon was withdrawn from sale.
+- Fixed: with CargoDist, planes now unload everything at each airport
+  that accepts all they carry.
+- Fixed: trains sent to a depot while moving could get lost.
+- Fixed: after loading a game, OpexAI could build very little for months.
+- Known: with road vehicles only on maps of 1024x1024 tiles and larger,
+  OpexAI opens almost no bus routes between towns. In the games starting
+  in 1970 and 1990, it earned less than 1.0.4 on average in each of the
+  first three years.
+
 1.0.4 (AI version 13) - 2026-12-30
 ----------------------------------
 
@@ -41,7 +77,7 @@ in CHANGELOG.md on the project page.
 - Changed: the difficulty setting is now called level. You can choose Easy,
   Medium (the default) or Hard. Medium plays like the former Hard and Hard
   plays like the former Custom. New games ignore old difficulty choices in
-  openttd.cfg. See readme.txt for how OpexAI converts saved games.
+  openttd.cfg.
 - Changed: on maps of 1024x1024 tiles and larger, OpexAI now builds
   passenger railways when aircraft are enabled too, and can start the game
   with a railway instead of aircraft.

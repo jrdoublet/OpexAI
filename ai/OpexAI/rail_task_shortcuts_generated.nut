@@ -13,13 +13,6 @@ function OpexExpandRailLinesEligible(year)
         lostOpen += OpexRailLostPurge(lostLine, "sample");
     ::RAIL_LOST_SCAN = lostOpen > 0;
   }
-  /* Une extension de quai des anciennes sauvegardes bloque les autres
-   * selecteurs jusqu'au commit ou au rollback du moteur v2. */
-  if (this._railLongV2Pending != null && ("investStall" in this._railLongV2Pending)
-      && this._railLongV2Pending.investStall) return;
-  /* le bloc RAIL_REFLEET (second train, double voie) vit ici.
-   * L'expansion de wagons (rail_expand) a ete figee a 0 et retiree. */
-  if (this._railExpansion != null) return;
   if (OpexCoachSelect(this)) return;
   if (OpexRailLoopSelect(this, year)) return;
   if (OpexLongGoodsSelectGrowthLine(this, year)) return;
@@ -208,7 +201,7 @@ function OpexRailLineHealthStepPending(owner, year)
             local detail = " tile=" + line.stationB + " lost_date=" + lost + " no_fix_date=" + noFix
                 + " rotation_days=" + rotation + " accept_before=0 accept_after=0 cost=0";
             /* _triggerScrapLine pose toujours scrapping (plus de ligne protegee
-             * depuis PUB-25 lot 3b). */
+             * en cas de perte d'acceptation). */
             owner._triggerScrapLine(line, "accept_lost");
             OpexLineHealthLog("accept_scrap", line, stationId, detail);
             continue;
@@ -322,7 +315,7 @@ function OpexRefillRailFromAirHubsNearby()
         && this._projects.rail.candidates != null) ? this._projects.rail.candidates.len() : -1;
     local cargo = (("freightCargo" in this._projects) && this._projects.freightCargo != null)
         ? AICargo.GetCargoLabel(this._projects.freightCargo) : "all";
-    local lateRelaxLogSuffix = (RAIL_LATE_RELAX_YEARS > 0) ? (" v269=" + (lateRailRelaxed ? 1 : 0)) : "";
+    local lateRelaxLogSuffix = (RAIL_LATE_RELAX_YEARS > 0) ? (" late_rail_relax=" + (lateRailRelaxed ? 1 : 0)) : "";
     OpexDecide("V217_RAIL_REFILL", "month=" + ym + " cash=" + cash + " startable=" + startable
         + " cargo=" + cargo + " candidates=" + n + " ops=" + ops + lateRelaxLogSuffix);
   }

@@ -48,7 +48,7 @@ function OpexAsyncRegenStepTickShared(owner)
     clock.debt = 0;
   }
   clock.logged = DECISION_LOG;
-  local job = owner._po01cJob;
+  local job = owner._asyncGenerationJob;
   local before = job == null ? 0 : job.slices;
   local elapsed = clock.last < 0 ? 0 : mark.tick - clock.last;
   local date = DECISION_LOG ? AIDate.GetCurrentDate() : 0;
@@ -65,7 +65,7 @@ function OpexAsyncRegenStepTickShared(owner)
   local credit = (available > yearTicks / interval ? yearTicks / interval : available) * OPS_PER_TICK;
   local reserve = ASYNC_REGEN_SLICE_OPS + ASYNC_REGEN_WORK_OPS;
   local first = DECISION_LOG ? OpexOpsMeasureEnd(mark) : 0;
-  while (owner._po01cJob == job && ("catalogScanning" in job) && job.catalogScanning
+  while (owner._asyncGenerationJob == job && ("catalogScanning" in job) && job.catalogScanning
       && OpexOpsMeasureEnd(mark) + reserve <= credit) {
     if (!OpexCatalogSlice(owner, true, elapsed)) break;
     if (clock.logged) OpexRailStepCount("slice");

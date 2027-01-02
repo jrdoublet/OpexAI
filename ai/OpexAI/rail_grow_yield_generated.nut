@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 jrdoublet
 // Reprendre le choix des rames de fret quand le budget de calcul est epuise.
-// Le chemin V233 conserve sa tranche exacte et le receveur de rail_fill.nut.
+// Le fret longue distance conserve sa tranche exacte et le receveur de rail_fill.nut.
 OpexRailGrowSelectBeforeSliced <- OpexRailGrowSelectBase;
 
 function OpexRailGrowSelectYield(owner, year, checkGoodsInput = false)
 {
   if (OpexRailGrowBusy(owner)) return true;
-  if (!SAVE_FULL_STATE || owner._v257Pending != null || owner._railExpansion != null
+  if (!SAVE_FULL_STATE || owner._locoReplacePending != null
       || owner._catalog == null || owner._lines == null) return false;
   if (owner._railSearch != null && owner._railSearch.kind == "upgrade") return false;
   if (owner._trainGrowthState == null) owner._trainGrowthState = { nextDate = 0, dates = {}, loops = {}, pending = null };
@@ -64,7 +64,7 @@ function OpexRailGrowSelectYield(owner, year, checkGoodsInput = false)
     local atLimit = number >= maxWagons || AIVehicle.GetLength(vehicle) + 8 > length * 16;
     if (checkGoodsInput && !OpexLongGoodsHasSustainedBacklog(line, waiting, atLimit ? capacity : wagon.capacity)) continue;
     if (atLimit && (waiting < capacity || !OpexRailVehicleSlotAvailable())) continue;
-    /* Seule la seconde rame hors V233 attend trois ans. */
+    /* Seule la seconde rame hors fret longue distance attend trois ans. */
     if (!checkGoodsInput) {
       if (OpexAvailableCapital() < OpexRailGrowWagonFloorPrice(wagon, number, atLimit)) continue;
       if (atLimit && year < OPEX_START_YEAR + 3) continue;

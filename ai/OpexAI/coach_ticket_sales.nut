@@ -19,3 +19,27 @@ function OpexCoachTicketSales(train, lostShare, oldFare, oldCycle)
 }
 
 ::OpexCoachEarlyLoss = OpexCoachTicketSales;
+
+// Comme pour l'exercice clos, retrancher les billets perdus apres
+// calibration des recettes. La perte reste locale a ce seul devis.
+function OpexCoachRecordLoss(train, lostShare, oldFare, oldCycle)
+{
+  this.lost = ::OpexCoachEarlyLoss(train, lostShare, oldFare, oldCycle);
+  return 0.0;
+}
+
+function OpexCoachNetProject(mode, revenue, cost, amort, price, discount, parts, distance)
+{
+  return ::OpexEstimVProject(mode, revenue, cost + this.lost, amort, price, discount, parts, distance);
+}
+
+function OpexCoachQuoteWithSales(owner, line, p, sample, date)
+{
+  // AICargo peut deja porter la distance entre gares (2097152).
+  local view = { AICargo = AICargo, lost = 0.0, quote = OpexCoachQuoteBeforeSales,
+      OpexCoachEarlyLoss = OpexCoachRecordLoss, OpexEstimVProject = OpexCoachNetProject };
+  return view.quote(owner, line, p, sample, date);
+}
+
+::OpexCoachQuoteBeforeSales <- OpexCoachQuote;
+::OpexCoachQuote = OpexCoachQuoteWithSales;

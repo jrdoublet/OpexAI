@@ -68,7 +68,7 @@ function OpexTownWaitAnnual(engine, quote, count)
   return count * AIEngine.GetRunningCost(engine) + quote * 365.0 / days;
 }
 
-// Keep the construction quote. Older saves only have the vehicle purchase.
+// Save can run after registration and before publication of townWaitQuote.
 // Subsequent purchases are separate: charge each additional live vehicle once.
 function OpexTownWaitCosts(lines, only = null)
 {

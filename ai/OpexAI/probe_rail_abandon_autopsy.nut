@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 jrdoublet
-/* V307 : autopsie des abandons rail (bit de probes V307_ABND_AUTOPSY). La sonde de longs
- * traces v307_long_probe et les sites v307_sites ont ete retires (PUB-25, 04/12/2026). */
+/* Analyser les recherches ferroviaires abandonnees quand RAIL_ABANDON_AUTOPSY_PROBE
+ * est actif. Ce diagnostic ne modifie ni les sites candidats ni le trace retenu. */
 
 const RAIL_AUTOPSY_PROBE_ITERS = 20000;
 
@@ -112,8 +112,8 @@ function OpexRailAutopsyInspectPair(head, centerA, centerB, plansA, plansB)
   OpexRailAutopsyInspectEnd(head, "B", centerB, plansB);
 }
 
-/* V307 autopsie : apres un ABND de production (recherche primaire), deux A* frais non segmentes,
- * bloquants, de V307_ITERS iterations, avec les memes quais, interdictions, poids et moteur :
+/* Apres un abandon de la recherche primaire (ABND), lancer deux recherches A* sans decoupage,
+ * bloquantes, de RAIL_AUTOPSY_PROBE_ITERS iterations, avec les memes quais, interdictions, poids et moteur,
  * aller (A -> B) et inverse (B -> A). null = file ouverte videe, but prouve inaccessible avec ces
  * contraintes ; false = budget epuise ; sinon trace trouve (le plafond de production manquait). */
 function OpexRailAutopsySingleSearch(plansFrom, plansTo, ignored, weight, outwardSide, engine)

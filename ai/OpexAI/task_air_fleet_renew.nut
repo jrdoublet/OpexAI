@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 jrdoublet
-/* V252 : modernisation de la flotte aerienne, sans emprunt ni passe projets arretee
- * faute de caisse depuis le mois precedent (V252_CASH_STOP).
+/* Modernisation de la flotte aerienne, sans emprunt ni passe de projets arretee
+ * faute de caisse depuis le mois precedent (OPEX_AIR_RENEW_CASH_STOP).
  * Choisir le meilleur score marginal positif et couvrir le prix de l'achat.
  * Au plus un remplacement par passage. */
 
-/* ESTIM-1 : cout et marge de la substitution d'UN avion a flotte constante.
+/* Cout et marge du remplacement d'un avion a flotte constante.
  * Les deux appareils passent par le meme modele physique de route ; la
  * difference entre flottes homogenes est repartie sur les n appareils. */
 function OpexEstimAirRenewProject(line, vehicle, newEngine, catalog, hangar, kDec = -1)
@@ -176,8 +176,9 @@ function OpexAI::_dispatchAirFleetRenew(task, year)
     return true;
   }
 
+  if (!MODE_AIR || !OpexModeAllowedByGame("air")) return true;
   local cargo = ("cargo" in bestLine) ? bestLine.cargo : this._catalog.paxCargo;
-  /* AIR-FLOTTE-1 : cette trace recoit le profit historique de l'ancien appareil.
+  /* Le journal de flotte enregistre les profits passes de l'ancien appareil.
    * Il est distinct du delta marginal evalue dans bestProject. */
   local fleetShadowEvent = OPEX_AIR_FLEET_SHADOW_PROBE
       ? OpexAirFleetShadowBefore(this, "renewal", bestLine.lineId, price,

@@ -6,7 +6,7 @@ OpexPassClock <- { last = -1, ticks = {}, active = null };
 
 // Deltas entre fin et debut, sans dependre des remises a zero annuelles.
 // Sous profil, prendre les mesures existantes avant aggregation, y compris
-// loop_wait. Le detail po01c/rail_search peut etre imbrique dans une tache.
+// loop_wait. La regeneration et la recherche de voie peuvent se derouler dans une tache.
 function OpexPassTime(post, start, finish)
 {
   local clock = OpexPassClock;
@@ -24,7 +24,7 @@ function OpexLoopProfAddRawPassLog(post, ops, ticks, mark = null)
   if (ticks <= 0 || mark == null) return;
   if (post.len() > "task.".len() && post.slice(0, "task.".len()) == "task.") {
     OpexPassTime(post.slice("task.".len()), mark.tick, mark.tick + ticks);
-  } else if (post == "po01c" || post == "rail_search" || post == "events"
+  } else if (post == "loop.async_regen" || post == "rail_search" || post == "events"
       || post == "save_projection" || post == "c117_sample" || post == "c117_skip"
       || post == "rail_throughput" || post == "v276" || post == "c67_hook") {
     OpexPassTime(post, mark.tick, mark.tick + ticks);
@@ -36,7 +36,7 @@ function OpexDispatchTaskGuardedPassLog(task, year, dispatch)
 {
   local start = AIController.GetTick();
   local result = this._dispatchTaskGuardedBeforePassLog(task, year, dispatch);
-  OpexPassTime(OpexTaskExternalName(task), start, AIController.GetTick());
+  OpexPassTime(task.name, start, AIController.GetTick());
   return result;
 }
 
@@ -52,7 +52,7 @@ function OpexAsyncRegenStepPassLog(owner)
 {
   local start = AIController.GetTick();
   local result = OpexAsyncRegenStepBeforePassLog(owner);
-  OpexPassTime("po01c", start, AIController.GetTick());
+  OpexPassTime("loop.async_regen", start, AIController.GetTick());
   return result;
 }
 
@@ -97,7 +97,7 @@ function OpexPassReady(owner, p)
   if (OpexAbandonedPairKey(c) in owner._abandonedPairs) return false;
   // Comme OpexAsyncDeferUnpublishedRail, sans son OpexDecide.
   if (OpexAsyncRepublishActive(owner) && OpexAsyncRailJobAlive(owner)) {
-    local job = owner._po01cJob;
+    local job = owner._asyncGenerationJob;
     if (job == null || !("publishedRailPairs" in job) || job.publishedRailPairs == null
         || !(OpexProjectKeyFor(p) in job.publishedRailPairs)) return false;
   }
@@ -192,7 +192,7 @@ function OpexPassEnd(owner, failed)
   if (failed) outcome = "error";
   else if (outcome == "") {
     if (r.blocked && r.site == "queue") outcome = "invalid";
-    else if (r.preempt) outcome = "c83";
+    else if (r.preempt) outcome = "air_slot_priority";
     else if (r.reason == "pending" || r.reason == "searching") outcome = "rail";
     else if (r.reason != "-") outcome = r.reason;
     else if (r.resumeRail != "-") outcome = r.resumeRail;

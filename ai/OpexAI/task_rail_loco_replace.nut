@@ -192,35 +192,35 @@ function OpexAI::_locoReplaceReactiveStep()
   if (!SAVE_FULL_STATE) return;
   local mark = OpexOpsMeasureBegin();
   local span = PROBE_SPAN_TRACE ? OpexSpanBegin("task.v257_rail_refresh") : null;
-  if (this._v257State == null) this._v257State = {};
-  if (this._v257Cache == null) this._v257Cache = {};
+  if (this._locoReplaceStates == null) this._locoReplaceStates = {};
+  if (this._locoReplaceCache == null) this._locoReplaceCache = {};
   if (this._catalog != null) {
     local revision = this._getLayerRevision("engines.rail");
-    if (this._v257CatalogRef != this._catalog.railLocos || this._v257EngineRevision != revision) {
+    if (this._locoReplaceCatalog != this._catalog.railLocos || this._locoReplaceEngineRevision != revision) {
       /* Invalidation O(1), aucune boucle sur les lignes lors d'un evenement.
        * Le premier catalogue apres Load reconstruit les caches sans effacer la cadence. */
-      local changed = this._v257CatalogRef != null
-          || (this._v257EngineRevision >= 0 && this._v257EngineRevision != revision);
-      this._v257CatalogRef = this._catalog.railLocos;
-      this._v257EngineRevision = revision;
-      this._v257Cache = {};
+      local changed = this._locoReplaceCatalog != null
+          || (this._locoReplaceEngineRevision >= 0 && this._locoReplaceEngineRevision != revision);
+      this._locoReplaceCatalog = this._catalog.railLocos;
+      this._locoReplaceEngineRevision = revision;
+      this._locoReplaceCache = {};
       if (changed) {
-        this._v257Cursor = 0;
-        this._v257PriorityRemaining = this._lines != null ? this._lines.len() : 0;
+        this._locoReplaceCursor = 0;
+        this._locoReplacePriorityRemaining = this._lines != null ? this._lines.len() : 0;
       }
     }
   }
-  if (this._v257Pending != null) {
+  if (this._locoReplacePending != null) {
     this._locoReplaceStep();
   } else if (this._lines != null && this._lines.len() > 0 && this._catalog != null) {
-    if (this._v257Cursor < 0 || this._v257Cursor >= this._lines.len()) this._v257Cursor = 0;
-    local line = this._lines[this._v257Cursor++];
-    local force = this._v257PriorityRemaining > 0;
-    if (force) this._v257PriorityRemaining--;
+    if (this._locoReplaceCursor < 0 || this._locoReplaceCursor >= this._lines.len()) this._locoReplaceCursor = 0;
+    local line = this._lines[this._locoReplaceCursor++];
+    local force = this._locoReplacePriorityRemaining > 0;
+    if (force) this._locoReplacePriorityRemaining--;
     if (line != null && ("mode" in line) && line.mode == "rail"
         && (!("scrapping" in line) || !line.scrapping)) {
-      if (!(line.lineId in this._v257State)) {
-        this._v257State.rawset(line.lineId, {
+      if (!(line.lineId in this._locoReplaceStates)) {
+        this._locoReplaceStates.rawset(line.lineId, {
           since = AIDate.GetCurrentDate(), nextDate = -1, delivered = 0, loads = {},
           annualDelivered = 0, annualDays = 0
         });
@@ -228,12 +228,12 @@ function OpexAI::_locoReplaceReactiveStep()
       /* v233l_loop_service bit 2 : ordre d'entretien de la boucle, repasse a chaque
        * tour du curseur pour les trains ajoutes depuis (croissance, renouvellement). */
       OpexLongGoodsUpdateLoopServiceOrders(line);
-      this._locoReplaceReviewLine(line, this._v257State[line.lineId], AIDate.GetCurrentDate(), force);
+      this._locoReplaceReviewLine(line, this._locoReplaceStates[line.lineId], AIDate.GetCurrentDate(), force);
     }
   }
   local ops = OpexOpsMeasureEnd(mark);
   if (span != null) OpexSpanEnd(span);
-  if (DECISION_LOG) OpexDecide("V257_OPS", "ops=" + ops + " cursor=" + this._v257Cursor);
+  if (DECISION_LOG) OpexDecide("V257_OPS", "ops=" + ops + " cursor=" + this._locoReplaceCursor);
 }
 
 /* Meilleur couple pour UNE rame en service. La note prevue depend de sa
@@ -241,8 +241,8 @@ function OpexAI::_locoReplaceReactiveStep()
  * Deux rames de vitesses differentes ne partagent pas le meme choix. */
 function OpexLocoReplaceFindBest(owner, line, monthly, rating, serviceSpeed, railType, wagonLimits)
 {
-  if (owner._v257Cache == null) owner._v257Cache = {};
-  local cached = (line.lineId in owner._v257Cache) ? owner._v257Cache[line.lineId] : null;
+  if (owner._locoReplaceCache == null) owner._locoReplaceCache = {};
+  local cached = (line.lineId in owner._locoReplaceCache) ? owner._locoReplaceCache[line.lineId] : null;
   if (cached != null && cached.monthly == monthly && cached.railType == railType
       && cached.platformLength == line.platformLength && cached.rating == rating
       && cached.serviceSpeed == serviceSpeed && cached.wagonLimits == wagonLimits) {
@@ -285,7 +285,7 @@ function OpexLocoReplaceFindBest(owner, line, monthly, rating, serviceSpeed, rai
       }
     }
   }
-  owner._v257Cache.rawset(line.lineId, { target = best, monthly = monthly,
+  owner._locoReplaceCache.rawset(line.lineId, { target = best, monthly = monthly,
       railType = railType, platformLength = line.platformLength, rating = rating,
       serviceSpeed = serviceSpeed, wagonLimits = wagonLimits });
   return best;
@@ -436,29 +436,29 @@ function OpexAI::_locoReplaceReviewLine(line, state, date, force)
   if (selected != null) {
     /* Le depot atteint decide du depot de reconstruction, pas le premier depot
      * de la ligne : important pour les deux voies independantes. */
-    this._v257Pending = { lineId = line.lineId, vehicle = selectedVehicle,
+    this._locoReplacePending = { lineId = line.lineId, vehicle = selectedVehicle,
       engine = selected.loco.id, wagon = selected.wagon.id, wagons = selected.wagons,
       gain = selectedGain.tointeger(), cost = selectedCost, current = selectedCurrent,
       deadline = state.nextDate, newVehicle = -1, phase = "depot",
       order = AIOrder.ResolveOrderPosition(selectedVehicle, AIOrder.ORDER_CURRENT),
       lineProfit = lineProfit, waiting = waiting, rating = rating, load = load,
       delivered = state.annualDelivered };
-    this._v257PendingLine = line;
+    this._locoReplacePendingLine = line;
     /* 15.3 Vehicle::SendToDepot renvoie une erreur si la rame est deja arretee
      * au depot. La transaction continue au passage suivant. Tout autre echec
      * est journalise ; l'ancienne rame n'est pas vendue. */
-    local loopSend = OpexLongGoodsIsLoopLine(line)
+    local loopSend = OpexLocoReplaceSendAsks(line)
         && !AIVehicle.IsStoppedInDepot(selectedVehicle);
     local loopOutcome = loopSend ? OpexLocoReplaceLoopSend(line, selectedVehicle, state.nextDate - date) : "";
     if (loopOutcome == "deferred") {
-      this._v257Pending.loopDeferred <- 1;
-      this._v257Pending.loopTry <- date;
+      this._locoReplacePending.loopDeferred <- 1;
+      this._locoReplacePending.loopTry <- date;
     }
     if (loopSend ? loopOutcome == "failed"
         : (!AIVehicle.IsStoppedInDepot(selectedVehicle) && !AIVehicle.SendVehicleToDepot(selectedVehicle))) {
       OpexLocoReplaceLogReview(line, selectedCurrent, selected.loco.id, selectedGain, selectedCost, "keep",
           "depot_send_failed", lineProfit, waiting, rating, load, state.annualDelivered);
-      this._v257Pending = null; this._v257PendingLine = null;
+      this._locoReplacePending = null; this._locoReplacePendingLine = null;
     }
   } else {
     // V257 already checked the due date and advanced it for the next review.
@@ -485,6 +485,9 @@ function OpexLocoReplaceLoopSend(line, vehicle, daysLeft, from = "v257")
   return accepted ? "sent" : "deferred";
 }
 
+// Lignes dont l'envoi au depot passe par cette fonction (rail_platform_fix bit 1 : toutes).
+OpexLocoReplaceSendAsks <- OpexLongGoodsIsLoopLine;
+
 /* Relance d'une ancienne rame arretee au depot (resume, depot_recheck, echec de la
  * reconstruction, Load). Bit 1 : depuis un depot de boucle, elle repart vers la gare
  * en aval de ce depot, jamais sur un ordre qu'elle n'atteindrait qu'a contresens. Changement
@@ -508,8 +511,8 @@ function OpexLocoReplaceRestartTrain(line, vehicle, last = false)
 
 function OpexAI::_locoReplaceStep()
 {
-  local pending = this._v257Pending;
-  local line = this._v257PendingLine; // pas de recherche O(nombre de lignes) par passage.
+  local pending = this._locoReplacePending;
+  local line = this._locoReplacePendingLine; // pas de recherche O(nombre de lignes) par passage.
   if (("locoSwap" in pending) && pending.locoSwap) {
     OpexRailLocoSwapReplaceStep(this, pending, line);
     return;
@@ -522,7 +525,7 @@ function OpexAI::_locoReplaceStep()
   local load = ("load" in pending) ? pending.load : 0;
   local delivered = ("delivered" in pending) ? pending.delivered : 0;
   if (line == null || (("scrapping" in line) && line.scrapping) || !AIVehicle.IsValidVehicle(oldVehicle)) {
-    this._v257Pending = null; this._v257PendingLine = null;
+    this._locoReplacePending = null; this._locoReplacePendingLine = null;
     return;
   }
   if (!AIVehicle.IsStoppedInDepot(oldVehicle)) {
@@ -532,7 +535,7 @@ function OpexAI::_locoReplaceStep()
       if (AIDate.GetCurrentDate() >= pending.deadline) {
         OpexLocoReplaceLogReview(line, pending.current, pending.engine, pending.gain, pending.cost, "keep",
             "loop_depot_timeout", lineProfit, waiting, rating, load, delivered);
-        this._v257Pending = null; this._v257PendingLine = null;
+        this._locoReplacePending = null; this._locoReplacePendingLine = null;
       } else if (AIDate.GetCurrentDate() > pending.loopTry) {
         pending.loopTry = AIDate.GetCurrentDate();
         local outcome = OpexLocoReplaceLoopSend(line, oldVehicle, pending.deadline - pending.loopTry);
@@ -546,13 +549,13 @@ function OpexAI::_locoReplaceStep()
       OpexRailDoubleLinkCancel(line, oldVehicle, "v257_timeout");
       OpexLocoReplaceLogReview(line, pending.current, pending.engine, pending.gain, pending.cost, "keep", "depot_timeout",
           lineProfit, waiting, rating, load, delivered);
-      this._v257Pending = null; this._v257PendingLine = null;
+      this._locoReplacePending = null; this._locoReplacePendingLine = null;
     }
     return;
   }
   if (pending.phase == "resume") {
     if (OpexLocoReplaceRestartTrain(line, oldVehicle, AIDate.GetCurrentDate() >= pending.deadline)) {
-      this._v257Pending = null; this._v257PendingLine = null;
+      this._locoReplacePending = null; this._locoReplacePendingLine = null;
     }
     return;
   }
@@ -596,7 +599,7 @@ function OpexAI::_locoReplaceStep()
   /* Le trajet jusqu'au depot peut traverser un nouvel exercice ou une variation
    * de prix. Recalculer le gain avec l'entretien actuel et le stock
    * maintenant observe, sans figer le gain du jour de l'envoi. */
-  local state = (line.lineId in this._v257State) ? this._v257State[line.lineId] : null;
+  local state = (line.lineId in this._locoReplaceStates) ? this._locoReplaceStates[line.lineId] : null;
   local number = AIVehicle.GetNumWagons(oldVehicle) - 1;
   local currentPlan = null;
   local targetPlan = null;
@@ -653,7 +656,7 @@ function OpexAI::_locoReplaceStep()
     if (guard != null && guard.depot >= 0) OpexRailDepotGuardLog("v257", line.lineId, guard, -1, "depot_recheck");
     OpexLocoReplaceLogReview(line, pending.current, pending.engine, pending.gain, cost, "keep", "depot_recheck",
         lineProfit, waiting, rating, load, delivered);
-    if (resumed) { this._v257Pending = null; this._v257PendingLine = null; }
+    if (resumed) { this._locoReplacePending = null; this._locoReplacePendingLine = null; }
     return;
   }
   local previousType = AIRail.GetCurrentRailType();
@@ -719,12 +722,13 @@ function OpexAI::_locoReplaceStep()
     foreach (vehicle in built.rollbackVehicles) {
       OpexLocoReplaceDiscardTrain(this, vehicle);
     }
+    pending.newVehicle = -1; // vendu : le prochain achat peut reprendre ce numero.
     pending.phase = "resume";
     local resumed = OpexLocoReplaceRestartTrain(line, oldVehicle);
     if (guard != null) OpexRailDepotGuardLog("v257", line.lineId, guard, ("order" in guard) ? guard.order : -1, reason);
     OpexLocoReplaceLogReview(line, pending.current, pending.engine, pending.gain, cost, "keep", reason,
         lineProfit, waiting, rating, load, delivered);
-    if (resumed) { this._v257Pending = null; this._v257PendingLine = null; }
+    if (resumed) { this._locoReplacePending = null; this._locoReplacePendingLine = null; }
     return;
   }
   pending.phase = "started";
@@ -745,7 +749,7 @@ function OpexAI::_locoReplaceStep()
   if (DECISION_LOG) OpexDecide("V257_REPLACE", "line=" + line.lineId + " old_veh=" + oldVehicle
       + " new_veh=" + newVehicle + " current=" + pending.current + " best=" + pending.engine
       + " wagons=" + pending.wagons + " price=" + price + " cost=" + cost + " gain=" + pending.gain);
-  this._v257Pending = null; this._v257PendingLine = null;
+  this._locoReplacePending = null; this._locoReplacePendingLine = null;
 }
 
 /* Apres liveLines : cadence/charges exactes conservees hors projection, caches
@@ -754,28 +758,28 @@ function OpexAI::_locoReplaceStep()
  * adoptee par identite, y compris si l'ancienne tete a deja ete vendue. */
 function OpexLocoReplaceReconcile(owner)
 {
-  owner._v257Cache = null;
-  owner._v257CatalogRef = null;
-  owner._v257PendingLine = null;
-  if (owner._v257Cursor < 0 || owner._v257Cursor >= owner._lines.len()) owner._v257Cursor = 0;
-  if (owner._v257PriorityRemaining < 0) owner._v257PriorityRemaining = 0;
-  if (owner._v257PriorityRemaining > owner._lines.len()) owner._v257PriorityRemaining = owner._lines.len();
+  owner._locoReplaceCache = null;
+  owner._locoReplaceCatalog = null;
+  owner._locoReplacePendingLine = null;
+  if (owner._locoReplaceCursor < 0 || owner._locoReplaceCursor >= owner._lines.len()) owner._locoReplaceCursor = 0;
+  if (owner._locoReplacePriorityRemaining < 0) owner._locoReplacePriorityRemaining = 0;
+  if (owner._locoReplacePriorityRemaining > owner._lines.len()) owner._locoReplacePriorityRemaining = owner._lines.len();
   local states = {};
-  if (SAVE_FULL_STATE && owner._v257State != null) {
+  if (SAVE_FULL_STATE && owner._locoReplaceStates != null) {
     foreach (line in owner._lines) {
-      if (!(line.lineId in owner._v257State)) continue;
-      local state = owner._v257State[line.lineId];
+      if (!(line.lineId in owner._locoReplaceStates)) continue;
+      local state = owner._locoReplaceStates[line.lineId];
       if (typeof state != "table" || !("since" in state) || !("nextDate" in state)
           || !("delivered" in state) || !("loads" in state) || typeof state.loads != "table"
           || !("annualDelivered" in state) || !("annualDays" in state)) continue;
       states.rawset(line.lineId, state);
     }
   }
-  owner._v257State = SAVE_FULL_STATE ? states : null;
-  local pending = owner._v257Pending;
+  owner._locoReplaceStates = SAVE_FULL_STATE ? states : null;
+  local pending = owner._locoReplacePending;
   if (pending == null) return;
   local line = owner._findLineById(pending.lineId);
-  owner._v257PendingLine = line;
+  owner._locoReplacePendingLine = line;
   if (("locoSwap" in pending) && pending.locoSwap) {
     OpexRailLocoSwapReconcile(owner, pending, line);
     return;
@@ -806,8 +810,10 @@ function OpexLocoReplaceReconcile(owner)
     local vehicles = AIVehicleList();
     for (local vehicle = vehicles.Begin(); !vehicles.IsEnd(); vehicle = vehicles.Next()) {
       if (AIVehicle.GetLocation(vehicle) == pending.depot && AIVehicle.IsStoppedInDepot(vehicle)
-          && !OpexWaterContains(pending.before, vehicle)) OpexLocoReplaceDiscardTrain(owner, vehicle);
+          && !OpexWaterContains(pending.before, vehicle) && !OpexIdentityListed(owner._lines, vehicle))
+        OpexLocoReplaceDiscardTrain(owner, vehicle);
     }
+    pending.newVehicle = -1;
   }
   if (adopted || !SAVE_FULL_STATE || line == null || pending.phase != "depot") {
     local keepResume = false;
@@ -822,7 +828,7 @@ function OpexLocoReplaceReconcile(owner)
       else if (pending.phase == "depot" && !(("loopDeferred" in pending) && pending.loopDeferred == 1))
         OpexRailDoubleLinkCancel(line, pending.vehicle, "v257_load"); // un envoi differe n'a aucun ordre a annuler.
     }
-    if (!keepResume) { owner._v257Pending = null; owner._v257PendingLine = null; }
+    if (!keepResume) { owner._locoReplacePending = null; owner._locoReplacePendingLine = null; }
   }
   OpexSaveProjectionInvalidate(owner, line);
 }

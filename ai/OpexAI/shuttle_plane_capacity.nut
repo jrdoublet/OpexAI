@@ -8,7 +8,11 @@ function OpexShuttleFlightCapacity(line, cargo)
       || line.predOneWayDays <= 0) return null;
   local room = 0;
   foreach (v in line.vehicles) {
-    if (!AIVehicle.IsValidVehicle(v) || AIVehicle.GetState(v) == AIVehicle.VS_CRASHED) continue;
+    if (!AIVehicle.IsValidVehicle(v)) continue;
+    // VS_IN_DEPOT est un arret au hangar, pas un passage pour entretien.
+    local state = AIVehicle.GetState(v);
+    if (state == AIVehicle.VS_CRASHED || state == AIVehicle.VS_STOPPED
+        || state == AIVehicle.VS_IN_DEPOT) continue;
     local capacity = AIVehicle.GetCapacity(v, cargo);
     if (capacity > 0) room += capacity;
   }

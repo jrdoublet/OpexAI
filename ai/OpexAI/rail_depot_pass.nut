@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 jrdoublet
-/* rail_depot_pass (0 ou 1, defaut 0). Une rame de boucle a changer (V257) ou dont la locomotive change
+/* rail_depot_pass (0 ou 1, defaut 1). Une rame de boucle a remplacer ou dont la locomotive change
  * (echange de locomotive) s'arrete a son propre passage au depot de sa ligne. L'envoi du jeu vise le
  * depot le plus proche, demi-tour compris ; quand ce n'est pas un depot de la boucle, l'envoi est annule
  * et retente chaque jour, mais annuler ne rend pas son sens a la rame, qui se perd.
@@ -30,7 +30,7 @@ function OpexDepotPassOwnList(vehicle)
 
 /* A la place d'OpexLocoReplaceLoopSend, sans jamais rendre "deferred". Une boucle sans depot joignable
  * dans le sens de ses voies n'a pas de passage : l'envoi du jeu n'y trouverait qu'un depot refuse. */
-function OpexLocoReplaceLoopSendOnPass(line, vehicle, daysLeft, from = "v257")
+function OpexLocoReplaceLoopSendOnPass(line, vehicle, daysLeft, from = "replace_locomotive")
 {
   local at = OpexDepotPassFind(vehicle, AIOrder.OF_SERVICE_IF_NEEDED);
   local target = at < 0 ? -1 : AIOrder.GetOrderDestination(vehicle, at);
@@ -63,10 +63,10 @@ function OpexRailDoubleLinkCancelOnPass(line, vehicle, from)
  * relance. Attente abandonnee en route : la rame garde son service. */
 function OpexLocoReplaceStepOnPass()
 {
-  local vehicle = this._v257Pending.vehicle;
+  local vehicle = this._locoReplacePending.vehicle;
   if (AIVehicle.IsStoppedInDepot(vehicle)) OpexDepotPassEnd(vehicle);
   this._locoReplaceStepBeforeOnPass();
-  if (this._v257Pending == null) OpexDepotPassEnd(vehicle);
+  if (this._locoReplacePending == null) OpexDepotPassEnd(vehicle);
 }
 
 OpexRailDoubleLinkCancelBeforeOnPass <- OpexRailDoubleLinkCancel;

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 jrdoublet
-// rail_list_first 4. The cursor and clock belong to the transient PO01C
+// rail_list_first 4. The cursor and clock belong to the transient asynchronous
 // job. Load discards both along with its suspended generator.
 LIST_DUE_REST <- "OpexRailListStepBase" in this;
 
@@ -37,13 +37,13 @@ function OpexListDueRead(s, child)
 function OpexRailListRestDue(owner, snapshot)
 {
   if (!OpexRailListRestBeforeDue(owner, snapshot)) return false;
-  local s = owner._po01cJob;
+  local s = owner._asyncGenerationJob;
   return s == null || snapshot != s.snapshot || OpexListDueIndex(owner, s) < 0;
 }
 
 function OpexAsyncRegenStepDue(owner)
 {
-  local s = owner._po01cJob;
+  local s = owner._asyncGenerationJob;
   if (s == null || !("listUnits" in s)) return OpexAsyncRegenStepBeforeDue(owner);
   s.listUntil = 0;
   if (owner._portfolioInvalidated || owner._regenerateAfterLoad || OpexListDueIndex(owner, s) < 0) {

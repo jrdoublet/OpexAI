@@ -36,11 +36,11 @@ function OpexResetNonExpansionLedger()
     }
   };
 }
-/* Le masque panneaux seul sert aux portes. Les combinaisons de sondes
- * conservent les diagnostics complets, notamment le profil de boucle. */
+/* Le masque panneaux seul sert aux portes ; la sonde des vehicules perdus (65536) n'ajoute que ses evenements.
+ * Les autres combinaisons conservent les diagnostics complets, notamment le profil de boucle. */
 function OpexBenchSignsOnly()
 {
-  return OPEX_PROBE_MASK == 2;
+  return (OPEX_PROBE_MASK & ~65536) == 2;
 }
 
 /* Panneaux lus par les outils de mesure, hors detail annuel par ligne.
@@ -575,7 +575,7 @@ function OpexAirFirstLiveObserve(line, state, ageDays)
     if (key in OPEX_AIR_FIRST_LIVE_STATE) delete OPEX_AIR_FIRST_LIVE_STATE[key];
     return;
   }
-  local targetN = ("c121TargetPlanes" in line) ? line.c121TargetPlanes : -1;
+  local targetN = ("plannedAirPlanes" in line) ? line.plannedAirPlanes : -1;
   if (targetN >= 0 && targetN <= 1) {
     if (key in OPEX_AIR_FIRST_LIVE_STATE) delete OPEX_AIR_FIRST_LIVE_STATE[key];
     return;
@@ -2115,7 +2115,7 @@ function OpexChainBypassFlushYear(year)
 }
 
 /* enregistre le resultat d'une passe et publie phase=c75_pass si au moins 1 chantier */
-function OpexChainBuildRecordOutcome(year, builtCount, c75KPassData, stopReason)
+function OpexChainBuildRecordOutcome(year, builtCount, chainBuildFactor, stopReason)
 {
 
   if (CHAIN_BUILD_YEAR_LEDGER != null) {
@@ -2123,9 +2123,9 @@ function OpexChainBuildRecordOutcome(year, builtCount, c75KPassData, stopReason)
     if (builtCount > 1) CHAIN_BUILD_YEAR_LEDGER.multi_passes++;
   }
   if (builtCount > 0 && PROBE_BOTTLENECK_ENABLED) {
-    local kPass = (c75KPassData != null) ? c75KPassData.K_pass : 0;
-    local tauPass = (c75KPassData != null) ? c75KPassData.tau_pass : 0.0;
-    local fVal = (c75KPassData != null) ? c75KPassData.F : 0.0;
+    local kPass = (chainBuildFactor != null) ? chainBuildFactor.K_pass : 0;
+    local tauPass = (chainBuildFactor != null) ? chainBuildFactor.tau_pass : 0.0;
+    local fVal = (chainBuildFactor != null) ? chainBuildFactor.F : 0.0;
     local reason = (stopReason != null) ? stopReason : "list_end";
     OpexLogBottleneckProbe("phase=c75_pass year=" + year + " built=" + builtCount
         + " k_pass=" + kPass + " tau_pass=" + tauPass + " F=" + fVal
@@ -2843,7 +2843,7 @@ function OpexAI::_mainLoopProfiled()
     if (SCHED_IDLE_PROBE_ENABLED) OpexIdleProbeLoopBegin();
     OpexLoopProfFlushIfNewYear();
     OpexLoopProfAddRaw("turn", 0, 0);
-    if (ASYNC_REGEN_ENABLED && (this._po01cPending || this._po01cJob != null || OpexAsyncHasDeferredModeDue())) OpexAsyncRegenStep(this);
+    if (ASYNC_REGEN_ENABLED && (this._asyncGenerationPending || this._asyncGenerationJob != null || OpexAsyncHasDeferredModeDue())) OpexAsyncRegenStep(this);
     if (PROBE_SPAN_TRACE) {
       OpexSpanRescueOrphans();
       OpexSpanYearRoll();
@@ -2900,8 +2900,8 @@ function OpexAI::_mainLoopProfiled()
       while (catalogPending && OpexAirCatalogCanContinue(this, continuationTick)) {
         catalogPending = false;
         foreach (queuedTask in this._taskQueue) {
-          if (queuedTask.name == "catalog" && ("c78AirRebuild" in queuedTask)
-              && queuedTask.c78AirRebuild != null) {
+          if (queuedTask.name == "catalog" && ("airRebuildState" in queuedTask)
+              && queuedTask.airRebuildState != null) {
             if (spResume == null && PROBE_SPAN_TRACE) spResume = OpexSpanBegin("loop.c121_catalog_resume");
             catalogPending = true;
             continued = true;

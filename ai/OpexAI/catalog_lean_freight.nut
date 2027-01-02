@@ -101,7 +101,7 @@ function OpexCatalogFreightScan(s, unit, out, stats)
       if (originCargoWhy != null) ss = null;
     }
     if (originCargoShort && originCargoWhy == null) continue;
-    /* REVUE P0-2 (rival_fix_po01c, defaut 0) : meme correction rivale que OpexFreightCandidates
+    /* Meme correction de concurrence (0 par defaut) que dans OpexFreightCandidates
      * (candidates.nut), sur la source non servie apres liberation pour ce cargo. Une source
      * ramenee a 0 est rejetee par OpexMakeCandidate (noMonthly), comme dans l'original. */
     if (ASYNC_SUBTRACT_RIVAL_CARGO && ss == null)
@@ -155,7 +155,7 @@ function OpexCatalogFreightScan(s, unit, out, stats)
         if (originCargoShort) {
           candidate.originCargoShort <- true;
           if (DECISION_LOG) OpexDecide("ORIGIN_CARGO_SHORT_GOOD", "src=" + source.tile + " town=" + town.id
-              + " dist=" + distance + " cargo=" + cargo + " profit=" + candidate.profitAnnual + " eb14=1");
+              + " dist=" + distance + " cargo=" + cargo + " profit=" + candidate.profitAnnual + " rail_band=1");
         }
         out.append(candidate);
         unit.produced++;

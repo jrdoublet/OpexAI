@@ -66,7 +66,7 @@ class OpexRailPricePath extends OpexRailPath
       local premium = history.works + history.ground;
       if (bare == 0) {
         local span = 3;
-        local cells = this._v214RouteDist < span ? span : this._v214RouteDist;
+        local cells = this._fullRouteDistance < span ? span : this._fullRouteDistance;
         bare = cells * this._unit;
         local model = this._BridgeType(span);
         if (model >= 0) {
@@ -103,7 +103,7 @@ class OpexRailPricePath extends OpexRailPath
   }
 
   /* CmdBuildBridge facture le tablier EN PLUS du rail. Le pas d'entree
-   * et celui de sortie paient les tetes. Remplacer les forfaits V294,
+   * et celui de sortie paient les tetes. Remplacer les forfaits du traceur,
    * en gardant la longueur nue et les penalites de conduite. */
   function _StructCost(len, isBridge)
   {

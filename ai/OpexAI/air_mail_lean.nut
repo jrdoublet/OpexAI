@@ -24,7 +24,7 @@
  * limite d'avions du jeu aucun achat n'est possible : seules restent la purge et la vente a perte.
  * Les postaux disparus sont purges avant ces chiffrages, et non ligne apres ligne. */
 
-/* Tuiles que OpexAirB9TownUnionMonthly allait partager entre les gares (OpexAmlUnion). */
+/* Tuiles que OpexAirTownUnionMonthly partage entre les gares dans OpexAirMailLeanUnion. */
 AIR_MAIL_LEAN_TILES <- null;
 const MAIL_SHARED_STAGE = 2;
 const MAIL_STAGE_COUNT = 3;
@@ -141,7 +141,7 @@ function OpexAirMailLeanLine(owner, line, visit)
   local used = want.have + line.mailPlanes.len();
   if (used >= cap) return;
   if (used + want.count >= cap) {
-    /* Le creneau libre revient a la croissance pax (refus W non atteint ou cible C121). */
+    /* Reserver le creneau au renfort voyageurs si le stock ou la cible de flotte le justifient. */
     OpexAirMailLog("skip", line, -1, visit.waitingA, visit.waitingB, -1, 0, "pax_slot",
         " pax_want=" + want.count + " slots=" + (cap - used));
     return;
@@ -188,7 +188,7 @@ function OpexAirMailLeanLine(owner, line, visit)
   }
 }
 
-/* La croissance voyageurs passe avant l'achat au meilleur rendement (OpexD3Queue). Cette reserve ne
+/* Les renforts voyageurs passent avant l'achat au meilleur rendement (OpexMailQueueBuildCumul). Cette reserve ne
  * peut que reduire ce qu'un avion postal depense : si aucun n'est payable sans elle, le choix est
  * vide. Ce premier essai est muet, le choix final ecrit son journal. */
 function OpexAirMailLeanChoose(owner, now, visit)

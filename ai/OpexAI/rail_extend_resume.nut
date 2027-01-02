@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 jrdoublet
-/* rail_extend_resume bit 1 (defaut 0) : la recherche de place d'un evitement de plus va jusqu'au bout.
+/* rail_extend_resume bit 1 (au defaut) : la recherche de place d'un evitement de plus va jusqu'au bout.
  * OpexRailDensifyExtendPlan lit les places dans la garde SIDING_TOTAL_OPS, puis refuse la ligne tant
  * que ni ses rames ni le terrain ne changent, meme quand la garde a coupe avant les dernieres places.
  * Le premier evitement, lui, reprend ou la garde l'a coupe (OpexSidingShapeResume) : meme reprise ici.
@@ -76,7 +76,7 @@ function OpexRailDensifyPaxSelectResumed(owner, year)
 {
   if (OpexRailDensifyPaxSelectBeforeResumed(owner, year)) return true;
   if (!MODE_RAIL || owner == null || owner._lines == null) return false;
-  if (OpexRailGrowBusy(owner) || owner._v257Pending != null || owner._railExpansion != null
+  if (OpexRailGrowBusy(owner) || owner._locoReplacePending != null
       || (owner._railSearch != null && ("kind" in owner._railSearch) && owner._railSearch.kind == "upgrade"))
     return false;
   local lines = owner._lines, count = lines.len();

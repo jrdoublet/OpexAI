@@ -23,13 +23,16 @@ function OpexPlatformWithoutTrees(p)
 // Each execution quotes again, including after a geometry refresh.
 // A tree on either platform can trigger town rating restoration on
 // ground cleared earlier. Keep the entire original sequence in that case.
+// Bit 8: the restoration plants on bare tiles, cleared or not, so the bare
+// tiles next to a tree need no command either. Wooded tiles keep theirs.
 function OpexSimulateRailInfraCostClearing(plan, failure = null)
 {
   OPEX_PLATFORM_AUTO_CLEAR = false;
   local quote = OpexSimulateRailInfraCostBeforeClearing(plan, failure);
-  if (quote != null && OpexPlatformWithoutTrees(plan.planA) && OpexPlatformWithoutTrees(plan.planB) &&
+  if (quote != null && ((LAY_COMMANDS_LEAN & 8) ||
+      OpexPlatformWithoutTrees(plan.planA) && OpexPlatformWithoutTrees(plan.planB) &&
       (!("doubleTrack" in plan) || plan.doubleTrack != 1 ||
-       (OpexPlatformWithoutTrees(plan.planA2) && OpexPlatformWithoutTrees(plan.planB2)))) {
+       (OpexPlatformWithoutTrees(plan.planA2) && OpexPlatformWithoutTrees(plan.planB2))))) {
     OPEX_PLATFORM_AUTO_CLEAR = true;
   }
   return quote;

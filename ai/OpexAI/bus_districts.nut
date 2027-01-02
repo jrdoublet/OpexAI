@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 jrdoublet
-/* ROAD1Y-B2. Cache reconstructible : aucune reservation speculative ne
+/* Cache reconstructible des sites de bus. Aucune reservation speculative ne
  * survit au chantier. La carte est l'autorite, y compris apres Load. */
 /* Heuristiques historiques, sans derivation citee :
  * cache 90 jours, rayon sqrt(maisons) min 4, 12 sites/32 essais, budgets 120k/24k
@@ -20,7 +20,7 @@ function OpexBusDistrictOccupied(townId)
   return out;
 }
 
-/* Lot O, 19 P2-4. Une liste de nos gares par generation de candidats,
+/* Une liste de nos gares par generation de candidats,
  * avant le chrono du premier site. Cette passe ne fait que des sondages.
  * Grouper les identifiants dans l'ordre de la liste, puis relire les
  * quais de la seule ville demandee, comme dans OpexBusDistrictOccupied. */
@@ -197,7 +197,7 @@ function OpexBusDistrictSites(town, cargo, coverage)
   return out;
 }
 
-/* ROAD1Y : uniquement des routes deja raccordees, aucun terrassement ni
+/* Utiliser uniquement des routes deja raccordees, sans terrassement ni
  * branche morte. Les ordres existants vers A/B designent leur StationID :
  * les quais joints sont donc accessibles sans dupliquer les ordres. */
 function OpexBusDistrictBuildExtraStop(catalog, line, side, tiles)
@@ -305,11 +305,11 @@ function OpexBusDistrictBuildExtraStop(catalog, line, side, tiles)
   return out;
 }
 
-/* M1/M2 : un seul decompte physique, sans sommer PORTFOLIO et ROAD1Y.
+/* Compter chaque arret physique une seule fois, meme s'il figure dans les deux inventaires.
  * Reconstruit aussi les tuiles absentes d'une ancienne projection Save. */
 function OpexBusDistrictReconcileStops(line)
 {
-  line.road1yExtraStops <- [[], []];
+  line.extraRoadStops <- [[], []];
   for (local side = 0; side < 2; side++) {
     local root = side == 0 ? line.stationA : line.stationB;
     if (!AIRoad.IsRoadStationTile(root) || !AICompany.IsMine(AITile.GetOwner(root))) continue;
@@ -317,10 +317,10 @@ function OpexBusDistrictReconcileStops(line)
         ? AIStation.STATION_BUS_STOP : AIStation.STATION_TRUCK_STOP;
     local tiles = AITileList_StationType(AIStation.GetStationID(root), kind);
     for (local tile = tiles.Begin(); !tiles.IsEnd(); tile = tiles.Next()) {
-      if (("road1yExtraPending" in line) && tile == line.road1yExtraPending) continue;
-      if (tile != root) line.road1yExtraStops[side].append(tile);
+      if (("extraStopToRemove" in line) && tile == line.extraStopToRemove) continue;
+      if (tile != root) line.extraRoadStops[side].append(tile);
     }
-    local count = 1 + line.road1yExtraStops[side].len();
+    local count = 1 + line.extraRoadStops[side].len();
     if (side == 0) line.nStopsA = count;
     else line.nStopsB = count;
   }
@@ -328,33 +328,33 @@ function OpexBusDistrictReconcileStops(line)
 
 function OpexBusDistrictCleanupExtraStop(line)
 {
-  if (!("road1yExtraPending" in line) || line.road1yExtraPending < 0) return;
-  local tile = line.road1yExtraPending;
+  if (!("extraStopToRemove" in line) || line.extraStopToRemove < 0) return;
+  local tile = line.extraStopToRemove;
   if (!AIRoad.IsRoadStationTile(tile) || !AICompany.IsMine(AITile.GetOwner(tile))
-      || AIRoad.RemoveRoadStation(tile)) line.road1yExtraPending = -1;
+      || AIRoad.RemoveRoadStation(tile)) line.extraStopToRemove = -1;
 }
 
 function OpexBusDistrictManageStops(catalog, line, have, capacity, waitingA, waitingB, moving, month)
 {
   OpexBusDistrictReconcileStops(line);
-  if (("road1yExtraPending" in line) && line.road1yExtraPending >= 0) return;
+  if (("extraStopToRemove" in line) && line.extraStopToRemove >= 0) return;
   if (ROAD_BUS_EXTRA_STOPS_MAX <= 0 || capacity <= 0 || moving <= 0) return;
-  if (("road1yExtraMonth" in line) && line.road1yExtraMonth == month) return;
+  if (("extraStopAttemptMonth" in line) && line.extraStopAttemptMonth == month) return;
   local stops = line.nStopsA < line.nStopsB ? line.nStopsA : line.nStopsB;
   local cap = OpexRoadPhysicalVehicleCap(line.nStopsA, line.nStopsB);
-  // ROAD1Y_FLEET remplace le cap historique dans son chemin de refleet.
+  // ROAD_INITIAL_FLEET_SIZE fixe le plafond lors de la reconstitution de la flotte.
   if (ROAD_INITIAL_FLEET_SIZE > 0) cap = ROAD_INITIAL_FLEET_SIZE * stops;
   local waiting = waitingA > waitingB ? waitingA : waitingB;
   if (have < cap || waiting <= cap * capacity) return;
-  line.road1yExtraMonth <- month; // Echecs et manque de caisse dedupliques aussi.
-  if (!("road1yExtraStops" in line)) line.road1yExtraStops <- [[], []];
+  line.extraStopAttemptMonth <- month; // Echecs et manque de caisse dedupliques aussi.
+  if (!("extraRoadStops" in line)) line.extraRoadStops <- [[], []];
   // Les deux extremites limitantes sont concernees, meme un puits de fret.
   for (local side = 0; side < 2; side++) {
     local count = side == 0 ? line.nStopsA : line.nStopsB;
-    local tiles = line.road1yExtraStops[side];
+    local tiles = line.extraRoadStops[side];
     if (count > stops || count >= 1 + ROAD_BUS_EXTRA_STOPS_MAX) continue;
     local result = OpexBusDistrictBuildExtraStop(catalog, line, side, tiles);
-    if (result.reason == "ROLLBACK") line.road1yExtraPending <- result.tile;
+    if (result.reason == "ROLLBACK") line.extraStopToRemove <- result.tile;
     if (result.ok) {
       tiles.append(result.tile);
       if (side == 0) line.nStopsA++;
@@ -369,7 +369,7 @@ function OpexBusDistrictManageStops(catalog, line, have, capacity, waitingA, wai
   }
 }
 
-/* --- ROAD1Y_MAIL_ON_PAX : ligne MAIL fille sur paire de villes bus PAX rentable --- */
+/* Ligne postale fille sur une paire de villes desservies par une ligne de bus rentable. */
 
 function OpexBusDistrictOurTruckTiles(ai, townId)
 {
@@ -543,7 +543,7 @@ function OpexBusDistrictRefleetMail(ai, line, year)
   local mailCap = 2 * stops;
   if (ROAD_ONLY_STARTED && 12 > mailCap) mailCap = 12;
   local ym = year * 12 + AIDate.GetMonth(AIDate.GetCurrentDate());
-  if (("road1yMailRefleetMonth" in line) && line.road1yMailRefleetMonth == ym) return;
+  if (("roadMailRefleetMonth" in line) && line.roadMailRefleetMonth == ym) return;
   local capacity = liveCap > 0 ? liveCap : (("capacity" in line) ? line.capacity : 0);
   if (have >= mailCap || movingCount <= 0 || capacity <= 0 || totalWaiting < capacity) return;
   if (unitPrice <= 0 && ai._catalog != null && (line.cargo in ai._catalog.roadEngineByCargo))
@@ -558,7 +558,7 @@ function OpexBusDistrictRefleetMail(ai, line, year)
   local canPay = (money - cashReserve) / unitPrice;
   if (want > canPay) want = canPay;
   if (want <= 0) return;
-  line.road1yMailRefleetMonth <- ym;
+  line.roadMailRefleetMonth <- ym;
   local refill = OpexRoadRefleet(ai._catalog, line, have, have + want);
   if (refill.added > 0) {
     line.vehCount <- refill.after;
@@ -634,7 +634,7 @@ function OpexBusDistrictBuildMailChild(ai, parentLine, cashReserve)
   local siteA = OpexBusDistrictFindMailSite(ai, catalog, townA, parentLine.stationA, mailCargo);
   local siteB = siteA != null ? OpexBusDistrictFindMailSite(ai, catalog, townB, parentLine.stationB, mailCargo) : null;
   if (siteA == null || siteB == null) {
-    if (ROAD_ONLY_STARTED) parentLine.road1yMailNoSite <- 1;
+    if (ROAD_ONLY_STARTED) parentLine.roadMailSiteUnavailable <- 1;
     OpexDiagLog("ROAD1Y_MAIL action=fail parent=" + parentLine.lineId
         + " pair=" + townA + ":" + townB
         + " tiles=" + (siteA != null ? siteA.tile : -1) + ":" + (siteB != null ? siteB.tile : -1)
@@ -651,6 +651,7 @@ function OpexBusDistrictBuildMailChild(ai, parentLine, cashReserve)
     return false;
   }
   AIRoad.SetCurrentRoadType(catalog.roadType);
+  if (!MODE_ROAD || !OpexModeAllowedByGame("road")) return false;
   local okA = AIRoad.BuildDriveThroughRoadStation(siteA.tile, siteA.front,
       AIRoad.ROADVEHTYPE_TRUCK, AIStation.STATION_NEW);
   local validA = okA && AIRoad.IsRoadStationTile(siteA.tile)
@@ -701,12 +702,12 @@ function OpexBusDistrictBuildMailChild(ai, parentLine, cashReserve)
     OpexRoadSpreadBuildStops(catalog, spreadLine, "B", AIRoad.ROADVEHTYPE_TRUCK, 2);
     OpexRoadSpreadMarkDone(spreadLine, AIDate.GetCurrentDate());
     mailSatellites = [];
-    if ("road1ySpreadA" in spreadLine) {
-      foreach (tile in spreadLine.road1ySpreadA)
+    if ("catchmentStopsA" in spreadLine) {
+      foreach (tile in spreadLine.catchmentStopsA)
         mailSatellites.append({ tile = tile, id = stIdA });
     }
-    if ("road1ySpreadB" in spreadLine) {
-      foreach (tile in spreadLine.road1ySpreadB)
+    if ("catchmentStopsB" in spreadLine) {
+      foreach (tile in spreadLine.catchmentStopsB)
         mailSatellites.append({ tile = tile, id = stIdB });
     }
   }
@@ -714,8 +715,9 @@ function OpexBusDistrictBuildMailChild(ai, parentLine, cashReserve)
       && AICompany.GetBankBalance(AICompany.COMPANY_SELF) >= cashReserve + 2 * engine.price
       && OpexVehicleSlotAvailable(AIVehicle.VT_ROAD, 2)) ? 2 : 1;
   local built = [];
-  local first = AIVehicle.BuildVehicleWithRefit(parentLine.depot, engine.id, mailCargo);
-  if (!AIVehicle.IsValidVehicle(first)) {
+  local first = OpexModeAllowedByGame("road")
+      ? AIVehicle.BuildVehicleWithRefit(parentLine.depot, engine.id, mailCargo) : null;
+  if (first == null || !AIVehicle.IsValidVehicle(first)) {
     OpexRoadRollback(siteA.tile, siteB.tile, null, built, null, mailSatellites);
     OpexDiagLog("ROAD1Y_MAIL action=fail parent=" + parentLine.lineId
         + " pair=" + townA + ":" + townB + " tiles=" + siteA.tile + ":" + siteB.tile
@@ -736,7 +738,7 @@ function OpexBusDistrictBuildMailChild(ai, parentLine, cashReserve)
         + " mail_vol=" + mailVol + " vans=0 reason=ORDERS");
     return false;
   }
-  if (wantVans == 2) {
+  if (wantVans == 2 && OpexModeAllowedByGame("road")) {
     local second = AIVehicle.CloneVehicle(parentLine.depot, first, true);
     if (AIVehicle.IsValidVehicle(second)) built.append(second);
   }
@@ -798,7 +800,7 @@ function OpexBusDistrictBuildMailChild(ai, parentLine, cashReserve)
 }
 
 /* Route seule : jusqu'a 4 parents PAX par passe, en sautant un parent sans
- * site MAIL. Un seul succes. Sinon, OpexRoad1yMailStep garde le parent unique. */
+ * site postal. Un seul succes. Sinon, OpexBusDistrictStepMail garde le parent unique. */
 function OpexBusDistrictMailStepGap(ai, cashReserve, activeParents, activePairs, ym)
 {
   local attempts = 0;
@@ -811,8 +813,8 @@ function OpexBusDistrictMailStepGap(ai, cashReserve, activeParents, activePairs,
       if (!("kind" in line) || line.kind != "pax") continue;
       if (("deadStreak" in line) && line.deadStreak > 0) continue;
       if (line.lineId in activeParents) continue;
-      if (("road1yMailTryMonth" in line) && line.road1yMailTryMonth == ym) continue;
-      if (("road1yMailNoSite" in line) && line.road1yMailNoSite != 0) continue;
+      if (("roadMailAttemptMonth" in line) && line.roadMailAttemptMonth == ym) continue;
+      if (("roadMailSiteUnavailable" in line) && line.roadMailSiteUnavailable != 0) continue;
       local ta = ("srcTown" in line) ? line.srcTown : -1;
       local tb = ("dstTown" in line) ? line.dstTown : -1;
       if (ta < 0 || tb < 0 || ta == tb) continue;
@@ -844,7 +846,7 @@ function OpexBusDistrictMailStepGap(ai, cashReserve, activeParents, activePairs,
       }
     }
     if (bestLine == null) return;
-    bestLine.road1yMailTryMonth <- ym;
+    bestLine.roadMailAttemptMonth <- ym;
     attempts++;
     if (OpexBusDistrictBuildMailChild(ai, bestLine, cashReserve)) return;
   }
@@ -890,7 +892,7 @@ function OpexBusDistrictStepMail(ai, year)
     if (!("kind" in line) || line.kind != "pax") continue;
     if (("deadStreak" in line) && line.deadStreak > 0) continue;
     if (line.lineId in activeParents) continue;
-    if (("road1yMailTryMonth" in line) && line.road1yMailTryMonth == ym) continue;
+    if (("roadMailAttemptMonth" in line) && line.roadMailAttemptMonth == ym) continue;
     local ta = ("srcTown" in line) ? line.srcTown : -1;
     local tb = ("dstTown" in line) ? line.dstTown : -1;
     if (ta < 0 || tb < 0 || ta == tb) continue;
@@ -922,11 +924,11 @@ function OpexBusDistrictStepMail(ai, year)
     }
   }
   if (bestParent == null) return;
-  bestParent.road1yMailTryMonth <- ym;
+  bestParent.roadMailAttemptMonth <- ym;
   OpexBusDistrictBuildMailChild(ai, bestParent, cashReserve);
 }
 
-/* ROAD1Y: realloue les bus des lignes PAX faibles (< 1500 GBP/bus)
+/* Reaffecter les bus des lignes voyageurs peu rentables (< 1500 GBP/bus)
  * vers les lignes PAX fortes saturees par les passagers en attente.
  * Une vente et un achat de clone ont des prix distincts. Le clone est achete avant la vente : la caisse doit payer cet achat brut. */
 function OpexBusDistrictReleaseStopped(ai, keepLineId = -1)
@@ -937,12 +939,12 @@ function OpexBusDistrictReleaseStopped(ai, keepLineId = -1)
     if (!("mode" in line) || line.mode != "road") continue;
     if (!("kind" in line) || line.kind != "pax") continue;
     if (line.lineId == keepLineId) continue;
-    if (!("road1yWeakDepotVeh" in line) || line.road1yWeakDepotVeh < 0) continue;
-    local dv = line.road1yWeakDepotVeh;
+    if (!("busPendingReassignment" in line) || line.busPendingReassignment < 0) continue;
+    local dv = line.busPendingReassignment;
     if (!AIVehicle.IsValidVehicle(dv)) {
-      line.road1yWeakDepotVeh = -1;
+      line.busPendingReassignment = -1;
     } else if (AIVehicle.IsStoppedInDepot(dv)) {
-      if (AIVehicle.StartStopVehicle(dv)) line.road1yWeakDepotVeh = -1;
+      if (AIVehicle.StartStopVehicle(dv)) line.busPendingReassignment = -1;
     }
   }
 }
@@ -1072,14 +1074,18 @@ function OpexBusDistrictReallocWeak(ai, year)
 
     if (inDepot != null) {
       // Un seul marqueur par ligne : terminer une reprise avant un autre achat.
-      if (("road1yWeakDepotVeh" in bestStrong) && bestStrong.road1yWeakDepotVeh >= 0
-          && AIVehicle.IsValidVehicle(bestStrong.road1yWeakDepotVeh)
-          && (AIVehicle.IsStoppedInDepot(bestStrong.road1yWeakDepotVeh)
-              || AIOrder.IsGotoDepotOrder(bestStrong.road1yWeakDepotVeh, AIOrder.ORDER_CURRENT))) {
+      if (("busPendingReassignment" in bestStrong) && bestStrong.busPendingReassignment >= 0
+          && AIVehicle.IsValidVehicle(bestStrong.busPendingReassignment)
+          && (AIVehicle.IsStoppedInDepot(bestStrong.busPendingReassignment)
+              || AIOrder.IsGotoDepotOrder(bestStrong.busPendingReassignment, AIOrder.ORDER_CURRENT))) {
         OpexBusDistrictReleaseStopped(ai);
         return;
       }
       // Cloner AVANT de vendre pour eviter une perte seche si CloneVehicle echoue.
+      if (!MODE_ROAD || !OpexModeAllowedByGame("road")) {
+        OpexBusDistrictReleaseStopped(ai);
+        return;
+      }
       local newVeh = AIVehicle.CloneVehicle(bestStrong.depot, bestTemplate, true);
       if (AIVehicle.IsValidVehicle(newVeh)) {
         if (!AIVehicle.StartStopVehicle(newVeh)) {
@@ -1087,10 +1093,10 @@ function OpexBusDistrictReallocWeak(ai, year)
           local kept = AIVehicle.IsStoppedInDepot(newVeh) && !AIVehicle.SellVehicle(newVeh)
               && AIVehicle.IsValidVehicle(newVeh);
           if (kept && ("vehCount" in bestStrong)) bestStrong.vehCount++;
-          line.road1yWeakDepotVeh <- inDepot;
+          line.busPendingReassignment <- inDepot;
           OpexBusDistrictReleaseStopped(ai);
           // La vente a echoue : reprendre le demarrage au prochain passage.
-          if (kept) bestStrong.road1yWeakDepotVeh <- newVeh;
+          if (kept) bestStrong.busPendingReassignment <- newVeh;
           return;
         }
         if ("vehCount" in bestStrong) bestStrong.vehCount++;
@@ -1099,7 +1105,7 @@ function OpexBusDistrictReallocWeak(ai, year)
         } else {
           AIVehicle.StartStopVehicle(inDepot);
         }
-        if ("road1yWeakDepotVeh" in line) line.road1yWeakDepotVeh = -1;
+        if ("busPendingReassignment" in line) line.busPendingReassignment = -1;
         if (DECISION_LOG) {
           OpexDecide("ROAD1Y_WEAK", "action=transfer from_line=" + line.lineId
               + " to_line=" + bestStrong.lineId + " old_veh=" + inDepot
@@ -1110,14 +1116,14 @@ function OpexBusDistrictReallocWeak(ai, year)
         return;
       }
       AIVehicle.StartStopVehicle(inDepot);
-      if ("road1yWeakDepotVeh" in line) line.road1yWeakDepotVeh = -1;
+      if ("busPendingReassignment" in line) line.busPendingReassignment = -1;
       continue;
     } else {
       // Envoyer le dernier bus mature au depot
       local victim = eligible[eligible.len() - 1];
       if (AIVehicle.IsValidVehicle(victim) && !AIVehicle.IsStoppedInDepot(victim)) {
         AIVehicle.SendVehicleToDepot(victim);
-        line.rawset("road1yWeakDepotVeh", victim);
+        line.rawset("busPendingReassignment", victim);
         OpexBusDistrictReleaseStopped(ai, line.lineId);
         if (DECISION_LOG) {
           OpexDecide("ROAD1Y_WEAK", "action=send_depot line=" + line.lineId

@@ -20,6 +20,11 @@ function OpexExecuteRailPlanBatched(catalog, budget, candidate, plan)
 function OpexBuildTrainsBatched(catalog, cargo, kind, depot, a, b, wanted, loco, n, platform,
                          startVehicles = true, cargo2 = -1, n2 = 0)
 {
+  if (!MODE_RAIL || !OpexModeAllowedByGame("rail")) {
+    OPEX_LAY_TRAINS.first = false;
+    return { built = 0, vehicles = [], rollbackVehicles = [], failed = true,
+             failure = "VEHICLE", error = 0, diag = null };
+  }
   if (OPEX_LAY_TRAINS.first) {
     OPEX_LAY_TRAINS.first = false;
     return OpexBuildLayTrain(catalog, cargo, kind, depot, a, b, wanted, loco, n, platform,

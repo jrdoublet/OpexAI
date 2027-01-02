@@ -59,10 +59,10 @@ function OpexAirportFeederRecordRecovery(owner, plan, result, year, createdSourc
     OpexSaveProjectionDrop(owner, existing);
     return existing;
   }
+  owner._nextLineId++;
   owner._lines.append(ticket);
   plan.pendingLineId <- ticket.lineId;
   plan.recoveryTicket <- ticket;
-  owner._nextLineId++;
   OpexSaveProjectionDrop(owner, ticket);
   owner._bumpLayerRevision("lines", false);
   if (DECISION_LOG) OpexDecide("AIRPORT_FEEDER_RECOVERY", "mode=road line="
@@ -71,19 +71,96 @@ function OpexAirportFeederRecordRecovery(owner, plan, result, year, createdSourc
   return ticket;
 }
 
+// A reload can interrupt either order, departure or publication again. Do
+// not sell, redirect or pay again when the service cannot be identified.
+function OpexResumeFeeder(owner, line, index)
+{
+  local t = line.feederDelivery;
+  local v = t.vehicle;
+  if (v == null || !AIVehicle.IsValidVehicle(v) || AIVehicle.GetVehicleType(v) != AIVehicle.VT_ROAD
+      || AIVehicle.GetUnitNumber(v) != t.unit || AIVehicle.GetEngineType(v) != t.engine
+      || AIVehicle.GetState(v) == AIVehicle.VS_CRASHED || AIVehicle.GetCapacity(v, line.cargo) <= 0
+      || !AIRoad.RoadVehHasPowerOnRoad(AIVehicle.GetRoadType(v), t.roadType)) return false;
+  local expanding = "cityExpansionLineId" in line;
+  local target = null;
+  if (expanding) {
+    foreach (other in owner._lines) {
+      if (!("lineId" in other) || other.lineId != line.cityExpansionLineId
+          || !("purpose" in other) || other.purpose != "city_feeder" || other.scrapping
+          || other.stationA != line.sourceStopTile || other.stationB != line.stationB
+          || other.cargo != line.cargo) continue;
+      if (target != null) return false;
+      target = other;
+    }
+    if (target == null) return false;
+  }
+  // Identity repair may already have linked the bus via both orders,
+  // even when Save interrupted the command just before departure.
+  local attached = false;
+  if (expanding) foreach (known in target.vehicles) if (known == v) attached = true;
+  if (OpexPurchaseClaimed(owner, owner._lines, line, v, attached ? target : null)) return false;
+  local stopped = AIVehicle.IsStoppedInDepot(v);
+  local n = AIOrder.GetOrderCount(v);
+  if (n < 0 || n > 2 || (n < 2 && !stopped) || (stopped && AIVehicle.GetLocation(v) != t.hangar)) return false;
+  if (n < 2) foreach (peer, ignored in AIVehicleList_SharedOrders(v)) if (peer != v) return false;
+  local tiles = [line.sourceStopTile, line.stationB];
+  local stations = [t.source, t.hub];
+  local flags = [AIOrder.OF_NON_STOP_INTERMEDIATE | (t.city ? AIOrder.OF_FULL_LOAD_ANY : AIOrder.OF_NONE),
+      AIOrder.OF_TRANSFER | AIOrder.OF_NO_LOAD | AIOrder.OF_NON_STOP_INTERMEDIATE];
+  foreach (i, tile in tiles) {
+    if (!AIRoad.IsRoadStationTile(tile) || !AICompany.IsMine(AITile.GetOwner(tile))
+        || AIStation.GetStationID(tile) != stations[i]) return false;
+    if (i < n && (!AIOrder.IsGotoStationOrder(v, i) || AIOrder.GetOrderFlags(v, i) != flags[i]
+        || AIStation.GetStationID(AIOrder.GetOrderDestination(v, i)) != stations[i])) return false;
+  }
+  for (local i = n; i < tiles.len(); i++)
+    if (!AIOrder.AreOrderFlagsValid(tiles[i], flags[i]) || !AIOrder.AppendOrder(v, tiles[i], flags[i])) return false;
+  if (stopped && !AIVehicle.StartStopVehicle(v)) return false;
+  if (expanding) {
+    OpexSaveProjectionDrop(owner, target);
+    target.cityDemand = t.production;
+    if (!attached) target.vehicles.append(v);
+    target.trains = target.vehicles.len();
+    target.vehCount = target.trains;
+    target.predTrains = target.trains;
+    if ("_prepareSaveRemoval" in owner) owner._prepareSaveRemoval(index);
+    owner._lines.remove(index);
+    OpexSaveProjectionDrop(owner, line);
+    owner._bumpLayerRevision("lines", false);
+    return true;
+  }
+  local plan = { pendingLineId = line.lineId, sourceStop = line.sourceStopTile, hubStop = line.stationB,
+      townId = line.sourceTownId, airportTile = line.originB, depot = line.depot, cargo = line.cargo,
+      newDepot = line.createdDepot, newRoadEdges = line.newRoadEdges, newDepotStubBuilt = line.newDepotStubBuilt,
+      depotFront = line.depotFront, cityFeeder = t.city, centre = t.centre, parentId = t.route,
+      scoreQuote = t.quote, scoreEngine = t.engine };
+  if (t.city) {
+    plan.production <- t.production;
+    plan.monthly <- t.production;
+    plan.parentMode <- t.parentMode;
+    plan.residual <- t.residual;
+    plan.parentStats <- { load = t.load, cap = t.cap };
+  }
+  local result = { vehicle = v, parentLine = t.route, actualCost = t.price, hubStation = t.hub };
+  return OpexAirportFeederRegisterBuilt(owner, plan, result, line.year, line.createdSourceStop);
+}
+
 function OpexAirportFeederRecover(owner)
 {
   local pending = false;
   for (local i = owner._lines.len() - 1; i >= 0; i--) {
     local line = owner._lines[i];
     if (!("purpose" in line) || line.purpose != "airport_feeder_recovery") continue;
+    if ("feederDelivery" in line) {
+      OpexResumeFeeder(owner, line, i);
+      continue;
+    }
     local v = ("vehicle" in line) ? line.vehicle : null;
-    if (v != null && AIVehicle.IsValidVehicle(v)) {
-      /* Vehicle IDs are recycled in OpenTTD. A stale ticket must NEVER
-       * sell another line's bus after Load or change of opt-in settings. */
+    // A non-road vehicle cannot be the failed bus. A save inside
+    // SellVehicle can leave its number on the ticket after reuse.
+    if (v != null && AIVehicle.IsValidVehicle(v) && AIVehicle.GetVehicleType(v) == AIVehicle.VT_ROAD) {
       local ours = AIVehicleList();
       if (!ours.HasItem(v)
-          || AIVehicle.GetVehicleType(v) != AIVehicle.VT_ROAD
           || !("recoveryEngine" in line) || line.recoveryEngine < 0
           || AIVehicle.GetEngineType(v) != line.recoveryEngine) {
         pending = true;
@@ -156,8 +233,21 @@ function OpexAirportFeederRecover(owner)
             || sid == AIStation.GetStationID(line.stationB)
             || AIVehicleList_Station(sid).Count() != 0
             || !AIRoad.RemoveRoadStation(source)) {
-          pending = true;
-          continue;
+          // Keep the sale pass exclusive. A stop alone needs no purchase lock.
+          if (v != null) { pending = true; continue; }
+          local tileOwner = AITile.GetOwner(source);
+          if (AICompany.IsMine(tileOwner) && sid == expected) {
+            if (DECISION_LOG) {
+              local hub = sid == AIStation.GetStationID(line.stationB);
+              local visits = AIVehicleList_Station(sid).Count();
+              OpexDecide("AIRPORT_FEEDER_RECOVERY", "mode=road action=retry line=" + line.lineId
+                  + " reason=" + (hub ? "hub" : (visits ? "visited" : "refused"))
+                  + " owner=" + tileOwner + " station=" + sid + " expected=" + expected
+                  + " visits=" + visits + " error=" + (hub || visits ? "none" : AIError.GetLastErrorString()));
+            }
+            continue;
+          }
+          // The original stop is gone. Never retry against its replacement.
         }
         OpexAirInvalidateSiteValidity();
       }
@@ -390,12 +480,16 @@ function OpexAirportFeederTryNewSource(owner, year, suppliedPlan = null)
    * (or a drive-through stop whose removal leaves the road in place); no
    * airport was replaced. Remove ONLY our new unused station. */
   local cleanedStop = AIRoad.RemoveRoadStation(plan.sourceStop);
+  if (cleanedStop) {
+    plan.recoveryTicket.createdSourceStop = false;
+    OpexSaveProjectionDrop(owner, plan.recoveryTicket);
+  }
   local cleanedDepot = !("newDepot" in plan) || !plan.newDepot
       || OpexAirportFeederRollbackDepot(plan);
   local cleanedRoad = !("newRoadEdges" in plan)
       || OpexAirportFeederRollbackRoadEdges(plan.newRoadEdges);
   if (!cleanedStop || !cleanedDepot || !cleanedRoad)
-    OpexAirportFeederRecordRecovery(owner, plan, r, year, true);
+    OpexAirportFeederRecordRecovery(owner, plan, r, year, !cleanedStop);
   OpexAirInvalidateSiteValidity();
   return false;
 }

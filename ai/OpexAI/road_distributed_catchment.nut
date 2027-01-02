@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 jrdoublet
-/* Distributed catchment, independent of ROAD100 satellite accounting. */
+/* Distributed catchment, independent of satellite stop accounting. */
 function OpexRoadSpreadCompareAccept(a, b)
 {
   if (a.acceptance != b.acceptance) return a.acceptance > b.acceptance ? -1 : 1;
@@ -21,7 +21,7 @@ function OpexRoadSpreadCountStops(line)
 
 function OpexRoadSpreadCopyFields(src, dst)
 {
-  foreach (key in ["road1ySpreadA", "road1ySpreadB", "road1ySpreadDone"])
+  foreach (key in ["catchmentStopsA", "catchmentStopsB", "catchmentReviewDate"])
     if (key in src) dst.rawset(key, src[key]);
 }
 
@@ -40,7 +40,7 @@ function OpexRoadSpreadBuildStops(catalog, line, end, vehType = null, maxStops =
   } else {
     if (line.kind != "pax" || !AICargo.HasCargoClass(line.cargo, AICargo.CC_PASSENGERS)) return;
   }
-  local key = "road1ySpread" + end;
+  local key = "catchmentStops" + end;
   if (!(key in line)) line.rawset(key, []);
   local root = end == "A" ? line.stationA : line.stationB;
   local candidates = [];
@@ -132,7 +132,7 @@ function OpexRoadSpreadBuildStops(catalog, line, end, vehType = null, maxStops =
     }
   } while (false);
   OpexRoadSpreadCountStops(line);
-  if (refused == "CASH") line.rawset("road1ySpreadCash", true);
+  if (refused == "CASH") line.rawset("catchmentNeedsCash", true);
   local kindTag = isMail ? "mail" : "pax";
   if (DECISION_LOG) OpexDecide("ROAD1Y_SPREAD",
       "line=" + (("lineId" in line) ? line.lineId : root)
@@ -155,10 +155,10 @@ function OpexRoadSpreadIsDue(date, now)
  * by the monthly catch-up instead of waiting five years. */
 function OpexRoadSpreadMarkDone(line, now)
 {
-  local cash = ("road1ySpreadCash" in line) && line.road1ySpreadCash;
-  if ("road1ySpreadCash" in line) delete line.road1ySpreadCash;
-  if (!cash) line.road1ySpreadDone <- now;
-  else if ("road1ySpreadDone" in line) delete line.road1ySpreadDone;
+  local cash = ("catchmentNeedsCash" in line) && line.catchmentNeedsCash;
+  if ("catchmentNeedsCash" in line) delete line.catchmentNeedsCash;
+  if (!cash) line.catchmentReviewDate <- now;
+  else if ("catchmentReviewDate" in line) delete line.catchmentReviewDate;
 }
 
 ROAD_SPREAD_LAST_MONTH <- -1;
@@ -171,8 +171,8 @@ function OpexRoadSpreadStep(ai)
   if (ROAD_SPREAD_LAST_MONTH == month) return;
   // Derive monthly throttling from persistent line dates, including after Load.
   foreach (line in ai._lines) {
-    if (!("road1ySpreadDone" in line)) continue;
-    local date = line.road1ySpreadDone;
+    if (!("catchmentReviewDate" in line)) continue;
+    local date = line.catchmentReviewDate;
     if (AIDate.GetYear(date) * 12 + AIDate.GetMonth(date) == month) return;
   }
   foreach (line in ai._lines) {
@@ -181,7 +181,7 @@ function OpexRoadSpreadStep(ai)
         || (line.kind != "pax" && line.kind != "mail_pax")
         || (line.kind == "mail_pax" && !ROAD_ONLY_STARTED)
         || (("scrapping" in line) && line.scrapping)
-        || (("road1ySpreadDone" in line) && !OpexRoadSpreadIsDue(line.road1ySpreadDone, now))) continue;
+        || (("catchmentReviewDate" in line) && !OpexRoadSpreadIsDue(line.catchmentReviewDate, now))) continue;
     if (ai._saveProjection != null) OpexSaveProjectionDrop(ai, line);
     OpexRoadSpreadBuildStops(ai._catalog, line, "A");
     OpexRoadSpreadBuildStops(ai._catalog, line, "B");

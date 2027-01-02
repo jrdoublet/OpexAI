@@ -5,31 +5,41 @@
 // Attendre alors le bilan du nouveau palier pour ne pas effacer sa mesure.
 function OpexAirObservedService(line, year)
 {
-  if (!("lastProfit" in line) || line.lastProfit <= 0) return "O";
-  if (!("buildDate" in line) || line.buildDate <= 0
-      || (("lastAirFleetYear" in line) && !("lastAirFleetDate" in line)))
+  if ("lastAirFleetYear" in line)
     return OpexAirCalendarObservation(line, year);
-
-  local changed = ("lastAirFleetDate" in line) ? line.lastAirFleetDate : line.buildDate;
-  local start = AIDate.GetDate(year - 1, 1, 1);
-  // Un renfort du premier janvier peut suivre le bilan du meme jour.
-  if ("lastAirFleetYear" in line) return changed < start ? null : "Y";
-  if (changed <= start) return null;
-
-  // Une annee de service du jeu, comme pour le bilan des vehicules.
-  const SERVICE_YEAR_DAYS = 365;
   local now = AIDate.GetCurrentDate();
-  if (now - changed < SERVICE_YEAR_DAYS || !("vehicles" in line) || line.vehicles == null
-      || !("trains0" in line) || line.vehicles.len() != line.trains0) return "O";
-  local profit = 0;
-  foreach (v in line.vehicles) {
-    if (!AIVehicle.IsValidVehicle(v) || AIVehicle.GetState(v) == AIVehicle.VS_CRASHED) return "O";
-    local age = AIVehicle.GetAge(v);
-    if (age < SERVICE_YEAR_DAYS || now - age < start) return "O";
-    profit += AIVehicle.GetProfitLastYear(v) + AIVehicle.GetProfitThisYear(v);
+  if (!("buildDate" in line) || line.buildDate <= 0) {
+    if (OpexAirCalendarObservation(line, year) != null) return "O";
+  } else {
+    if (now - line.buildDate < AIR_SERVICE_YEAR_DAYS) return "O";
+    if (line.buildDate > AIDate.GetDate(year - 1, 1, 1)
+        && (!("trains0" in line) || !("vehicles" in line) || line.vehicles == null
+            || line.vehicles.len() != line.trains0)) return "O";
   }
-  return profit > 0 ? null : "O";
+  return OpexAirGrowthReference(line, now, true) != null ? null : "O";
+}
+
+// Le raccourci de croissance et la file du courrier doivent tous deux
+// passer par OpexAirFleetObservation, meme si les premiers vols sont pleins.
+function OpexAirWaitForService(line)
+{
+  return false;
 }
 
 ::OpexAirCalendarObservation <- OpexAirFleetObservation;
 ::OpexAirFleetObservation = OpexAirObservedService;
+::OpexAirFirstLiveBalanced = OpexAirWaitForService;
+
+// Au-dela de la cible, le stock permet de proposer un premier renfort
+// sans passer par le calendrier. Verifier aussi les avions de cette ligne.
+function OpexAirStockMargin(line, catalog, have, neighbours)
+{
+  if (line != null && !("lastAirFleetYear" in line)
+      && (!("targetAirPlanes" in line) || have >= line.targetAirPlanes)
+      && OpexAirObservedService(line, AIDate.GetYear(AIDate.GetCurrentDate())) != null)
+    return null;
+  return OpexAirMarginBeforeService(line, catalog, have, neighbours);
+}
+
+::OpexAirMarginBeforeService <- OpexAirMarginalNextPlane;
+::OpexAirMarginalNextPlane = OpexAirStockMargin;

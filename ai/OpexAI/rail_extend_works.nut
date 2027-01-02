@@ -1,20 +1,29 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 jrdoublet
-/* rail_extend_resume bit 2 (defaut 0) : le chantier d'un evitement de plus s'ouvre des que sa place est libre.
+/* rail_extend_resume bit 2 (au defaut) : le chantier d'un evitement de plus s'ouvre des que sa place est libre.
  * OpexRailServiceRatingTickDirect garde une rame au depot tant que les autres rames de la ligne ne sont pas
  * arretees ensemble en gare ou au depot, puis annule (extend_traffic) : avec deux autres rames, la moitie des
  * chantiers est perdue ; avec trois, pres des deux tiers. Or le jeu ne refuse une aiguille que sous une rame,
  * et une rame dont un signal neuf coupe la reservation reprend aussitot son chemin, par l'une ou l'autre voie.
  * Seules comptent donc les rames qui peuvent etre sur le chantier avant la fin des travaux : longueur de la
- * rame, plus sa course d'une journee a pleine vitesse (0.036 case par jour et par km/h). Les travaux prennent
- * une commande, donc un tick, par piece et par signal, et une journee compte 74 ticks. */
+ * rame, plus sa course a pleine vitesse (0.036 case par jour et par km/h). */
 function OpexRailGrowTrafficNearby(line)
 {
   local plan = RAIL_SERVICE_RATING_HOLD.owner._trainGrowthState.pending.loopPlan;
+  // Garder la journee historique au defaut (2) et au-dessus, meme pour plusieurs evitements.
+  local speed = AIGameSettings.GetValue("difficulty.competitor_speed");
+  local travel = 0.036;
+  if (speed < 2) {
+    // Une commande par tour (ai_core.cpp), 74 ticks par jour (timer_game_tick.h).
+    local commands = plan.pieces.len();
+    foreach (signal in plan.signals) if (signal.before != signal.type) commands++;
+    local ticks = commands * (1 << (4 - speed));
+    if (ticks > 74) travel *= ticks / 74.0;
+  }
   local works = {}, near = [];
   foreach (piece in plan.pieces) works.rawset(piece.cur, true);
   foreach (train in OpexRailLoopLiveVehicles(line)) {
-    local reach = AIVehicle.GetLength(train) / 16.0 + 0.036 * AIEngine.GetMaxSpeed(AIVehicle.GetEngineType(train));
+    local reach = AIVehicle.GetLength(train) / 16.0 + travel * AIEngine.GetMaxSpeed(AIVehicle.GetEngineType(train));
     local at = AIVehicle.GetLocation(train);
     local far = -1;  // dans un ouvrage, le jeu ne donne que le bout d'entree
     if (AIBridge.IsBridgeTile(at)) far = AIBridge.GetOtherBridgeEnd(at);

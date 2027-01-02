@@ -62,7 +62,7 @@ function OpexSidingShapeLast(route, first, need, maxLast)
   return -1;
 }
 
-/* Voie principale a une aiguille en pointe (OpexV284Trace, mainAtSwitch) :
+/* Voie principale a une aiguille en pointe (OpexRailGrowTraceTrack, mainAtSwitch)
  * la suite absente des embranchements connus si exactement une y figure,
  * sinon la suite droite du traceur. */
 function OpexSidingShapeMainOf(branches, firstRouteTile, secondRouteTile, straight)
@@ -308,12 +308,14 @@ function OpexSidingShapeAstarLoop(route, first, last, length, need, found, reser
   return { loop = OpexSidingShapeLoop(route, first, last, length, path, ops, k, 0), k = k };
 }
 
-/* Assemblage du plan V284, copie de celui de l'ancien planificateur classique, plus
- * branches (pieces d'embranchement, pour OpexV284Trace) et shapeLog (journal,
- * retire du plan avant toute sauvegarde par OpexV284DensifyBegin). */
+/* Assemblage du plan d'evitement avec les elements du plan classique et deux champs supplementaires,
+ * branches (pieces d'embranchement, pour OpexRailGrowTraceTrack) et shapeLog (journal,
+ * retire du plan avant toute sauvegarde par OpexRailDensifyBegin). */
 function OpexSidingShapePlan(line, route, length, loop, via, fields, stats)
 {
   local pieces = [], quote = 0, pieceQuote = 0;
+  // Only the passenger service proxy requests a saved price per command.
+  local itemized = "paxItemized" in line;
   foreach (op in loop.ops) {
     quote += op.quote;
     if (op.kind == "depot") continue;
@@ -321,10 +323,13 @@ function OpexSidingShapePlan(line, route, length, loop, via, fields, stats)
         && (op.next == loop.depot.tile || op.prev == loop.depot.tile)) continue;
     pieceQuote += op.quote;
     pieces.append({ prev = op.prev, cur = op.tile, next = op.next, before = op.before });
+    if (itemized) pieces.top().quote <- op.quote;
   }
   foreach (signal in loop.signals) {
     signal.before <- AIRail.GetSignalType(signal.tile, signal.front);
-    quote += AIRail.GetBuildCost(AIRail.GetCurrentRailType(), AIRail.BT_SIGNAL);
+    local price = AIRail.GetBuildCost(AIRail.GetCurrentRailType(), AIRail.BT_SIGNAL);
+    if (itemized) signal.rawset("quote", price);
+    quote += price;
   }
   local resPlan = { pieces = pieces, signals = loop.signals, quote = quote, started = false, ready = false };
   if ((RAIL_DEPOT_PLACE & 4) != 0 && loop.depot != null && ("prev" in loop.depot)) {
@@ -787,7 +792,7 @@ function OpexSidingShapeResume(line, route, length, minFirst, maxFirst, rejects,
     dists = [1, 1, 1, 1, 2, 2, 2, 2],
     /* Tables de la tranche, creees une fois ici : at (case -> index, toute
      * la route), causes et stops (OpexRSShapeBlock), steps et gaps
-     * (OpexRSShapeLast2), prof (OpexRSShapePass1). */
+     * (OpexSidingShapeLastCached), prof (OpexSidingShapeDirectPass). */
     at = {}, causes = {}, stops = {}, steps = {}, gaps = {},
     prof = { p_ready = 0, p_direct = 0, p_switch = 0, p_shift = 0 } };
   foreach (j, tile in route) ctx.at.rawset(tile, j);

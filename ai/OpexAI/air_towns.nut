@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 jrdoublet
-/* Module AIR extrait de builder_air.nut (R11) : selection des villes, creneaux C83/V95 et hygiene des candidats. */
+/* Module AIR extrait de builder_air.nut. Selection des villes, creneaux aeroportuaires et validite des candidats. */
 /* Les plus grosses villes, sans trier le catalogue lui-meme. L'insertion est deterministe et
  * garde l'ordre d'enumeration d'OpenTTD en cas d'egalite de population. */
 function OpexAirSortedTowns(towns)
@@ -39,7 +39,7 @@ function OpexAirSortedTownsBinary(towns)
 
 /* Origines fixes pendant UN appel synchrone. Ne jamais figer le memo
  * mensuel : il peut expirer entre deux questions. Une recherche interrompue
- * par PO01C n'entre pas dans cette portee. */
+ * par la generation asynchrone n'entre pas dans cette portee. */
 function OpexAirTownServedCatchmentIndexed(town, lines)
 {
   local scope = OPEX_AIR_ORIGINS;
@@ -102,7 +102,7 @@ function OpexInstallAirOrigins()
   ::OpexAirSortedTowns = OpexAirSortedTownsBinary;
 }
 
-/* C78.3 : le vivier aerien n'a plus de plafond arbitraire en nombre de villes.
+/* Le nombre de villes candidates a une desserte aerienne est libre.
  * La capacite spatiale garde le plafond en cellules utile aux petites cartes,
  * puis ajoute une borne lineaire en perimetre pour eviter O(n^2) sur 1024+. */
 function OpexAirTownPoolLimit(towns)
@@ -118,7 +118,7 @@ function OpexAirTownPoolLimit(towns)
   return towns.len() < spatialCapacity ? towns.len() : spatialCapacity;
 }
 
-/* AIR-RAYON-15 (air_served_catchment = 1). Une ville est servie si elle est ville d'origine d'une
+/* Avec air_served_catchment = 1, une ville est servie si elle est la ville d'origine d'une
  * ligne aerienne d'OpexAI, ou ville de rattachement d'un de ses aeroports (AIStation.GetNearestTown,
  * st->town, celle que compte le moteur), ou si son centre est dans le captage reel d'une de ses gares
  * aeriennes (AITileList_StationCoverage : emprise et rayon du type, modified_catchment, pieces
@@ -204,7 +204,7 @@ function OpexAirTownServed(town, lines, diag = null)
   return served;
 }
 
-/* C83.1 : avec la limite historique de deux aeroports par ville, ce signal
+/* Avec la limite de deux aeroports par ville, ce signal
  * donne directement le nombre de slots restants. Il n'est valable que lorsque
  * la regle de bruit est desactivee et que le conseil municipal n'est pas en
  * mode permissif (qui leve la limite). */
@@ -304,7 +304,7 @@ function OpexAirNoteNoSiteReason(probes, reason)
   else probes.airSiteRejection <- reason;
 }
 
-/* C83.1 : petit ensemble surveille par la course reactive. Contrairement a
+/* Petit ensemble de villes surveillees pour obtenir un creneau. Contrairement a
  * OpexAirSortedTowns, ce helper ne trie jamais tout le catalogue : il maintient
  * seulement les K plus grandes villes, donc O(n*K) avec K=6 au defaut. */
 function OpexAirWatchTownSlots(towns)

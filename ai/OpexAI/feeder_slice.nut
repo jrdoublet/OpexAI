@@ -42,6 +42,8 @@ function OpexSliceCargo(owner, line, anchor, hub, town, cargo, year, memo)
   st.worked = true;
   AIRoad.SetCurrentRoadType(catalog.roadType);
   if (newStop) {
+    if (OPEX_AIRPORT_SHUTTLE_ACCESS && line.mode == "air"
+        && !OpexAirportShuttleReady(owner, line, hub, town, cargo, engine.id, memo)) return "refused";
     /* The centre before the hub: its search is the cheap one of the two. */
     local sites = OpexCityFeederCentrePair(center, w, cargo, catalog.roadType,
         stops.len() > 0 ? stops[0].tile : -1, OpexCityFeederCentreUsed(lines, town));
@@ -83,7 +85,14 @@ function OpexSliceCargo(owner, line, anchor, hub, town, cargo, year, memo)
     local front = item.existing ? OpexAirportFeederRoadFront(item.tile) : item.front;
     if (front == null) { reason = "no_front"; continue; }
     local route = OpexCityFeederCentreRoute(owner, town, item.tile, front, hubs);
-    if (route.hub == null) { reason = route.reason; continue; }
+    if (route.hub == null) {
+      if (!OPEX_AIRPORT_ROAD_ACCESS || item.existing || line.mode != "air"
+          || !OpexAirportRoadAccess(owner, line, town, item, hubs, route)) {
+        reason = route.reason;
+        continue;
+      }
+      front = item.front;
+    }
     /* An existing stop keeps to existing depots: no depot is built for it. */
     if (item.existing && route.newDepot) { reason = "no_depot"; continue; }
     local plan = { cityFeeder = true, centre = true, cargo = cargo, parentId = line.lineId,
@@ -95,6 +104,11 @@ function OpexSliceCargo(owner, line, anchor, hub, town, cargo, year, memo)
     if (route.newDepot) {
       plan.depotFront <- route.depotFront;
       plan.newDepot <- true;
+      if ("link" in route) {
+        plan.newRoad <- true;
+        plan.routeTrace <- route.link.routeTrace;
+        plan.roadCost <- route.link.roadCost;
+      }
     }
     plan.cityOwner <- owner;
     local ok = item.existing

@@ -9,7 +9,7 @@
  * 1. Enfile deux intentions de meme cle (verifie la coalescence).
  * 2. Enregistre le travailleur "noop" qui se termine en 3 etapes, verifie les transitions.
  * 3. Vide tout et verifie qu'aucun etat ne subsiste.
- * Journalise "C80 selftest ok" ou "C80 selftest FAIL <raison>" via AILog.Info.
+ * AILog.Info journalise le succes du test interne ou la cause de l'echec.
  */
 function OpexAI::_runReactiveQueueSelfTest()
 {
@@ -20,7 +20,7 @@ function OpexAI::_runReactiveQueueSelfTest()
     return true;
   }
   // 1. Enfiler deux intentions de meme cle et verifier la coalescence
-  local testKey = "c80_selftest_key";
+  local testKey = "queue_test";
   local item1 = this._enqueueReactive(testKey, "noop", { step = 1 });
   if (item1 == null || item1.count != 1) {
     OpexDiagLog("C80 selftest FAIL initial enqueue failed");
@@ -121,7 +121,7 @@ function OpexAI::_runReactiveQueueSelfTest()
     return false;
   }
 
-  local interKey = "c80_intercalation_key";
+  local interKey = "interleaving_test";
   this._enqueueReactive(interKey, "noop", { test = true });
 
   local tickResult = this._runOrchestratorTick();
@@ -171,12 +171,12 @@ function OpexAI::_runReactiveQueueSelfTest()
 
   this._clearReactiveQueue();
   this._enqueueReactive("test_regen", "regen", null);
-  this._enqueueReactive("test_entity", "c77_entity", {
+  this._enqueueReactive("test_entity", "refresh_entity", {
     modes = ["air", "rail"], cursor = 0, targeted = true,
     entityKind = "town", entityId = 10, buildAfter = true, reason = "event"
   });
-  this._enqueueReactive("test_subsidy", "c77_subsidy", { subsidyId = 7 });
-  this._enqueueReactive("test_build", "c77_build", { reason = "subsidy_offer" });
+  this._enqueueReactive("test_subsidy", "evaluate_subsidy", { subsidyId = 7 });
+  this._enqueueReactive("test_build", "build_after_refresh", { reason = "subsidy_offer" });
   this._enqueueReactive("test_noop", "noop", { step = 1 });
   // Coalescence : re-enfiler test_regen pour verifier count = 2
   this._enqueueReactive("test_regen", "regen", null);
@@ -250,7 +250,7 @@ function OpexAI::_runReactiveQueueSelfTest()
   }
 
   local qItem2 = loadedQ.pop();
-  if (qItem2 == null || qItem2.key != "test_entity" || qItem2.kind != "c77_entity" || qItem2.count != 1
+  if (qItem2 == null || qItem2.key != "test_entity" || qItem2.kind != "refresh_entity" || qItem2.count != 1
       || qItem2.payload == null || qItem2.payload.entityId != 10) {
     OpexDiagLog("C80 selftest FAIL loaded queue item 2 mismatch");
     if (savedOrigQueue != null) this._reactiveQueue = OpexLoadReactiveQueue(savedOrigQueue);
@@ -260,7 +260,7 @@ function OpexAI::_runReactiveQueueSelfTest()
   }
 
   local qItem3 = loadedQ.pop();
-  if (qItem3 == null || qItem3.key != "test_subsidy" || qItem3.kind != "c77_subsidy" || qItem3.count != 1
+  if (qItem3 == null || qItem3.key != "test_subsidy" || qItem3.kind != "evaluate_subsidy" || qItem3.count != 1
       || qItem3.payload == null || qItem3.payload.subsidyId != 7) {
     OpexDiagLog("C80 selftest FAIL loaded queue item 3 mismatch");
     if (savedOrigQueue != null) this._reactiveQueue = OpexLoadReactiveQueue(savedOrigQueue);
@@ -270,7 +270,7 @@ function OpexAI::_runReactiveQueueSelfTest()
   }
 
   local qItem4 = loadedQ.pop();
-  if (qItem4 == null || qItem4.key != "test_build" || qItem4.kind != "c77_build" || qItem4.count != 1
+  if (qItem4 == null || qItem4.key != "test_build" || qItem4.kind != "build_after_refresh" || qItem4.count != 1
       || qItem4.payload == null || qItem4.payload.reason != "subsidy_offer") {
     OpexDiagLog("C80 selftest FAIL loaded queue item 4 mismatch");
     if (savedOrigQueue != null) this._reactiveQueue = OpexLoadReactiveQueue(savedOrigQueue);
@@ -327,7 +327,7 @@ function OpexAI::_runReactiveQueueSelfTest()
   local savedProjectsForSub = this._projects;
   local savedSubsidies = this._activeSubsidies;
 
-  // Chemin pur 1 : sans vivier, _c77InjectSubsidy doit renvoyer false sans planter
+  // Premier cas sans effets de bord. Sans vivier, _injectSubsidyCandidate doit renvoyer false sans erreur.
   this._projects = null;
   local injectNullResult = this._injectSubsidyCandidate(999);
   if (injectNullResult != false) {

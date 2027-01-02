@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 jrdoublet
-/* Module AIR extrait de builder_air.nut (R11) : flottes et ajout d'avions. */
+/* Module AIR extrait de builder_air.nut. Suivi des flottes aeriennes et ajout d'avions. */
 /* Ajoute un avion a une liaison existante en partageant ses ordres, sans recherche de
  * sites ni nouvelle infrastructure. L'admission et le financement passent par les taches
- * de portefeuille ; les gardes d'observation dependent du chemin de croissance C121. */
+ * de portefeuille. Les conditions d'observation dependent du mode de croissance de la flotte. */
 /* The same forecast gates model selection and the idle cash quote. */
 function OpexAirRenewForecast(line)
 {
@@ -11,8 +11,8 @@ function OpexAirRenewForecast(line)
       : (("monthlyPax" in line) ? line.monthlyPax : 0);
 }
 
-/* V252 Mode 1 : determine le meilleur modele d'avion actuellement constructible
- * pour une ligne donnee selon le critere causal du catalogue AIR (C68 / OpexAirEconomics).
+/* En mode 1, determiner le meilleur modele d'avion actuellement constructible
+ * pour une ligne donnee selon le critere du catalogue aerien (OpexAirEconomics).
  * Retourne l'EngineID retenu, ou null si choix indisponible ou impossible. */
 function OpexAirBestEngineForLine(line, catalog)
 {
@@ -89,7 +89,7 @@ function OpexAirRetryFunded(line, hangar, engine, price)
   if (price <= 0) return false;
   local need = (MAGIC_FIX & 2) != 0 ? OpexAirReinforcementCost(line, hangar, engine, price)
       : OpexEstimFinanceCapital("fleet", price, 0);
-  return need != null && OpexAvailableCapital() >= need;
+  return need != null && OpexAvailableCapital() >= need && MODE_AIR && OpexModeAllowedByGame("air");
 }
 
 function OpexAirAddPlane(line, catalog = null, lines = null, forcedEngine = null)
@@ -134,9 +134,9 @@ function OpexAirAddPlane(line, catalog = null, lines = null, forcedEngine = null
       targetEngine = candidate;
     }
   } else if (catalog != null && forcedEngine == oldEngine) {
-    /* REVUE-AIR-P1 (P1-5), bit 2 d'air_review_fix : le devis V161 (recette, entretien,
+    /* Avec le bit 2 d'air_review_fix, le devis du prochain avion (recette, entretien,
      * amortissement, ROI et rang du portefeuille) ne chiffre que oldEngine ; le renfort
-     * verrouille garde donc ce moteur et laisse le changement de modele a V252. */
+     * verrouille garde donc ce moteur et laisse le changement de modele au renouvellement. */
     local candidate = (AIR_REVIEW_FIX & 2) != 0 ? null : OpexAirBestEngineForLine(line, catalog);
     if (candidate != null && candidate != oldEngine && AIEngine.IsBuildable(candidate)) {
       local oldPrice = AIEngine.GetPrice(oldEngine);
@@ -200,6 +200,7 @@ function OpexAirAddPlane(line, catalog = null, lines = null, forcedEngine = null
     if (replacement.added > 0) OpexAirCadenceSumNote(line, targetEngine, lines);
     return replacement;
   }
+  if (!MODE_AIR || !OpexModeAllowedByGame("air")) { result.reason = "MODE"; return result; }
   local extra = -1;
   if ((AIR_PICKUP_ARMED.len() > 0 && (line in AIR_PICKUP_ARMED)) || AIR_PICKUP_RELEASE.len() > 0) {
     // Even an unshared clone would copy the founder's full-load flag.
@@ -287,11 +288,11 @@ function OpexAirLastGrowthLost(line)
       && ("lastExtraPlaneProfit" in line) && line.lastExtraPlaneProfit <= 0;
 }
 
-/* V161 : valeur NETTE du prochain avion, en GBP/an, pour UN achat.
- * C121 chiffre la cannibalisation du reseau pour un palier n -> n+1 exact.
+/* Valeur nette annuelle en GBP de l'achat d'un avion supplementaire.
+ * Le modele physique chiffre la perte de trafic du reste du reseau au passage de n a n+1 avions.
  * Une marge observee sur un palier precedent n'est pas celle du prochain.
  * Sur une ligne isolee, le modele physique permet une nouvelle comparaison.
- * Sur un hub sans estimation C121 actuelle, refuser : le modele simplifie
+ * Sur un hub sans estimation physique a jour, refuser car le modele simplifie
  * ne connait pas le manque a gagner des autres lignes de ce hub. */
 function OpexAirMarginalNextPlane(line, catalog, have, neighbours)
 {
@@ -334,7 +335,7 @@ function OpexAirMarginalNextPlane(line, catalog, have, neighbours)
     local dP = dR - dE - dA;
     if (dP <= 0 || dR <= 0 || dE < 0 || dA < 0) return null;
     return { revenue = dR, running = dE, amort = dA, profit = dP,
-             price = price, engine = engineId, baseVehicles = have, source = "c121" };
+             price = price, engine = engineId, baseVehicles = have, source = "air_trip_model" };
   }
   if (neighbours > 0) return null;
   local monthlyPax = ("airMonthlyPax" in line && line.airMonthlyPax > 0)
@@ -386,7 +387,7 @@ function OpexAirHubNeighbourCount(line, routesIndex)
 
 // UpdateStationRating (OpenTTD 15.3, station_cmd.cpp).
 // The attainable rating assumes the top pickup tier (130 points). All other
-// terms belong to this aircraft and station. C121 bounds rated stock by waiting/2.
+// terms belong to this aircraft and station. The model caps rated stock at waiting/2.
 function OpexAirPickupTargetPct(station, cargo, plane, now)
 {
   local age = AIDate.GetYear(now) - AIDate.GetYear(now - AIVehicle.GetAge(plane));
@@ -494,19 +495,18 @@ function OpexAirPickupDropProjection(owner, line)
     delete owner._saveProjectionPrev[line];
 }
 
-// Old saves can contain multiple shared or copied full-load lists. Locate the
-// actual station even if deleting the opposite stop shifted its order index.
+// Locate the station even if deleting the opposite stop shifted its order index.
 function OpexAirPickupClear(line)
 {
   local pickup = line.airPickup;
   local station = pickup.stations[pickup.order];
   pickup.clearing <- true;
-  local vehicles = ("plane" in pickup) ? [pickup.plane] : line.vehicles;
+  local vehicles = [pickup.plane];
   // Engine autorenew transfers the orders to a new vehicle ID. This can
   // precede the inventory event, including while a compact save is pending.
-  if (("plane" in pickup) && (!AIVehicle.IsValidVehicle(pickup.plane)
+  if (!AIVehicle.IsValidVehicle(pickup.plane)
       || OpexAirPickupOrderStation(pickup.plane, pickup.order) != station
-      || !OpexAirPickupLineHasVehicle(line, pickup.plane))) {
+      || !OpexAirPickupLineHasVehicle(line, pickup.plane)) {
     local opposite = 1 - pickup.order;
     foreach (v, unused in AIVehicleList_Station(station, AIVehicle.VT_AIR)) {
       if (OpexAirPickupOrderStation(v, opposite) == pickup.stations[opposite])

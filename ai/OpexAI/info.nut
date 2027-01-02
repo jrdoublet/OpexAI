@@ -5,9 +5,9 @@ class OpexAIInfo extends AIInfo {
   function GetAuthor()        { return "jrdoublet"; }
   function GetName()          { return "OpexAI"; }
   function GetDescription()   { return "Multimodal AI using rail, road and air transport (ships experimental), selecting routes by return on investment and growing fleets under capital limits."; }
-  function GetVersion()       { return 13; }
-  function MinVersionToLoad() { return 9; }
-  function GetDate()          { return "2026-12-30"; }
+  function GetVersion()       { return 14; }
+  function MinVersionToLoad() { return 14; }
+  function GetDate()          { return "2027-01-02"; }
   function GetURL()           { return "https://github.com/jrdoublet/OpexAI"; }
   function CreateInstance()   { return "OpexAI"; }
   function GetShortName()     { return "OPEX"; }
@@ -16,15 +16,10 @@ class OpexAIInfo extends AIInfo {
   function GetSettings()
   {
     AddSetting({ name = "level",
-      description = "Play style: Easy / Medium (default) / Hard (allows exclusive transport rights, a second airport in the same town and a ship depot in front of a dock)",
+      description = "Easy / Medium (default) / Hard (exclusive transport rights, a second airport in town and a ship depot in front of a dock) / Custom (Medium with connecting trains under CargoDist)",
       default_value = 1,
-      min_value = 0, max_value = 2,
+      min_value = 0, max_value = 3,
       flags = 0 });
-    AddSetting({ name = "difficulty",
-      description = "Legacy difficulty for loading older saves only. Ignored in new games.",
-      default_value = -1,
-      min_value = -1, max_value = 3,
-      flags = CONFIG_DEVELOPER });
     AddSetting({ name = "use_trains",
       description = "Build railways",
       default_value = 1,
@@ -50,7 +45,7 @@ class OpexAIInfo extends AIInfo {
       default_value = 0,
       min_value = 0, max_value = 2,
       flags = 0 });
-    AddLabels("level", { _0 = "Easy", _1 = "Medium", _2 = "Hard" });
+    AddLabels("level", { _0 = "Easy", _1 = "Medium", _2 = "Hard", _3 = "Custom" });
   }
 }
 

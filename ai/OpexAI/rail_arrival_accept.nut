@@ -5,10 +5,10 @@
  * par un echec SITEB, sans payer le balayage.
  *
  * Preuve. Les plans (OpexStationPlans dans ses quatre parcours : l'historique de builder_rail.nut
- * et les trois de rail_station_search_generated.nut ; puis le devis EB6) ne gardent un quai d'arrivee
+ * et les trois de rail_station_search_generated.nut, puis le devis de repli) ne gardent un quai d'arrivee
  * de fret que si AITile.GetCargoAcceptance, au rayon de captage du catalogue, atteint
  * ROAD_ACCEPTANCE_FULL_UNIT : lue tuile par tuile du quai, maximum garde
- * (OpexRailPlatformCargoValue), ou sur le rectangle du quai (devis EB6). Le jeu somme cette valeur
+ * (OpexRailPlatformCargoValue), ou sur le rectangle du quai pour le devis de repli. Le jeu somme cette valeur
  * sur le rectangle etendu, tuile par tuile, et chaque terme est positif ou nul. Toute tuile de quai
  * essayee est a `reach` cases au plus de l'arrivee, en index : base du balayage dans
  * STATION_SEARCH_RADIUS, ou ancre du devis a coverage + length - 1, puis length - 1 cases de quai.
@@ -60,13 +60,13 @@ function OpexArrivalAcceptRead(cargo, coverage, x0, y0, x1, y1, lastX, lastY)
 }
 
 /* Hors champ, null sans aucune lecture : voyageurs (l'arrivee se juge a la production), biens
- * longs (leur propre planificateur), trace pret (aucun plan), devis EB6 en memoire, quai joint a
+ * longs (leur propre planificateur), trace pret (aucun plan), devis de repli en memoire, quai joint a
  * l'arrivee (aucun test d'acceptation dans les plans joints). Sinon la valeur lue, -1 compris. */
 function OpexArrivalAcceptZone(catalog, candidate)
 {
   if (candidate.kind != "freight" || OpexIsLongGoodsCandidate(candidate)) return null;
   if (("railPlan" in candidate) && candidate.railPlan != null) return null;
-  /* Un devis EB6 en memoire (STNFAIL ou admission) porte deja son quai d'arrivee, d'une longueur
+  /* Un devis de repli en memoire (STNFAIL ou admission) porte deja son quai d'arrivee, d'une longueur
    * passee : les plans le revalident avant tout balayage. */
   local repairKey = OpexRailSiteRepairKey(candidate);
   if ((repairKey in RAIL_SITE_REPAIR_CACHE) && RAIL_SITE_REPAIR_CACHE[repairKey] != null) return null;

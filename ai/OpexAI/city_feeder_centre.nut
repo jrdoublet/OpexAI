@@ -38,6 +38,8 @@ const CENTRE_FEEDER_OPENING = 2;
 const CENTRE_FEEDER_REJECT_UP_TO = 8;
 /* road.nut:1250-1251: CheckRetry waits 365 days. */
 const CENTRE_FEEDER_RETRY_DAYS = 365;
+OPEX_AIRPORT_SHUTTLE_ACCESS <- false;
+OPEX_AIRPORT_ROAD_ACCESS <- false;
 /* road.nut:1166-1168: without distant-join spreading, above 1300 inhabitants. */
 const CENTRE_FEEDER_TOWN_POPULATION = 1300;
 
@@ -435,7 +437,7 @@ function OpexCityFeederCentreOffers(owner)
  * network (air_trip.nut:276-278) and every month repays the loan from all
  * the cash above that floor. A centre feeder therefore takes only what
  * would be left once the loan is repaid with the floor kept: the rule of
- * the mail aircraft (OpexD3MailCash), with the floor kept once
+ * the mail aircraft, with the floor kept once
  * the loan is repaid as well. The portfolio is not read for a refusal this
  * already decides.
  *
@@ -443,7 +445,7 @@ function OpexCityFeederCentreOffers(owner)
  * and the selection's own greedy walk, on air offers only: each offer that
  * still fits the cash keeps its full quote. When none fits, the company is
  * saving for one: the cheapest must stay affordable after the feeder (the
- * rule of OpexCityFeederGrowthAirReady, codex-feeders3-1214, extended to
+ * rule of OpexCityFeederGrowthAirReady, extended to
  * reinforcements), which defers the feeder. */
 function OpexCityFeederCentreReserve(owner)
 {
@@ -786,6 +788,8 @@ function OpexCityFeederCentreCargo(owner, line, anchor, hub, town, cargo, year, 
   st.worked = true;
   AIRoad.SetCurrentRoadType(catalog.roadType);
   if (newStop) {
+    if (OPEX_AIRPORT_SHUTTLE_ACCESS && line.mode == "air"
+        && !OpexAirportShuttleReady(owner, line, hub, town, cargo, engine.id, memo)) return "refused";
     /* The centre before the hub: its search is the cheap one of the two. */
     local sites = OpexCityFeederCentrePair(center, w, cargo, catalog.roadType,
         stops.len() > 0 ? stops[0].tile : -1, OpexCityFeederCentreUsed(lines, town));
@@ -827,7 +831,14 @@ function OpexCityFeederCentreCargo(owner, line, anchor, hub, town, cargo, year, 
     local front = item.existing ? OpexAirportFeederRoadFront(item.tile) : item.front;
     if (front == null) { reason = "no_front"; continue; }
     local route = OpexCityFeederCentreRoute(owner, town, item.tile, front, hubs);
-    if (route.hub == null) { reason = route.reason; continue; }
+    if (route.hub == null) {
+      if (!OPEX_AIRPORT_ROAD_ACCESS || item.existing || line.mode != "air"
+          || !OpexAirportRoadAccess(owner, line, town, item, hubs, route)) {
+        reason = route.reason;
+        continue;
+      }
+      front = item.front;
+    }
     /* An existing stop keeps to existing depots: no depot is built for it. */
     if (item.existing && route.newDepot) { reason = "no_depot"; continue; }
     local plan = { cityFeeder = true, centre = true, cargo = cargo, parentId = line.lineId,
@@ -839,6 +850,11 @@ function OpexCityFeederCentreCargo(owner, line, anchor, hub, town, cargo, year, 
     if (route.newDepot) {
       plan.depotFront <- route.depotFront;
       plan.newDepot <- true;
+      if ("link" in route) {
+        plan.newRoad <- true;
+        plan.routeTrace <- route.link.routeTrace;
+        plan.roadCost <- route.link.roadCost;
+      }
     }
     plan.cityOwner <- owner;
     local ok = item.existing

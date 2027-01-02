@@ -29,7 +29,7 @@ function OpexDispatchTaskGuardedCounted(task, year, dispatch)
   local ran = this._loopGuard(task, year, dispatch);
   local ops = OpexOpsMeasureEnd(mark);
   local ticks = AIController.GetTick() - mark.tick;
-  OpexLoopProfAddRaw("task." + OpexTaskExternalName(task), ops, ticks, mark);
+  OpexLoopProfAddRaw("task." + task.name, ops, ticks, mark);
   if (annual) OpexLoopProfAddRaw("annual", ops, ticks, mark);
   return ran;
 }
@@ -46,7 +46,7 @@ function OpexAsyncRegenStepCounted(owner)
 {
   local mark = OpexLoopBegin();
   local result = OpexAsyncRegenStepBeforeCounted(owner);
-  OpexLoopProfAdd("po01c", mark);
+  OpexLoopProfAdd("loop.async_regen", mark);
   return result;
 }
 

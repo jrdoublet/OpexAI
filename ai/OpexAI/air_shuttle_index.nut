@@ -64,7 +64,9 @@ function OpexAirTownShuttleServeIndexed(owner, item, now, year, month)
   try {
     foreach (i in item.picks) {
       local key = OpexCityFeederCentreStateKey(i == 0, item.endB);
-      if (key in line) continue;
+      if (!OPEX_AIRPORT_SHUTTLE_ACCESS) {
+        if (key in line) continue;
+      } else if (key in line && !OpexAirportShuttleRetry(line[key], now)) continue;
       local status = OpexCityFeederCentreCargo(owner, line, place.anchor, place.hub, place.town,
           cargos[i], year, memo);
       result += (result == "" ? "" : ",") + (i == 0 ? "pax:" : "mail:") + status;
@@ -137,6 +139,8 @@ function OpexAirportFeederRegisterBuiltIndexed(owner, plan, r, year, createdSour
           && plan.newDepotStubBuilt,
       depotFront = ("depotFront" in plan) ? plan.depotFront : -1 };
   if (city) {
+    // Publish the type with the line. Save can interrupt before the caller marks it.
+    if ("centre" in plan && plan.centre) activeLine.centre <- true;
     activeLine.cityDemand <- plan.production;
     activeLine.cityParentMode <- plan.parentMode;
     activeLine.cityParentProfitBefore <- OpexCityFeederParentProfit(owner._lines, r.parentLine);
@@ -170,8 +174,8 @@ function OpexAirportFeederRegisterBuiltIndexed(owner, plan, r, year, createdSour
       owner._lines.append(activeLine);
     }
   } else {
-    owner._lines.append(activeLine);
     owner._nextLineId++;
+    owner._lines.append(activeLine);
   }
   OpexSaveProjectionDrop(owner, activeLine);
   owner._bumpLayerRevision("lines", false);

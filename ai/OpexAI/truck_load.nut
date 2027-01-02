@@ -22,7 +22,7 @@ function OpexRoadTruckLoad(line, waiting, vehicles, money, cap)
       capacity = room;
     }
   }
-  if (engine == null) return false;
+  if (engine == null || !AIEngine.IsBuildable(engine)) return false;
   local price = AIEngine.GetPrice(engine);
   local life = AIEngine.GetMaxAge(engine);
   local running = AIEngine.GetRunningCost(engine);

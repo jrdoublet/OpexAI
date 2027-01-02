@@ -423,8 +423,7 @@ function OpexCrowdSelect(owner)
   local now = AIDate.GetCurrentDate(), search = owner._railSearch;
   CROWD_DUE = now + 1;
   if (OpexRailGrowBusy(owner) || !SAVE_FULL_STATE || owner._lines == null
-      || owner._catalog == null || owner._railLongV2Pending != null || owner._v257Pending != null
-      || owner._railExpansion != null
+      || owner._catalog == null || owner._locoReplacePending != null
       || (search != null && ("kind" in search) && search.kind == "upgrade")) return false;
   if (owner._lines.len() == 0) {
     if (owner._trainGrowthState != null && ("crowdSamples" in owner._trainGrowthState))
@@ -472,7 +471,7 @@ function OpexCrowdSelect(owner)
   return sent;
 }
 
-/* Remplace OpexV284Tick : un passage par jour utile, sans attendre la passe
+/* Remplace OpexRailGrowTick par un passage par jour utile, sans attendre la passe
  * d'extension, qui ne vient plus que quelques fois par an en fin de partie. */
 function OpexRailGrowTickCrowded(owner)
 {
@@ -483,7 +482,7 @@ function OpexRailGrowTickCrowded(owner)
 }
 
 /* Remplace OpexCoachSelect en tete de la passe d'extension. Elle vient rarement, ne
- * choisit une rame que si la transaction V284 est libre, et une passe refusee lui coute une
+ * choisit une rame que si le remplacement est libre, et une passe refusee lui coute une
  * periode entiere : une visite dont la rame est encore en route s'ecarte. Copie d'abord,
  * pour qu'un Save entre les deux la garde. */
 function OpexCoachSelectCrowded(owner)
@@ -518,7 +517,7 @@ function OpexCrowdCalled(v)
 }
 
 /* A zero, le chargeur ne passe qu'une fois. En cas de refus, reprendre au
- * prochain pas V284, puis remettre le pas d'origine sans activer la revue. */
+ * prochain pas de croissance, puis remettre le pas d'origine sans activer la revue. */
 function OpexCrowdRetry(owner)
 {
   OpexCrowdReturn(owner);
@@ -597,6 +596,7 @@ function OpexCrowdBuy(owner, line, p)
         p.stock.append(other);
     p.stockOf <- p.coach;
   }
+  if (!MODE_RAIL || !OpexModeAllowedByGame("rail")) return "cancel";
   p.phase = "building";
   p.car = AIVehicle.BuildVehicle(p.depot, p.coach);
   if (!AIVehicle.IsValidVehicle(p.car)) return "build_failed";

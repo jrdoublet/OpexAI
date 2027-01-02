@@ -32,8 +32,9 @@ function OpexRenewOrder(a, b)
   return a.rank - b.rank;
 }
 
-// A legacy save may contain chains of renewal groups. Moving into the
-// immediate parent could arm the reverse rule without a new quote.
+// A vehicle ID can be reused between the monthly scan and the arrival
+// of its replacement event. A second order can then create a subgroup.
+// Returning it to the immediate parent could rearm the reverse rule.
 function OpexRenewSource(group)
 {
   local source = AIGroup.GetParent(group);
@@ -290,6 +291,7 @@ function OpexRenewVisit(ym, previous, cache, stats)
       if (available < batch.price + threshold) continue;
       local age = logVisit ? AIVehicle.GetAge(v) : null;
       cache.tick = null;
+      if (!MODE_AIR || !OpexModeAllowedByGame("air")) return true;
       if (!AIGroup.MoveVehicle(group, v)) continue;
       // Service leaves the plane running. A depot entry can finish during MoveVehicle.
       local sent = AIVehicle.IsValidVehicle(v) && AIVehicle.GetGroupID(v) == group

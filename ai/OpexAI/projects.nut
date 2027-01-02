@@ -27,7 +27,7 @@ PROJECT_TOP_K <- 64;
  * plan des modes non rail est mesuree pendant la generation ; les forfaits ci-dessous
  * representent le travail transactionnel restant. Leur calibration n'est pas une mesure
  * du code courant. Le coefficient rail reprend la mediane de 3 105 opcodes par iteration
- * (archive des taches, S3 octies/C3) ; il n'est pas le cout de chaque iteration actuelle. */
+ * lors de la mesure de reference. Le cout varie d'une iteration a l'autre. */
 const PROJECT_RAIL_OPS_PER_ITERATION = 3105;
 const PROJECT_RAIL_TRANSACTION_OPS = 200000;
 const PROJECT_ROAD_TRANSACTION_OPS = 287000;
@@ -137,7 +137,7 @@ function OpexBuildProjects(catalog, budget, lines, fleetPlan = null, abandonedPa
                + " freight_label=" + (freightCargo != null ? AICargo.GetCargoLabel(freightCargo) : "none")
                + " freight_price=" + (freightCargo != null ? AICargo.GetCargoIncome(freightCargo, 20, 0) : 0));
   }
-  if (PROBE_TASK_DISPATCH_TRACE) OpexLogTaskDispatchTrace("STAGE_ENTER", "c56_stage_rail", "-");
+  if (PROBE_TASK_DISPATCH_TRACE) OpexLogTaskDispatchTrace("STAGE_ENTER", "portfolio_rail", "-");
   /* intervalles disjoints du chemin rail historique. */
   local railProfile = PROFILE_RAIL_PORTFOLIO
       ? { generationOps = 0, generationCandidates = 0, topKCandidates = 0,
@@ -241,8 +241,8 @@ function OpexBuildProjects(catalog, budget, lines, fleetPlan = null, abandonedPa
     railProfile.generationCandidates = rail.candidates.len();
     railProfile.topKCandidates = rail.best.len();
   }
-  if (PROBE_TASK_DISPATCH_TRACE) OpexLogTaskDispatchTrace("STAGE_EXIT", "c56_stage_rail", "-");
-  if (PROBE_TASK_DISPATCH_TRACE) OpexLogTaskDispatchTrace("STAGE_ENTER", "c56_stage_road", "-");
+  if (PROBE_TASK_DISPATCH_TRACE) OpexLogTaskDispatchTrace("STAGE_EXIT", "portfolio_rail", "-");
+  if (PROBE_TASK_DISPATCH_TRACE) OpexLogTaskDispatchTrace("STAGE_ENTER", "portfolio_road", "-");
   /* mesure seulement les etapes de generation route pendant la passe historique. */
   local roadProfile = (PROFILE_ROAD_CANDIDATES || PROFILE_ROAD_FREIGHT || PROFILE_ROAD_FREIGHT_TOWN)
       ? { paxOps = 0, freightOps = 0, topKOps = 0,
@@ -257,7 +257,7 @@ function OpexBuildProjects(catalog, budget, lines, fleetPlan = null, abandonedPa
   } else {
     road = OpexProjectEmptyRoad();
   }
-  if (PROBE_TASK_DISPATCH_TRACE) OpexLogTaskDispatchTrace("STAGE_EXIT", "c56_stage_road", "-");
+  if (PROBE_TASK_DISPATCH_TRACE) OpexLogTaskDispatchTrace("STAGE_EXIT", "portfolio_road", "-");
 
   local spCapital = PROBE_SPAN_TRACE ? OpexSpanBegin("build.capital") : null;
   local capitalBudget = OpexAvailableCapital();
@@ -267,7 +267,7 @@ function OpexBuildProjects(catalog, budget, lines, fleetPlan = null, abandonedPa
   local airPlan = null;
   local airPlans = [];
   local airOps = 0;
-  if (PROBE_TASK_DISPATCH_TRACE) OpexLogTaskDispatchTrace("STAGE_ENTER", "c56_stage_air", "-");
+  if (PROBE_TASK_DISPATCH_TRACE) OpexLogTaskDispatchTrace("STAGE_ENTER", "portfolio_air", "-");
   if (doAir && ((catalog.airCombos != null && catalog.airCombos.len() > 0) || catalog.airport != null)) {
     if (airOverride != null && typeof airOverride == "table"
         && ("complete" in airOverride) && airOverride.complete) {
@@ -285,12 +285,12 @@ function OpexBuildProjects(catalog, budget, lines, fleetPlan = null, abandonedPa
       airOps = budget.end("project_air");
     }
   }
-  if (PROBE_TASK_DISPATCH_TRACE) OpexLogTaskDispatchTrace("STAGE_EXIT", "c56_stage_air", "-");
+  if (PROBE_TASK_DISPATCH_TRACE) OpexLogTaskDispatchTrace("STAGE_EXIT", "portfolio_air", "-");
 
   local waterPlan = null;
   local waterPlans = [];
   local waterOps = 0;
-  if (PROBE_TASK_DISPATCH_TRACE) OpexLogTaskDispatchTrace("STAGE_ENTER", "c56_stage_water", "-");
+  if (PROBE_TASK_DISPATCH_TRACE) OpexLogTaskDispatchTrace("STAGE_ENTER", "portfolio_water", "-");
   if (doWater && catalog.ships.len() > 0 && catalog.paxCargo >= 0) {
     budget.begin();
     local spWater = PROBE_SPAN_TRACE ? OpexSpanBegin("build.water") : null;
@@ -298,7 +298,7 @@ function OpexBuildProjects(catalog, budget, lines, fleetPlan = null, abandonedPa
     if (spWater != null) OpexSpanEnd(spWater);
     waterOps = budget.end("project_water");
   }
-  if (PROBE_TASK_DISPATCH_TRACE) OpexLogTaskDispatchTrace("STAGE_EXIT", "c56_stage_water", "-");
+  if (PROBE_TASK_DISPATCH_TRACE) OpexLogTaskDispatchTrace("STAGE_EXIT", "portfolio_water", "-");
 
   local stats = {
     modeCandidates = 0, modeAlternatives = 0, modeReplaced = 0,
@@ -320,7 +320,7 @@ function OpexBuildProjects(catalog, budget, lines, fleetPlan = null, abandonedPa
   local airOpsPerPlan = (airPlans.len() > 0) ? airOps / airPlans.len() : airOps;
   local waterOpsPerPlan = (waterPlans.len() > 0) ? waterOps / waterPlans.len() : waterOps;
 
-  if (PROBE_TASK_DISPATCH_TRACE) OpexLogTaskDispatchTrace("STAGE_ENTER", "c56_stage_assembly", "-");
+  if (PROBE_TASK_DISPATCH_TRACE) OpexLogTaskDispatchTrace("STAGE_ENTER", "portfolio_assembly", "-");
   local spAssembly = PROBE_SPAN_TRACE ? OpexSpanBegin("build.assembly") : null;
   local winners = {};
   local abandonFiltered = 0;
@@ -446,7 +446,7 @@ function OpexBuildProjects(catalog, budget, lines, fleetPlan = null, abandonedPa
   }
 
   /* Le vivier est conserve en permanence par le chemin incremental adopte. */
-  if (PROBE_TASK_DISPATCH_TRACE) OpexLogTaskDispatchTrace("STAGE_EXIT", "c56_stage_assembly", "-");
+  if (PROBE_TASK_DISPATCH_TRACE) OpexLogTaskDispatchTrace("STAGE_EXIT", "portfolio_assembly", "-");
   local ret = {
     all = stats.odProjects, best = funded, stats = stats,
     capitalBudget = capitalBudget, capitalRemaining = remaining,

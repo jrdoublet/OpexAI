@@ -19,7 +19,7 @@
  * que B perd a passer second. a, b : profits calibres par jour ; aucun taux, aucun seuil choisi.
  *
  * Petites depenses tant qu'un projet est attendu : l'avion postal passe par le meme critere ;
- * campagnes, statues et V252 suspendent leur passe ; le feeder de centre reserve K_A.
+ * campagnes, statues et renouvellement des avions attendent. Le rabattement vers le centre reserve K_A.
  *
  * Echeance : la date de paiement estimee a la premiere attente borne l'attente. Depassee, le
  * projet n'est plus jamais attendu. Etat sauvegarde par les enveloppes de Save et Load. */
@@ -273,7 +273,7 @@ function OpexDispatchTownStatueWeighed(task, year)
 
 function OpexDispatchAirFleetRenewWeighed(task, year)
 {
-  if (OpexArbTaskHeld("v252")) return false;
+  if (OpexArbTaskHeld("renew_aircraft")) return false;
   return this._dispatchAirFleetRenewBeforeWeighed(task, year);
 }
 

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 jrdoublet
-/* V190-FIX2 (reglage v190_fix_directional retire le 18/11) : primitives de pose et de
+/* Primitives de construction des voies et de
  * signalisation PBS_ONEWAY conservees pour RAIL-LOOP (rail_loop.nut). Tout echec est
  * fail-closed et annule les seuls changements de la fonction appelante. */
 

@@ -17,7 +17,7 @@
  * ecarte les vehicules articules car ils ne peuvent pas y faire demi-tour.
  * La verification du trace porte donc sur la continuite entre les facades.
  *
- * Historique (2026-08-29) : la v1 ne savait construire qu'UNE liaison passagers, choisie en
+ * La premiere version construisait une seule liaison voyageurs, choisie en
  * balayant toutes les paires de villes de la carte. Elle est devenue un constructeur par candidat
  * -- les alternatives naissent dans candidates.nut et la decision vit dans projects.nut ; ce
  * fichier ne fait plus que planifier et batir la paire qu'on lui donne.
@@ -35,7 +35,7 @@ ROAD_PAX_VOIRIE_SAME_TOWN_MAX_DIST <- 12;
 /* Pax : arrets traversants SUR la voirie existante (AAAHogEx). Le depot reste hors route.
  * Defaut 0. Ce n'est PAS le jet DT de 2026-08-28 (912 k ops en remplacement du L) : ici on
  * n'echantillonne que des IsRoadTile et on relie par BFS sur la voirie, sans scier les maisons.
- * MIN_PAIR = C29.4 / HogEx : sous 6 tuiles le depot (filet de 3) est impossible et
+ * MIN_PAIR suit la regle d'AAAHogEx. Sous 6 tuiles le depot (marge de 3) est impossible et
  * CmdBuildRoadStop rend TOO_CLOSE / BSTOP. */
 ROAD_PAX_VOIRIE_MIN_PAIR <- ROAD_BUS_STOP_MIN_DISTANCE;
 
@@ -128,7 +128,7 @@ function OpexRoadTraceBuildable(trace)
 /* Sites d'arret candidats autour d'une extremite, testes AVANT toute mutation.
  *
  * Etre proche du centre administratif ne prouve pas qu'une maison se trouve dans le bassin : la
- * premiere sonde de la v1 construisait deux arrets a note -1. GetCargoProduction (ou
+ * premiere sonde construisait deux arrets a note -1. GetCargoProduction (ou
  * GetCargoAcceptance a l'arrivee d'une ligne de fret) sur l'empreinte exacte de l'arret elimine
  * ces faux sites avant un seul cout.
  *
@@ -136,7 +136,7 @@ function OpexRoadTraceBuildable(trace)
  * passe -1, la contrainte n'ayant alors aucun sens (une industrie appartient a la ville la plus
  * proche, qui peut etre celle de l'autre extremite).
  *
- * [!] La v1 exigeait que la facade soit DEJA une tuile de route, pour ancrer l'arret sur la voirie
+ * Auparavant, la facade devait deja comporter une route pour ancrer l'arret sur la voirie
  * municipale. Cette exigence est levee (2026-08-29) : elle rendait toute industrie non desservie
  * par une route inatteignable, c'est-a-dire la majorite d'entre elles, et le fret est precisement
  * l'objet de cette generalisation. Le trace que nous batissons relie les deux facades, donc la
@@ -228,7 +228,7 @@ function OpexRoadFindDepot(trace, stopA, stopB, driveThrough = false,
    * meme dissymetrie plan/pose que ci-dessus, sous un autre angle : les quatre voisins d'une
    * facade sont testes sur la carte AVANT la pose du trace, et deux d'entre eux -- ceux dans
    * l'axe -- SONT le trace. Vides et constructibles au test, ils portent une route au moment de
-   * batir le depot. La v1 ne s'en apercevait pas : elle ne faisait qu'UNE tentative par partie, et
+   * batir le depot. Ce cas passait inapercu avec une seule tentative par partie et
    * un echec s'y lisait comme "pas de site", pas comme un bug.
    *
    * Le trace est indexe une fois ici plutot que parcouru pour chaque candidat : la recherche
@@ -345,7 +345,7 @@ function OpexRoadTraceMulti(from, to, variant)
     OpexRoadAppendSegment(out, secondRouteTile, to);
     return out;
   }
-  /* MULTI-1: four signed midpoint offsets, constrained to the rectangle.
+  /* Try four signed offsets from the midpoint within the rectangle.
    * Variants 0..5 remain untouched and take precedence in the planner. */
   if (variant >= 6 && variant <= 9) {
     local firstRouteTile = null;
@@ -438,7 +438,7 @@ function OpexRoadBusSiteStillBuildable(site)
   return ok;
 }
 
-/* ROAD1Y-B : Scan natif des sites de bus sur le modele des aeroports.
+/* Recherche native des sites de bus sur le modele des aeroports.
  * Valuate natifs sans boucle Squirrel sur les tuiles; budget d'opcodes borne. */
 function OpexRoadFindTownBusSite(town, cargo, coverage)
 {
@@ -640,7 +640,7 @@ function OpexRoadBfsPath(src, dst, maxNodes, srcFront = null, dstFront = null)
   return null;
 }
 
-/* Lot O, 18 P2-1. Meme plafond de noeuds et meme ordre FIFO. Chaque
+/* Meme plafond de noeuds et meme ordre FIFO. Chaque
  * arete a une longueur de Manhattan de 1 (OpenTTD 15.3, script_road.cpp
  * AreRoadTilesConnected, lignes 107-114). Pour une cible a distance D,
  * il faut AU MOINS depiler un noeud de profondeur D-1. En debut de
@@ -688,7 +688,7 @@ function OpexRoadBfsPathBounded(src, dst, maxNodes, srcFront = null, dstFront = 
   return null;
 }
 
-/* 18 P2-1, bras de comportement distinct. Avec deux facades, les trois
+/* Option de recherche a deux facades. Dans ce cas, les trois
  * planificateurs passent une longueur, pas un nombre de noeuds. Un chemin
  * de D pas peut demander de depiler le losange de rayon D-1, soit
  * 1 + somme(4*k, k=1..D-1) tuiles. Ne jamais donner moins de noeuds que
@@ -783,7 +783,7 @@ function OpexRoadPaxVoirieSites(center, townId, cargo, vehType, coverage, otherC
   return OpexRoadPaxVoirieGated(center, townId, cargo, vehType, coverage, otherCenter, requireCargo, excludeTiles);
 }
 
-/* ROAD100-9 : plusieurs gares peuvent servir la meme ville uniquement si
+/* Plusieurs gares peuvent servir la meme ville uniquement si
  * leurs aires de couverture ne partagent AUCUNE tuile (distance Chebyshev).
  * Ce filtre a lieu a la generation ET a la construction, via le meme plan. */
 function OpexRoadCatchmentOverlaps(tile, existingStops, coverage)
@@ -884,7 +884,7 @@ function OpexRoadPlanPaxVoirie(candidate, catalog = null)
              routeDistance = trace.len() > 0 ? trace.len() : 1,
              shape = 0, trials = 1, driveThrough = true };
   }
-  /* ROAD100-13 : filet opt-in UNIQUEMENT apres l'echec de tous les plans BFS/L.
+  /* Recours facultatif apres l'echec de tous les plans BFS ou en L.
    * Ne jamais supplanter un trace historique viable, meme non rentable.
    * Les variantes 2..9 ont deux virages plats verifies par OpexRoadTraceMulti.
    * Deux couples et 250k opcodes supplementaires au maximum (borne souple :
@@ -959,7 +959,7 @@ function OpexRoadRollback(stopA, stopB, depot, vehicles, added, satellites = nul
   OpexAirInvalidateSiteValidity();
 }
 
-/* Pose du trace avec support des ponts ROAD1Y. */
+/* Poser le trace routier avec ses ponts. */
 function OpexRoadBuildTrace(trace, added)
 {
   for (local i = 0; i < trace.len(); i++) {
@@ -1021,7 +1021,7 @@ function OpexBuildRoadRoute(catalog, budget, plan, candidate)
                    stationA = null, stationB = null, depot = null, vehicles = [], cost = 0,
                    capacity = 0, opcodes = 0, nStopsA = 1, nStopsB = 1, actualCost = 0,
                    plannedCapital = (("capital" in candidate) ? candidate.capital : 0) };
-  /* road_cost_probe : symetrique de air_cost_probe (builder_air.nut) et du devis rail P1.1.
+  /* road_cost_probe suit le principe de air_cost_probe (builder_air.nut) et du devis ferroviaire.
    * Tout AITestMode dans les sous-modules (satellites PORTFOLIO, JOINED_STOPS) est isole
    * sous bouclier AIAccounting imbrique afin de ne mesurer que les commandes reelles executees. */
   local costs = AIAccounting();
@@ -1047,12 +1047,12 @@ function OpexBuildRoadRoute(catalog, budget, plan, candidate)
     }
   }
 
-  /* V262 T12 : reverifier le plafond route juste avant la premiere depense. */
+  /* Reverifier le plafond de vehicules routiers avant la premiere depense. */
   local plannedRoad = (("trains" in candidate) && candidate.trains > 0) ? candidate.trains : 1;
   /* Un StationID de passagers, meme muni de satellites, garde deux
    * ordres A0/B0 et au plus deux bus de quai fiables simultanement.
    * Ne jamais acheter 28 bus sur un bonus de couverture preview. */
-  if (!OpexVehicleSlotAvailable(AIVehicle.VT_ROAD, plannedRoad)) {
+  if (!MODE_ROAD || !OpexVehicleSlotAvailable(AIVehicle.VT_ROAD, plannedRoad)) {
     result.reason = "NOSLOT";
     OpexDecide("VEHICLE_SLOT", "mode=road planned=" + plannedRoad + " reason=NOSLOT");
     return result;
@@ -1138,7 +1138,7 @@ function OpexBuildRoadRoute(catalog, budget, plan, candidate)
 
   if (ROAD_ONLY && candidate.kind == "pax") {
     local spreadLine = { mode = "road", kind = "pax", cargo = cargo,
-        lineId = ("road1ySpreadLineId" in plan) ? plan.road1ySpreadLineId : -1,
+        lineId = ("catchmentLineId" in plan) ? plan.catchmentLineId : -1,
         stationA = stopA, stationB = stopB,
         nStopsA = result.nStopsA, nStopsB = result.nStopsB };
     OpexRoadSpreadBuildStops(catalog, spreadLine, "A");
@@ -1147,9 +1147,9 @@ function OpexBuildRoadRoute(catalog, budget, plan, candidate)
     OpexRoadSpreadCopyFields(spreadLine, result);
     result.nStopsA = spreadLine.nStopsA;
     result.nStopsB = spreadLine.nStopsB;
-    foreach (tile in spreadLine.road1ySpreadA)
+    foreach (tile in spreadLine.catchmentStopsA)
       portfolioSatellites.append({ tile = tile, id = stationA });
-    foreach (tile in spreadLine.road1ySpreadB)
+    foreach (tile in spreadLine.catchmentStopsB)
       portfolioSatellites.append({ tile = tile, id = stationB });
   }
 
@@ -1185,11 +1185,11 @@ function OpexBuildRoadRoute(catalog, budget, plan, candidate)
 
   budget.begin();
   local capacity = OpexRoadRefitCapacity(depot, candidate.engine, cargo);
-  if (capacity <= 0) {
+  if (capacity <= 0 || !OpexModeAllowedByGame("road")) {
     result.opcodes += budget.end("build_road_vehicles");
     OpexRoadRollback(stopA, stopB, depot, built, added, portfolioSatellites);
     result.actualCost = costs.GetCosts();
-    result.reason = "REFIT"; return result;
+    result.reason = capacity <= 0 ? "REFIT" : "MODE"; return result;
   }
   local first = AIVehicle.BuildVehicleWithRefit(depot, candidate.engine.id, cargo);
   if (!AIVehicle.IsValidVehicle(first)) {
@@ -1235,19 +1235,20 @@ function OpexBuildRoadRoute(catalog, budget, plan, candidate)
    * au-dela ils font la queue sur la route et se bloquent. C'est
    * OpexRoadPhysicalVehicleCap dans economy.nut qui borne candidate.trains. */
   local want = candidate.trains;
-  /* ROAD1Y freight : l'estimation peut viser jusqu'a 12 camions en route seule,
+  /* Pour le fret routier, l'estimation peut viser jusqu'a 12 camions en route seule,
    * mais l'achat initial reste borne aux quais reellement batis (2 par quai
    * au plus petit bout) : au-dela, les camions en plein chargement font la
    * file des l'ouverture. La refleet (truck_fleet ou historique) fait croitre
    * la flotte sur l'attente mesuree a la source. */
   if (ROAD_ONLY && isFreight) {
-    local road1yFreightInit = OpexRoadPhysicalVehicleCap(result.nStopsA, result.nStopsB);
-    if (want > road1yFreightInit) want = road1yFreightInit;
+    local initialTruckLimit = OpexRoadPhysicalVehicleCap(result.nStopsA, result.nStopsB);
+    if (want > initialTruckLimit) want = initialTruckLimit;
   }
   for (local i = 1; i < want; i++) {
     /* `clone` est un MOT RESERVE de Squirrel (l'operateur de copie) : le nommer ainsi fait echouer
      * la compilation du fichier entier, et l'echec est presque muet -- une seule ligne dans la
      * sortie OpenTTD, aucun panneau, une compagnie qui existe sans rien construire. */
+    if (!OpexModeAllowedByGame("road")) break;
     local extra = AIVehicle.CloneVehicle(depot, first, true);
     if (!AIVehicle.IsValidVehicle(extra)) break;
     built.append(extra);
@@ -1341,6 +1342,10 @@ function OpexRoadRefleet(catalog, line, have, target)
   local built = [];
   if (template != null) {
     for (local i = 0; i < missing; i++) {
+      if (!MODE_ROAD || !OpexModeAllowedByGame("road")) {
+        if (i == 0) { result.reason = "MODE"; return result; }
+        break;
+      }
       local extra = AIVehicle.CloneVehicle(line.depot, template, true);
       if (!AIVehicle.IsValidVehicle(extra)) {
         if (built.len() == 0) { result.reason = "CLONE"; return result; }
@@ -1352,6 +1357,7 @@ function OpexRoadRefleet(catalog, line, have, target)
     if (OpexRoadRefitCapacity(line.depot, engine, line.cargo) <= 0) {
       result.reason = "REFIT"; return result;
     }
+    if (!MODE_ROAD || !OpexModeAllowedByGame("road")) { result.reason = "MODE"; return result; }
     local first = AIVehicle.BuildVehicleWithRefit(line.depot, engine.id, line.cargo);
     if (!AIVehicle.IsValidVehicle(first)) { result.reason = "VEH"; return result; }
     built.append(first);
@@ -1360,21 +1366,21 @@ function OpexRoadRefleet(catalog, line, have, target)
     local sourceFlags = ((isFreight || ROAD_ONLY_STARTED) ? AIOrder.OF_FULL_LOAD_ANY : AIOrder.OF_NONE) | nonstopFlag;
     local destFlags = (ROAD_ONLY_STARTED && isFreight) ? (AIOrder.OF_UNLOAD | AIOrder.OF_NO_LOAD) : AIOrder.OF_NONE;
     destFlags = destFlags | nonstopFlag;
-    /* R2-3 : preserver les ordres d'une ligne mail_pax deja creee meme apres ON -> OFF. */
+    /* Preserver les ordres d'une ligne mail_pax existante meme apres desactivation. */
     if (("kind" in line) && line.kind == "mail_pax") {
       sourceFlags = AIOrder.OF_NONE | nonstopFlag;
       destFlags = AIOrder.OF_NONE | nonstopFlag;
     }
-    /* ROAD100-14 : les ordres persistants d'une ligne convertie survivent
+    /* Les ordres persistants d'une ligne convertie survivent
      * a la disparition de sa flotte. Ne pas conditionner cette reconstitution
      * au switch de CREATION : ON -> OFF ne doit pas casser une ligne payee. */
-    local tourActive = ("road100TourActive" in line) && line.road100TourActive;
+    local tourActive = ("busTourActive" in line) && line.busTourActive;
     local tourValid = false;
     local tourTile = -1;
-    if (tourActive && ("road100TourStops" in line)
-        && typeof line.road100TourStops == "array"
-        && line.road100TourStops.len() == 4) {
-      tourTile = line.road100TourStops[2];
+    if (tourActive && ("busTourStops" in line)
+        && typeof line.busTourStops == "array"
+        && line.busTourStops.len() == 4) {
+      tourTile = line.busTourStops[2];
       if (AIMap.IsValidTile(tourTile) && AIRoad.IsRoadStationTile(tourTile)
           && AICompany.IsMine(AITile.GetOwner(tourTile))) {
         local midId = AIStation.GetStationID(tourTile);
@@ -1384,7 +1390,7 @@ function OpexRoadRefleet(catalog, line, have, target)
       }
     }
     if (tourActive && !tourValid) {
-      line.road100TourActive = false;
+      line.busTourActive = false;
       if (DECISION_LOG) OpexDecide("ROAD100_TOUR", "phase=refleet_recover line="
           + line.lineId + " reason=LOST_A1");
     }
@@ -1397,6 +1403,7 @@ function OpexRoadRefleet(catalog, line, have, target)
       result.reason = "ORDER"; return result;
     }
     for (local i = 1; i < missing; i++) {
+      if (!OpexModeAllowedByGame("road")) break;
       local extra = AIVehicle.CloneVehicle(line.depot, first, true);
       if (!AIVehicle.IsValidVehicle(extra)) break;
       built.append(extra);

@@ -86,7 +86,7 @@ function OpexModePrioPoolPassEnd()
 }
 
 /* Rendement annuel en pour mille, a facteur de recette neutre, sur le capital que le
- * classement du portefeuille retient pour ce projet. AIR C121 porte deja son facteur k
+ * classement du portefeuille retient pour ce projet. Le modele aerien inclut deja son facteur k
  * dans la recette (recette = brute * k) : la part (k - 1) / k en est retiree. Le rail porte
  * le profit brut du modele. */
 function OpexModePrioReturn(project)
@@ -108,7 +108,7 @@ function OpexModePrioReturn(project)
 function OpexModePrioSet(state, reason, railReturn, capitalBudget)
 {
   MODE_PRIO_STATE = state;
-  /* Meme transition que la premiere liaison AIR sous EB-14 (task_air.nut) : le rail
+  /* Meme transition qu'apres la premiere liaison aerienne dans task_air.nut. Le rail
    * redevient finance au passage en cours. */
   if (state == MODE_PRIO_RAIL) OPEX_AIR_CAT_FIRST_YEAR_ACTIVE = false;
   /* L'air l'emporte pendant la passe du vivier rail : la premiere annee AIR reprend, la

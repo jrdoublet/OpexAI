@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 jrdoublet
-/* Corridor exclusivity check shared with rail_densify (retained after PUB-25 lot 3). */
+/* Corridor exclusivity check shared with rail_densify. */
 
 /* A different line may reuse a physical section without sharing stations.
  * Changing its PBS signals while our first locomotive is parked would be

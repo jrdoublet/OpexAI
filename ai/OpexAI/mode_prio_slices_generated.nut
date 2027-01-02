@@ -21,9 +21,9 @@ function OpexPriorityStep(owner)
   /* Bit 4 : yield null apres la bande a rendu la main. Ce tick ne reprend
    * pas l'iterateur. _lastAsyncGenerationTick reste celui du pas precedent. Tant que la meme
    * recherche rail tourne, la main reste rendue : la passe attend le trace. */
-  if (owner._po01cJob != null && ("yieldTickToBuild" in owner._po01cJob)
-      && owner._po01cJob.yieldTickToBuild && OpexPriorityHandDone(owner)) {
-    owner._po01cJob.yieldTickToBuild = false;
+  if (owner._asyncGenerationJob != null && ("yieldTickToBuild" in owner._asyncGenerationJob)
+      && owner._asyncGenerationJob.yieldTickToBuild && OpexPriorityHandDone(owner)) {
+    owner._asyncGenerationJob.yieldTickToBuild = false;
     return false;
   }
   /* Plancher historique de reprise, sans preuve qu'une unite indivisible tient
@@ -58,25 +58,25 @@ function OpexPriorityStep(owner)
   }
   owner._lastAsyncGenerationTick = tick;
   if (owner._regenerateAfterLoad || owner._portfolioInvalidated) {
-    if (owner._po01cJob != null) owner._po01cPending = true;
-    owner._po01cJob = null;
+    if (owner._asyncGenerationJob != null) owner._asyncGenerationPending = true;
+    owner._asyncGenerationJob = null;
     return false;
   }
   if (owner._projects == null || owner._catalog == null || owner._layerRevisions == null
       || owner._acknowledgedLayerRevisions == null) return false;
-  if (owner._po01cJob == null) {
+  if (owner._asyncGenerationJob == null) {
     local deferredModeDue = OpexAsyncHasDeferredModeDue();
-    if (!owner._po01cPending && !deferredModeDue) return false;
-    owner._po01cJob = OpexAsyncRegenStart(owner, early == null ? null : early.ack);
-    if (owner._po01cJob == null) {
-      owner._po01cPending = owner._anyLayerChanged();
+    if (!owner._asyncGenerationPending && !deferredModeDue) return false;
+    owner._asyncGenerationJob = OpexAsyncRegenStart(owner, early == null ? null : early.ack);
+    if (owner._asyncGenerationJob == null) {
+      owner._asyncGenerationPending = owner._anyLayerChanged();
       return false;
     }
-    owner._po01cPending = false;
-    OpexAsyncRegenLogBatch(owner, owner._po01cJob, "begin");
+    owner._asyncGenerationPending = false;
+    OpexAsyncRegenLogBatch(owner, owner._asyncGenerationJob, "begin");
     return true;
   }
-  local s = owner._po01cJob;
+  local s = owner._asyncGenerationJob;
   /* rail_search_pool_hold bit 1 : publication en attente, ni reprise ni
    * tranche comptee tant que la recherche attendue n'est pas posee. */
   if ((RAIL_SEARCH_POOL_HOLD & 1) != 0 && OpexAsyncPoolHoldWaiting(owner, s)) return false;
@@ -115,7 +115,7 @@ function OpexPriorityStep(owner)
       if (OpexAsyncPoolHoldBegin(owner, s, "final_publish", -1)) return false;
     }
     OpexAsyncRegenPublish(owner, s);
-    if (DECISION_LOG) OpexAsyncRegenLogUnitEnd(mark, phase, "all", "OpexPO01CPublish", "whole_publish");
+    if (DECISION_LOG) OpexAsyncRegenLogUnitEnd(mark, phase, "all", "OpexAsyncRegenPublish", "whole_publish");
     if (owner._waitingForRailPublication && ("modes" in s)) {
       local passHadRail = ("publishedRailPairs" in s);
       if (!passHadRail) {
@@ -123,8 +123,8 @@ function OpexPriorityStep(owner)
       }
       if (passHadRail) owner._waitingForRailPublication = false;
     }
-    owner._po01cJob = null;
-    if (owner._anyLayerChanged()) owner._po01cPending = true;
+    owner._asyncGenerationJob = null;
+    if (owner._anyLayerChanged()) owner._asyncGenerationPending = true;
   }
   if (s.iterator != null) {
     if (DECISION_LOG) {
@@ -134,8 +134,8 @@ function OpexPriorityStep(owner)
         if ((RAIL_SEARCH_POOL_HOLD & 1) != 0 && OpexAsyncPoolHoldWaiting(owner, s)) break;
         /* Seed each unit: no stale rail site when another mode starts. Nested
          * generators overwrite this only after entering their own work. */
-        OpexAsyncRegenLogWhere(phase == "layer" ? "OpexPO01CLayerIterator"
-            : (unit == "air" ? "OpexPO01CGenerateAir" : "OpexPO01CGenerateMode"), "before_first_yield", -1);
+        OpexAsyncRegenLogWhere(phase == "layer" ? "OpexAsyncRunLayerCatalog"
+            : (unit == "air" ? "OpexAsyncGenerateAir" : "OpexAsyncGenerateMode"), "before_first_yield", -1);
         local unitMark = OpexOpsMeasureBegin();
         ASYNC_REGEN_WORK_MARK = unitMark;
         resume s.iterator;
@@ -177,7 +177,7 @@ function OpexPriorityStep(owner)
   s.totalOps += ops; s.slices++;
   if (DECISION_LOG) OpexDecide("PO01C_SLICE", "phase=" + phase + " ops=" + ops
       + " ticks=" + (AIController.GetTick() - tick) + " days=" + days);
-  if (owner._po01cJob == null) {
+  if (owner._asyncGenerationJob == null) {
     OpexAsyncRegenLogBatch(owner, s, "publish");
     if (PROBE_POOL_INVALIDATION) owner._recordLayerRegenMetric("split", s.totalOps, s.maxDays,
         AIDate.GetYear(AIDate.GetCurrentDate()), "reactive");
@@ -195,9 +195,9 @@ function OpexPriorityLogged(owner)
   /* Bit 4 : yield null apres la bande a rendu la main. Ce tick ne reprend
    * pas l'iterateur. _lastAsyncGenerationTick reste celui du pas precedent. Tant que la meme
    * recherche rail tourne, la main reste rendue : la passe attend le trace. */
-  if (owner._po01cJob != null && ("yieldTickToBuild" in owner._po01cJob)
-      && owner._po01cJob.yieldTickToBuild && OpexPriorityHandDone(owner)) {
-    owner._po01cJob.yieldTickToBuild = false;
+  if (owner._asyncGenerationJob != null && ("yieldTickToBuild" in owner._asyncGenerationJob)
+      && owner._asyncGenerationJob.yieldTickToBuild && OpexPriorityHandDone(owner)) {
+    owner._asyncGenerationJob.yieldTickToBuild = false;
     return OpexRailStepCount("hand");
   }
   /* Plancher historique de reprise, sans preuve qu'une unite indivisible tient
@@ -234,25 +234,25 @@ function OpexPriorityLogged(owner)
   }
   owner._lastAsyncGenerationTick = tick;
   if (owner._regenerateAfterLoad || owner._portfolioInvalidated) {
-    if (owner._po01cJob != null) owner._po01cPending = true;
-    owner._po01cJob = null;
+    if (owner._asyncGenerationJob != null) owner._asyncGenerationPending = true;
+    owner._asyncGenerationJob = null;
     return OpexRailStepCount("invalid");
   }
   if (owner._projects == null || owner._catalog == null || owner._layerRevisions == null
       || owner._acknowledgedLayerRevisions == null) return OpexRailStepCount("missing");
-  if (owner._po01cJob == null) {
+  if (owner._asyncGenerationJob == null) {
     local deferredModeDue = OpexAsyncHasDeferredModeDue();
-    if (!owner._po01cPending && !deferredModeDue) return OpexRailStepCount("idle");
-    owner._po01cJob = OpexAsyncRegenStart(owner, early == null ? null : early.ack);
-    if (owner._po01cJob == null) {
-      owner._po01cPending = owner._anyLayerChanged();
+    if (!owner._asyncGenerationPending && !deferredModeDue) return OpexRailStepCount("idle");
+    owner._asyncGenerationJob = OpexAsyncRegenStart(owner, early == null ? null : early.ack);
+    if (owner._asyncGenerationJob == null) {
+      owner._asyncGenerationPending = owner._anyLayerChanged();
       return OpexRailStepCount("empty");
     }
-    owner._po01cPending = false;
-    OpexAsyncRegenLogBatch(owner, owner._po01cJob, "begin");
+    owner._asyncGenerationPending = false;
+    OpexAsyncRegenLogBatch(owner, owner._asyncGenerationJob, "begin");
     return true;
   }
-  local s = owner._po01cJob;
+  local s = owner._asyncGenerationJob;
   /* rail_search_pool_hold bit 1 : publication en attente, ni reprise ni
    * tranche comptee tant que la recherche attendue n'est pas posee. */
   if ((RAIL_SEARCH_POOL_HOLD & 1) != 0 && OpexAsyncPoolHoldWaiting(owner, s)) return OpexRailStepCount("rail");
@@ -291,7 +291,7 @@ function OpexPriorityLogged(owner)
       if (OpexAsyncPoolHoldBegin(owner, s, "final_publish", -1)) return OpexRailStepCount("final_rail");
     }
     OpexAsyncRegenPublish(owner, s);
-    if (DECISION_LOG) OpexAsyncRegenLogUnitEnd(mark, phase, "all", "OpexPO01CPublish", "whole_publish");
+    if (DECISION_LOG) OpexAsyncRegenLogUnitEnd(mark, phase, "all", "OpexAsyncRegenPublish", "whole_publish");
     if (owner._waitingForRailPublication && ("modes" in s)) {
       local passHadRail = ("publishedRailPairs" in s);
       if (!passHadRail) {
@@ -299,8 +299,8 @@ function OpexPriorityLogged(owner)
       }
       if (passHadRail) owner._waitingForRailPublication = false;
     }
-    owner._po01cJob = null;
-    if (owner._anyLayerChanged()) owner._po01cPending = true;
+    owner._asyncGenerationJob = null;
+    if (owner._anyLayerChanged()) owner._asyncGenerationPending = true;
   }
   if (s.iterator != null) {
     if (DECISION_LOG) {
@@ -310,8 +310,8 @@ function OpexPriorityLogged(owner)
         if ((RAIL_SEARCH_POOL_HOLD & 1) != 0 && OpexAsyncPoolHoldWaiting(owner, s)) break;
         /* Seed each unit: no stale rail site when another mode starts. Nested
          * generators overwrite this only after entering their own work. */
-        OpexAsyncRegenLogWhere(phase == "layer" ? "OpexPO01CLayerIterator"
-            : (unit == "air" ? "OpexPO01CGenerateAir" : "OpexPO01CGenerateMode"), "before_first_yield", -1);
+        OpexAsyncRegenLogWhere(phase == "layer" ? "OpexAsyncRunLayerCatalog"
+            : (unit == "air" ? "OpexAsyncGenerateAir" : "OpexAsyncGenerateMode"), "before_first_yield", -1);
         local unitMark = OpexOpsMeasureBegin();
         ASYNC_REGEN_WORK_MARK = unitMark;
         resume s.iterator;
@@ -353,7 +353,7 @@ function OpexPriorityLogged(owner)
   s.totalOps += ops; s.slices++;
   if (DECISION_LOG) OpexDecide("PO01C_SLICE", "phase=" + phase + " ops=" + ops
       + " ticks=" + (AIController.GetTick() - tick) + " days=" + days);
-  if (owner._po01cJob == null) {
+  if (owner._asyncGenerationJob == null) {
     OpexAsyncRegenLogBatch(owner, s, "publish");
     if (PROBE_POOL_INVALIDATION) owner._recordLayerRegenMetric("split", s.totalOps, s.maxDays,
         AIDate.GetYear(AIDate.GetCurrentDate()), "reactive");
@@ -371,9 +371,9 @@ function OpexCatalogSliceModeFirst(owner, extra, elapsed)
   /* Bit 4 : yield null apres la bande a rendu la main. Ce tick ne reprend
    * pas l'iterateur. _lastAsyncGenerationTick reste celui du pas precedent. Tant que la meme
    * recherche rail tourne, la main reste rendue : la passe attend le trace. */
-  if (owner._po01cJob != null && ("yieldTickToBuild" in owner._po01cJob)
-      && owner._po01cJob.yieldTickToBuild && OpexPriorityHandDone(owner)) {
-    owner._po01cJob.yieldTickToBuild = false;
+  if (owner._asyncGenerationJob != null && ("yieldTickToBuild" in owner._asyncGenerationJob)
+      && owner._asyncGenerationJob.yieldTickToBuild && OpexPriorityHandDone(owner)) {
+    owner._asyncGenerationJob.yieldTickToBuild = false;
     return OpexCatalogRefuse("hand");
   }
   // Seule la mise a jour du catalogue precede le partage des ticks avec AIR.
@@ -396,32 +396,32 @@ function OpexCatalogSliceModeFirst(owner, extra, elapsed)
         return OpexCatalogRefuse(interval == CATALOG_START_INTERVAL ? "wait64" : "wait16");
     }
     // A slice may cross its threshold by one cooperative work unit.
-    if (owner._po01cJob != null && !owner._portfolioInvalidated && !owner._regenerateAfterLoad
+    if (owner._asyncGenerationJob != null && !owner._portfolioInvalidated && !owner._regenerateAfterLoad
         && CATALOG_CLOCK.last >= 0
         && !OpexPriorityWaiting() && elapsed / interval < OpexCatalogReserveTicks()) return OpexCatalogRefuse("credit");
     CATALOG_CLOCK.interval = interval;
   }
   owner._lastAsyncGenerationTick = tick;
   if (owner._regenerateAfterLoad || owner._portfolioInvalidated) {
-    if (owner._po01cJob != null) owner._po01cPending = true;
-    owner._po01cJob = null;
+    if (owner._asyncGenerationJob != null) owner._asyncGenerationPending = true;
+    owner._asyncGenerationJob = null;
     return OpexCatalogRefuse("invalid");
   }
   if (owner._projects == null || owner._catalog == null || owner._layerRevisions == null
       || owner._acknowledgedLayerRevisions == null) return OpexCatalogRefuse("missing");
-  if (owner._po01cJob == null) {
+  if (owner._asyncGenerationJob == null) {
     local deferredModeDue = OpexAsyncHasDeferredModeDue();
-    if (!owner._po01cPending && !deferredModeDue) return OpexCatalogRefuse("idle");
-    owner._po01cJob = OpexAsyncRegenStart(owner, early == null ? null : early.ack);
-    if (owner._po01cJob == null) {
-      owner._po01cPending = owner._anyLayerChanged();
+    if (!owner._asyncGenerationPending && !deferredModeDue) return OpexCatalogRefuse("idle");
+    owner._asyncGenerationJob = OpexAsyncRegenStart(owner, early == null ? null : early.ack);
+    if (owner._asyncGenerationJob == null) {
+      owner._asyncGenerationPending = owner._anyLayerChanged();
       return OpexCatalogRefuse("empty");
     }
-    owner._po01cPending = false;
-    OpexAsyncRegenLogBatch(owner, owner._po01cJob, "begin");
+    owner._asyncGenerationPending = false;
+    OpexAsyncRegenLogBatch(owner, owner._asyncGenerationJob, "begin");
     return true;
   }
-  local s = owner._po01cJob;
+  local s = owner._asyncGenerationJob;
   /* rail_search_pool_hold bit 1 : publication en attente, ni reprise ni
    * tranche comptee tant que la recherche attendue n'est pas posee. */
   if ((RAIL_SEARCH_POOL_HOLD & 1) != 0 && OpexAsyncPoolHoldWaiting(owner, s)) return OpexCatalogRefuse("rail");
@@ -460,7 +460,7 @@ function OpexCatalogSliceModeFirst(owner, extra, elapsed)
       if (OpexAsyncPoolHoldBegin(owner, s, "final_publish", -1)) return OpexCatalogRefuse("final_rail");
     }
     OpexAsyncRegenPublish(owner, s);
-    if (DECISION_LOG) OpexAsyncRegenLogUnitEnd(mark, phase, "all", "OpexPO01CPublish", "whole_publish");
+    if (DECISION_LOG) OpexAsyncRegenLogUnitEnd(mark, phase, "all", "OpexAsyncRegenPublish", "whole_publish");
     if (owner._waitingForRailPublication && ("modes" in s)) {
       local passHadRail = ("publishedRailPairs" in s);
       if (!passHadRail) {
@@ -468,8 +468,8 @@ function OpexCatalogSliceModeFirst(owner, extra, elapsed)
       }
       if (passHadRail) owner._waitingForRailPublication = false;
     }
-    owner._po01cJob = null;
-    if (owner._anyLayerChanged()) owner._po01cPending = true;
+    owner._asyncGenerationJob = null;
+    if (owner._anyLayerChanged()) owner._asyncGenerationPending = true;
   }
   if (s.iterator != null) {
     if (DECISION_LOG) {
@@ -480,8 +480,8 @@ function OpexCatalogSliceModeFirst(owner, extra, elapsed)
         if ((RAIL_SEARCH_POOL_HOLD & 1) != 0 && OpexAsyncPoolHoldWaiting(owner, s)) break;
         /* Seed each unit: no stale rail site when another mode starts. Nested
          * generators overwrite this only after entering their own work. */
-        OpexAsyncRegenLogWhere(phase == "layer" ? "OpexPO01CLayerIterator"
-            : (unit == "air" ? "OpexPO01CGenerateAir" : "OpexPO01CGenerateMode"), "before_first_yield", -1);
+        OpexAsyncRegenLogWhere(phase == "layer" ? "OpexAsyncRunLayerCatalog"
+            : (unit == "air" ? "OpexAsyncGenerateAir" : "OpexAsyncGenerateMode"), "before_first_yield", -1);
         local unitMark = OpexOpsMeasureBegin();
         ASYNC_REGEN_WORK_MARK = unitMark;
         resume s.iterator;
@@ -524,7 +524,7 @@ function OpexCatalogSliceModeFirst(owner, extra, elapsed)
   s.totalOps += ops; s.slices++;
   if (DECISION_LOG) OpexDecide("PO01C_SLICE", "phase=" + phase + " ops=" + ops
       + " ticks=" + (AIController.GetTick() - tick) + " days=" + days);
-  if (owner._po01cJob == null) {
+  if (owner._asyncGenerationJob == null) {
     OpexAsyncRegenLogBatch(owner, s, "publish");
     if (PROBE_POOL_INVALIDATION) owner._recordLayerRegenMetric("split", s.totalOps, s.maxDays,
         AIDate.GetYear(AIDate.GetCurrentDate()), "reactive");

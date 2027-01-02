@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 jrdoublet
 
-/* D3 - file d'investissement au rendement annuel par livre, net d'amortissement.
+/* File d'investissement triee par rendement annuel par livre, net d'amortissement.
  * L'avion courrier est evalue par le deltaP d'OpexEstimVProject rapporte au
  * capital finance, corrige du rendement observe. Chaque renfort voyageurs
- * achetable lui oppose la marge n -> n+1 d'OpexV161NextMarginal.
+ * achetable lui oppose la marge n -> n+1 calculee par OpexAirMarginalNextPlane.
  * Le remboursement de l'emprunt reste prioritaire.
  *
  * Seul un conflit identique deux mois de suite peut lever la reservation.
@@ -54,11 +54,10 @@ function OpexMailQueueObservedReturn(lines, now)
 }
 
 /* Un renfort voyageurs est-il achetable maintenant ? Gardes non monetaires de task_air.nut :
- * delai AIR_FLEET_CADENCE_DAYS depuis la derniere extension ; sous la cible C121, une annee
+ * delai AIR_FLEET_CADENCE_DAYS depuis la derniere extension et, sous la cible de flotte, une annee
  * pleine observee a profit positif, et jamais deux renforts sur la meme observation annuelle. */
 function OpexMailQueuePaxBuyableNow(line, have, now)
 {
-  if (("needsRefleet" in line) && line.needsRefleet) return false;
   local lastDate = ("lastAirFleetDate" in line) ? line.lastAirFleetDate
       : (("buildDate" in line) ? line.buildDate : 0);
   if (lastDate > 0 && (now - lastDate) < AIR_FLEET_CADENCE_DAYS) return false;
@@ -83,7 +82,7 @@ function OpexMailQueueCorrectedReturn(modelReturn, observed)
   return (observed.ret + modelReturn) / 2;
 }
 
-/* V161 ne chiffre qu'un renfort. Reprendre les refus C (postaux compris), Q
+/* Le calcul marginal ne chiffre qu'un renfort. Reprendre les refus C (postaux compris), Q
  * et le devis du hangar avant de lui attribuer une place et de la caisse. */
 function OpexMailQueuePaxDemand(line, want, cap, lines, now, cash)
 {
@@ -184,7 +183,7 @@ function OpexMailQueueChooseNext(ai, now, adds, pax)
       if (cand == best || cand.mailFundingReason == "") continue;
       OpexAirMailLog("skip", cand.line, cand.engine, cand.waitingA, cand.waitingB,
           cand.cap, cand.deltaP, cand.mailFundingReason, " cash=" + cash + " pax_need=" + cand.aircraftReservePounds + " loan=" + loan
-          + " need=" + cand.finance + " d3_ret=" + cand.mailReturnPerPound + " d3_obs_n=" + observed.n + " d3_line=0");
+          + " need=" + cand.finance + " mail_return_per_pound=" + cand.mailReturnPerPound + " mail_return_samples=" + observed.n + " mail_return_line=0");
     }
   }
   return best;
@@ -236,7 +235,7 @@ function OpexAirMailReview(owner, catalog, mail, now)
     if (cap < 0) cap = OpexAirCadenceCap(line, catalog, owner._lines, routesIndex);
     local used = paxWant.have + line.mailPlanes.len();
     if (used < cap && used + paxWant.count >= cap) {
-      /* Le creneau libre revient a la croissance pax (refus W non atteint ou cible C121). */
+      /* Reserver le creneau au renfort voyageurs si le stock ou la cible de flotte le justifient. */
       OpexAirMailLog("skip", line, -1, waitingA, waitingB, -1, 0, "pax_slot",
           " pax_want=" + paxWant.count + " slots=" + (cap - used));
     } else if (used < cap) {

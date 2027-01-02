@@ -5,7 +5,7 @@
 function OpexPortfolioPublished(owner)
 {
   local task = owner._taskQueue[0];
-  return ("c78AirRebuild" in task) && task.c78AirRebuild != null && task.c78AirRebuild.published;
+  return ("airRebuildState" in task) && task.airRebuildState != null && task.airRebuildState.published;
 }
 
 function OpexDispatchProjectsPublished(task, year)

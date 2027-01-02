@@ -1,8 +1,157 @@
 # Changelog
 
-All notable changes to OpexAI are documented in this file. Version numbers
-follow [Semantic Versioning](https://semver.org): the major version changes
-when savegames of the previous version can no longer be loaded.
+All notable changes to OpexAI are documented in this file. Each section says
+which savegames can be loaded.
+
+## [1.0.5] - 2027-01-02
+
+OpexAI earns more on large maps. It opens and renews its routes better, works
+with CargoDist, and starts building again sooner after you load a game.
+Internal AI version 14 (`GetVersion`). Games saved with 1.0.4 or older are not
+continued: start a new game, or keep the old package to finish one.
+
+### Test results
+
+We played the same fifty games on twenty map seeds with 1.0.4 and with 1.0.5:
+20-year games on 1024x1024 maps in the temperate climate, with many towns
+(number of towns: High), without CargoDist, on the default level, with all
+transport types on and one AAAHogEx competitor in each game. The table shows
+the profit of the last year as a percentage of AAAHogEx's profit in the same
+games.
+
+| Start year | Maps | 1.0.4 | 1.0.5 |
+|---|---|---|---|
+| 1930 | 20 | 87% | 115% |
+| 1950 | 10 | 80% | 123% |
+| 1970 | 10 | 97% | 130% |
+| 1990 | 10 | 86% | 121% |
+
+Averaged over the four start years, the profit of the last year was 37.5%
+higher than with 1.0.4 (95% confidence interval: 35.1% to 39.9%). There was no
+script error in these fifty games. We also used these maps while developing
+this version, so the results may be better than on other maps. The games of
+1.0.4 were played before its last fix, the restart of replaced vehicles.
+
+### Added
+
+- Level Custom: it follows the rules of Medium and, when the game distributes
+  passengers between destinations (CargoDist), it can extend a passenger
+  railway from one of its stations, so that passengers change trains there.
+  This is not the Custom of 1.0.0 to 1.0.2, which is now called Hard. Medium
+  remains the default.
+- Air, at the game's aircraft limit: OpexAI can now replace small airports with
+  larger ones and switch their planes to larger models. It can also close its
+  least profitable routes between airports that are too small for large planes,
+  with their shuttle buses, when new routes with larger planes should earn
+  more.
+- Air: when vehicle breakdowns are on, OpexAI replaces the planes of an ageing
+  model with a more reliable one on routes where breakdowns slow the flights,
+  if the purchase should pay for itself.
+- Air: with spare cash, OpexAI replaces its mail planes with a model that
+  should carry more mail, if this should pay for itself.
+
+### Changed
+
+- Rail and air: OpexAI estimates the profit of its routes from the game in
+  progress instead of fixed values. For railways, it uses the cost of the
+  tracks it has already planned in that game, the part of a town that the
+  station covers, and the effect of the age of trains on station ratings. For
+  aircraft, it uses the mail capacity of the planes it has already bought when
+  it chooses the planes of a route and their number. On maps smaller than
+  1024x1024 tiles, it keeps the fixed values.
+- Rail: when OpexAI finds a better engine for the trains of a line, the game
+  now changes the engine of each train at its next service visit to a depot.
+  Before, OpexAI stopped one train of the whole company at a time to rebuild
+  it. Vehicle groups such as "OpexLoco 12-34" may appear in its group list.
+- Rail: OpexAI checks its full passenger lines with a single train more often,
+  and can give more of them a passing track and a second train.
+- Rail: on single-track passenger lines with three trains or more, a train
+  that has loaded everything waiting at its station now leaves without a full
+  load when another train is waiting for that station. Adding another passing
+  track no longer stops every train of the line.
+- Rail: the search for a second track gets more time, and takes the real cost
+  of bridges, tunnels and slopes into account even when OpexAI has enough cash
+  to repay its loan.
+- Towns (Medium, Hard and Custom): when a town refuses a bus stop at an
+  airport or a shuttle to the town centre, OpexAI plants trees to improve its
+  rating and tries again later.
+- Many calculations were made cheaper in script time: station sites, the list
+  of projects, statues, shuttle buses, and the preparation of saves. OpexAI
+  also checks the game's road vehicle limit before it prepares to buy a bus.
+
+### Fixed
+
+- On maps of 1024x1024 tiles and larger, OpexAI could stop working with a
+  script error while it updated its list of railway projects. Its vehicles
+  kept running, but it built nothing more.
+- OpexAI could stop working when a freight wagon was withdrawn from sale while
+  a railway line that needed it was being prepared.
+- If a shuttle bus stop could not be removed after a failed purchase, OpexAI
+  could stop opening town shuttles for years.
+- With CargoDist for passengers or mail, planes could leave passengers waiting
+  for another plane at an airport where they could have been delivered, and
+  OpexAI lost much of its income. Planes now unload everything at each airport
+  that accepts all they carry. Games without CargoDist are not affected.
+- Trains sent to a depot while moving could turn around in the wrong place and
+  get lost. On lines with several trains, OpexAI now sends a train to be
+  replaced or lengthened only while it stands at a station or is already in a
+  depot. On a one-way freight loop, the train stops at its own scheduled depot
+  visit.
+- Town shuttle buses that OpexAI wanted to sell could wait in a depot for
+  months, and so could trucks in games with road vehicles only.
+- Saved games: after loading, OpexAI could build very little for months,
+  because it had to search for its railway projects again. It now keeps them
+  in the save. In our tests, six months after loading, it still had one to
+  three routes fewer than in the same game played without loading.
+- Saved games: after loading, OpexAI replaced no airport before the next
+  January.
+- Saved games: after loading, OpexAI forgot the depots at the far end of its
+  railway lines and could cancel an engine change there.
+- Saved games: if a game was saved while OpexAI was buying a train, a mail
+  plane or a shuttle bus, it could lose track of the vehicle. It now finds it
+  again after loading.
+
+### Known limitations
+
+- In the games starting in 1970 and 1990, OpexAI earned less than 1.0.4 on
+  average in each of the first three years (for example 19% less in the second
+  year from 1970). It earned more from the fourth year on.
+- In the games starting in 1930, the lead over AAAHogEx shrinks between years
+  10 and 18.
+- In the games starting in 1950 and 1990, OpexAI ended with fewer trains than
+  1.0.4 on average, but with a higher profit.
+- Playing with a single transport type was only checked with one game for each
+  start year (two for road vehicles only in 1930), without script error. In the
+  last year, against an AAAHogEx limited to the same transport type, OpexAI
+  earned 95% to 159% of its profit with trains only, 86% to 235% with aircraft
+  only, and 29% to 48% with road vehicles only. So few games are not a
+  measurement.
+- Road vehicles only, on maps of 1024x1024 tiles and larger: OpexAI opens
+  almost no bus routes between towns, only those that the game subsidises. In
+  a game starting in 1930, it can stay without any vehicle for almost three
+  years, until the game offers a subsidy. 1.0.4 behaves in the same way.
+- The profit on Easy, Hard and Custom, on other map sizes, in other climates
+  and with CargoDist was not measured with this version.
+- Long games: turn on "Vehicles never expire" in the game settings. Without
+  it, OpexAI may stop opening railway lines when the last ordinary locomotives
+  are withdrawn from sale, after 2021 in the temperate climate and possibly
+  from about 2008 in the others.
+- Very early starts: OpexAI borrows the maximum loan at the start and keeps it
+  until it earns money. In a game that starts several decades before the first
+  vehicles are on sale (before about 1880 with the original vehicles and the
+  default interest rate), its company can go bankrupt before it can build
+  anything.
+- Saved games: if a game is saved while OpexAI is opening an air route, one or
+  two planes that were already paid for can be left without orders after
+  loading.
+- When two airports cost more than expected, because of trees or uneven land,
+  OpexAI can run out of money for the first plane and remove both airports
+  again. We saw this in development games starting in 1970 and 1990.
+- Debug signs: during development, OpenTTD crashed on Windows after 9 to 10
+  years of a game played with all of OpexAI's debug signs on. We do not know
+  whether `show_signs` alone can cause it. Leave it off in long games.
+- OpexAI only builds ordinary, non-electrified railways.
+- This version was tested with OpenTTD 15.3 only.
 
 ## [1.0.4] - 2026-12-30
 

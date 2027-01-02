@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 jrdoublet
-/* V276 donne a OpexFreightCandidates une seule destination. Ne relire que sa
+/* La recherche par tranches donne a OpexFreightCandidates une seule destination. Ne relire que sa
  * cle, car l'absence des autres villes ne dit rien de leur acceptation.
  * La boucle habituelle juge le couple retenu et peut toujours le retirer. */
 function OpexGoodsPairReemit(context, source, cargo, townSinks)

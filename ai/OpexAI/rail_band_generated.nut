@@ -21,7 +21,7 @@ function OpexHubScanBounded(catalog, lines, out, stats, abandoned, profile, cand
     local nearby = batch == null ? lines : OpexRailBatchLines(batch, lines, town.tile);
     local service = OpexOriginService(nearby, town.tile);
     served.append(service);
-    // EB14 shares its stats across bands and never counts towns per band.
+    // Rail batches share their stats across bands and never count towns per band.
     if (unit == null) {
       if (service != null) stats.townsServed++; else stats.townsUnserved++;
     }
@@ -63,7 +63,7 @@ function OpexHubScanBounded(catalog, lines, out, stats, abandoned, profile, cand
           OpexObserveTownRatingExposure("rail", "candidate_gen", tb);
         }
       }
-      // EB14 counts served pairs before checking the abandonment key.
+      // Rail batches count served pairs before checking the abandonment key.
       local skip = abandoned != null && ("pax|" + cargo + "|" + (ta < tb ? ta : tb)
           + "|" + (ta < tb ? tb : ta)) in abandoned;
       if (unit == null && skip) continue;
@@ -181,9 +181,9 @@ function OpexAsyncRegenStepBanded(owner)
   /* Bit 4 : yield null apres la bande a rendu la main. Ce tick ne reprend
    * pas l'iterateur. _lastAsyncGenerationTick reste celui du pas precedent. Tant qu'une
    * recherche rail tourne, la main reste rendue : la passe attend le trace. */
-  if (owner._po01cJob != null && ("yieldTickToBuild" in owner._po01cJob)
-      && owner._po01cJob.yieldTickToBuild && owner._railSearch == null) {
-    owner._po01cJob.yieldTickToBuild = false;
+  if (owner._asyncGenerationJob != null && ("yieldTickToBuild" in owner._asyncGenerationJob)
+      && owner._asyncGenerationJob.yieldTickToBuild && owner._railSearch == null) {
+    owner._asyncGenerationJob.yieldTickToBuild = false;
     return OpexRailStepCount("hand");
   }
   /* Plancher historique de reprise, sans preuve qu'une unite indivisible tient
@@ -220,25 +220,25 @@ function OpexAsyncRegenStepBanded(owner)
   }
   owner._lastAsyncGenerationTick = tick;
   if (owner._regenerateAfterLoad || owner._portfolioInvalidated) {
-    if (owner._po01cJob != null) owner._po01cPending = true;
-    owner._po01cJob = null;
+    if (owner._asyncGenerationJob != null) owner._asyncGenerationPending = true;
+    owner._asyncGenerationJob = null;
     return OpexRailStepCount("invalid");
   }
   if (owner._projects == null || owner._catalog == null || owner._layerRevisions == null
       || owner._acknowledgedLayerRevisions == null) return OpexRailStepCount("missing");
-  if (owner._po01cJob == null) {
+  if (owner._asyncGenerationJob == null) {
     local deferredModeDue = OpexAsyncHasDeferredModeDue();
-    if (!owner._po01cPending && !deferredModeDue) return OpexRailStepCount("idle");
-    owner._po01cJob = OpexAsyncRegenStart(owner, early == null ? null : early.ack);
-    if (owner._po01cJob == null) {
-      owner._po01cPending = owner._anyLayerChanged();
+    if (!owner._asyncGenerationPending && !deferredModeDue) return OpexRailStepCount("idle");
+    owner._asyncGenerationJob = OpexAsyncRegenStart(owner, early == null ? null : early.ack);
+    if (owner._asyncGenerationJob == null) {
+      owner._asyncGenerationPending = owner._anyLayerChanged();
       return OpexRailStepCount("empty");
     }
-    owner._po01cPending = false;
-    OpexAsyncRegenLogBatch(owner, owner._po01cJob, "begin");
+    owner._asyncGenerationPending = false;
+    OpexAsyncRegenLogBatch(owner, owner._asyncGenerationJob, "begin");
     return true;
   }
-  local s = owner._po01cJob;
+  local s = owner._asyncGenerationJob;
   /* rail_search_pool_hold bit 1 : publication en attente, ni reprise ni
    * tranche comptee tant que la recherche attendue n'est pas posee. */
   if ((RAIL_SEARCH_POOL_HOLD & 1) != 0 && OpexAsyncPoolHoldWaiting(owner, s)) return OpexRailStepCount("rail");
@@ -277,7 +277,7 @@ function OpexAsyncRegenStepBanded(owner)
       if (OpexAsyncPoolHoldBegin(owner, s, "final_publish", -1)) return OpexRailStepCount("final_rail");
     }
     OpexAsyncRegenPublish(owner, s);
-    if (DECISION_LOG) OpexAsyncRegenLogUnitEnd(mark, phase, "all", "OpexPO01CPublish", "whole_publish");
+    if (DECISION_LOG) OpexAsyncRegenLogUnitEnd(mark, phase, "all", "OpexAsyncRegenPublish", "whole_publish");
     if (owner._waitingForRailPublication && ("modes" in s)) {
       local passHadRail = ("publishedRailPairs" in s);
       if (!passHadRail) {
@@ -285,8 +285,8 @@ function OpexAsyncRegenStepBanded(owner)
       }
       if (passHadRail) owner._waitingForRailPublication = false;
     }
-    owner._po01cJob = null;
-    if (owner._anyLayerChanged()) owner._po01cPending = true;
+    owner._asyncGenerationJob = null;
+    if (owner._anyLayerChanged()) owner._asyncGenerationPending = true;
   }
   if (s.iterator != null) {
     if (DECISION_LOG) {
@@ -296,8 +296,8 @@ function OpexAsyncRegenStepBanded(owner)
         if ((RAIL_SEARCH_POOL_HOLD & 1) != 0 && OpexAsyncPoolHoldWaiting(owner, s)) break;
         /* Seed each unit: no stale rail site when another mode starts. Nested
          * generators overwrite this only after entering their own work. */
-        OpexAsyncRegenLogWhere(phase == "layer" ? "OpexPO01CLayerIterator"
-            : (unit == "air" ? "OpexPO01CGenerateAir" : "OpexPO01CGenerateMode"), "before_first_yield", -1);
+        OpexAsyncRegenLogWhere(phase == "layer" ? "OpexAsyncRunLayerCatalog"
+            : (unit == "air" ? "OpexAsyncGenerateAir" : "OpexAsyncGenerateMode"), "before_first_yield", -1);
         local unitMark = OpexOpsMeasureBegin();
         ASYNC_REGEN_WORK_MARK = unitMark;
         resume s.iterator;
@@ -339,7 +339,7 @@ function OpexAsyncRegenStepBanded(owner)
   s.totalOps += ops; s.slices++;
   if (DECISION_LOG) OpexDecide("PO01C_SLICE", "phase=" + phase + " ops=" + ops
       + " ticks=" + (AIController.GetTick() - tick) + " days=" + days);
-  if (owner._po01cJob == null) {
+  if (owner._asyncGenerationJob == null) {
     OpexAsyncRegenLogBatch(owner, s, "publish");
     if (PROBE_POOL_INVALIDATION) owner._recordLayerRegenMetric("split", s.totalOps, s.maxDays,
         AIDate.GetYear(AIDate.GetCurrentDate()), "reactive");
@@ -351,24 +351,24 @@ function OpexAsyncRegenStepBanded(owner)
 
 function OpexRailGoodsLogged(unit, catalog, lines, out, stats, abandonedPairs = null, profile = null, cruiseCache = null, freightCargo = null, targetKind = null, targetId = -1)
 {
-  if (DECISION_LOG) OpexAsyncRegenLogWhere("OpexPO01CFreightCandidates", "before_first_yield", -1);
-  /* C41.44 : les lignes sont immuables pendant une generation ; une ville peut donc reutiliser
+  if (DECISION_LOG) OpexAsyncRegenLogWhere("OpexAsyncFreightCandidates", "before_first_yield", -1);
+  /* Les lignes sont immuables pendant une generation. Une ville peut donc reutiliser
    * exactement son resultat OpexOriginService, y compris null et l'etat blocked. */
   local townServiceCache = {};
   local preparationMark = profile != null ? OpexOpsMeasureBegin() : null;
   local industries = catalog.industries;
   local served = [];
   for (local i = 0; i < industries.len(); i++) {
-    yield null; // PO01C_CHECKPOINT
-    if (DECISION_LOG) OpexAsyncRegenLogWhere("OpexPO01CFreightCandidates", "rail_freight:service", i);
+    yield null; // ASYNC_CHECKPOINT
+    if (DECISION_LOG) OpexAsyncRegenLogWhere("OpexAsyncFreightCandidates", "rail_freight:service", i);
     local service = OpexOriginService(lines, industries[i].tile);
     served.append(service);
     if (service != null) stats.industriesServed++; else stats.industriesUnserved++;
   }
   if (profile != null) profile.freightPreparationOps += OpexOpsMeasureEnd(preparationMark);
   foreach (cargo, sources in catalog.producers) {
-    yield null; // PO01C_CHECKPOINT
-    if (DECISION_LOG) OpexAsyncRegenLogWhere("OpexPO01CFreightCandidates", "rail_freight:cargo", cargo);
+    yield null; // ASYNC_CHECKPOINT
+    if (DECISION_LOG) OpexAsyncRegenLogWhere("OpexAsyncFreightCandidates", "rail_freight:cargo", cargo);
     if (freightCargo != null && cargo != freightCargo) continue;
     if (catalog.locoByCargoWagons != null && !(cargo in catalog.locoByCargoWagons)) continue;
     local hasIndustrySinks = (cargo in catalog.acceptors);
@@ -385,8 +385,8 @@ function OpexRailGoodsLogged(unit, catalog, lines, out, stats, abandonedPairs = 
         if (industries[index].id == targetId) targetSinks.append(index);
     }
     foreach (si in sources) {
-    yield null; // PO01C_CHECKPOINT
-    if (DECISION_LOG) OpexAsyncRegenLogWhere("OpexPO01CFreightCandidates", "rail_freight:source", si);
+    yield null; // ASYNC_CHECKPOINT
+    if (DECISION_LOG) OpexAsyncRegenLogWhere("OpexAsyncFreightCandidates", "rail_freight:source", si);
       local source = industries[si];
       if (OPEX_LEVEL_LIMITS && OpexIndustryPrimaryRivalServed(source.id, source.tile)) continue;
       local monthly = AIIndustry.GetLastMonthProduction(source.id, cargo);
@@ -409,8 +409,8 @@ function OpexRailGoodsLogged(unit, catalog, lines, out, stats, abandonedPairs = 
       local otherSource = targetSinks != null && source.id != targetId;
       local destinations = otherSource ? targetSinks : sinks;
       for (local k = 0; k < destinations.len(); k++) {
-    yield null; // PO01C_CHECKPOINT
-    if (DECISION_LOG) OpexAsyncRegenLogWhere("OpexPO01CFreightCandidates", "rail_freight:industry_pair", k);
+    yield null; // ASYNC_CHECKPOINT
+    if (DECISION_LOG) OpexAsyncRegenLogWhere("OpexAsyncFreightCandidates", "rail_freight:industry_pair", k);
         if (longGood != null) continue;
         local di = destinations[k];
         if (di == si) continue;
@@ -421,8 +421,8 @@ function OpexRailGoodsLogged(unit, catalog, lines, out, stats, abandonedPairs = 
         }
         stats.pairsTotal++;
         local sd = served[di];
-        /* V179 : source neuve, destination deja desservie : on garde la paire, V178 la rattache.
-         * Ce chemin n'est pas marque convergent : V264 ne s'execute que dans l'exclusion. */
+        /* Avec une source neuve et une destination desservie, garder la paire et joindre la gare existante.
+         * Ce chemin n'est pas convergent. La recherche d'une gare voisine exige une exclusion. */
         local keepServedDestination = ss == null && sd != null;
         if (sibling != null && sd == null) {
           if (OpexRailOpenBAlreadyCovered(catalog, lines, cargo, industries[di].tile, sibling)) {
@@ -437,7 +437,7 @@ function OpexRailGoodsLogged(unit, catalog, lines, out, stats, abandonedPairs = 
           if (kept != null) out.append(kept);
           continue;
         }
-        /* V264 ne raccorde que la destination B d'une origine A libre. Une soeur qui
+        /* Le raccordement concerne uniquement la destination B d'une origine A libre. Une gare soeur qui
          * reutilise deja A devrait raccorder DEUX gares : aucun plan ne le garantit. */
         if (sibling != null && sd != null) {
           if (DECISION_LOG) OpexDecide("RAIL_OPEN_REJECT", "reason=both_ends_served src="
@@ -455,7 +455,7 @@ function OpexRailGoodsLogged(unit, catalog, lines, out, stats, abandonedPairs = 
             stats.pairsOriginServed++;
             continue;
           }
-          if (DECISION_LOG) OpexAsyncRegenLogWhere("OpexPO01CFreightCandidates", "rail_freight:OpexV264EmitConvergent", ASYNC_REGEN_WHERE_LOG.idx);
+          if (DECISION_LOG) OpexAsyncRegenLogWhere("OpexAsyncFreightCandidates", "rail_freight:OpexRailEmitConvergentPair", ASYNC_REGEN_WHERE_LOG.idx);
           local kept = OpexRailEmitConvergentPair(catalog, stats, profile, cruiseCache, cargo,
                                               source, industries[di], monthly, others2, attached);
           if (kept != null) out.append(kept);
@@ -464,7 +464,7 @@ function OpexRailGoodsLogged(unit, catalog, lines, out, stats, abandonedPairs = 
         local isTransformer = ("isTransformer" in industries[di]) && industries[di].isTransformer;
         local candidateMark = profile != null ? OpexOpsMeasureBegin() : null;
         local secondary = null;
-        if (DECISION_LOG) OpexAsyncRegenLogWhere("OpexPO01CFreightCandidates", "rail_freight:pair_candidate", ASYNC_REGEN_WHERE_LOG.idx);
+        if (DECISION_LOG) OpexAsyncRegenLogWhere("OpexAsyncFreightCandidates", "rail_freight:pair_candidate", ASYNC_REGEN_WHERE_LOG.idx);
         local candidate = OpexMakeCandidate(catalog, "freight", cargo, source.tile,
                                             industries[di].tile, monthly, false, stats, isTransformer, profile, cruiseCache,
                                             secondary);
@@ -486,14 +486,14 @@ function OpexRailGoodsLogged(unit, catalog, lines, out, stats, abandonedPairs = 
       if (hasTownSinks) {
         local townMark = profile != null ? OpexOpsMeasureBegin() : null;
         local townSinks = catalog.townAcceptors[cargo];
-        /* v233l_reemit : les couples retenus de cette source passent d'abord (k < 0), dans
-         * leur part de tranche, puis les villes du curseur (k >= 0). Hors V233L, reemit
+        /* Les couples retenus de cette source passent d'abord (k < 0), dans
+         * leur part de tranche, puis les villes du curseur (k >= 0). Hors fret longue distance, reemit
          * est null, reemitSteps vaut 0 et la boucle est l'historique. */
         local reemit = longGood != null ? OpexLongGoodsBeginReemit(longGood, source, cargo, townSinks) : null;
         local reemitSteps = reemit != null ? reemit.towns.len() : 0;
         for (local k = -reemitSteps; k < townSinks.len(); k++) {
-    yield null; // PO01C_CHECKPOINT
-    if (DECISION_LOG) OpexAsyncRegenLogWhere("OpexPO01CFreightCandidates", "rail_freight:town_pair", k);
+    yield null; // ASYNC_CHECKPOINT
+    if (DECISION_LOG) OpexAsyncRegenLogWhere("OpexAsyncFreightCandidates", "rail_freight:town_pair", k);
           local retained = k < 0 ? OpexLongGoodsNextReemit(reemit, longGood, k + reemitSteps) : null;
           if (k < 0 && retained == null) { k = -1; continue; } // part des retenus consommee : curseur.
           if (retained != null && !(retained.key in LONG_GOODS_REEMIT_PAIRS)) continue; // sorti depuis Begin.
@@ -511,7 +511,7 @@ function OpexRailGoodsLogged(unit, catalog, lines, out, stats, abandonedPairs = 
           if (targetKind == "town" && targetId >= 0 && town.id != targetId) continue;
           local townGuardMark = (profile != null && PROFILE_RAIL_FREIGHT_GUARDS) ? OpexOpsMeasureBegin() : null;
           if (abandonedPairs != null) {
-            /* G9S1 : utiliser "t" + town.id au lieu de GetIndustryID (qui retourne -1
+            /* Utiliser "t" + town.id au lieu de GetIndustryID (aucune industrie valide
              * pour une ville), en coherence avec OpexAbandonedPairKey. */
             local pairKey = "freight|" + cargo + "|" + source.id + "|t" + town.id;
             if (pairKey in abandonedPairs) {
@@ -545,7 +545,7 @@ function OpexRailGoodsLogged(unit, catalog, lines, out, stats, abandonedPairs = 
             }
             continue;
           }
-          /* v233l_dest_shared : la gare de biens V233L est posee par l'entonnoir de site
+          /* La gare destinee aux biens longue distance est choisie par le filtre de sites
            * autour de la ville, pas au centre ; une ligne rail OpexAI deja presente pres
            * du centre (voyageurs en pratique) ne la bloque donc pas. Seuls les couples
            * ordinaires (longGood nul, donc sans couple retenu) sont refuses ici. */
@@ -571,7 +571,7 @@ function OpexRailGoodsLogged(unit, catalog, lines, out, stats, abandonedPairs = 
           /* Diagnostic : compteurs avant l'essai, pour nommer la cause du rejet economique. */
           local goodsRejectionsBefore = (longGood != null && DECISION_LOG)
               ? [stats.economicsUnavailable, stats.profitNonPositive, stats.ratioTooLow] : null;
-          if (DECISION_LOG) OpexAsyncRegenLogWhere("OpexPO01CFreightCandidates", "rail_freight:pair_candidate", ASYNC_REGEN_WHERE_LOG.idx);
+          if (DECISION_LOG) OpexAsyncRegenLogWhere("OpexAsyncFreightCandidates", "rail_freight:pair_candidate", ASYNC_REGEN_WHERE_LOG.idx);
           local candidate = OpexMakeCandidate(catalog, "freight", cargo, source.tile,
                                               town.tile, townMonthly, longGood != null, stats, false, profile, cruiseCache, null, longGood != null);
           if (longGood != null) longGood.ops += OpexOpsMeasureEnd(goodsWorkStart);
@@ -583,7 +583,7 @@ function OpexRailGoodsLogged(unit, catalog, lines, out, stats, abandonedPairs = 
             candidate.dstTown <- town.id;
             if (originCargoWhy != null && longGood == null) candidate.originCargoKeep <- originCargoWhy;
             if (longGood != null) {
-              candidate.v233LongGood <- true;
+              candidate.longGoodsRoute <- true;
               candidate.goodsInputStation <- longGood.row.station;
               local siteMark = OpexOpsMeasureBegin();
               local siteCheck = OpexLongGoodsPreflightSites(catalog, candidate);
@@ -620,13 +620,13 @@ function OpexRailGoodsLogged(unit, catalog, lines, out, stats, abandonedPairs = 
         }
         if (profile != null) profile.freightTownOps += OpexOpsMeasureEnd(townMark);
         if (longGood != null) OpexLongGoodsFinishSource(longGood, source);
-        /* Biens courts : usine V233L liberee, villes plus proches que
-         * V233L_DISTANCE_MIN offertes en paires ordinaires ; le portefeuille arbitre court/long. */
+        /* Biens a courte distance. Une fois l'usine liberee, les villes plus proches que
+         * LONG_GOODS_DISTANCE_MIN sont candidates ordinaires. Le portefeuille arbitre entre court et long. */
         if (longGood != null && ss == null && originCargoWhy != null
             && targetKind != "industry" && targetKind != "town") {
           for (local k = 0; k < townSinks.len(); k++) {
-    yield null; // PO01C_CHECKPOINT
-    if (DECISION_LOG) OpexAsyncRegenLogWhere("OpexPO01CFreightCandidates", "rail_freight:short_good", k);
+    yield null; // ASYNC_CHECKPOINT
+    if (DECISION_LOG) OpexAsyncRegenLogWhere("OpexAsyncFreightCandidates", "rail_freight:short_good", k);
             OpexOriginCargoShortGood(catalog, lines, out, stats, abandonedPairs, profile, cruiseCache,
                 cargo, source, monthly, townSinks[k], townServiceCache, originCargoWhy);
           }
@@ -635,7 +635,7 @@ function OpexRailGoodsLogged(unit, catalog, lines, out, stats, abandonedPairs = 
       }
     }
   }
-  if (DECISION_LOG) OpexAsyncRegenLogWhere("OpexPO01CFreightCandidates", "after_last_yield", ASYNC_REGEN_WHERE_LOG.idx);
+  if (DECISION_LOG) OpexAsyncRegenLogWhere("OpexAsyncFreightCandidates", "after_last_yield", ASYNC_REGEN_WHERE_LOG.idx);
 }
 
 function OpexRailBandsLogged(owner, s)
@@ -655,7 +655,7 @@ function OpexRailBandsLogged(owner, s)
   s.railBandsCompleted <- 0;
   s.throttleRailBands <- false;
   foreach (index, unit in units) {
-    if (DECISION_LOG) OpexAsyncRegenLogWhere("OpexEB14GenerateRail",
+    if (DECISION_LOG) OpexAsyncRegenLogWhere("OpexAsyncGenerateRail",
         "rail:" + unit.kind + ":" + unit.low + "-" + unit.high, index);
     local candidates = [];
     unit.boundRejected <- 0;
@@ -667,7 +667,7 @@ function OpexRailBandsLogged(owner, s)
     local row = { index = index + 1, unit = unit, stats = stats, initial = clone stats,
         towns = catalog.towns.len(), slices = 0, last = -1, ops = 0, out = candidates };
     s.bandLog <- row;
-    if (unit.kind == "v233") {
+    if (unit.kind == "long_goods") {
       local child = OpexRailGoodsLogged(unit, s.catalog, s.lines, candidates, stats,
           s.abandoned, null, null, unit.cargo);
       while (child.getstatus() != "dead") {
@@ -677,10 +677,10 @@ function OpexRailBandsLogged(owner, s)
         yield null;
       }
     } else {
-      if (DECISION_LOG) OpexAsyncRegenLogWhere("OpexEB14RailScan", unit.kind, index);
+      if (DECISION_LOG) OpexAsyncRegenLogWhere("OpexAsyncScanRailBand", unit.kind, index);
       local child = OpexAsyncScanRailBand(s, unit, candidates, stats);
       while (child.getstatus() != "dead") {
-        if (DECISION_LOG) OpexAsyncRegenLogWhere("OpexEB14RailScan", unit.kind, index);
+        if (DECISION_LOG) OpexAsyncRegenLogWhere("OpexAsyncScanRailBand", unit.kind, index);
         local costMark = OpexOpsMeasureBegin();
         resume child;
         OpexRailBandCharge(row, s.slices, costMark);
@@ -698,7 +698,7 @@ function OpexRailBandsLogged(owner, s)
         while (OpexAsyncPoolHoldWaiting(owner, s)) yield null;
       s.poolHoldSearch <- null;
     }
-    if (DECISION_LOG) OpexAsyncRegenLogWhere("OpexEB14RailPublish", unit.kind, index);
+    if (DECISION_LOG) OpexAsyncRegenLogWhere("OpexAsyncPublishRailBand", unit.kind, index);
     OpexAsyncOpenRailGateBand(owner, s);
     local publishMark = OpexOpsMeasureBegin();
     OpexAsyncPublishRailBand(owner, s, generated, unit, candidates, stats);

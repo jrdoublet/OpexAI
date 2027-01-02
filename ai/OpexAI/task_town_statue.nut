@@ -72,7 +72,7 @@ function OpexStatueLineGrossRevenue(line, stationId)
   return gross > 0 ? gross : 0;
 }
 
-/* ESTIM-1 : contrat M1 commun aux investissements sur lignes
+/* Meme regle de calcul que pour les investissements sur lignes
  * existantes. deltaR est une recette BRUTE, deltaE l'entretien annuel,
  * deltaA l'amortissement annuel des vehicules, deltaC le prix net a payer.
  * Une amelioration peut avoir deltaR/deltaE negatifs : garder leurs signes. */
@@ -251,7 +251,7 @@ function OpexStatueLineServiceInfo(line, stationId, cargo, queue = null)
   if (roundTripDays < 1) roundTripDays = 1;
   local annualCapacity = (totalVehCap * (365.0 / roundTripDays)).tointeger();
 
-  /* predCarried est mensuel (economy.nut, air_economics_c121.nut : capacite par mois) ; le reste
+  /* predCarried est mensuel (economy.nut, air_economics_physical.nut, capacite par mois), le reste
    * du calcul est annuel. */
   local currentCarried = ("predCarried" in line && line.predCarried > 0) ? line.predCarried * 12 : 0;
   local spareCapacity = annualCapacity - currentCarried;
@@ -278,15 +278,13 @@ function OpexStatueLineServiceInfo(line, stationId, cargo, queue = null)
 /* Apres la meilleure ville, les autres villes admises attendent une autre visite. */
 function OpexStatueExtraTownsHook(ai, strict, kept) {}
 
-/* gain marginal capturable (trois composantes) */
-function OpexStatueDispatchMarginal(ai, ym, year)
+/* Lignes en service par ville, cargo et gare ou elles chargent. */
+function OpexStatueGather(lines)
 {
-  /* Regles strictes seulement sans avance de valeur. */
-  local strict = !OpexStatueHasValueLead();
   local byTownCargoStation = {};
   local nLines = 0;
-  if (ai._lines != null) {
-    foreach (line in ai._lines) {
+  if (lines != null) {
+    foreach (line in lines) {
       if (line == null) continue;
       nLines++;
       local loadingEnds = (("kind" in line) && line.kind == "freight") ? ["A"] : ["A", "B"];
@@ -314,6 +312,17 @@ function OpexStatueDispatchMarginal(ai, ym, year)
       }
     }
   }
+  return { towns = byTownCargoStation, lines = nLines };
+}
+
+/* gain marginal capturable (trois composantes) */
+function OpexStatueDispatchMarginal(ai, ym, year)
+{
+  /* Regles strictes seulement sans avance de valeur. */
+  local strict = !OpexStatueHasValueLead();
+  local gathered = OpexStatueGather(ai._lines);
+  local byTownCargoStation = gathered.towns;
+  local nLines = gathered.lines;
 
   local bestTown = -1;
   local bestGain = 0;
@@ -512,7 +521,7 @@ function OpexStatueDispatchMarginal(ai, ym, year)
   local bestProjCap = OpexStatueBestProjectCapital(ai._projects, ai._lines, cash);
   local threshold = 0;
   if (cash < cost) {
-    if (DECISION_LOG) OpexDecide("V249_SKIP", "reason=cost town=" + bestTown + " station=" + bestStation + " cargo=" + bestCargoLabel + " rating=" + bestRating + " prod=" + bestProd + " gain=" + bestGain + " cost=" + cost + " cash=" + cash + " threshold=" + threshold + " best_proj=" + bestProjCap + " v252=" + OpexStatueGetPendingRenewCost(ai));
+    if (DECISION_LOG) OpexDecide("V249_SKIP", "reason=cost town=" + bestTown + " station=" + bestStation + " cargo=" + bestCargoLabel + " rating=" + bestRating + " prod=" + bestProd + " gain=" + bestGain + " cost=" + cost + " cash=" + cash + " threshold=" + threshold + " best_proj=" + bestProjCap + " pending_renewal_cost=" + OpexStatueGetPendingRenewCost(ai));
     return true;
   }
 

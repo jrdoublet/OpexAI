@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 jrdoublet
-/* C65 : deplace depuis main.nut (passe 1, deplacement pur, aucun corps retouche). */
+/* Fonctions communes aux dessertes. */
 /* Les docks sont des sites figes, contrairement au trace routier qui est recalcule juste avant
  * OpexBuildRoadRoute. La connexion eau elle-meme n'est pas re-scannee : aucun premier chantier
  * non maritime ne peut modifier ses aretes, et un premier chantier maritime met _waterBuilt a 1.
@@ -11,7 +11,7 @@ function OpexWaterBatchSiteStillBuildable(site)
   { local probe = AITestMode(); ok = AIMarine.BuildDock(site.dock, AIStation.STATION_NEW); }
   return ok;
 }
-/* C38 etape 2 : tentative synchrone eau, au meme contrat que le rail. */
+/* Tentative synchrone de construction navale selon le meme contrat que le rail. */
 function OpexAI::_tryBuildWaterProject(year, project, rank, builtCount, passDiscards, anchor, yy)
 {
   if (project == null) return { outcome = "no_candidate", discards = passDiscards };
@@ -68,6 +68,7 @@ function OpexAI::_tryBuildWaterProject(year, project, rank, builtCount, passDisc
                          + " profit=0");
         }
         this._waterBuilt = true;
+        local idx = this._nextLineId++;
         OpexAirInvalidateSiteValidity();
         this._lines.append({
           stationA = result.dockA, stationB = result.dockB,
@@ -75,43 +76,16 @@ function OpexAI::_tryBuildWaterProject(year, project, rank, builtCount, passDisc
           cargo = this._catalog.paxCargo,
           predicted = 0, iterations = 0, trains = 1, distance = plan.distance, year = year,
           mode = "water", vehicle = result.vehicle, vehicles = [result.vehicle],
-          depot = result.depot, refleetEngine = AIVehicle.GetEngineType(result.vehicle), vehCount = 1,
+          depot = result.depot, vehCount = 1,
           deadStreak = 0, scrapping = false, scrapVehicles = [],
           isLowRatio = false, opcodeRatio = -1,   /* plan, pas de candidat : sans objet */
-          lineId = this._nextLineId,
+          lineId = idx,
         });
         if (LARGE_MAP_SITE_CACHE) OPEX_LINES_REVISION++;
-        OpexSign(anchor, "PM|" + this._nextLineId + "|W|" + plan.distance + "|"
+        OpexSign(anchor, "PM|" + idx + "|W|" + plan.distance + "|"
                          + AICargo.GetCargoLabel(this._catalog.paxCargo));
-        this._nextLineId++;
         this._bumpLayerRevision("lines", false);
         return { outcome = "built", discards = passDiscards };
       }
   return { outcome = "rejected", discards = passDiscards };
-}
-/* L'eau a une flotte unitaire et un depot propre : le meme contrat durable que
- * l'air suffit pour reconstruire un navire perdu. Le rail reste volontairement
- * hors de ce chemin : reconstituer un consist entier exige davantage que le
- * moteur de la locomotive (wagons, ordres partages et infrastructure), donc il
- * ne doit pas etre presente comme automatiquement repare. */
-function OpexAI::_refleetCrashedWaterLines(year)
-{
-  foreach (line in this._lines) {
-    if (!("mode" in line) || line.mode != "water" ||
-        !(("needsRefleet" in line) && line.needsRefleet)) continue;
-    if (("scrapping" in line) && line.scrapping) continue;
-    local recovered = OpexWaterRefleetCrashedShip(line);
-    if (recovered.added > 0) {
-      if ("vehCount" in line) line.vehCount = 1;
-      else line.vehCount <- 1;
-      if ("trains" in line) line.trains = 1;
-      else line.trains <- 1;
-      line.needsRefleet = false;
-      if (DECISION_LOG || PROBE_VEHICLE_CRASH_LOG) {
-        OpexDecide("CRASH_REFLEET", "mode=water line=" + line.lineId + " vehicle=" + line.vehicle);
-      }
-    } else if (DECISION_LOG || PROBE_VEHICLE_CRASH_LOG) {
-      OpexDecide("CRASH_REFLEET", "mode=water line=" + line.lineId + " reason=" + recovered.reason);
-    }
-  }
 }
